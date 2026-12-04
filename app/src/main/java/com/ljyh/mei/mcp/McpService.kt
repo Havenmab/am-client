@@ -13,7 +13,6 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.ljyh.mei.BuildConfig
-import com.ljyh.mei.source.core.SourceMutationAuthorization
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -136,11 +135,7 @@ internal class McpService @Inject constructor(
                                         requestContext.ensureActive()
                                         if (!permit(tool.permission)) throw CancellationException("MCP authorization was revoked")
                                     }
-                                    if (tool.permission == McpPermission.Write) {
-                                        withContext(SourceMutationAuthorization(check)) {
-                                            tools.get().execute(tool, args, player, check)
-                                        }
-                                    } else tools.get().execute(tool, args, player, check)
+                                    tools.get().execute(tool, args, player, check)
                                 }
                                 val revoke = launch {
                                     current.first { it.endpoint() != endpoint || !it.permits(tool.permission) }

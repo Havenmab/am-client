@@ -70,7 +70,6 @@ val AudioOutputModeKey = stringPreferencesKey("playback.audioOutputMode")
 val PreviousPlaybackKey = booleanPreferencesKey("previousPlayback")
 val NoAudioSourceKey = booleanPreferencesKey("noAudioSource")
 val IsShuffleModeKey = booleanPreferencesKey("shuffleMode")
-val CloudShuffleEnabledKey = booleanPreferencesKey("playback.cloudShuffleEnabled")
 val RepeatModeKey = intPreferencesKey("repeatMode")
 val PlaybackSnapshotKey = stringPreferencesKey("playback.snapshot")
 val RestorePlaybackPositionKey = booleanPreferencesKey("playback.restorePosition")
@@ -261,5 +260,3 @@ enum class ProgressBarStyle(val label: String) {
 }
 
 val FlymeStatusBarLyricsEnabledKey = booleanPreferencesKey("lyrics.flymeStatusBarEnabled")
-val PrivateFmModeKey = stringPreferencesKey("privateFm.mode")
-val PrivateFmSceneKey = stringPreferencesKey("privateFm.scene")

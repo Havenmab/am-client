@@ -30,7 +30,6 @@ import com.ljyh.mei.ui.screen.local.LocalSongListScreen
 import com.ljyh.mei.ui.screen.main.home.HomeHubScreen
 import com.ljyh.mei.ui.navigation.LibraryPage
 import com.ljyh.mei.ui.screen.main.library.LibraryScreen
-import com.ljyh.mei.ui.screen.playlist.EveryDay
 import com.ljyh.mei.ui.screen.search.SearchResultScreen
 import com.ljyh.mei.ui.screen.setting.AppearanceSettings
 import com.ljyh.mei.ui.screen.artist.ArtistInfoScreen
@@ -212,9 +211,6 @@ fun NavGraphBuilder.navigationBuilder(
         )
     }
 
-    sourceScoped(Screen.EveryDay){
-        EveryDay()
-    }
     composable(Screen.About.route) {
         AboutScreen()
     }
@@ -370,7 +366,6 @@ fun navigationEntry(
             isNavigationTab = isNavigationTab,
         )
         path == Screen.LocalMusic.route -> LocalMusicScreen(scrollBehavior)
-        path == Screen.EveryDay.route -> EveryDay()
         path == Screen.About.route -> AboutScreen()
         path == Screen.Log.route -> LogScreen()
         path == Screen.History.route -> HistoryScreen(isNavigationTab = isNavigationTab)

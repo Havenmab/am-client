@@ -33,7 +33,6 @@ sealed class Screen(val route:String) {
     data object DownloadManage:Screen("download_manage")
     data object LocalMusic:Screen("local_music")
     data object LocalSongList:Screen("local_songs")
-    data object EveryDay:Screen("everyday")
     data object Album: Screen("album")
     data object Artist: Screen("artist")
     data object ArtistInfo: Screen("artist-info")

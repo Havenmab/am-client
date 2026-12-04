@@ -209,7 +209,6 @@ import com.ljyh.mei.constants.NavigationBarHeight
 import com.ljyh.mei.constants.NavigationBarSurfaceHeight
 import com.ljyh.mei.constants.NavigationBarBottomMargin
 import com.ljyh.mei.data.model.UserData
-import com.ljyh.mei.data.model.api.GetSongDetails
 import com.ljyh.mei.data.model.toMediaMetadata
 import com.ljyh.mei.data.model.toMediaItem
 import com.ljyh.mei.di.AppDatabase
@@ -280,7 +279,6 @@ import io.github.neoruaa.glasmio.glass.rememberSharedGlassBackdrop
 import com.ljyh.mei.ui.screen.Index
 import com.ljyh.mei.ui.screen.Screen
 import com.ljyh.mei.ui.screen.navigationEntry
-import com.ljyh.mei.ui.screen.search.SearchScreen
 import com.ljyh.mei.ui.screen.playlist.component.LocalPlaylistLocateHost
 import com.ljyh.mei.ui.screen.playlist.component.PlaylistLocateChromeLayer
 import com.ljyh.mei.ui.screen.playlist.component.PlaylistLocateHostState
@@ -484,7 +482,6 @@ class MainActivity : ComponentActivity() {
                             applyFloatingLyricsRequest()
                             // 更新 State，触发 Recomposition
                             playerConnection = PlayerConnection(
-                                context,
                                 service,
                                 database,
                                 lifecycleOwner.lifecycleScope
@@ -885,12 +882,6 @@ class MainActivity : ComponentActivity() {
                     val playerDismissed by remember(playerBottomSheetState) {
                         derivedStateOf { playerBottomSheetState.isDismissed }
                     }
-                    val searchResultsBottomPadding = remember(searchBottomInsets, density, playerDismissed, isLandscape) {
-                        searchBottomInsets.add(
-                            WindowInsets(bottom = (if (isLandscape) 0.dp else NavigationBarHeight - NavigationBarBottomMargin) +
-                                if (playerDismissed) 0.dp else miniPlayerHeight),
-                        ).asPaddingValues(density)
-                    }
                     val pageDarkAppearance = currentEntry?.let { pageAppearanceOverrides[it.contentKey]?.second }
                     val statusBarDark = isPlayerPage || (pageDarkAppearance ?: effectiveDark)
                     val windowConfiguration = LocalConfiguration.current
@@ -1046,19 +1037,13 @@ class MainActivity : ComponentActivity() {
                                 if (playerBottomSheetState.isContentVisible) playerBottomSheetState.collapseSoft()
                                 when (action) {
                                     MusicWidgets.ACTION_OPEN_HISTORY -> openDestination(Index.History)
-                                    MusicWidgets.ACTION_OPEN_DAILY -> Screen.EveryDay.navigate(navController)
                                     MusicWidgets.ACTION_OPEN_FAVORITES -> Screen.LibraryCategory.navigate(navController) {
                                         addPath(LibraryPage.Songs.name)
                                     }
                                     MusicWidgets.ACTION_OPEN_SEARCH -> {
                                         openSearchTab(true)
                                     }
-                                    MusicWidgets.ACTION_OPEN_CHARTS -> Screen.PlaylistCategory.navigate(navController) {
-                                        addPath(Uri.encode("排行榜"))
-                                        addPath(Uri.encode(getString(R.string.search_category_rankings)))
-                                    }
                                     MusicWidgets.ACTION_OPEN_LIBRARY -> openDestination(Index.Library)
-                                    MusicWidgets.ACTION_OPEN_PLAYLISTS -> openDestination(Index.FindMusic)
                                     MusicWidgets.ACTION_OPEN_CONTENT -> mediaId?.let(::decodeWidgetContent)?.let {
                                         navigateSourceContent(navController, it)
                                     }
@@ -1574,39 +1559,6 @@ class MainActivity : ComponentActivity() {
                                             },
                                         )
                                         }
-                                        AnimatedVisibility(
-                                            visible = active,
-                                            enter = fadeIn(),
-                                            exit = fadeOut(),
-                                        ) {
-                                            Box(
-                                                Modifier
-                                                    .fillMaxSize()
-                                                    .background(
-                                                        if (query.text.isEmpty()) Color.Transparent
-                                                        else MaterialTheme.colorScheme.background,
-                                                    ),
-                                            ) {
-                                                if (query.text.isNotEmpty()) {
-                                                    SearchScreen(
-                                                        query = query.text,
-                                                        onQueryChange = onQueryChange,
-                                                        onSearch = { query, type ->
-                                                            Screen.SearchResult.navigate(navController){
-                                                                addPath(Uri.encode(query))
-                                                                addPath(type.toString())
-                                                            }
-                                                        },
-                                                        onDismiss = clearSearchInput,
-                                                        modifier = Modifier
-                                                            .fillMaxSize()
-                                                            .padding(glasmioHorizontalContentPadding())
-                                                            .padding(top = windowsInsets.asPaddingValues().calculateTopPadding() + if (landscapeTopSearchOverlay) com.ljyh.mei.constants.LandscapeSearchTopPadding + 56.dp else 0.dp)
-                                                            .padding(searchResultsBottomPadding),
-                                                    )
-                                                }
-                                            }
-                                        }
                                     }
                                 }
                         AnimatedVisibility(
@@ -1759,12 +1711,9 @@ class MainActivity : ComponentActivity() {
             MusicWidgets.ACTION_OPEN_PLAYER,
             MusicWidgets.ACTION_OPEN_LYRICS,
             MusicWidgets.ACTION_OPEN_HISTORY,
-            MusicWidgets.ACTION_OPEN_DAILY,
             MusicWidgets.ACTION_OPEN_FAVORITES,
             MusicWidgets.ACTION_OPEN_SEARCH,
-            MusicWidgets.ACTION_OPEN_CHARTS,
             MusicWidgets.ACTION_OPEN_LIBRARY,
-            MusicWidgets.ACTION_OPEN_PLAYLISTS,
             MusicWidgets.ACTION_OPEN_CONTENT,
             -> widgetDestination = action to intent.getStringExtra(MusicWidgets.EXTRA_MEDIA_ID)
         }

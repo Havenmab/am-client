@@ -235,9 +235,6 @@ fun LibraryMobileLayout(
     val showsAlbums = selectedPage == LibraryPage.Albums
     val historyViewModel: HistoryViewModel? = if (selectedPage == LibraryPage.History) hiltViewModel() else null
     val historyState = historyViewModel?.state?.collectAsState()?.value ?: HistoryUiState()
-    LaunchedEffect(historyViewModel) {
-        historyViewModel?.refresh()
-    }
     val showsLargeTitle = !isLandscape
     val collapseState = rememberMeiloXTitleCollapseState(listState, showsLargeTitle)
     val scrollEdgeState = rememberGlasmioHeaderScrollEdgeState(listState)
@@ -399,16 +396,6 @@ fun LibraryMobileLayout(
                                             showTopSeparator = false,
                                             enabled = !isSearching || (!likedSongSearchLoading && likedSongsError == null),
                                             onClick = { playLikedSongs() },
-                                        )
-                                        GlasmioListRow(
-                                            title = stringResource(R.string.library_heart_mode),
-                                            systemName = "heart.circle.fill",
-                                            onClick = {
-                                                val seeds = if (isSearching) {
-                                                    likedSongs.itemSnapshotList.items.map { it.id }
-                                                } else likedSongIds
-                                                playerConnection?.fmStart(seeds.randomOrNull()?.toString())
-                                            },
                                         )
                                     }
                                 }

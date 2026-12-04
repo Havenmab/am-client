@@ -181,4 +181,3 @@ internal inline fun jsonObject(block: JsonObject.() -> Unit) = JsonObject().appl
 internal fun Iterable<JsonElement>.jsonArray() = JsonArray().also { array -> forEach(array::add) }
 internal fun JsonObject.string(key: String): String? = get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
 internal fun JsonObject.long(key: String): Long? = get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.toString()?.toLongOrNull()
-internal fun JsonObject.flag(key: String): Boolean = get(key).asBoolean

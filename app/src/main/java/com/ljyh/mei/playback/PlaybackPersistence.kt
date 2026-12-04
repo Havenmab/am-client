@@ -27,7 +27,6 @@ import com.ljyh.mei.playback.queue.PlaylistQueueSource
 import com.ljyh.mei.source.api.AlbumRef
 import com.ljyh.mei.source.api.ArtistRef
 import com.ljyh.mei.source.api.ProviderIds
-import com.ljyh.mei.source.api.Track
 import com.ljyh.mei.source.api.TrackRef
 import com.ljyh.mei.source.api.TrackRefCodec
 import kotlinx.coroutines.flow.first
@@ -91,39 +90,11 @@ data class PlaybackSnapshot(
     val sourceType: String = SOURCE_QUEUE,
     val shuffleOrder: List<Int>? = null,
     val playlistSource: PlaylistQueueSource? = null,
-    val similarFmSourceIds: List<String>? = null,
-    val queueAutoplayEnabled: Boolean = false,
-    val queueAutoplayStartIndex: Int? = null,
-    val sourceContentContext: SourceContentQueueSnapshot? = null,
-    val fmProviderId: String? = null,
 ) {
-    val isFmMode: Boolean
-        get() = sourceType == SOURCE_PERSONAL_FM || queueAutoplayEnabled
-
     companion object {
         const val SOURCE_QUEUE = "queue"
-        const val SOURCE_PERSONAL_FM = "personal_fm"
     }
 }
-
-/** Safe continuation locator. Opaque cursors and account/session values never reach disk. */
-data class SourceContentQueueSnapshot(
-    @field:SerializedName("providerId") val providerId: String = "",
-    @field:SerializedName("instanceId") val instanceId: String = "",
-    @field:SerializedName("providerVersion") val providerVersion: String = "",
-    @field:SerializedName("contentType") val contentType: String? = null,
-    @field:SerializedName("contentId") val contentId: String? = null,
-    @field:SerializedName("libraryCollection") val libraryCollection: String? = null,
-    @field:SerializedName("loadedCount") val loadedCount: Int = 0,
-    @field:SerializedName("nextOffset") val nextOffset: Int = 0,
-    @field:SerializedName("pageSize") val pageSize: Int = 30,
-    @field:SerializedName("hasMore") val hasMore: Boolean = false,
-    @field:SerializedName("knownTotalCount") val knownTotalCount: Int? = null,
-    @field:SerializedName("accountFingerprint") val accountFingerprint: String = "",
-    @field:SerializedName("precedingTracks") val precedingTracks: List<Track>? = null,
-    @field:SerializedName("insertedIndices") val insertedIndices: List<Int>? = null,
-    @field:SerializedName("appendedStart") val appendedStart: Int? = null,
-)
 
 data class PlaybackItemSnapshot(
     val mediaId: String = "",
@@ -171,13 +142,7 @@ class PlaybackPersistence(
     fun capture(
         player: Player,
         queueTitle: String?,
-        isFmMode: Boolean,
         playlistSource: PlaylistQueueSource? = null,
-        similarFmSourceIds: List<String>? = null,
-        queueAutoplayEnabled: Boolean = false,
-        queueAutoplayStartEntryId: String? = null,
-        sourceContentContext: SourceContentQueueSnapshot? = null,
-        fmProviderId: String? = null,
     ): PlaybackSnapshot {
         val items = cachedItems ?: buildList(player.mediaItemCount) {
             repeat(player.mediaItemCount) { index ->
@@ -187,7 +152,6 @@ class PlaybackPersistence(
         val currentIndex = player.currentMediaItemIndex
             .takeIf { it in items.indices }
             ?: 0
-        val preserveQueueAutoplay = isFmMode && queueAutoplayEnabled
         return PlaybackSnapshot(
             items = items,
             currentIndex = currentIndex,
@@ -197,19 +161,8 @@ class PlaybackPersistence(
             playWhenReady = player.playWhenReady,
             queueTitle = queueTitle,
             shuffleOrder = cachedOrder ?: player.playbackOrderIndices(true).also { cachedOrder = it },
-            playlistSource = if (!isFmMode || preserveQueueAutoplay) playlistSource else null,
-            sourceContentContext = sourceContentContext?.takeUnless { isFmMode },
-            similarFmSourceIds = if (isFmMode) similarFmSourceIds else null,
-            fmProviderId = fmProviderId.takeIf { isFmMode },
-            queueAutoplayEnabled = preserveQueueAutoplay,
-            queueAutoplayStartIndex = queueAutoplayStartEntryId?.takeIf { preserveQueueAutoplay }?.let { id ->
-                (0 until player.mediaItemCount).firstOrNull { player.getMediaItemAt(it).queueEntryId == id }
-            },
-            sourceType = if (isFmMode && !preserveQueueAutoplay) {
-                PlaybackSnapshot.SOURCE_PERSONAL_FM
-            } else {
-                PlaybackSnapshot.SOURCE_QUEUE
-            },
+            playlistSource = playlistSource,
+            sourceType = PlaybackSnapshot.SOURCE_QUEUE,
         )
     }
 
@@ -219,12 +172,7 @@ class PlaybackPersistence(
                 val previous = savedQueue
                 val sameQueue = previous != null && previous.items === snapshot.items &&
                     previous.shuffleOrder === snapshot.shuffleOrder && previous.queueTitle == snapshot.queueTitle &&
-                    previous.sourceType == snapshot.sourceType && previous.playlistSource == snapshot.playlistSource &&
-                    previous.similarFmSourceIds == snapshot.similarFmSourceIds &&
-                    previous.fmProviderId == snapshot.fmProviderId &&
-                    previous.queueAutoplayEnabled == snapshot.queueAutoplayEnabled &&
-                    previous.queueAutoplayStartIndex == snapshot.queueAutoplayStartIndex &&
-                    previous.sourceContentContext == snapshot.sourceContentContext
+                    previous.sourceType == snapshot.sourceType && previous.playlistSource == snapshot.playlistSource
                 if (!sameQueue) {
                     val queue = snapshot.copy(savedAtEpochMs = maxOf(snapshot.savedAtEpochMs, (previous?.savedAtEpochMs ?: 0L) + 1))
                     val encoded = gson.toJson(queue)

@@ -28,7 +28,6 @@ import com.ljyh.mei.data.model.toMediaItem
 import com.ljyh.mei.playback.queue.ListQueue
 import com.ljyh.mei.source.api.SourceFeedCard
 import com.ljyh.mei.source.api.SourceFeedTarget
-import com.ljyh.mei.source.api.SourceFeatureCapability
 import com.ljyh.mei.ui.local.LocalPlayerConnection
 import com.ljyh.mei.ui.screen.NavigationBuilder
 import kotlinx.coroutines.CancellationException
@@ -36,7 +35,6 @@ import kotlinx.coroutines.Job
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.structuralEqualityPolicy
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.isActive
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -229,16 +227,8 @@ fun SourceFeedScreen(
                 addQuery("providerId", Uri.encode(selectedId))
                 target.parameters.forEach { (key, value) -> addQuery(key, Uri.encode(value)) }
             }.build())
-            is SourceFeedTarget.Radio -> {
-                if (!target.similar) player?.fmStart(target.seedIds.firstOrNull(), selectedId)
-                else cardJob = scope.launch {
-                    loadingCard = card.id
-                    try { check(player?.similarFmStart(target.seedIds, selectedId) { isActive } == true) }
-                    catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { Toast.makeText(context, R.string.load_failed, Toast.LENGTH_SHORT).show() }
-                    finally { if (generation == actionGeneration) loadingCard = null }
-                }
-            }
+            // Personal and similar radio are gone with the source playback features.
+            is SourceFeedTarget.Radio -> Unit
             is SourceFeedTarget.Queue -> cardJob = scope.launch {
                 loadingCard = card.id
                 try {
@@ -668,8 +658,6 @@ fun SourceLibraryScreen(
     val corePages = sourceLibraryPages(available, preferences?.get(DownloadsEnabledKey) != false)
     val featureRoutes = (provider as? FeatureContribution)?.featureRoutes.orEmpty()
     val hasHistory = preferences?.get(ListeningHistoryEnabledKey) != false
-    val sourceFeatures = (provider as? SourceFeatureCapability)?.features.orEmpty()
-    val hasRadio = "personalRadio" in sourceFeatures["discovery"].orEmpty()
     val player = LocalPlayerConnection.current
     val overviewPages = remember(corePages, hasHistory) {
         LibraryPage.entries.filter { it in corePages || it == LibraryPage.History && hasHistory }
@@ -712,10 +700,9 @@ fun SourceLibraryScreen(
     val selection = remember(selectedId, collection) { mutableStateOf<Pair<Track, Rect>?>(null) }
     val trackMenuAnchor = rememberTrackMenuAnchorState()
     val focus = LocalFocusManager.current
-    val play = rememberSourceQueuePlayer("source-library:$selectedId:${collection.name}", libraryCollectionTitle(collection),
-        viewModel = viewModel, queueRequest = SourceContentRequest.Library(collection, selectedId))
+    val play = rememberSourceQueuePlayer("source-library:$selectedId:${collection.name}", libraryCollectionTitle(collection))
     val playAll = rememberSourceQueuePlayer("source-library:$selectedId:${collection.name}", libraryCollectionTitle(collection),
-        viewModel = viewModel, queueRequest = SourceContentRequest.Library(collection, selectedId), randomStart = true)
+        randomStart = true)
     fun playVisible(tracks: List<Track>, index: Int, randomStart: Boolean = false) {
         if (query.text.isNotBlank()) {
             sourceLibrarySearchQueue("source-library-search:$selectedId:${collection.name}", libraryCollectionTitle(collection), tracks, index)
@@ -800,7 +787,7 @@ fun SourceLibraryScreen(
     val featureOwner = "$selectedId:${System.identityHashCode(provider)}:${provider?.version.orEmpty()}:${accountRevision.orEmpty()}"
     val online = remember(context) { dagger.hilt.android.EntryPointAccessors.fromApplication(context, SourceLibraryOnlineEntryPoint::class.java) }
     val historyViewModel: HistoryViewModel? = if (page == LibraryPage.History && !showArtists) sourceLibraryFeatureViewModel("library-history:$featureOwner") {
-        HistoryViewModel(online.history(), online.repository().screen("library-history", selectedId))
+        HistoryViewModel(online.history())
     } else null
     val historyState = historyViewModel?.state?.collectAsState()?.value ?: HistoryUiState()
     val ownState = if (!hasCoreCollection) SourceContentState(providerId = selectedId)
@@ -954,8 +941,6 @@ fun SourceLibraryScreen(
                             GlasmioGroupedList(Modifier.padding(bottom = 12.dp)) {
                                 GlasmioListRow(title = stringResource(R.string.library_play_all), systemName = "play.fill", showTopSeparator = false,
                                     onClick = { playVisible(filteredTracks, 0, randomStart = true) })
-                                if (hasRadio) GlasmioListRow(title = stringResource(R.string.library_heart_mode), systemName = "heart.circle.fill",
-                                    onClick = { player?.fmStart(filteredTracks.randomOrNull()?.ref?.trackId, selectedId) })
                             }
                         }
                     }
@@ -1055,7 +1040,6 @@ fun SourceLibraryScreen(
 @dagger.hilt.EntryPoint
 @dagger.hilt.InstallIn(dagger.hilt.components.SingletonComponent::class)
 internal interface SourceLibraryOnlineEntryPoint {
-    fun repository(): com.ljyh.mei.source.shared.SharedOnlineRepository
     fun history(): com.ljyh.mei.di.repository.HistoryRepository
 }
 

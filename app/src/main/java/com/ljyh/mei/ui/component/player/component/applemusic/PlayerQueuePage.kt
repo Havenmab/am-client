@@ -72,7 +72,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -126,7 +125,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.datastore.preferences.core.edit
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
@@ -140,7 +138,6 @@ import com.kyant.shapes.Capsule
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.AutoMixEnabledKey
 import com.ljyh.mei.constants.LoopPlaybackKey
-import com.ljyh.mei.constants.QueueModesIntroDismissedKey
 import com.ljyh.mei.constants.songListCoverCornerRadius
 import com.ljyh.mei.constants.songListCoverSize
 import com.ljyh.mei.ui.component.playlist.songListDividerColor
@@ -154,8 +151,6 @@ import com.ljyh.mei.data.model.metadata
 import com.ljyh.mei.playback.PlayerConnection
 import com.ljyh.mei.playback.playbackOrderIndices
 import com.ljyh.mei.playback.queueEntryId
-import io.github.neoruaa.glasmio.core.IosTypography
-import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.GlasmioMenuAnchorState
 import io.github.neoruaa.glasmio.glass.glasmioMenuGesture
 import io.github.neoruaa.glasmio.glass.rememberGlasmioMenuAnchorState
@@ -163,14 +158,11 @@ import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
 import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
-import io.github.neoruaa.glasmio.ui.GlasmioPopover
 import io.github.neoruaa.glasmio.ui.GlasmioTooltip
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
 import io.github.neoruaa.glasmio.icons.SfIcon
-import com.ljyh.mei.utils.dataStore
 import com.ljyh.mei.utils.rememberPreference
 import com.ljyh.mei.utils.smallImage
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.onEach
@@ -490,17 +482,6 @@ internal fun PlayerQueueHeaderAlignmentEffect(
     }
 }
 
-internal fun playerQueueAutoplaySectionIndex(
-    currentQueueIndex: Int,
-    autoplayQueueIndex: Int,
-    displayedCount: Int,
-    inlineCurrent: Boolean,
-): Int = when {
-    autoplayQueueIndex < 0 || displayedCount == 0 -> displayedCount
-    inlineCurrent -> (autoplayQueueIndex - currentQueueIndex - 1).coerceIn(0, displayedCount)
-    else -> autoplayQueueIndex.coerceIn(0, displayedCount)
-}
-
 internal data class PhoneQueueEntry(
     val key: String,
     val mediaItem: MediaItem,
@@ -508,7 +489,7 @@ internal data class PhoneQueueEntry(
 )
 
 internal data class QueueRowVisual(
-    val entry: PhoneQueueEntry?,
+    val entry: PhoneQueueEntry,
     val history: Boolean,
     val placement: QueueRowPlacement,
 )
@@ -520,9 +501,6 @@ internal data class QueueRowsSnapshot(
     val viewportHeight: Float,
     val rowHeight: Float,
     val historyGap: Float,
-    val autoplayKey: String?,
-    val autoplayEnabled: Boolean,
-    val autoplayHeight: Float,
 ) {
     fun headerTop(headerHeight: Float, controlsHeight: Float): Float? {
         val current = entries.indexOfFirst { it.key == currentKey }
@@ -532,11 +510,9 @@ internal data class QueueRowsSnapshot(
         for (index in 0 until current) {
             tops[entries[index].key]?.let { return it + (current - index) * rowHeight + historyGap }
         }
-        val autoplay = if (autoplayEnabled) entries.indexOfFirst { it.key == autoplayKey } else -1
         for (index in current + 1 until entries.size) {
             tops[entries[index].key]?.let {
-                val divider = if (autoplay >= 0 && index >= maxOf(autoplay, current + 1)) autoplayHeight else 0f
-                return it - (index - current - 1) * rowHeight - divider - headerHeight - controlsHeight
+                return it - (index - current - 1) * rowHeight - headerHeight - controlsHeight
             }
         }
         // With no visible song rows, a pinned mode heading still identifies the
@@ -552,11 +528,7 @@ internal data class QueueRowsSnapshot(
         listOf(queueEntries.take(current), queueEntries.drop(current + 1)).forEachIndexed { section, rows ->
             val history = section == 0
             val prefix = if (history) "history:" else "upcoming:"
-            val autoplay = if (history || !autoplayEnabled) -1 else {
-                val index = queueEntries.indexOfFirst { it.key == autoplayKey }
-                if (index in 0..current) 0 else rows.indexOfFirst { it.key == autoplayKey }.takeIf { it >= 0 } ?: rows.size
-            }
-            fun relativeTop(index: Int) = index * rowHeight + if (autoplay in 0..index) autoplayHeight else 0f
+            fun relativeTop(index: Int) = index * rowHeight
             val anchor = rows.indexOfFirst { it.key in tops }
             val base = when {
                 anchor >= 0 -> tops.getValue(rows[anchor].key) - relativeTop(anchor)
@@ -568,13 +540,6 @@ internal data class QueueRowsSnapshot(
                 val top = tops[entry.key] ?: (base + relativeTop(index))
                 if (id in extraKeys || top in -rowHeight..(viewportHeight + rowHeight + viewportExtension)) {
                     put(id, QueueRowVisual(entry, history, QueueRowPlacement(top)))
-                }
-            }
-            if (autoplay >= 0) {
-                val id = "upcoming:autoplay_section"
-                val top = tops["autoplay_section"] ?: (base + autoplay * rowHeight)
-                if (id in extraKeys || top + autoplayHeight >= -rowHeight && top <= viewportHeight + rowHeight + viewportExtension) {
-                    put(id, QueueRowVisual(null, false, QueueRowPlacement(top)))
                 }
             }
         }
@@ -672,30 +637,8 @@ fun PlayerQueuePage(
     val queueTitle by playerConnection.queueTitle.collectAsStateWithLifecycle()
     var currentIndex by remember(player) { mutableIntStateOf(player.currentMediaItemIndex) }
     val shuffleEnabled by playerConnection.shuffleModeEnabled.collectAsStateWithLifecycle()
-    val fmEnabled by playerConnection.isFMMode.collectAsStateWithLifecycle()
-    val autoplayEnabled by playerConnection.queueAutoplayEnabled.collectAsStateWithLifecycle()
-    val autoplayStartEntryId by playerConnection.queueAutoplayStartEntryId.collectAsStateWithLifecycle()
     val (autoMixEnabled, setAutoMixEnabled) = rememberPreference(AutoMixEnabledKey, false)
     val (_, setLoopPlayback) = rememberPreference(LoopPlaybackKey, true)
-    val introPreference: Flow<Boolean?> = remember(context) {
-        context.dataStore.data.map { it[QueueModesIntroDismissedKey] ?: false }
-    }
-    val introDismissed by introPreference.collectAsStateWithLifecycle(initialValue = null)
-    var introDismissedHere by rememberSaveable { mutableStateOf(false) }
-    var showModesIntro by remember { mutableStateOf(false) }
-    val introScope = rememberCoroutineScope()
-    LaunchedEffect(active, selected, introDismissed, introDismissedHere) {
-        showModesIntro = false
-        if (active && selected && introDismissed == false && !introDismissedHere) {
-            delay(350)
-            showModesIntro = true
-        }
-    }
-    val dismissModesIntro: () -> Unit = {
-        showModesIntro = false
-        introDismissedHere = true
-        introScope.launch { context.dataStore.edit { it[QueueModesIntroDismissedKey] = true } }
-    }
     var repeatMode by remember(player) { mutableIntStateOf(player.repeatMode) }
     val entries = remember(player) {
         mutableStateListOf<PhoneQueueEntry>().apply { addAll(player.phoneQueueEntries()) }
@@ -724,7 +667,6 @@ fun PlayerQueuePage(
     var controlsHeadingHeightPx by remember { mutableIntStateOf(0) }
     var historyHeadingHeightPx by remember { mutableIntStateOf(0) }
     var emptyHistoryHeadingHeightPx by remember { mutableIntStateOf(0) }
-    var autoplayHeadingHeightPx by remember { mutableIntStateOf(0) }
     var dragFrame by remember { mutableIntStateOf(0) }
     var initialScrollPending by remember(player) { mutableStateOf(true) }
     var wasQueueSelected by remember(player) { mutableStateOf(false) }
@@ -740,9 +682,6 @@ fun PlayerQueuePage(
     var menuRemovalRequested by remember { mutableStateOf(false) }
     val currentQueueIndex = remember(entriesSnapshot, currentIndex) {
         entriesSnapshot.indexOfFirst { it.rawIndex == currentIndex }
-    }
-    val autoplayQueueIndex = remember(entriesSnapshot, autoplayStartEntryId) {
-        entriesSnapshot.indexOfFirst { it.key == autoplayStartEntryId }
     }
     val currentEntry = entriesSnapshot.getOrNull(currentQueueIndex)
     val headerAnchor = rememberPlayerQueueHeaderAnchor(
@@ -795,9 +734,6 @@ fun PlayerQueuePage(
     val historyEntryIndices = remember(historyEntries) {
         historyEntries.mapIndexed { index, entry -> entry.key to index }.toMap()
     }
-    val autoplaySectionIndex = if (autoplayEnabled) {
-        playerQueueAutoplaySectionIndex(currentQueueIndex, autoplayQueueIndex, displayedEntries.size, inlineCurrent)
-    } else displayedEntries.size
     // Keep the spacer slot stable while history appears or disappears.
     val showHistorySection = historyEntries.isNotEmpty() || emptyHistoryPaddingPx > 0f
     val currentHeaderIndex = historyEntries.size + if (showHistorySection) 4 else 2
@@ -806,7 +742,7 @@ fun PlayerQueuePage(
         measuredHeaderHeightPx.takeIf { it > 0 }?.toFloat() ?: coverHeightPx
     } else 0f
     val inlineContentHeightPx = inlineHeaderHeightPx + controlsHeadingHeightPx +
-        displayedEntries.size * rowHeightPx + (if (autoplayEnabled) autoplayHeadingHeightPx.toFloat() else 0f)
+        displayedEntries.size * rowHeightPx
     val tailHeightPx = if (inlineCurrent) {
         ceil(playerQueueTailHeight(
             viewportHeight = viewportSize.height.toFloat(),
@@ -821,7 +757,7 @@ fun PlayerQueuePage(
         (controlsHeadingHeightPx > 0 || measuredHeaderHeightPx >= viewportSize.height)
 
     val measuredRowIndices = remember(historyEntries, displayedEntries, inlineCurrent, showHistorySection,
-        currentEntry?.key, currentHeaderIndex, autoplayEnabled, autoplaySectionIndex, entriesSnapshot.isEmpty()) {
+        currentEntry?.key, currentHeaderIndex, entriesSnapshot.isEmpty()) {
         buildMap<String, Int> {
             if (inlineCurrent) {
                 if (showHistorySection) historyEntries.forEachIndexed { index, entry -> put(entry.key, index + 2) }
@@ -829,9 +765,7 @@ fun PlayerQueuePage(
             }
             val headerSlots = if (inlineCurrent) currentHeaderIndex + 1 + (if (currentEntry != null) 1 else 0) else 0
             val start = headerSlots + (if (entriesSnapshot.isEmpty()) 1 else 0)
-            displayedEntries.forEachIndexed { index, entry ->
-                put(entry.key, start + index + if (autoplayEnabled && index >= autoplaySectionIndex) 1 else 0)
-            }
+            displayedEntries.forEachIndexed { index, entry -> put(entry.key, start + index) }
         }
     }
     fun isMeasuredQueueLayout(layout: LazyListLayoutInfo): Boolean = layout.visibleItemsInfo.all { item ->
@@ -845,9 +779,6 @@ fun PlayerQueuePage(
         }
         val snapshot = QueueRowsSnapshot(
             model, playingKey, tops, viewportSize.height.toFloat(), rowHeightPx, historyGapPx,
-            autoplayStartEntryId, autoplayEnabled,
-            layout.visibleItemsInfo.firstOrNull { it.key == "autoplay_section" }?.size?.toFloat()
-                ?: autoplayHeadingHeightPx.toFloat(),
         )
         val headerHeight = measuredHeaderHeightPx.takeIf { it > 0 }?.toFloat() ?: coverHeightPx
         val headerTop = snapshot.headerTop(headerHeight, controlsHeadingHeightPx.toFloat())
@@ -938,7 +869,7 @@ fun PlayerQueuePage(
         }.collect { playerConnection.service.queueManager.loadMetadataForQueueEntries(it) }
     }
 
-    LaunchedEffect(currentEntry?.key, currentHeaderIndex, active, selected, inlineCurrent, autoplayEnabled, autoplayQueueIndex) {
+    LaunchedEffect(currentEntry?.key, currentHeaderIndex, active, selected, inlineCurrent) {
         val reopening = inlineCurrent && selected && !wasQueueSelected
         val closing = inlineCurrent && !selected && wasQueueSelected
         wasQueueSelected = selected
@@ -952,8 +883,7 @@ fun PlayerQueuePage(
             val initialIndex = if (inlineCurrent) {
                 currentHeaderIndex
             } else {
-                val nextIndex = (currentQueueIndex + 1).coerceAtMost(entries.lastIndex)
-                nextIndex + if (autoplayEnabled && autoplayQueueIndex in 0..nextIndex) 1 else 0
+                (currentQueueIndex + 1).coerceAtMost(entries.lastIndex)
             }
             val animateAlignment = reopening && animateEntryScrollNow
             if (inlineCurrent) {
@@ -1183,11 +1113,6 @@ fun PlayerQueuePage(
             right = AppleMusicDimensions.headerMarqueeEdgeWidth,
         ),
     )
-    val autoplayHeadingModifier = additiveFade
-        .then(liveRows)
-        .then(if (inlineCurrent) Modifier.onSizeChanged { autoplayHeadingHeightPx = it.height } else Modifier)
-        .padding(horizontal = selectionPadding)
-
     PlayerQueueSnapEffect(
         listState = listState,
         active = active && inlineCurrent,
@@ -1237,7 +1162,6 @@ fun PlayerQueuePage(
                 label = stringResource(R.string.notification_mode_shuffle),
                 selected = shuffleEnabled,
                 modifier = Modifier.weight(1f),
-                enabled = !fmEnabled || autoplayEnabled,
                 onClick = { playerConnection.service.setShuffleModeEnabled(!shuffleEnabled) },
             )
             QueueModeButton(
@@ -1255,16 +1179,6 @@ fun PlayerQueuePage(
                     player.repeatMode = nextMode
                     setLoopPlayback(nextMode != Player.REPEAT_MODE_OFF)
                 },
-            )
-            QueueAutoplayButton(
-                showIntro = showModesIntro,
-                onDismissIntro = dismissModesIntro,
-                indication = indication,
-                label = stringResource(R.string.queue_autoplay),
-                selected = autoplayEnabled,
-                modifier = Modifier.weight(1f),
-                enabled = !fmEnabled || autoplayEnabled,
-                onClick = { playerConnection.setQueueAutoplayEnabled(!autoplayEnabled) },
             )
             QueueModeButton(
                 indication = indication,
@@ -1311,15 +1225,6 @@ fun PlayerQueuePage(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             continueHeading(Modifier.weight(1f).playerAdditiveBlend())
-            QueueAutoplayButton(
-                showIntro = showModesIntro,
-                onDismissIntro = dismissModesIntro,
-                label = stringResource(R.string.queue_autoplay),
-                selected = autoplayEnabled, modifier = Modifier.width(76.dp),
-                enabled = !fmEnabled || autoplayEnabled,
-                indication = indication,
-                onClick = { playerConnection.setQueueAutoplayEnabled(!autoplayEnabled) },
-            )
             QueueModeButton(
                 systemName = "circlebadge.2", label = stringResource(R.string.automix),
                 selected = autoMixEnabled, modifier = Modifier.width(76.dp),
@@ -1561,13 +1466,7 @@ fun PlayerQueuePage(
                         }
                     }
                 }
-                queueSongs(0, autoplaySectionIndex)
-                if (autoplayEnabled) {
-                    item(key = "autoplay_section") {
-                        QueueAutoplayHeader(autoplayHeadingModifier)
-                    }
-                }
-                queueSongs(autoplaySectionIndex, displayedEntries.size)
+                queueSongs(0, displayedEntries.size)
                 item(key = "queue_bottom_space") {
                     Spacer(Modifier.height(with(density) { tailHeightPx.toDp() }))
                 }
@@ -1603,28 +1502,23 @@ fun PlayerQueuePage(
                             clipRect(top = clipTop, bottom = clipBottom) { this@drawWithContent.drawContent() }
                         }
                         val entry = visual.entry
-                        if (entry == null) {
-                            QueueAutoplayHeader(rowModifier.padding(horizontal = selectionPadding).then(additiveFade))
-                        } else {
-                            QueueSongRow(
-                                entry = entry,
-                                landscapeSongListStyle = landscapeHeader,
-                                showDivider = if (visual.history) {
-                                    entry.key != historyEntries.lastOrNull()?.key
-                                } else {
-                                    val rowIndex = displayedEntryIndices[entry.key]
-                                    rowIndex != null && rowIndex != autoplaySectionIndex - 1 &&
-                                        rowIndex != displayedEntries.lastIndex
-                                },
-                                modifier = rowModifier,
-                                interactive = false,
-                                normalFade = normalFade,
-                                additiveFade = additiveFade,
-                                onClick = { playerConnection.service.queueManager.seekToQueueEntry(entry.key) },
-                                onLongClick = { openEntryMenu(entry.key, it) },
-                                dragHandleModifier = if (visual.history) null else Modifier,
-                            )
-                        }
+                        QueueSongRow(
+                            entry = entry,
+                            landscapeSongListStyle = landscapeHeader,
+                            showDivider = if (visual.history) {
+                                entry.key != historyEntries.lastOrNull()?.key
+                            } else {
+                                val rowIndex = displayedEntryIndices[entry.key]
+                                rowIndex != null && rowIndex != displayedEntries.lastIndex
+                            },
+                            modifier = rowModifier,
+                            interactive = false,
+                            normalFade = normalFade,
+                            additiveFade = additiveFade,
+                            onClick = { playerConnection.service.queueManager.seekToQueueEntry(entry.key) },
+                            onLongClick = { openEntryMenu(entry.key, it) },
+                            dragHandleModifier = if (visual.history) null else Modifier,
+                        )
                     }
                 }
             }
@@ -1652,14 +1546,11 @@ fun PlayerQueuePage(
                     val items = listState.layoutInfo.visibleItemsInfo
                     val row = items.firstOrNull { it.key in displayedEntryIndices }
                     val index = row?.let { displayedEntryIndices[it.key] }
-                    val autoplayHeight = if (autoplayEnabled) autoplayHeadingHeightPx.toFloat() else 0f
                     val start = if (row != null && index != null) {
-                        row.offset - index * rowHeightPx - if (index >= autoplaySectionIndex) autoplayHeight else 0f
+                        row.offset - index * rowHeightPx
                     } else {
-                        items.firstOrNull { it.key == "autoplay_section" }
-                            ?.let { it.offset - autoplaySectionIndex * rowHeightPx }
-                            ?: items.firstOrNull { it.key == "queue_bottom_space" }
-                                ?.let { it.offset - displayedEntries.size * rowHeightPx - autoplayHeight }
+                        items.firstOrNull { it.key == "queue_bottom_space" }
+                            ?.let { it.offset - displayedEntries.size * rowHeightPx }
                     }
                     if (fullListScrollbar) {
                         val historyRow = items.firstOrNull { it.key in historyEntryIndices }
@@ -1679,8 +1570,7 @@ fun PlayerQueuePage(
                     } else start?.plus(topPull.offset)
                 },
                 contentHeight = (if (fullListScrollbar) beforeUpcomingHeight else 0f) +
-                    displayedEntries.size * rowHeightPx + tailHeightPx +
-                    if (autoplayEnabled) autoplayHeadingHeightPx.toFloat() else 0f,
+                    displayedEntries.size * rowHeightPx + tailHeightPx,
                 initialViewportHeight = (viewportSize.height - if (fullListScrollbar) 0f else
                     if (inlineCurrent) inlineHeaderHeightPx + controlsHeadingHeightPx else 0f).coerceAtLeast(0f),
                 modifier = Modifier.matchParentSize(),
@@ -1980,33 +1870,6 @@ internal fun QueueSongRow(
     }
 }
 
-@Composable
-private fun QueueAutoplayHeader(modifier: Modifier) {
-    Column(modifier.padding(top = 16.dp, bottom = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            SfIcon(
-                "infinity",
-                null,
-                tint = Color.White.copy(alpha = 0.92f),
-                size = 22.dp,
-                weight = FontWeight.SemiBold,
-            )
-            Text(
-                stringResource(R.string.queue_autoplay),
-                modifier = Modifier.padding(start = 4.dp),
-                color = Color.White.copy(alpha = 0.92f),
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-        Text(
-            stringResource(R.string.queue_autoplay_description),
-            color = Color.White.copy(alpha = 0.5f),
-            fontSize = 13.sp,
-        )
-    }
-}
-
 internal fun Modifier.queueViewportFade(
     viewportCoordinates: LayoutCoordinates?,
     listState: LazyListState,
@@ -2276,46 +2139,6 @@ private fun QueueModeButton(
                     compositingStrategy = CompositingStrategy.Offscreen
                 } else Modifier,
             )
-        }
-    }
-}
-
-@Composable
-private fun QueueAutoplayButton(
-    showIntro: Boolean,
-    onDismissIntro: () -> Unit,
-    label: String,
-    selected: Boolean,
-    modifier: Modifier,
-    enabled: Boolean,
-    indication: Indication?,
-    onClick: () -> Unit,
-) {
-    GlasmioPopover(
-        visible = showIntro,
-        onDismissRequest = onDismissIntro,
-        modifier = modifier,
-        adaptToSheet = false,
-        title = stringResource(R.string.queue_modes_intro_title),
-        anchor = {
-            QueueModeButton("infinity", label, selected, enabled = enabled, indication = indication, onClick = onClick)
-        },
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            QueueModeIntroduction("infinity", label, stringResource(R.string.queue_autoplay_description))
-            QueueModeIntroduction("circlebadge.2", stringResource(R.string.automix), stringResource(R.string.queue_automix_description))
-        }
-    }
-}
-
-@Composable
-private fun QueueModeIntroduction(symbol: String, title: String, description: String) {
-    val colors = LocalGlassColors.current
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        SfIcon(symbol, contentDescription = null, tint = colors.content, size = 20.dp)
-        Column(Modifier.weight(1f, fill = false)) {
-            Text(title, color = colors.content, style = IosTypography.subheadline, fontWeight = FontWeight.SemiBold)
-            Text(description, color = colors.secondaryContent, style = IosTypography.footnote)
         }
     }
 }

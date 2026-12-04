@@ -75,8 +75,6 @@ internal fun LandscapeMiniPlayer(
     var previousClicks by remember(connection) { mutableIntStateOf(0) }
     var nextClicks by remember(connection) { mutableIntStateOf(0) }
     val shuffle by connection.shuffleModeEnabled.collectAsState()
-    val fmEnabled by connection.isFMMode.collectAsState()
-    val autoplayEnabled by connection.queueAutoplayEnabled.collectAsState()
     val (_, setLoopPlayback) = rememberPreference(LoopPlaybackKey, true)
     var repeat by remember(connection) { mutableIntStateOf(connection.player.repeatMode) }
     DisposableEffect(connection) {
@@ -131,7 +129,7 @@ internal fun LandscapeMiniPlayer(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 LandscapePlayerButton("shuffle", stringResource(R.string.notification_mode_shuffle),
-                    iconSize = 20.dp, selected = shuffle, toggle = true, enabled = !fmEnabled || autoplayEnabled,
+                    iconSize = 20.dp, selected = shuffle, toggle = true,
                     onClick = { connection.service.setShuffleModeEnabled(!shuffle) })
                 PlayerTransportButton(
                     onClick = { previousClicks++; connection.seekToPrevious() },

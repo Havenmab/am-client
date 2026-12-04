@@ -15,10 +15,6 @@ import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import com.ljyh.mei.R
-import com.ljyh.mei.playback.PrivateFmMode
-import com.ljyh.mei.source.api.AlbumRef
-import com.ljyh.mei.source.api.PlaylistRef
-import com.ljyh.mei.source.api.TrackRef
 import com.ljyh.mei.source.api.TrackRefCodec
 import com.ljyh.mei.ui.component.player.component.mesh.AlbumTextureProcessor
 
@@ -41,9 +37,6 @@ internal class AppleMusicWidgetViews(private val context: Context) {
             WidgetFamily.NOW_PLAYING -> recent(AppleWidgetSize.SMALL, playback, tracks, covers)
             WidgetFamily.RECENT -> recent(size, playback, tracks, covers, bounds)
             WidgetFamily.PINS -> pins(id, size >= AppleWidgetSize.LARGE, tracks, covers)
-            WidgetFamily.RECOMMENDATIONS -> recommendations(size, tracks, covers)
-            WidgetFamily.CHARTS -> charts(size, tracks, covers)
-            WidgetFamily.APPLE_RADIO -> radio(playback, covers)
             WidgetFamily.OPEN_MUSIC -> views(R.layout.widget_apple_open).apply {
                 click(R.id.widget_apple_root, open(MusicWidgets.ACTION_OPEN_SEARCH))
             }
@@ -139,77 +132,6 @@ internal class AppleMusicWidgetViews(private val context: Context) {
             setViewVisibility(R.id.widget_apple_pin_tiles, if (tracks.isEmpty()) View.GONE else View.VISIBLE)
             if (tall) setViewVisibility(R.id.widget_apple_pin_extra, if (tracks.isEmpty()) View.GONE else View.VISIBLE)
             setViewVisibility(R.id.widget_apple_empty, if (tracks.isEmpty()) View.VISIBLE else View.GONE)
-        }
-
-    private fun recommendations(
-        size: AppleWidgetSize,
-        tracks: List<WidgetTrack>,
-        covers: Map<String, Bitmap?>,
-    ): RemoteViews {
-        val (layout, slots) = when (size) {
-            AppleWidgetSize.SMALL, AppleWidgetSize.MEDIUM -> R.layout.widget_apple_recommendations to 2
-            AppleWidgetSize.LARGE -> R.layout.widget_apple_recommendations_large to 4
-            AppleWidgetSize.TABLET_WIDE -> R.layout.widget_apple_recommendations_wide to 8
-            AppleWidgetSize.TABLET_PORTRAIT -> R.layout.widget_apple_recommendations_portrait to 6
-        }
-        return views(layout).apply {
-            click(R.id.widget_apple_root, open(MusicWidgets.ACTION_OPEN_DAILY))
-            ambience(tracks.firstOrNull(), covers)
-            bindRows(tracks, covers, slots, layoutHasDetail = true, play = ::playContent, click = ::openContent)
-            setViewVisibility(R.id.widget_apple_empty, if (tracks.isEmpty()) View.VISIBLE else View.GONE)
-        }
-    }
-
-    private fun charts(
-        size: AppleWidgetSize,
-        tracks: List<WidgetTrack>,
-        covers: Map<String, Bitmap?>,
-    ): RemoteViews {
-        val chart = open(MusicWidgets.ACTION_OPEN_CHARTS)
-        if (size == AppleWidgetSize.SMALL) return views(R.layout.widget_apple_charts).apply {
-            val leading = tracks.firstOrNull()
-            click(R.id.widget_apple_root, leading?.let(::openContent) ?: chart)
-            ambience(leading, covers)
-            val play = leading?.let(::playContent)
-            val cornerRadius = if (context.resources.configuration.fontScale >= 1.35f) 3f else 5f
-            hero(leading, covers, false, R.string.widget_apple_top_charts, play, cornerRadius)
-        }
-        val (layout, slots) = when (size) {
-            AppleWidgetSize.SMALL, AppleWidgetSize.MEDIUM -> R.layout.widget_apple_charts_medium to 2
-            AppleWidgetSize.LARGE -> R.layout.widget_apple_charts_large to 5
-            AppleWidgetSize.TABLET_WIDE -> R.layout.widget_apple_charts_wide to 10
-            AppleWidgetSize.TABLET_PORTRAIT -> R.layout.widget_apple_charts_portrait to 9
-        }
-        return views(layout).apply {
-            click(R.id.widget_apple_root, chart)
-            ambience(tracks.firstOrNull(), covers)
-            bindRows(tracks, covers, slots, layoutHasDetail = true, play = ::playContent, click = ::openContent)
-            repeat(minOf(tracks.size, slots)) { index ->
-                setTextViewText(numberViews[index], (index + 1).toString())
-            }
-        }
-    }
-
-    private fun radio(playback: WidgetPlayback?, covers: Map<String, Bitmap?>): RemoteViews =
-        views(R.layout.widget_apple_radio).apply {
-            val current = playback?.track
-            ambience(current, covers)
-            val start = transport(MusicWidgets.ACTION_START_FM)
-            click(R.id.widget_apple_root, start)
-            val supportsModes = playback?.supportsRadioModes != false
-            setTextViewText(R.id.widget_apple_station_label_1, text(if (supportsModes) R.string.private_fm_default_mode else R.string.widget_radio))
-            radioStations.forEach { station ->
-                setViewVisibility(station.root, if (supportsModes || station.mode == PrivateFmMode.DEFAULT) View.VISIBLE else View.GONE)
-                val active = playback?.playing == true && current != null && playback.radioMode == station.mode
-                val action = if (active) {
-                    transport(MusicWidgets.ACTION_PLAY_PAUSE)
-                } else {
-                    MusicWidgets.transport(context, MusicWidgets.ACTION_START_FM, radioMode = station.mode.storageKey)
-                }
-                setImageViewResource(station.icon, if (active) R.drawable.widget_ic_pause else R.drawable.widget_ic_play)
-                setContentDescription(station.root, text(if (supportsModes) station.label else R.string.widget_radio) + ", " + text(if (active) R.string.widget_pause else R.string.widget_play))
-                click(station.root, action)
-            }
         }
 
     private fun RemoteViews.hero(
@@ -316,30 +238,15 @@ internal class AppleMusicWidgetViews(private val context: Context) {
     private fun text(id: Int) = context.getString(id)
     private fun views(layout: Int) = RemoteViews(context.packageName, layout)
     private fun open(action: String) = MusicWidgets.open(context, action)
-    private fun openContent(track: WidgetTrack) = MusicWidgets.open(context, MusicWidgets.ACTION_OPEN_CONTENT, track.id)
     private fun openRecentItem(track: WidgetTrack): PendingIntent =
         TrackRefCodec.decode(track.id)?.let { ref ->
             MusicWidgets.open(context, MusicWidgets.ACTION_OPEN_CONTENT, encodeWidgetContent(ref))
         } ?: open(MusicWidgets.ACTION_OPEN_HISTORY)
 
-    private fun playContent(track: WidgetTrack): PendingIntent? = when (decodeWidgetContent(track.id)) {
-        is TrackRef, is AlbumRef, is PlaylistRef -> transport(MusicWidgets.ACTION_PLAY_COLLECTION, track.id)
-        else -> null
-    }
-
     private fun transport(action: String, id: String? = null) = MusicWidgets.transport(context, action, id)
 
     private data class Row(val root: Int, val cover: Int, val title: Int, val play: Int)
-    private data class RadioStation(val root: Int, val icon: Int, val label: Int, val mode: PrivateFmMode)
     private companion object {
-        val radioStations = listOf(
-            RadioStation(R.id.widget_apple_station_1, R.id.widget_apple_station_icon_1,
-                R.string.private_fm_default_mode, PrivateFmMode.DEFAULT),
-            RadioStation(R.id.widget_apple_station_2, R.id.widget_apple_station_icon_2,
-                R.string.private_fm_explore_mode, PrivateFmMode.EXPLORE),
-            RadioStation(R.id.widget_apple_station_3, R.id.widget_apple_station_icon_3,
-                R.string.private_fm_familiar_mode, PrivateFmMode.FAMILIAR),
-        )
         val rows = listOf(
             Row(R.id.widget_apple_cell_1, R.id.widget_apple_cover_1, R.id.widget_apple_title_1, R.id.widget_apple_row_play_1),
             Row(R.id.widget_apple_cell_2, R.id.widget_apple_cover_2, R.id.widget_apple_title_2, R.id.widget_apple_row_play_2),
@@ -357,12 +264,6 @@ internal class AppleMusicWidgetViews(private val context: Context) {
             R.id.widget_apple_detail_4, R.id.widget_apple_detail_5, R.id.widget_apple_detail_6,
             R.id.widget_apple_detail_7, R.id.widget_apple_detail_8, R.id.widget_apple_detail_9,
             R.id.widget_apple_detail_10,
-        )
-        val numberViews = intArrayOf(
-            R.id.widget_apple_number_1, R.id.widget_apple_number_2, R.id.widget_apple_number_3,
-            R.id.widget_apple_number_4, R.id.widget_apple_number_5, R.id.widget_apple_number_6,
-            R.id.widget_apple_number_7, R.id.widget_apple_number_8, R.id.widget_apple_number_9,
-            R.id.widget_apple_number_10,
         )
     }
 }

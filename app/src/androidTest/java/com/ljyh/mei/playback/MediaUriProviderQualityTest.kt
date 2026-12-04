@@ -28,7 +28,6 @@ import com.ljyh.mei.constants.MusicQuality
 import com.ljyh.mei.data.model.SongUrl
 import com.ljyh.mei.data.model.Tracks
 import com.ljyh.mei.data.model.availableMusicQualities
-import com.ljyh.mei.data.model.api.GetSongUrlV1
 import com.ljyh.mei.data.model.room.Song
 import com.ljyh.mei.data.model.room.SourceType
 import com.ljyh.mei.di.dao.SongDao
@@ -142,7 +141,6 @@ class MediaUriProviderQualityTest {
             assertEquals(original.ref, resolution.originTrackRef)
             assertEquals(target.ref, resolution.resolvedTrackRef)
             assertEquals("fixture", resolution.actualAudioProviderId)
-            assertFalse(canReportProviderPlayback(original.ref, resolution))
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
                 assertEquals("1", player?.currentMediaItem?.mediaId)
                 assertEquals(original.ref, player?.currentMediaItem?.metadata?.trackRef)
@@ -756,7 +754,6 @@ class MediaUriProviderQualityTest {
             assertNotNull(source.localPlaybackInfo)
             assertEquals(actual, source.resolution?.resolvedTrackRef)
             assertEquals("standard", source.resolution?.resource?.quality)
-            assertFalse(canReportProviderPlayback(origin, source.resolution))
         }
     }
 
@@ -816,7 +813,7 @@ class MediaUriProviderQualityTest {
         downloadTasks: List<DownloadTask> = emptyList(),
         sourceSettings: SourceSettings = SourceSettings(),
         onDetailRequested: () -> Unit = {},
-        response: suspend (GetSongUrlV1) -> SongUrl,
+        response: suspend (FixtureUrlRequest) -> SongUrl,
     ): MediaUriProvider {
         val track = gson.fromJson(catalog, JsonObject::class.java).apply { addProperty("id", 1) }
         val detail = gson.fromJson(
@@ -836,7 +833,7 @@ class MediaUriProviderQualityTest {
             override val capabilities = setOf(SourceCapability.PLAYBACK)
             override val isBuiltIn = true
             override suspend fun resolve(ref: TrackRef, requestedQuality: String): AudioResource {
-                val result = response(GetSongUrlV1("[${ref.trackId}]", requestedQuality))
+                val result = response(FixtureUrlRequest("[${ref.trackId}]", requestedQuality))
                 if (result.code in setOf(301, 401, 403)) throw SourceException(SourceErrorCode.AUTH_REQUIRED)
                 if (result.code != 200) throw SourceException(SourceErrorCode.NETWORK)
                 val resource = result.fullSourceFor(ref.trackId) ?: throw SourceException(SourceErrorCode.UNAVAILABLE)
@@ -859,6 +856,8 @@ class MediaUriProviderQualityTest {
         return MediaUriProvider(PlaybackResolver(registry, { sourceSettings }), SourceRouter(registry),
             SongRepository(songDao), InstrumentationRegistry.getInstrumentation().targetContext, downloads)
     }
+
+    private data class FixtureUrlRequest(val ids: String, val level: String)
 
     private fun source(
         level: String,

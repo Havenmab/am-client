@@ -1,6 +1,5 @@
 package com.ljyh.mei.playback
 
-import android.content.Context
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
@@ -19,8 +18,6 @@ import com.ljyh.mei.constants.LoopPlaybackKey
 import com.ljyh.mei.constants.MusicQuality
 import com.ljyh.mei.constants.MusicQualityKey
 import com.ljyh.mei.constants.PreviousPlaybackKey
-import com.ljyh.mei.constants.PrivateFmModeKey
-import com.ljyh.mei.constants.PrivateFmSceneKey
 import com.ljyh.mei.data.model.metadata
 import com.ljyh.mei.data.model.toMediaItem
 import com.ljyh.mei.data.model.toMediaMetadata
@@ -35,9 +32,7 @@ import com.ljyh.mei.playback.queue.Queue
 import com.ljyh.mei.utils.dataStore
 import com.ljyh.mei.utils.reportException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import androidx.datastore.preferences.core.edit
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -56,7 +51,6 @@ import timber.log.Timber
 
 @UnstableApi
 class PlayerConnection(
-    private val context: Context,
     binder: MusicService.MusicBinder,
     val database: AppDatabase,
     private val scope: CoroutineScope,
@@ -89,11 +83,6 @@ class PlayerConnection(
     val queueWindows = MutableStateFlow<List<Timeline.Window>>(emptyList())
     val currentMediaItemIndex = MutableStateFlow(-1)
     val currentWindowIndex = MutableStateFlow(-1)
-    val isFMMode = MutableStateFlow(service.isFmMode())
-    val privateFmMode = service.queueManager.privateFmMode
-    val privateFmScene = service.queueManager.privateFmScene
-    val queueAutoplayEnabled = service.queueManager.queueAutoplayEnabled
-    val queueAutoplayStartEntryId = service.queueManager.queueAutoplayStartEntryId
 
     // 这里 repeatMode 我们存储对应的 PlayMode 枚举值(int)，用于 UI 显示
     val repeatMode = MutableStateFlow(PlayMode.SHUFFLE_MODE_ALL.mode)
@@ -126,21 +115,6 @@ class PlayerConnection(
     init {
         player.addListener(this)
         updateAllStates()
-        scope.launch {
-            context.dataStore.data.map { it[PrivateFmModeKey] to it[PrivateFmSceneKey] }
-                .distinctUntilChanged().collect { (savedCode, sceneValue) ->
-                val savedMode = PrivateFmMode.entries.firstOrNull {
-                    it.storageKey == savedCode
-                } ?: PrivateFmMode.DEFAULT
-                val scene = PrivateFmScene.decode(sceneValue)
-                service.queueManager.setPrivateFmMode(
-                    savedMode.takeUnless { it == PrivateFmMode.SCENE && scene == null } ?: PrivateFmMode.DEFAULT,
-                    scene,
-                    refreshActiveSession = false,
-                )
-            }
-        }
-        scope.launch { service.queueManager.fmModeActive.collect { isFMMode.value = it } }
     }
 
     private fun updateAllStates() {
@@ -176,60 +150,6 @@ class PlayerConnection(
             repeatMode = player.repeatMode,
         )
     }
-
-    fun fmStart(firstSongId: String? = null, providerId: String? = null) {
-
-        service.scope.launch {
-            service.queueTitle = "私人 FM"
-            queueTitle.value = service.queueTitle
-            service.queueManager.startFmModeById(firstSongId, providerId)
-        }
-    }
-
-    fun setPrivateFmMode(mode: PrivateFmMode) {
-        selectPrivateFmMode(mode, null)
-    }
-
-    fun setPrivateFmScene(scene: PrivateFmScene) = selectPrivateFmMode(PrivateFmMode.SCENE, scene)
-
-    private fun selectPrivateFmMode(mode: PrivateFmMode, scene: PrivateFmScene?) {
-        if (!service.queueManager.privateFmModesAvailable.value) return
-        service.queueManager.setPrivateFmMode(mode, scene)
-        scope.launch { context.dataStore.edit {
-            it[PrivateFmModeKey] = mode.storageKey
-            if (scene != null) it[PrivateFmSceneKey] = scene.encode() else it.remove(PrivateFmSceneKey)
-        } }
-    }
-
-    suspend fun loadPrivateFmScenes(): List<PrivateFmScene> = service.queueManager.loadPrivateFmScenes()
-
-    suspend fun similarFmStart(
-        songIds: List<String>,
-        shouldPlay: () -> Boolean = { true },
-    ): Boolean = similarFmStart(songIds, providerId = null, shouldPlay = shouldPlay)
-
-    suspend fun similarFmStart(
-        songIds: List<String>,
-        providerId: String?,
-        shouldPlay: () -> Boolean = { true },
-    ): Boolean = service.scope.async(Dispatchers.Main.immediate) {
-        service.queueManager.startSimilarFmMode(songIds, providerId, shouldPlay).await().also { started ->
-            if (started) {
-                service.queueTitle = SIMILAR_FM_TITLE
-                queueTitle.value = service.queueTitle
-                isFMMode.value = true
-            }
-        }
-    }.await()
-
-    fun setQueueAutoplayEnabled(enabled: Boolean): Boolean {
-        val accepted = service.queueManager.setQueueAutoplayEnabled(enabled)
-        isFMMode.value = service.isFmMode()
-        updateCanSkipPreviousAndNext()
-        if (accepted) service.schedulePlaybackSnapshot()
-        return accepted
-    }
-
 
     fun playQueue(queue: Queue, shuffle: Boolean? = null, repeatMode: Int = REPEAT_MODE_ALL, randomStart: Boolean = false) {
         // 判断当前 UI 上的模式是否是随机模式
@@ -341,7 +261,6 @@ class PlayerConnection(
     }
 
     override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-        isFMMode.value = service.isFmMode()
         queueWindows.value = player.getQueueWindows()
         queueTitle.value = service.queueTitle
         currentMediaItemIndex.value = player.currentMediaItemIndex

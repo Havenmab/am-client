@@ -13,14 +13,11 @@ import androidx.paging.PagingSource
 import androidx.paging.cachedIn
 import com.google.gson.Gson
 import com.ljyh.mei.data.model.MediaMetadata
-import com.ljyh.mei.data.model.room.SourceTrackSearchIndex
-import com.ljyh.mei.di.dao.SourceTrackSearchIndexDao
 import com.ljyh.mei.utils.playlistCoverWithoutOverlays
 import com.ljyh.mei.data.model.PlaylistDetail
 import com.ljyh.mei.data.model.PlaylistOrderChangedException
 import com.ljyh.mei.data.model.toMediaMetadata
 import com.ljyh.mei.data.model.validatePlaylistTrackOrder
-import com.ljyh.mei.data.model.api.UpdatePlaylistTrackOrder
 import com.ljyh.mei.source.api.*
 import com.ljyh.mei.source.core.ProviderRegistry
 import com.ljyh.mei.source.core.SourceMutationCoordinator
@@ -196,15 +193,6 @@ class PlaylistContentTest {
         assertTrue(runCatching {
             validatePlaylistTrackOrder(original, original.reversed(), listOf(2L, 1L, 3L))
         }.exceptionOrNull() is PlaylistOrderChangedException)
-    }
-
-    @Test
-    fun orderRequestIncludesEveryOrderedIdAsAString() {
-        val request = UpdatePlaylistTrackOrder("42", listOf(3, 1, 2))
-        val payload = Gson().toJsonTree(request).asJsonObject
-        assertEquals("42", payload["pid"].asString)
-        assertEquals("update", payload["op"].asString)
-        assertEquals("[\"3\",\"1\",\"2\"]", payload["trackIds"].asString)
     }
 
     @Test
@@ -709,7 +697,6 @@ class PlaylistContentTest {
             registry.register(replacement)
 
             assertTrue(runCatching { model.detailTracks(ref) }.exceptionOrNull() is CancellationException)
-            assertNull(model.pagedQueue(SourceContentRequest.Detail(ref), provider.tracks, 0, "Playlist"))
             runCurrent()
             val current = model.detailTracks(ref)
             assertSame(replacement, current.provider)
@@ -812,75 +799,6 @@ class PlaylistContentTest {
     }
 
     @Test
-    fun persistedPlaylistMetadataSurvivesViewModelRecreationAndRejectsChangedCanonicalIds() = runTest {
-        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val provider = CachedDetailProvider(65)
-        val registry = ProviderRegistry(listOf(provider))
-        val cache = MemorySearchIndexDao()
-        val ref = PlaylistRef(provider.id, "playlist")
-        fun model() = SourceContentViewModel(SourceRouter(registry), SourcePreferences(MemoryPreferences()),
-            registry, searchIndexDao = cache)
-        var current = model()
-        try {
-            current.open(SourceContentRequest.Detail(ref))
-            runCurrent()
-            assertEquals(provider.tracks, current.detailTracks(ref, pageSize = 100).tracks)
-            assertEquals(provider.tracks.size, cache.entries.size)
-            current.viewModelScope.coroutineContext[Job]?.cancelAndJoin()
-
-            provider.batchRequests.clear()
-            current = model()
-            current.open(SourceContentRequest.Detail(ref))
-            runCurrent()
-            assertEquals(provider.tracks, current.detailTracks(ref, pageSize = 100).tracks)
-            assertTrue(provider.batchRequests.isEmpty())
-            current.viewModelScope.coroutineContext[Job]?.cancelAndJoin()
-
-            // Change only the tail so first-page validation alone cannot accept the old cache.
-            provider.tracks = provider.tracks.dropLast(2) + provider.tracks.takeLast(2).reversed()
-            current = model()
-            current.open(SourceContentRequest.Detail(ref))
-            runCurrent()
-            assertEquals(provider.tracks, current.detailTracks(ref, pageSize = 100).tracks)
-            assertEquals(provider.tracks.drop(30).map { it.ref }, provider.batchRequests.flatten())
-        } finally {
-            try { current.viewModelScope.coroutineContext[Job]?.cancelAndJoin() }
-            finally { Dispatchers.resetMain() }
-        }
-    }
-
-    @Test
-    fun persistedPartialPlaylistMetadataResumesAtTheFirstMissingCanonicalPosition() = runTest {
-        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val provider = CachedDetailProvider(235).apply { failingTrackId = tracks[130].ref.trackId }
-        val registry = ProviderRegistry(listOf(provider))
-        val cache = MemorySearchIndexDao()
-        val ref = PlaylistRef(provider.id, "playlist")
-        fun model() = SourceContentViewModel(SourceRouter(registry), SourcePreferences(MemoryPreferences()),
-            registry, searchIndexDao = cache)
-        var current = model()
-        try {
-            current.open(SourceContentRequest.Detail(ref))
-            runCurrent()
-            assertTrue(runCatching { current.detailTracks(ref, pageSize = 100) }.isFailure)
-            assertEquals(130, cache.entries.size)
-            current.viewModelScope.coroutineContext[Job]?.cancelAndJoin()
-
-            provider.failingTrackId = null
-            provider.batchRequests.clear()
-            current = model()
-            current.open(SourceContentRequest.Detail(ref))
-            runCurrent()
-            assertEquals(provider.tracks, current.detailTracks(ref, pageSize = 100).tracks)
-            assertEquals(provider.tracks.drop(130).map { it.ref }, provider.batchRequests.flatten())
-            assertEquals(provider.tracks.size, cache.entries.size)
-        } finally {
-            try { current.viewModelScope.coroutineContext[Job]?.cancelAndJoin() }
-            finally { Dispatchers.resetMain() }
-        }
-    }
-
-    @Test
     fun missingPlaylistMetadataFallsBackToOpaqueBrowsingWithoutTruncatingAvailableTracks() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val provider = CachedDetailProvider(65).apply {
@@ -888,10 +806,8 @@ class PlaylistContentTest {
             useOpaqueCursors = true
         }
         val registry = ProviderRegistry(listOf(provider))
-        val cache = MemorySearchIndexDao()
         val ref = PlaylistRef(provider.id, "playlist")
-        val model = SourceContentViewModel(SourceRouter(registry), SourcePreferences(MemoryPreferences()),
-            registry, searchIndexDao = cache)
+        val model = SourceContentViewModel(SourceRouter(registry), SourcePreferences(MemoryPreferences()), registry)
         val available = provider.tracks.filterNot { it.ref.trackId == provider.missingTrackId }
         try {
             model.open(SourceContentRequest.Detail(ref))
@@ -905,7 +821,6 @@ class PlaylistContentTest {
             assertEquals(available, model.detailTracks(ref, pageSize = 100).tracks)
             assertEquals(provider.tracks.last().ref,
                 com.ljyh.mei.ui.screen.source.sourceDetailMatches(available, "Track 65").single().value.ref)
-            assertTrue("A collection missing canonical metadata must not become a complete persistent index", cache.entries.isEmpty())
         } finally {
             try { model.viewModelScope.coroutineContext[Job]?.cancelAndJoin() }
             finally { Dispatchers.resetMain() }
@@ -970,33 +885,6 @@ class PlaylistContentTest {
         override val data = MutableStateFlow(emptyPreferences())
         override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
             transform(data.value).also { data.value = it }
-    }
-
-    private class MemorySearchIndexDao : SourceTrackSearchIndexDao {
-        var entries = emptyList<SourceTrackSearchIndex>()
-            private set
-
-        override suspend fun getIndex(providerId: String, providerInstanceId: String, providerVersion: String,
-            accountRevision: String, playlistId: String, playlistFingerprint: String) =
-            entries.filter { it.providerId == providerId && it.providerInstanceId == providerInstanceId &&
-                it.providerVersion == providerVersion && it.accountRevision == accountRevision &&
-                it.playlistId == playlistId && it.playlistFingerprint == playlistFingerprint }.sortedBy { it.position }
-
-        override suspend fun upsert(entries: List<SourceTrackSearchIndex>) {
-            this.entries = (this.entries + entries).associateBy {
-                listOf(it.providerId, it.providerInstanceId, it.providerVersion, it.accountRevision,
-                    it.playlistId, it.playlistFingerprint, it.position.toString())
-            }.values.toList()
-        }
-
-        override suspend fun deleteIndex(providerId: String, providerInstanceId: String, providerVersion: String,
-            accountRevision: String, playlistId: String) {
-            entries = entries.filterNot {
-                it.providerId == providerId && it.providerInstanceId == providerInstanceId &&
-                    it.providerVersion == providerVersion && it.accountRevision == accountRevision && it.playlistId == playlistId
-            }
-        }
-
     }
 
     private class CachedDetailProvider(count: Int) : MusicProvider, PlaylistCapability,

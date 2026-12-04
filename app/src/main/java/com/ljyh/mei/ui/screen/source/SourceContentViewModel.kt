@@ -2,10 +2,6 @@ package com.ljyh.mei.ui.screen.source
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.google.gson.Gson
-import java.security.MessageDigest
-import com.ljyh.mei.playback.queue.Queue
-import com.ljyh.mei.playback.queue.SourceContentQueue
 import com.ljyh.mei.source.api.*
 import com.ljyh.mei.source.core.AppleArtistLogo
 import com.ljyh.mei.source.core.AppleArtistLogoResolver
@@ -15,24 +11,16 @@ import com.ljyh.mei.source.core.SourceRouter
 import com.ljyh.mei.source.core.SourceFeatureClient
 import com.ljyh.mei.source.core.SourceHomeFeedCache
 import com.ljyh.mei.source.core.SourceHomeCacheOwner
-import com.ljyh.mei.source.shared.SourceShareResource
-import com.ljyh.mei.source.shared.shareResourceLink
-import com.ljyh.mei.source.shared.whileCurrent
-import com.ljyh.mei.data.model.melox.ShareResourceKind
-import com.ljyh.mei.data.model.room.SourceTrackSearchIndex
-import com.ljyh.mei.di.dao.SourceTrackSearchIndexDao
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.supervisorScope
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -113,13 +101,12 @@ class SourceContentViewModel internal constructor(
     private val registry: ProviderRegistry,
     internal val features: SourceFeatureClient? = null,
     private val homeCache: SourceHomeFeedCache? = null,
-    private val searchIndexDao: SourceTrackSearchIndexDao? = null,
     private val artistLogos: AppleArtistLogoResolver? = null,
 ) : ViewModel() {
     @Inject constructor(router: SourceRouter, preferences: SourcePreferences, registry: ProviderRegistry,
         features: SourceFeatureClient, homeCache: SourceHomeFeedCache,
-        searchIndexDao: SourceTrackSearchIndexDao, artistLogos: AppleArtistLogoResolver) :
-        this(router, preferences, registry, features, homeCache, searchIndexDao, artistLogos)
+        artistLogos: AppleArtistLogoResolver) :
+        this(router, preferences, registry, features, homeCache, artistLogos)
     val providers = registry.providers
     val contentRevision = router.contentRevision
     val selectedProviderId = preferences.settings.map { it.preferredBrowseProvider }
@@ -148,7 +135,6 @@ class SourceContentViewModel internal constructor(
     private val detailTracksMutex = Mutex()
     private var detailTracksCache: SourceDetailTracks? = null
     private var playlistPreload: Job? = null
-    private val trackCacheGson by lazy(LazyThreadSafetyMode.NONE) { Gson() }
 
     init {
         viewModelScope.launch {
@@ -239,7 +225,7 @@ class SourceContentViewModel internal constructor(
                         if (token == generation) {
                             mutableState.value = state.value.copy(refreshing = false)
                             if (requested is SourceContentRequest.Detail && requested.ref is PlaylistRef &&
-                                state.value.error == null && !state.value.cachedSnapshot && searchIndexDao != null) {
+                                state.value.error == null && !state.value.cachedSnapshot) {
                                 warmPlaylist(requested.ref, token, refreshing)
                             }
                         }
@@ -289,16 +275,6 @@ class SourceContentViewModel internal constructor(
         mutableState.value = current.copy(refreshing = true)
         refresh()
         return true
-    }
-
-    internal suspend fun detailShareUrl(ref: ContentRef, title: String): String? {
-        val kind = when (ref) {
-            is PlaylistRef -> ShareResourceKind.Playlist
-            is AlbumRef -> ShareResourceKind.Album
-            else -> return null
-        }
-        return features?.bind(ref.providerId, "detail-share")
-            ?.shareResourceLink(SourceShareResource(ref, kind, title, null, null))
     }
 
     fun dismissMessage() { mutableMessage.value = null }
@@ -434,16 +410,7 @@ class SourceContentViewModel internal constructor(
                         if (token != generation || !sameOwner(boundProvider, previous)) return
                         if (!append) mutableState.value = state.value.copy(title = info.title, artworkUrl = info.artworkUrl,
                             description = info.description, detail = SourceItem.PlaylistItem(info))
-                        val cachedTracks = if (!append && !page.refresh && searchIndexDao != null &&
-                            boundProvider is CatalogIndexCapability) {
-                            val snapshot = detailSnapshot(ref, state.value)
-                            val ids = playlistTrackIds(ref, boundProvider, info.trackCount.takeIf { it > 0 })
-                            ids?.let {
-                                readSearchIndex(ref, snapshot, it.size, searchIndexFingerprint(it.size, it),
-                                    emptyList(), it)?.takeIf { rows -> rows.size == it.size }
-                            }
-                        } else null
-                        val tracks = cachedTracks?.let { SourcePage(it) } ?: refreshedTracks ?: router.playlistTracks(ref, page)
+                        val tracks = refreshedTracks ?: router.playlistTracks(ref, page)
                         received = tracks.items.size
                         incomingRefs = tracks.items.map { it.ref }
                         previous.copy(title = info.title, artworkUrl = info.artworkUrl, description = info.description,
@@ -766,43 +733,19 @@ class SourceContentViewModel internal constructor(
             .bind(displayed.providerId, "feed-card:${displayed.providerId}")
         val expected = provider(displayed.providerId) ?: throw SourceException(SourceErrorCode.MISSING_PROVIDER)
         if (!sameOwner(expected, displayed)) throw CancellationException("Feed card owner changed")
-        return owner.whileCurrent {
-            val result = owner.invoke(target.feature, target.action, target.parameters)
-                .takeIf { it.isJsonObject }?.asJsonObject ?: throw SourceException(SourceErrorCode.INVALID_RESPONSE)
-            val rows = result.get("tracks")?.takeIf { it.isJsonArray }?.asJsonArray
-                ?: throw SourceException(SourceErrorCode.INVALID_RESPONSE)
-            if (rows.isEmpty()) throw SourceException(SourceErrorCode.INVALID_RESPONSE)
-            val tracks = rows.map { owner.track(it.takeIf { value -> value.isJsonObject }?.asJsonObject
-                ?: throw SourceException(SourceErrorCode.INVALID_RESPONSE)) }
-            val mediaType = result.get("mediaType")?.takeUnless { it.isJsonNull }?.asString ?: "music"
-            if (mediaType !in setOf("music", "episode")) throw SourceException(SourceErrorCode.INVALID_RESPONSE)
-            if (token != generation || !sameOwner(expected, displayed)) throw CancellationException("Feed card owner changed")
-            tracks to (mediaType == "episode")
-        }
-    }
-
-    fun pagedQueue(value: SourceContentRequest, initialTracks: List<Track>, startIndex: Int, title: String?): Queue? {
-        val current = state.value
-        val tracks = current.items.filterIsInstance<SourceItem.TrackItem>().map { it.track }
-        if (tracks.isEmpty() || startIndex !in tracks.indices || initialTracks.size != tracks.size ||
-            tracks.indices.any { initialTracks[it].ref != tracks[it].ref } ||
-            provider(current.providerId) !== displayedProvider || provider(current.providerId)?.version != current.providerVersion) return null
-        val total = when (val detail = current.detail) {
-            is SourceItem.PlaylistItem -> detail.playlist.trackCount
-            is SourceItem.AlbumItem -> detail.album.trackCount
-            else -> null
-        }?.takeIf { it >= tracks.size && (!current.hasMore || it > tracks.size) }
-        return when (value) {
-            is SourceContentRequest.Detail -> if (value.ref is TrackRef || value.ref != current.detail?.ref) null else SourceContentQueue(
-                router, value.ref, title, tracks, startIndex, current.hasMore, current.nextCursor, current.nextOffset,
-                knownTotalCount = total, account = current.account, initialAccountRevision = current.accountRevision)
-            is SourceContentRequest.Library -> if (value.collection.type != ContentType.TRACK ||
-                value.providerId != null && value.providerId != current.providerId ||
-                (request.value as? SourceContentRequest.Library)?.collection != value.collection) null else SourceContentQueue.forLibrary(
-                router, current.providerId, value.collection, title, tracks, startIndex, current.hasMore,
-                current.nextCursor, current.nextOffset, account = current.account, initialAccountRevision = current.accountRevision)
-            else -> null
-        }
+        owner.ensureCurrent()
+        val result = owner.invoke(target.feature, target.action, target.parameters)
+            .takeIf { it.isJsonObject }?.asJsonObject ?: throw SourceException(SourceErrorCode.INVALID_RESPONSE)
+        val rows = result.get("tracks")?.takeIf { it.isJsonArray }?.asJsonArray
+            ?: throw SourceException(SourceErrorCode.INVALID_RESPONSE)
+        if (rows.isEmpty()) throw SourceException(SourceErrorCode.INVALID_RESPONSE)
+        val tracks = rows.map { owner.track(it.takeIf { value -> value.isJsonObject }?.asJsonObject
+            ?: throw SourceException(SourceErrorCode.INVALID_RESPONSE)) }
+        val mediaType = result.get("mediaType")?.takeUnless { it.isJsonNull }?.asString ?: "music"
+        if (mediaType !in setOf("music", "episode")) throw SourceException(SourceErrorCode.INVALID_RESPONSE)
+        owner.ensureCurrent()
+        if (token != generation || !sameOwner(expected, displayed)) throw CancellationException("Feed card owner changed")
+        return tracks to (mediaType == "episode")
     }
 
     fun canReorder(playlist: SourcePlaylist): Boolean {
@@ -845,14 +788,14 @@ class SourceContentViewModel internal constructor(
         playlistPreload?.cancel()
         playlistPreload = viewModelScope.launch {
             try {
-                var complete = detailTracks(ref, pageSize = MAX_PAGE_SIZE, usePersistentCache = !reload)
+                var complete = detailTracks(ref, pageSize = MAX_PAGE_SIZE)
                 ensureDetailCurrent(complete)
                 if (token == generation) {
                     mutableState.value = state.value.copy(items = complete.tracks.map(SourceItem::TrackItem),
                         hasMore = false, nextCursor = null, nextOffset = complete.tracks.size, error = null)
                 }
                 if (complete.requiresRevalidation) {
-                    complete = detailTracks(ref, reload = true, pageSize = MAX_PAGE_SIZE, usePersistentCache = false)
+                    complete = detailTracks(ref, reload = true, pageSize = MAX_PAGE_SIZE)
                     ensureDetailCurrent(complete)
                     if (token == generation) {
                         mutableState.value = state.value.copy(items = complete.tracks.map(SourceItem::TrackItem),
@@ -897,7 +840,6 @@ class SourceContentViewModel internal constructor(
         ref: ContentRef,
         reload: Boolean = false,
         pageSize: Int = DEFAULT_PAGE_SIZE,
-        usePersistentCache: Boolean = true,
         onProgress: suspend (SourceDetailTracks) -> Unit = {},
     ): SourceDetailTracks {
         if (!reload) detailTracksCache?.takeIf { it.ref == ref }?.let {
@@ -941,43 +883,22 @@ class SourceContentViewModel internal constructor(
             val canHydrateIds = canonicalIds != null && SourceCapability.TRACK in snapshot.provider.capabilities &&
                 (snapshot.provider as? BatchCatalogCapability)?.supportsBatchTrackRequests == true
             val expectedCount = canonicalIds?.size ?: total
-            val fingerprint = expectedCount?.let { searchIndexFingerprint(it, canonicalIds ?: initialTracks.take(DEFAULT_PAGE_SIZE).map(Track::ref)) }
-            val cached = if (!reload && usePersistentCache && ref is PlaylistRef && expectedCount != null && fingerprint != null)
-                readSearchIndex(ref, base, expectedCount, fingerprint, initialTracks, canonicalIds) else null
-            if (cached != null && cached.size == expectedCount) {
-                return@withLock base.copy(tracks = cached, requiresRevalidation = canonicalIds == null).also {
-                    ensureDetailCurrent(it)
-                    detailTracksCache = it
-                    onProgress(it)
-                }
-            }
-            var persistedCount = cached?.size ?: 0
             suspend fun publishProgress(loaded: List<Track>, complete: Boolean = false, nextPage: PageRequest? = null) {
                 ensureDetailCurrent(base)
-                val progress = base.copy(tracks = loaded, isComplete = complete)
-                onProgress(progress)
-                // Canonical identities let a partial cache resume safely using its exact offset.
-                if (ref is PlaylistRef && canHydrateIds && expectedCount != null && fingerprint != null) {
-                    if (loaded.size > persistedCount) {
-                        writeSearchIndex(ref, base, loaded, expectedCount, fingerprint, complete,
-                            startPosition = persistedCount)
-                        persistedCount = loaded.size
-                    }
-                }
+                onProgress(base.copy(tracks = loaded, isComplete = complete))
                 if (ref is PlaylistRef && playlistPreload?.isActive == true && generation == base.generation &&
                     loaded.size >= state.value.items.size) {
                     mutableState.value = state.value.copy(items = loaded.map(SourceItem::TrackItem),
                         hasMore = !complete, nextCursor = nextPage?.cursor, nextOffset = nextPage?.offset ?: loaded.size)
                 }
             }
-            val prefix = cached?.takeIf { canHydrateIds && it.size >= initialTracks.size } ?: initialTracks
-            if (canonicalIds != null && prefix.map(Track::ref) != canonicalIds.take(prefix.size)) {
+            if (canonicalIds != null && initialTracks.map(Track::ref) != canonicalIds.take(initialTracks.size)) {
                 throw SourceException(SourceErrorCode.INVALID_RESPONSE)
             }
-            publishProgress(prefix, nextPage = PageRequest(displayed.nextOffset, pageSize.coerceIn(1, MAX_PAGE_SIZE), displayed.nextCursor))
+            publishProgress(initialTracks, nextPage = PageRequest(displayed.nextOffset, pageSize.coerceIn(1, MAX_PAGE_SIZE), displayed.nextCursor))
             val tracks = if (canHydrateIds && canonicalIds != null) {
-                val loaded = prefix.toMutableList()
-                canonicalIds.drop(prefix.size).chunked(pageSize.coerceIn(1, MAX_PAGE_SIZE)).chunked(3).forEach { batches ->
+                val loaded = initialTracks.toMutableList()
+                canonicalIds.drop(initialTracks.size).chunked(pageSize.coerceIn(1, MAX_PAGE_SIZE)).chunked(3).forEach { batches ->
                     coroutineScope {
                         val pending = batches.map { refs -> async {
                             try {
@@ -998,29 +919,35 @@ class SourceContentViewModel internal constructor(
                 loaded.toList()
             } else if (ref is TrackRef) listOf((detail as? SourceItem.TrackItem)?.track
                 ?: throw SourceException(SourceErrorCode.INVALID_RESPONSE)) else {
-                val queue = SourceContentQueue(router, ref, displayed.title, initialTracks,
-                    hasMore = refreshedPage?.hasMore ?: (reloadDetail || displayed.hasMore),
-                    nextCursor = refreshedPage?.nextCursor ?: if (reloadDetail) null else displayed.nextCursor,
-                    nextOffset = refreshedPage?.items?.size ?: if (reloadDetail) 0 else displayed.nextOffset,
-                    pageSize = pageSize.coerceIn(1, MAX_PAGE_SIZE), knownTotalCount = total, account = base.account,
-                    initialAccountRevision = displayed.accountRevision, mediaItemFactory = { null })
-                try {
-                    while (queue.hasNextPage()) {
-                        ensureDetailCurrent(base)
-                        when (val result = queue.nextPage()) {
-                            is Queue.Result.Error -> throw result.exception ?: SourceException(SourceErrorCode.INVALID_RESPONSE)
-                            is Queue.Result.Success -> publishProgress(queue.loadedTracks(), !queue.hasNextPage(), queue.nextPageRequest())
-                        }
+                val limit = pageSize.coerceIn(1, MAX_PAGE_SIZE)
+                val loaded = initialTracks.toMutableList()
+                var hasMore = refreshedPage?.hasMore ?: (reloadDetail || displayed.hasMore)
+                var cursor = refreshedPage?.nextCursor ?: if (reloadDetail) null else displayed.nextCursor
+                var offset = refreshedPage?.items?.size ?: if (reloadDetail) 0 else displayed.nextOffset
+                val seenCursors = mutableSetOf<String>()
+                while (hasMore) {
+                    ensureDetailCurrent(base)
+                    val page = when (ref) {
+                        is AlbumRef -> router.albumTracks(ref, PageRequest(offset, limit, cursor))
+                        is ArtistRef -> router.artistTracks(ref, PageRequest(offset, limit, cursor))
+                        is PlaylistRef -> router.playlistTracks(ref, PageRequest(offset, limit, cursor))
+                        else -> throw SourceException(SourceErrorCode.UNSUPPORTED)
                     }
-                    queue.loadedTracks()
-                } finally { queue.release() }
+                    if (page.hasMore && (page.items.isEmpty() || page.nextCursor != null && !seenCursors.add(page.nextCursor))) {
+                        throw SourceException(SourceErrorCode.INVALID_RESPONSE)
+                    }
+                    loaded.addAll(page.items)
+                    offset += page.items.size
+                    cursor = page.nextCursor
+                    hasMore = page.hasMore && page.items.isNotEmpty() &&
+                        (cursor != null || total == null || loaded.size < total)
+                    publishProgress(loaded.toList(), !hasMore, PageRequest(offset, limit, cursor))
+                }
+                loaded.toList()
             }
             ensureDetailCurrent(base)
             if (expectedCount != null && tracks.size != expectedCount ||
                 canonicalIds != null && tracks.map(Track::ref) != canonicalIds) throw SourceException(SourceErrorCode.INVALID_RESPONSE)
-            if (ref is PlaylistRef && expectedCount != null && fingerprint != null) {
-                writeSearchIndex(ref, base, tracks, expectedCount, fingerprint, complete = true)
-            }
             base.copy(tracks = tracks).also {
                 detailTracksCache = it
                 onProgress(it)
@@ -1039,99 +966,6 @@ class SourceContentViewModel internal constructor(
             if (error.code != SourceErrorCode.UNSUPPORTED) throw error
             null
         }
-    }
-
-    private suspend fun readSearchIndex(
-        ref: PlaylistRef,
-        snapshot: SourceDetailTracks,
-        expectedCount: Int,
-        fingerprint: String,
-        initialTracks: List<Track>,
-        canonicalIds: List<TrackRef>?,
-    ): List<Track>? = withContext(Dispatchers.IO) {
-        val dao = searchIndexDao ?: return@withContext null
-        try {
-            val rows = dao.getIndex(ref.providerId, snapshot.provider.instanceId.value, snapshot.providerVersion,
-                searchIndexAccount(snapshot), ref.playlistId, fingerprint)
-            if (rows.isEmpty() || rows.size > expectedCount || rows.withIndex().any { (position, row) ->
-                    row.expectedCount != expectedCount || row.position != position ||
-                        canonicalIds != null && row.trackId != canonicalIds[position].trackId
-                }) return@withContext null
-            val tracks = rows.map { row ->
-                trackCacheGson.fromJson(row.trackJson, Track::class.java).also { track ->
-                    require(track.ref == TrackRef(ref.providerId, row.trackId) && track.title.isNotBlank())
-                    require(track.durationMs >= 0 && track.artists.all { it.name.isNotBlank() })
-                    requireNotNull(track.album.title)
-                }
-            }.toMutableList()
-            initialTracks.take(tracks.size).forEachIndexed { position, track ->
-                if (tracks[position].ref != track.ref) return@withContext null
-                tracks[position] = track
-            }
-            tracks
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (error: Exception) {
-            timber.log.Timber.tag("SourceContent").w(error, "Playlist cache read failed")
-            null
-        }
-    }
-
-    private suspend fun writeSearchIndex(
-        ref: PlaylistRef,
-        snapshot: SourceDetailTracks,
-        tracks: List<Track>,
-        expectedCount: Int,
-        fingerprint: String,
-        complete: Boolean,
-        startPosition: Int = 0,
-    ) = withContext(Dispatchers.IO) {
-        val dao = searchIndexDao ?: return@withContext
-        if (tracks.isEmpty()) return@withContext
-        try {
-            ensureDetailCurrent(snapshot)
-            val timestamp = System.currentTimeMillis()
-            val entries = tracks.drop(startPosition).mapIndexed { index, track ->
-                val position = startPosition + index
-                SourceTrackSearchIndex(
-                    providerId = ref.providerId,
-                    providerInstanceId = snapshot.provider.instanceId.value,
-                    providerVersion = snapshot.providerVersion,
-                    accountRevision = searchIndexAccount(snapshot),
-                    playlistId = ref.playlistId,
-                    playlistFingerprint = fingerprint,
-                    contentRevision = snapshot.contentRevision,
-                    position = position,
-                    trackId = track.ref.trackId,
-                    title = track.title,
-                    artists = track.artists.joinToString(SourceTrackSearchIndex.ARTIST_SEPARATOR) { it.name },
-                    albumTitle = track.album.title,
-                    trackJson = trackCacheGson.toJson(track),
-                    expectedCount = expectedCount,
-                    updatedAt = timestamp,
-                )
-            }
-            if (complete) dao.replaceIndex(entries) else dao.upsert(entries)
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (error: Exception) {
-            timber.log.Timber.tag("SourceContent").w(error, "Playlist cache write failed")
-        }
-    }
-
-    private fun searchIndexAccount(snapshot: SourceDetailTracks): String {
-        if (snapshot.provider is AccountRevisionCapability) return snapshot.accountRevision.orEmpty()
-        val account = snapshot.account ?: return ""
-        val identity = trackCacheGson.toJson(listOf(account.ref.instanceId.value, account.ref.accountId.value, account.sessionRevision))
-        return MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
-    }
-
-    private fun searchIndexFingerprint(expectedCount: Int, refs: List<TrackRef>): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        refs.forEach { ref ->
-            digest.update(ref.trackId.toByteArray(Charsets.UTF_8))
-            digest.update(0.toByte())
-        }
-        return "$expectedCount:" + digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     internal suspend fun ensureDetailCurrent(snapshot: SourceDetailTracks, includeContent: Boolean = true) {
