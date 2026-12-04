@@ -306,8 +306,8 @@ val verifyNoDexAssets by tasks.registering {
     group = "verification"
     description = "Reject executable dex files in application assets."
     val assets = layout.projectDirectory.dir("src/main/assets")
-    // The project currently ships no assets; a missing directory must not fail the gate.
-    inputs.dir(assets).optional(true)
+    // The project currently ships no assets; declare the input only when the directory exists.
+    if (assets.asFile.isDirectory) inputs.dir(assets)
     doLast {
         assets.asFile.walkTopDown().filter { it.isFile }.forEach { asset ->
             val header = asset.inputStream().use { it.readNBytes(4) }
