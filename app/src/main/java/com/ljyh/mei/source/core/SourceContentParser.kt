@@ -9,10 +9,6 @@ import com.ljyh.mei.source.api.ContentType
 import com.ljyh.mei.source.api.PageRequest
 import com.ljyh.mei.source.api.PlaylistEditAction
 import com.ljyh.mei.source.api.PlaylistRef
-import com.ljyh.mei.source.api.ProviderAccountId
-import com.ljyh.mei.source.api.ProviderInstanceId
-import com.ljyh.mei.source.api.SourceAccount
-import com.ljyh.mei.source.api.SourceAccountRef
 import com.ljyh.mei.source.api.SourceAlbum
 import com.ljyh.mei.source.api.SourceAlbumInfo
 import com.ljyh.mei.source.api.SourceArtist
@@ -31,7 +27,6 @@ import com.ljyh.mei.source.api.SourcePage
 import com.ljyh.mei.source.api.SourcePlaylist
 import com.ljyh.mei.source.api.Track
 import com.ljyh.mei.source.api.TrackRef
-import com.ljyh.mei.source.shared.accountMembership
 
 /** Validates untrusted catalog values before the UI, database, or navigation can consume them. */
 internal class SourceContentParser(
@@ -198,18 +193,6 @@ internal class SourceContentParser(
         if (!it.isJsonObject || it.toString().length > 32_768 || it.asJsonObject.has("$" + "continuation")) invalid()
         it.asJsonObject.deepCopy()
     } ?: JsonObject()
-
-    suspend fun account(value: JsonObject, instanceId: ProviderInstanceId, version: String): SourceAccount {
-        val accountId = text(value, "accountId", 2048)
-        val revision = optionalText(value, "sessionRevision", 4096).orEmpty()
-        val digest = java.security.MessageDigest.getInstance("SHA-256").digest("$version|$accountId|$revision".toByteArray())
-            .joinToString("") { "%02x".format(it) }
-        val membership = value.accountMembership()?.let { badge ->
-            badge.copy(iconUrl = badge.iconUrl?.let { resolveOptionalArtwork(it) }?.ifBlank { null })
-        }
-        return SourceAccount(SourceAccountRef(instanceId, ProviderAccountId(accountId)), text(value, "displayName", 1000),
-            artwork(value, "avatarUrl"), digest, membership)
-    }
 
     suspend fun <T> page(value: JsonObject, request: PageRequest, parse: suspend (JsonObject) -> T): SourcePage<T> {
         val values = array(value, "items", request.limit)
