@@ -181,7 +181,6 @@ internal class MusicWidgetRenderer(
             },
             heroArtwork = heroArtwork,
             heroSize = heroSize,
-            listening = content.listening.takeIf { family == WidgetFamily.LISTENING },
             comment = content.comment.takeIf { family in commentFamilies },
             selection = selection,
             skin = previousFrame?.skin ?: if (family in skinnableFamilies) {
