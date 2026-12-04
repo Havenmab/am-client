@@ -1,31 +1,291 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
-    <uses-permission
-        android:name="android.permission.READ_EXTERNAL_STORAGE"
-        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+
+    <uses-feature
+        android:name="android.hardware.camera.any"
+        android:required="false" />
+
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+
 
     <application
-        android:name=".AmClientApplication"
         android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
+        android:launchMode="singleTop"
         android:label="@string/app_name"
+        android:process="com.netease.cloudmusic"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.AmClient">
+        android:usesCleartextTraffic="true"
+        android:theme="@style/Theme.Music"
+        android:windowSoftInputMode="adjustResize"
+        android:name=".AppContext"
+        android:enableOnBackInvokedCallback="true"
+        tools:targetApi="31">
+        <uses-library
+            android:name="android.test.mock"
+            android:required="false" />
 
+        <meta-data android:name="${applicationId}.BUILD_ID" android:value="${mei_build_id}" />
+        <meta-data android:name="lyricon_module" android:value="true" />
+        <meta-data android:name="lyricon_module_author" android:value="NEORUAA" />
+        <meta-data android:name="lyricon_module_description" android:value="@string/system_lyrics_description" />
+        <meta-data android:name="lyricon_module_tags" android:resource="@array/lyricon_module_tags" />
+        <meta-data android:name="io.github.andrealtb.lockscreenlyrics.OPLUS_MEDIA_HISTORY" android:value="true" />
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
         <activity
             android:name=".MainActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|uiMode"
             android:exported="true"
-            android:windowSoftInputMode="adjustResize">
+            android:label="@string/app_name"
+            android:supportsPictureInPicture="true"
+            android:theme="@style/Theme.Music">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.MUSIC_PLAYER" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.APP_MUSIC" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <receiver android:name=".widget.PlayerWidget" android:label="@string/widget_player_mini" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_player" />
+        </receiver>
+
+        <receiver android:name=".widget.PlayerMiniWideWidget" android:label="@string/widget_player_mini" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_player_mini_wide" />
+        </receiver>
+
+        <receiver android:name=".widget.PlayerBarWidget" android:label="@string/widget_player" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_player_bar" />
+        </receiver>
+
+        <receiver android:name=".widget.PlayerWideWidget" android:label="@string/widget_player" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_player_wide" />
+        </receiver>
+
+        <receiver android:name=".widget.PlayerLargeWidget" android:label="@string/widget_player" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_player_large" />
+        </receiver>
+
+        <receiver android:name=".widget.NowPlayingWidget" android:label="@string/widget_recent" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_now_playing" />
+        </receiver>
+
+        <receiver android:name=".widget.RecentMusicWidget" android:label="@string/widget_recent" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_recent" />
+        </receiver>
+
+        <receiver android:name=".widget.RecentMusicLargeWidget" android:label="@string/widget_recent" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_recent_large" />
+        </receiver>
+
+        <receiver android:name=".widget.NcmRecentMusicWidget" android:label="@string/widget_recent" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_ncm_recent" />
+        </receiver>
+
+        <receiver android:name=".widget.LyricsWidget" android:label="@string/widget_lyrics" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_lyrics" />
+        </receiver>
+
+        <receiver android:name=".widget.LyricsLargeWidget" android:label="@string/widget_lyrics" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_lyrics_large" />
+        </receiver>
+
+        <receiver android:name=".widget.CommentWidget" android:label="@string/widget_comment" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_comment" />
+        </receiver>
+
+        <receiver android:name=".widget.CommentLargeWidget" android:label="@string/widget_comment" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_comment_large" />
+        </receiver>
+
+        <receiver android:name=".widget.PrivateRadioWidget" android:label="@string/widget_ncm_radio" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_radio" />
+        </receiver>
+
+        <receiver android:name=".widget.CloseFriendsWidget" android:label="@string/widget_close_friends" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_close_friends" />
+        </receiver>
+
+        <receiver android:name=".widget.CloseFriendsLargeWidget" android:label="@string/widget_close_friends" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_close_friends_large" />
+        </receiver>
+
+        <receiver android:name=".widget.VinylMusicWidget" android:label="@string/widget_vinyl" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_vinyl" />
+        </receiver>
+
+        <receiver android:name=".widget.AppleRadioWidget" android:label="@string/widget_apple_radio" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_apple_radio" />
+        </receiver>
+
+        <receiver android:name=".widget.MusicShortcutsWidget" android:label="@string/widget_shortcuts" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_shortcuts" />
+        </receiver>
+
+        <receiver android:name=".widget.MusicShortcutsWideWidget" android:label="@string/widget_shortcuts" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_shortcuts_wide" />
+        </receiver>
+
+        <receiver android:name=".widget.MusicShortcutsLargeWidget" android:label="@string/widget_shortcuts" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_shortcuts_large" />
+        </receiver>
+
+        <receiver android:name=".widget.ListeningWidget" android:label="@string/widget_listening" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_listening" />
+        </receiver>
+
+        <receiver android:name=".widget.UniversalMusicWidget" android:label="@string/widget_universal" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_universal" />
+        </receiver>
+
+        <receiver android:name=".widget.UniversalMusicWideWidget" android:label="@string/widget_universal" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_universal_wide" />
+        </receiver>
+
+        <receiver android:name=".widget.OpenMusicWidget" android:label="@string/widget_open_music" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_open_music" />
+        </receiver>
+
+        <receiver android:name=".widget.PinnedMusicWidget" android:label="@string/widget_pins" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_pins" />
+        </receiver>
+
+        <receiver android:name=".widget.PinnedMusicLargeWidget" android:label="@string/widget_pins" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_pins_large" />
+        </receiver>
+
+        <receiver android:name=".widget.RecommendationsWidget" android:label="@string/widget_discover" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_recommendations" />
+        </receiver>
+
+        <receiver android:name=".widget.RecommendationsLargeWidget" android:label="@string/widget_discover" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_recommendations_large" />
+        </receiver>
+
+        <receiver android:name=".widget.ChartsWidget" android:label="@string/widget_charts" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_charts" />
+        </receiver>
+
+        <receiver android:name=".widget.ChartsMediumWidget" android:label="@string/widget_charts" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_charts_medium" />
+        </receiver>
+
+        <receiver android:name=".widget.ChartsLargeWidget" android:label="@string/widget_charts" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_charts_large" />
+        </receiver>
+
+        <activity
+            android:name=".widget.WidgetCollectionConfigureActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Music">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" /></intent-filter>
+        </activity>
+
+        <activity
+            android:name=".widget.UniversalWidgetConfigureActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Music">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" /></intent-filter>
+        </activity>
+
+        <activity
+            android:name=".widget.WidgetPlaybackActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Music.WidgetPlayback" />
+
+        <service
+            android:name=".source.script.QuickJsEngineService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":source_sandbox" />
+
+        <service
+            android:name=".playback.MusicService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback"
+            tools:ignore="ExportedService">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+                <action android:name="androidx.media3.session.MediaLibraryService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".recognition.SongRecognitionService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|mediaProjection" />
+
     </application>
 
 </manifest>

@@ -1,0 +1,219 @@
+Third-Party Notices
+===================
+
+MeiloX is distributed under the GNU General Public License, version 3 (see
+LICENSE). The components below remain under their own terms. This file is a
+notice and does not replace any upstream license text.
+
+Glasmio
+-------
+Glasmio provides the material renderer, backdrop API, UI components, and animations:
+https://github.com/NEORUAA/Glasmio
+
+Original Glasmio code is Copyright 2026 NEORUAA and licensed under the Apache
+License, Version 2.0:
+https://github.com/NEORUAA/Glasmio/blob/main/LICENSE
+
+Glasmio retains capture, effect, and interaction infrastructure adapted from
+AndroidLiquidGlass / Backdrop, Copyright (c) Kyant0 and contributors:
+https://github.com/Kyant0/AndroidLiquidGlass
+
+Those retained portions remain licensed under the Apache License, Version 2.0.
+Their original copyright and license headers remain applicable. See Glasmio's
+third-party notices for source attribution:
+https://github.com/NEORUAA/Glasmio/blob/main/THIRD_PARTY_NOTICES.md
+
+Glasmio uses SFCompose for static symbol rendering. Its renderer is licensed
+under the Apache License, Version 2.0. Apple's original terms apply to the
+CoreGlyphs symbol assets. Upstream notices:
+https://github.com/Nevodev/SFCompose/blob/4e37eea0b40bb5443bf104d2bc637e706b73a8ad/THIRD_PARTY_NOTICES.md
+
+The Apache license text is available at:
+https://www.apache.org/licenses/LICENSE-2.0
+
+Lyricon Provider
+----------------
+The `io.github.proify.lyricon:provider:0.1.70` dependency and its lyric model
+are Copyright 2026 Proify, Tomakino and licensed under the Apache License,
+Version 2.0:
+https://github.com/tomakino/lyricon
+License: https://www.apache.org/licenses/LICENSE-2.0
+
+AndroidX JavaScriptEngine
+------------------------
+`androidx.javascriptengine:javascriptengine:1.1.1` provides the isolated script
+runtime used by imported music sources. Copyright The Android Open Source Project.
+Licensed under the Apache License, Version 2.0:
+https://android.googlesource.com/platform/frameworks/support/+/androidx-main/javascriptengine/
+License: https://www.apache.org/licenses/LICENSE-2.0
+
+The media metadata output follows this public player integration contract:
+https://github.com/Andrea-lyz/ColorOS-Live-Lyrics-Bridge/blob/main/docs/PLAYER_INTEGRATION.md
+
+Accompanist Lyrics UI
+---------------------
+`PlayerLyricsView.kt` adapts `KaraokeLyricsView` for player-managed scrolling.
+`PlayerKaraokeLineText.kt` uses the prepared script profiles from
+`com.mocharealm.accompanist:lyrics-ui:2.0.0` and adapts its karaoke row renderer
+for MeiloX's media-time motion and shared SDR and HDR glyph geometry.
+Copyright 2025 6xingyv. Licensed under the Apache License, Version 2.0:
+https://github.com/6xingyv/accompanist-lyrics-ui
+License: https://www.apache.org/licenses/LICENSE-2.0
+
+SuperLyricApi
+-------------
+The `com.github.HChenX:SuperLyricApi:3.4` dependency is Copyright (C)
+2025-2026 HChenX and licensed under the GNU Lesser General Public License,
+version 2.1 or later:
+https://github.com/HChenX/SuperLyricApi
+License: https://www.gnu.org/licenses/lgpl-2.1.html
+
+Mei
+---
+Mei is the upstream Android project for this migration. Mei application code
+is Copyright (c) its respective contributors and is licensed under the Apache
+License, Version 2.0:
+https://github.com/ljyh223/Mei
+License: https://www.apache.org/licenses/LICENSE-2.0
+
+Source compatibility JavaScript
+-------------------------------
+The isolated source compatibility engine bundles third-party JavaScript
+libraries for CryptoJS and MusicFree-compatible modules. The bundled versions,
+licenses and copyrights are listed in:
+app/src/main/assets/source-compatibility/THIRD_PARTY_NOTICES.txt
+The reproducible build and npm lockfile are in scripts/source-compatibility/.
+
+Android Camera Samples
+----------------------
+The camera lifecycle and ImageAnalysis structure used by the PC QR login
+scanner is adapted from the CameraX QR Scanner sample:
+https://github.com/android/camera-samples/tree/main/samples/camerax-qrscanner
+
+Copyright 2026 The Android Open Source Project. It is licensed under the
+Apache License, Version 2.0. The Apache license text is available at:
+https://www.apache.org/licenses/LICENSE-2.0
+
+NetEase login security runtimes
+-------------------------------
+The private login compatibility paths use device, WatchMan and URS JNI
+bindings, ARM64 native runtimes (`libnesdk.so`, `libnetmobsec-4.4.7.so`,
+`libnetdev-1.0.0.so`, `libcaesarson.so`, `libursandroidunity.so`, and
+`libnedat.so`) and URS assets (`key_*.dat`, `app_sign_private.dat`,
+`device_info_public.dat`, `error_log_public.dat`,
+and `netease_official_signing_certificate.der`) from the NetEase Cloud Music
+Android app. The bundled runtimes and assets match version 9.6.36. The
+ARM64 `libAegisSDK.so` comes from the dynamic library archive listed in that
+release. These are proprietary NetEase components included only for private
+interoperability testing. Public distribution requires removing them or
+obtaining a separate license.
+
+Bouncy Castle
+-------------
+The URS compatibility path uses Bouncy Castle Provider `bcprov-jdk18on`
+version 1.85.2. Copyright (c) 2000-2026 The Legion of the Bouncy Castle Inc.
+It is distributed under the Bouncy Castle License:
+https://www.bouncycastle.org/license.html
+
+MeloX
+-----
+MeloX is the product/reference baseline for the migration. MeloX application
+code is Copyright (c) its respective contributors and is licensed under the
+GNU General Public License, version 3:
+https://github.com/youshen2/MeloX
+
+BeatNet
+-------
+BeatNet is the beat, downbeat, tempo, and meter analysis model by Mojtaba
+Heydari. The model and any converted model derived from it are licensed under
+the Creative Commons Attribution 4.0 International License (CC BY 4.0).
+Source: https://github.com/mjhydri/BeatNet
+License: https://creativecommons.org/licenses/by/4.0/
+
+When distributing a BeatNet model or a conversion, retain attribution, the
+license link, and a description of changes as required by CC BY 4.0.
+
+Mei includes a conversion of BeatNet's generic `model_1_weights.pt` network.
+The PyTorch model was exported to an ONNX opset 17 model with a fixed
+`1 x 1600 x 272` (32-second) input. It returns beat and downbeat activation
+probabilities; feature extraction and temporal decoding run in Mei.
+
+NetEase audio fingerprint runtime
+----------------------------------
+The audio fingerprint runtime is based on the `@neteaseapireborn/api` audio
+matching implementation used by YesPlayMusic and the api-enhanced project:
+https://github.com/neteasecloudmusicapienhanced/api-enhanced
+
+The upstream runtime is distributed under the MIT License. Copyright
+(c) 2013-2022 Binaryify. The MIT license text is available at:
+https://opensource.org/licenses/MIT
+
+NCBL v3 protocol reference
+--------------------------
+The NCBL v3 wire format was independently implemented and cross-checked against
+`util/ncbl.js` in NeteaseCloudMusicApiEnhanced/api-enhanced at commit
+83ee2cda34a20f64c6d343f7dfe22aa6a1c84b3d. The referenced project is licensed
+under the MIT License, Copyright (c) 2013-2022 Binaryify:
+https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced/blob/83ee2cda34a20f64c6d343f7dfe22aa6a1c84b3d/LICENSE
+
+Zstd JNI
+--------
+The `com.github.luben:zstd-jni:1.5.7-23` Android archive and JVM runtime JAR
+provide Zstandard compression. The JNI bindings are Copyright (c) 2015-present
+Luben Karavelov and licensed under the BSD 2-Clause License. The bundled
+Zstandard native library is Copyright (c) 2016-present Facebook, Inc. and
+licensed under the BSD 3-Clause License:
+https://github.com/luben/zstd-jni/tree/v1.5.7-23
+https://github.com/luben/zstd-jni/blob/v1.5.7-23/src/main/native/LICENSE
+https://opensource.org/licenses/BSD-2-Clause
+https://opensource.org/licenses/BSD-3-Clause
+
+PV Tool
+-------
+PV Tool's text-PV templates and visual effects are Copyright (c) 2026
+DanteAlighieri13210914 and are subject to the PV Tool Non-Commercial License:
+https://github.com/DanteAlighieri13210914/pv-tool
+
+PV Tool-derived material may be used only for non-commercial purposes unless
+the copyright holder grants separate written permission. The GPLv3 license
+for Mei does not replace or broaden the PV Tool license.
+
+ONNX Runtime
+------------
+The Android ONNX Runtime artifact
+(`com.microsoft.onnxruntime:onnxruntime-android:1.28.0`) is Copyright (c)
+Microsoft and contributors and is licensed
+under the MIT License:
+https://github.com/microsoft/onnxruntime
+
+SF Pro private project resource
+-------------------------------
+SF Pro is an Apple font included in this private, personal-use project as
+`res/font/sf_pro.ttf` for text, icon measurements, and font-only symbols in
+MeiloX. It must not be extracted or redistributed separately,
+and public distribution of builds requires a fresh review of Apple's font
+license terms. Apple retains all rights in SF Pro.
+
+QR Code Generator
+-----------------
+The source sign-in screen encodes QR codes locally with Project Nayuki's
+QR Code Generator 1.8.0. Copyright © 2022 Project Nayuki (MIT License).
+https://github.com/nayuki/QR-Code-generator/tree/v1.8.0
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+* The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+* The Software is provided "as is", without warranty of any kind, express or
+  implied, including but not limited to the warranties of merchantability,
+  fitness for a particular purpose and noninfringement. In no event shall the
+  authors or copyright holders be liable for any claim, damages or other
+  liability, whether in an action of contract, tort or otherwise, arising from,
+  out of or in connection with the Software or the use or other dealings in the
+  Software.

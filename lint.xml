@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Vendored NetEase SDKs use the platform constants as literal values. -->
+    <issue id="WrongConstant">
+        <ignore path="**/src/main/java/com/netease/is/deviceid/poly/a.java" />
+        <ignore path="**/src/main/java/com/netease/mobsec/poly/a.java" />
+        <ignore path="**/src/main/java/com/netease/mobsec/xs/f.java" />
+        <ignore path="**/src/main/java/com/netease/mobsec/xs/l.java" />
+        <ignore path="**/src/main/java/com/netease/mobsec/xs/poly/a.java" />
+    </issue>
+    <!-- Launcher RemoteViews inflate platform ImageViews, which read android:tint. -->
+    <issue id="UseAppTint">
+        <ignore path="**/res/layout/widget_*.xml" />
+    </issue>
+    <issue id="UnsafeOptInUsageError">
+        <ignore regexp="\(markerClass = androidx\.media3\.common\.util\.UnstableApi\.class\)" />
+    </issue>
+</lint>
