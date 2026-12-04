@@ -210,7 +210,7 @@ class SourceResolutionTest {
         Track(TrackRef("netease", id), title, listOf(SourceArtist("Artist")), SourceAlbum(title), durationMs)
 
     @Test fun sharedArtistInformationPreservesOriginalFieldsAndOpaqueIdentity() = runTest {
-        val parser = com.ljyh.mei.source.script.ScriptContentParser("qq", 2, emptySet()) { it }
+        val parser = com.ljyh.mei.source.core.SourceContentParser("qq", emptySet()) { it }
         val artist = parser.artist(com.google.gson.JsonParser.parseString("""{
             "artistId":"artist/A-001","name":"Artist","description":"Biography",
             "alternateNames":["Alias"],"trackCount":12,"albumCount":4,"musicVideoCount":0,
@@ -236,7 +236,7 @@ class SourceResolutionTest {
 
     @Test fun dailyRecommendationsKeepTypedQueuesReasonsAndEmptyDays() = runTest {
         val parser = com.ljyh.mei.source.shared.SourceOnlineParser("qq", ProviderInstanceId("installed:qq"))
-        val tracks = com.ljyh.mei.source.script.ScriptContentParser("qq", 2, emptySet()) { it }
+        val tracks = com.ljyh.mei.source.core.SourceContentParser("qq", emptySet()) { it }
         val value = com.google.gson.JsonParser.parseString("""{
             "title":"Daily","creatorName":"QQ","updatedAtMs":1234,
             "tracks":[{"trackId":"mid:0007","title":"Song","artists":[{"name":"Artist","artistId":"artist/A"}]}],

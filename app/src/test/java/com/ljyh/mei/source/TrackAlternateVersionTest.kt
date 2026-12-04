@@ -10,7 +10,7 @@ import com.ljyh.mei.source.core.ProviderRegistry
 import com.ljyh.mei.source.core.SourceFeatureExecutor
 import com.ljyh.mei.source.core.SourceRouter
 import com.ljyh.mei.source.core.SourceSettings
-import com.ljyh.mei.source.script.ScriptContentParser
+import com.ljyh.mei.source.core.SourceContentParser
 import com.ljyh.mei.source.shared.SourceOnlineParser
 import com.ljyh.mei.ui.component.item.TrackAlternateVersionPicker
 import kotlinx.coroutines.test.runTest
@@ -19,7 +19,7 @@ import org.junit.Test
 
 class TrackAlternateVersionTest {
     @Test fun scriptContentParserReadsHasAlternateVersionAndRejectsInvalidType() = runTest {
-        val parser = ScriptContentParser("netease", 2, emptySet()) { it }
+        val parser = SourceContentParser("netease", emptySet()) { it }
         val flagged = parser.track(json("""{"trackId":"42","title":"Song","artists":["Artist"],"hasAlternateVersion":true}"""))
         val plain = parser.track(json("""{"trackId":"43","title":"Song","artists":["Artist"]}"""))
         val explicitFalse = parser.track(json("""{"trackId":"44","title":"Song","artists":["Artist"],"hasAlternateVersion":false}"""))
