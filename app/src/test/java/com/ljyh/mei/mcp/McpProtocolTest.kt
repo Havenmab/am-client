@@ -1,21 +1,10 @@
 package com.ljyh.mei.mcp
 
 import com.google.gson.JsonObject
-import com.ljyh.mei.source.api.MusicProvider
-import com.ljyh.mei.source.api.SourceCapability
-import com.ljyh.mei.source.core.ProviderRegistry
-import com.ljyh.mei.source.core.SourceMutationAuthorization
-import com.ljyh.mei.source.core.SourceMutationCoordinator
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.async
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -50,7 +39,7 @@ class McpProtocolTest {
         }
         val listed = protocol.handle("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""").message!!
             .getAsJsonObject("result").getAsJsonArray("tools").map { it.asJsonObject.get("name").asString }
-        assertEquals(18, listed.size)
+        assertEquals(13, listed.size)
         assertTrue("skip_next" in listed)
         assertFalse("create_playlist" in listed)
         assertEquals(-32602, protocol.handle(call("like_track", """{"trackId":"123","liked":true}""")).message!!.errorCode())
@@ -61,18 +50,6 @@ class McpProtocolTest {
         permissions.remove(McpPermission.Playback)
         assertEquals(-32602, protocol.handle(call("skip_next", "{}")).message!!.errorCode())
         assertEquals(listOf("set_volume"), calls)
-    }
-
-    @Test
-    fun providerCursorIsOpaqueAndOnlyAvailableOnProviderPages() = runBlocking {
-        val cursor = "page:+/opaque=="
-        val protocol = protocol { _, args ->
-            assertEquals(cursor, args.get("cursor").asString)
-            JsonObject()
-        }
-        val search = protocol.handle(call("search_catalog", """{"query":"Track","cursor":"$cursor"}""")).message!!
-        assertFalse(search.getAsJsonObject("result").get("isError").asBoolean)
-        assertEquals(-32602, protocol.handle(call("get_queue", """{"cursor":"$cursor"}""")).message!!.errorCode())
     }
 
     @Test
@@ -121,44 +98,6 @@ class McpProtocolTest {
             }
         }
         Unit
-    }
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    @Test
-    fun queuedWriteChecksAuthorizationAfterPreviousWriteCompletes() = runTest {
-        val provider = object : MusicProvider {
-            override val id = "test"
-            override val displayName = id
-            override val capabilities = emptySet<SourceCapability>()
-        }
-        val coordinator = SourceMutationCoordinator(ProviderRegistry(listOf(provider)), backgroundScope)
-        val owner = coordinator.capture(provider.id)
-        val started = CompletableDeferred<Unit>()
-        val release = CompletableDeferred<Unit>()
-        val previous = async {
-            coordinator.mutate(owner, "playlist") {
-                started.complete(Unit)
-                release.await()
-            }
-        }
-        started.await()
-        var allowed = true
-        var dispatched = false
-        val remote = async {
-            withContext(SourceMutationAuthorization { if (!allowed) throw CancellationException("Permission revoked") }) {
-                coordinator.mutate(owner, "playlist") { dispatched = true }
-            }
-        }
-        runCurrent()
-        allowed = false
-        release.complete(Unit)
-        previous.await()
-        try {
-            remote.await()
-            throw AssertionError("Revoked write was accepted")
-        } catch (_: CancellationException) {
-            assertFalse(dispatched)
-        }
     }
 
     @Test

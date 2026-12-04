@@ -5,7 +5,6 @@ import android.content.SharedPreferences
 import androidx.media3.common.Player
 import com.ljyh.mei.data.model.toMediaMetadata
 import com.ljyh.mei.di.AppDatabase
-import com.ljyh.mei.source.shared.OnlineComment
 import com.ljyh.mei.source.api.TrackRefCodec
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -60,8 +59,6 @@ internal data class WidgetContent(
     val lyrics: WidgetLyrics?,
     val liked: Boolean?,
     val recent: List<WidgetTrack>,
-    val catalog: WidgetCatalog,
-    val comment: OnlineComment?,
 )
 
 internal enum class AppleWidgetSize { SMALL, MEDIUM, LARGE, TABLET_WIDE, TABLET_PORTRAIT }
@@ -70,7 +67,6 @@ internal enum class WidgetFamily(
     val provider: Class<out MusicWidgetProvider>,
     val readsPlayback: Boolean = false,
     val readsHistory: Boolean = false,
-    val readsCatalog: Boolean = false,
     val readsProgress: Boolean = false,
     val readsLyrics: Boolean = false,
     val readsFavorite: Boolean = false,
@@ -84,27 +80,11 @@ internal enum class WidgetFamily(
     NOW_PLAYING(NowPlayingWidget::class.java, readsPlayback = true, readsHistory = true, apple = true),
     RECENT(RecentMusicWidget::class.java, readsPlayback = true, readsHistory = true, apple = true),
     RECENT_LARGE(RecentMusicLargeWidget::class.java, readsPlayback = true, readsHistory = true, apple = true),
-    NCM_RECENT(NcmRecentMusicWidget::class.java, readsHistory = true),
     LYRICS(LyricsWidget::class.java, readsPlayback = true, readsLyrics = true),
     LYRICS_LARGE(LyricsLargeWidget::class.java, readsPlayback = true, readsLyrics = true),
-    COMMENT(CommentWidget::class.java, readsPlayback = true),
-    COMMENT_LARGE(CommentLargeWidget::class.java, readsPlayback = true),
-    CLOSE_FRIENDS(CloseFriendsWidget::class.java),
-    CLOSE_FRIENDS_LARGE(CloseFriendsLargeWidget::class.java),
-    VINYL(VinylMusicWidget::class.java, readsPlayback = true, readsCatalog = true, readsFavorite = true),
-    SHORTCUTS(MusicShortcutsWidget::class.java, readsHistory = true, readsCatalog = true),
-    SHORTCUTS_WIDE(MusicShortcutsWideWidget::class.java, readsHistory = true, readsCatalog = true),
-    SHORTCUTS_LARGE(MusicShortcutsLargeWidget::class.java, readsHistory = true, readsCatalog = true),
-    UNIVERSAL(UniversalMusicWidget::class.java, readsHistory = true, readsCatalog = true),
-    UNIVERSAL_WIDE(UniversalMusicWideWidget::class.java, readsHistory = true, readsCatalog = true),
     OPEN_MUSIC(OpenMusicWidget::class.java, apple = true),
     PINS(PinnedMusicWidget::class.java, apple = true),
     PINS_LARGE(PinnedMusicLargeWidget::class.java, apple = true),
-    RECOMMENDATIONS(RecommendationsWidget::class.java, readsCatalog = true, apple = true),
-    RECOMMENDATIONS_LARGE(RecommendationsLargeWidget::class.java, readsCatalog = true, apple = true),
-    CHARTS(ChartsWidget::class.java, readsCatalog = true, apple = true),
-    CHARTS_MEDIUM(ChartsMediumWidget::class.java, readsCatalog = true, apple = true),
-    CHARTS_LARGE(ChartsLargeWidget::class.java, readsCatalog = true, apple = true),
 }
 
 internal fun recentUpdates(context: Context) = AppDatabase.getDatabase(context).historyDao().observeRecentSongs(8)

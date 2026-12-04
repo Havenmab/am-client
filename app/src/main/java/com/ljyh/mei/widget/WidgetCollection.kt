@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.net.Uri
 import com.ljyh.mei.source.api.ContentRef
 import com.ljyh.mei.source.api.type
+import com.ljyh.mei.ui.screen.sourceContentRef
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -60,3 +61,13 @@ internal data class WidgetCollection(val id: String, val title: String, val artw
 internal fun encodeWidgetContent(ref: ContentRef): String =
     Uri.Builder().scheme("meilox").authority("widget-content")
         .appendPath(ref.providerId).appendPath(ref.type.wireName).appendPath(ref.contentId).build().toString()
+
+internal fun decodeWidgetContent(value: String): ContentRef? {
+    if (value.length > 1024) return null
+    val uri = Uri.parse(value)
+    if (uri.scheme != "meilox" || uri.authority != "widget-content" || uri.query != null || uri.fragment != null) return null
+    val parts = uri.pathSegments
+    if (parts.size != 3 || parts.any(String::isBlank)) return null
+    val (provider, type, id) = parts
+    return sourceContentRef(provider, type, id)
+}

@@ -463,23 +463,12 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                     title = stringResource(R.string.system_share),
                     systemName = "square.and.arrow.up",
                     onClick = {
-                        scope.launch {
-                            val link = try {
-                                viewModel.detailShareUrl(ref, title)
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                null
-                            } ?: if (ref.providerId == ProviderIds.NETEASE && ref.contentId.all(Char::isDigit)) {
-                                "https://music.163.com/${ref.type.wireName}?id=${ref.contentId}"
-                            } else null
-                            val intent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, title)
-                                putExtra(Intent.EXTRA_TEXT, listOfNotNull(title, link).joinToString("\n"))
-                            }
-                            context.startActivity(Intent.createChooser(intent, resources.getString(R.string.system_share)))
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, title)
+                            putExtra(Intent.EXTRA_TEXT, title)
                         }
+                        context.startActivity(Intent.createChooser(intent, resources.getString(R.string.system_share)))
                     },
                 ))
             }

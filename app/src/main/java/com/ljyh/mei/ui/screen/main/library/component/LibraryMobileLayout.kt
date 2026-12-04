@@ -235,9 +235,6 @@ fun LibraryMobileLayout(
     val showsAlbums = selectedPage == LibraryPage.Albums
     val historyViewModel: HistoryViewModel? = if (selectedPage == LibraryPage.History) hiltViewModel() else null
     val historyState = historyViewModel?.state?.collectAsState()?.value ?: HistoryUiState()
-    LaunchedEffect(historyViewModel) {
-        historyViewModel?.refresh()
-    }
     val showsLargeTitle = !isLandscape
     val collapseState = rememberMeiloXTitleCollapseState(listState, showsLargeTitle)
     val scrollEdgeState = rememberGlasmioHeaderScrollEdgeState(listState)

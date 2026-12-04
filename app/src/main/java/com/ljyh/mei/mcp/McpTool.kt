@@ -5,7 +5,6 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
 import com.ljyh.mei.mcp.McpPermission.Playback
 import com.ljyh.mei.mcp.McpPermission.Read
-import com.ljyh.mei.mcp.McpPermission.Write
 
 internal data class McpTool(
     val name: String,
@@ -41,10 +40,6 @@ private fun text(required: Boolean = false, max: Int = 256) = McpField(
     jsonObject { addProperty("type", "string"); addProperty("minLength", 1); addProperty("maxLength", max) }, required,
 ) { it.isJsonPrimitive && it.asJsonPrimitive.isString && it.asString.isNotBlank() && it.asString.length <= max }
 
-private fun toggle() = McpField(jsonObject { addProperty("type", "boolean") }, true) {
-    it.isJsonPrimitive && it.asJsonPrimitive.isBoolean
-}
-
 private fun integer(min: Long, max: Long, required: Boolean = false) = McpField(
     jsonObject { addProperty("type", "integer"); addProperty("minimum", min); addProperty("maximum", max) }, required,
 ) { it.isJsonPrimitive && it.asJsonPrimitive.isNumber && (it.toString().toLongOrNull()?.let { number -> number in min..max } == true) }
@@ -61,21 +56,14 @@ private val tracksField = McpField(jsonObject {
     add("items", trackField.schema)
 }, true) { it.isJsonArray && it.asJsonArray.size() in 1..50 && it.asJsonArray.all(trackField.accepts) }
 private val range = arrayOf("offset" to integer(0, 1_000_000), "limit" to integer(1, 50))
-private val providerPage = range + ("cursor" to text(max = 4096))
-private val provider = "providerId" to text(max = 64)
-private val playlist = "playlistId" to text(required = true)
 
 private fun tool(name: String, description: String, permission: McpPermission, vararg fields: Pair<String, McpField>) =
     McpTool(name, description, permission, fields.toMap())
 
 internal val MeiloXMcpTools = listOf(
-    tool("get_playback_state", "Get current track, play state, position, repeat, shuffle and autoplay.", Read),
-    tool("get_current_lyrics", "Get a page of lyric lines and timings for the current track, or provider lyrics when unavailable.", Read, *range),
+    tool("get_playback_state", "Get current track, play state, position, repeat and shuffle.", Read),
+    tool("get_current_lyrics", "Get a page of lyric lines and timings for the current track.", Read, *range),
     tool("get_queue", "Get an ordered page of queue tracks.", Read, *range),
-    tool("search_catalog", "Search tracks in the preferred source or a specified providerId.", Read,
-        "query" to text(required = true), provider, *providerPage),
-    tool("list_user_playlists", "List playlists created by the current account in the selected source.", Read, provider, *providerPage),
-    tool("get_playlist_tracks", "Get tracks for a source playlist by playlistId.", Read, provider, playlist, *providerPage),
     tool("get_listening_history", "Get a page of tracks played on this device, most recent first.", Read, *range),
     tool("play_pause", "Play, pause or toggle the current track.", Playback, "action" to choice("play", "pause", "toggle")),
     tool("skip_next", "Skip to the next track.", Playback),
@@ -89,10 +77,4 @@ internal val MeiloXMcpTools = listOf(
     tool("play_tracks", "Replace the queue and start playback from track media IDs returned by MeiloX.", Playback,
         "trackIds" to tracksField),
     tool("enqueue_tracks", "Append tracks by the media IDs returned by MeiloX.", Playback, "trackIds" to tracksField),
-    tool("like_track", "Set whether a track is liked, using a media ID returned by MeiloX.", Write,
-        "trackId" to text(required = true, max = 1024), "liked" to toggle()),
-    tool("create_playlist", "Create a playlist in the selected or preferred source.", Write, provider,
-        "title" to text(required = true), "description" to text(max = 1024)),
-    tool("modify_playlist_tracks", "Add or remove tracks from a playlist. Tracks must belong to the same source.", Write,
-        provider, playlist, "action" to choice("add", "remove"), "trackIds" to tracksField),
 )

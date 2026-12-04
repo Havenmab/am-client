@@ -31,7 +31,6 @@ import com.ljyh.mei.di.dao.PlaylistDao
 import com.ljyh.mei.di.dao.PlaylistSongCrossRefDao
 import com.ljyh.mei.di.dao.QQSongDao
 import com.ljyh.mei.di.dao.SongDao
-import com.ljyh.mei.di.dao.SourceTrackSearchIndexDao
 
 @Database(
     entities = [
@@ -54,7 +53,6 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun cachedLyricDao(): CachedLyricDao
     abstract fun downloadDao(): DownloadDao
     abstract fun playlistSongCrossRefDao(): PlaylistSongCrossRefDao
-    abstract fun sourceTrackSearchIndexDao(): SourceTrackSearchIndexDao
 
     companion object {
         val MIGRATION_8_9 = object : Migration(8, 9) {

@@ -58,11 +58,6 @@ fun HistoryScreen(
         verticalArrangement = Arrangement.spacedBy(0.dp),
         actions = {
             listOfNotNull(
-                meiloxHeaderAction(
-                    key = "history.refresh",
-                    contentDescription = stringResource(R.string.refresh),
-                    onClick = viewModel::refresh,
-                ) { SfIcon(SfSymbol.ArrowClockwise, null) },
                 if (state.canClearLocalHistory) meiloxHeaderAction(
                     key = "history.clear",
                     contentDescription = stringResource(R.string.clear_history),

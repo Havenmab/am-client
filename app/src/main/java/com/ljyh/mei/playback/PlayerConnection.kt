@@ -1,6 +1,5 @@
 package com.ljyh.mei.playback
 
-import android.content.Context
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
@@ -52,7 +51,6 @@ import timber.log.Timber
 
 @UnstableApi
 class PlayerConnection(
-    private val context: Context,
     binder: MusicService.MusicBinder,
     val database: AppDatabase,
     private val scope: CoroutineScope,

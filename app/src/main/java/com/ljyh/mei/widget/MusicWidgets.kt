@@ -7,44 +7,23 @@ import android.content.BroadcastReceiver.PendingResult
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import androidx.activity.ComponentActivity
 import android.os.Bundle
 import android.os.Looper
 import java.security.MessageDigest
-import androidx.activity.ComponentActivity
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import com.ljyh.mei.MainActivity
-import com.ljyh.mei.data.model.api.CommentSortType
 import com.ljyh.mei.data.model.metadata
-import com.ljyh.mei.data.network.Resource
-import com.ljyh.mei.source.api.AccountRevisionCapability
-import com.ljyh.mei.source.api.SourceFeatureCapability
-import com.ljyh.mei.source.api.TrackRefCodec
-import com.ljyh.mei.source.shared.OnlineComment
-import com.ljyh.mei.ui.screen.sourceContentRef
-import dagger.hilt.EntryPoint
-import dagger.hilt.InstallIn
-import dagger.hilt.android.EntryPointAccessors
-import dagger.hilt.components.SingletonComponent
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -62,15 +41,10 @@ internal object MusicWidgets {
     const val ACTION_OPEN_PLAYER = PREFIX + "OPEN_PLAYER"
     const val ACTION_OPEN_LYRICS = PREFIX + "OPEN_LYRICS"
     const val ACTION_OPEN_HISTORY = PREFIX + "OPEN_HISTORY"
-    const val ACTION_OPEN_DAILY = PREFIX + "OPEN_DAILY"
     const val ACTION_OPEN_FAVORITES = PREFIX + "OPEN_FAVORITES"
-    const val ACTION_OPEN_STATS = PREFIX + "OPEN_STATS"
     const val ACTION_OPEN_SEARCH = PREFIX + "OPEN_SEARCH"
-    const val ACTION_OPEN_CHARTS = PREFIX + "OPEN_CHARTS"
     const val ACTION_OPEN_LIBRARY = PREFIX + "OPEN_LIBRARY"
     const val ACTION_OPEN_CONTENT = PREFIX + "OPEN_CONTENT"
-    const val ACTION_OPEN_COMMENTS = PREFIX + "OPEN_COMMENTS"
-    const val ACTION_OPEN_PLAYLISTS = PREFIX + "OPEN_PLAYLISTS"
     const val EXTRA_MEDIA_ID = PREFIX + "MEDIA_ID"
     private const val EXTRA_TOKEN = PREFIX + "TOKEN"
     private const val TOKEN = "command_token"
@@ -89,12 +63,7 @@ internal object MusicWidgets {
     @Volatile private var lyrics: Pair<String, WidgetLyrics>? = null
     @Volatile private var favorite: Pair<String, Boolean?>? = null
     private var historyObserver: Job? = null
-    private var catalogObserver: Job? = null
-    private var commentObserver: Job? = null
-    private val commentTrack = MutableStateFlow<String?>(null)
     @Volatile private var recent = emptyList<WidgetTrack>()
-    @Volatile private var catalog = WidgetCatalog()
-    @Volatile private var comment: Pair<String, OnlineComment>? = null
     private lateinit var renderer: MusicWidgetRenderer
     private var commandToken: String? = null
     var onRefresh: (() -> Unit)? = null
@@ -221,61 +190,6 @@ internal object MusicWidgets {
                 }
             }
         }
-        if (families.none { it.readsCatalog }) {
-            catalogObserver?.cancel()
-            catalogObserver = null
-            catalog = WidgetCatalog()
-        } else if (catalogObserver?.isActive != true) {
-            catalogObserver = scope.launch {
-                observeWidgetCatalog(application).collect {
-                    catalog = it
-                    updates.trySend(Unit)
-                }
-            }
-        }
-        if (WidgetFamily.COMMENT !in families && WidgetFamily.COMMENT_LARGE !in families) {
-            commentObserver?.cancel()
-            commentObserver = null
-            comment = null
-        } else if (commentObserver?.isActive != true) {
-            commentObserver = scope.launch { observeComments() }
-        }
-    }
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun observeComments() {
-        val dependencies = EntryPointAccessors.fromApplication(application, WidgetCommentDependencies::class.java)
-        val registry = dependencies.providerRegistry()
-        combine(commentTrack, registry.revision) { id, _ ->
-            val ref = id?.let(TrackRefCodec::decode)
-            Triple(id, ref, ref?.let { registry.provider(it.providerId) })
-        }.distinctUntilChanged().flatMapLatest { (id, ref, provider) ->
-            val features = (provider as? SourceFeatureCapability)?.features
-            if (id == null || ref == null || "comments" !in features?.get("social").orEmpty()) {
-                return@flatMapLatest flowOf<Pair<String, OnlineComment>?>(null)
-            }
-            val revisions = (provider as? AccountRevisionCapability)?.accountRevision ?: flowOf(null)
-            revisions.distinctUntilChanged().flatMapLatest {
-                flow<Pair<String, OnlineComment>?> {
-                    emit(null)
-                    val result = withTimeoutOrNull(6_000L) {
-                        try {
-                            dependencies.onlineRepository().screen("widget-comment", ref.providerId)
-                                .getComment(ref.trackId, sortType = CommentSortType.HOT, pageSize = 5)
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            null
-                        }
-                    }
-                    val first = (result as? Resource.Success)?.data?.comments?.firstOrNull()
-                    if (first != null) emit(id to first)
-                }
-            }
-        }.collect {
-            comment = it
-            updates.trySend(Unit)
-        }
     }
 
     private suspend fun render() {
@@ -287,15 +201,12 @@ internal object MusicWidgets {
         val saved = playback ?: WidgetPlayback.read(preferences)
         if (playback != null && installed.keys.any { it.readsPlayback }) saved.persist(preferences)
         val id = saved.track?.id
-        if (commentObserver != null) commentTrack.value = id
         val content = WidgetContent(
             playback = saved,
             progress = progress?.takeIf { it.first == id }?.second ?: WidgetProgress(),
             lyrics = lyrics?.takeIf { it.first == id }?.second,
             liked = favorite?.takeIf { it.first == id }?.second,
             recent = recent,
-            catalog = catalog,
-            comment = comment?.takeIf { it.first == id }?.second,
         )
         renderer.render(installed, content)
     }
@@ -361,7 +272,7 @@ internal object MusicWidgets {
     fun configure(
         context: Context,
         appWidgetId: Int,
-        activity: Class<out ComponentActivity> = UniversalWidgetConfigureActivity::class.java,
+        activity: Class<out ComponentActivity>,
     ): PendingIntent {
         val intent = Intent(context, activity)
             .setIdentifier(appWidgetId.toString())
@@ -434,37 +345,9 @@ class PlayerLargeWidget : MusicWidgetProvider()
 class NowPlayingWidget : MusicWidgetProvider()
 class RecentMusicWidget : MusicWidgetProvider()
 class RecentMusicLargeWidget : MusicWidgetProvider()
-class NcmRecentMusicWidget : MusicWidgetProvider()
 class LyricsWidget : MusicWidgetProvider()
 class LyricsLargeWidget : MusicWidgetProvider()
-class CommentWidget : MusicWidgetProvider()
-class CommentLargeWidget : MusicWidgetProvider()
-class CloseFriendsWidget : MusicWidgetProvider()
-class CloseFriendsLargeWidget : MusicWidgetProvider()
-class VinylMusicWidget : MusicWidgetProvider()
-class MusicShortcutsWidget : ConfigurableMusicWidget()
-class MusicShortcutsWideWidget : ConfigurableMusicWidget()
-class MusicShortcutsLargeWidget : ConfigurableMusicWidget()
-class UniversalMusicWidget : ConfigurableMusicWidget()
-class UniversalMusicWideWidget : ConfigurableMusicWidget()
-
-abstract class ConfigurableMusicWidget : MusicWidgetProvider() {
-    override fun onDeleted(context: Context, ids: IntArray) {
-        UniversalWidgetSelection.delete(context, ids)
-        super.onDeleted(context, ids)
-    }
-
-    override fun onRestored(context: Context, oldWidgetIds: IntArray, newWidgetIds: IntArray) {
-        UniversalWidgetSelection.restore(context, oldWidgetIds, newWidgetIds)
-        super.onRestored(context, oldWidgetIds, newWidgetIds)
-    }
-}
 class OpenMusicWidget : MusicWidgetProvider()
-class RecommendationsWidget : MusicWidgetProvider()
-class RecommendationsLargeWidget : MusicWidgetProvider()
-class ChartsWidget : MusicWidgetProvider()
-class ChartsMediumWidget : MusicWidgetProvider()
-class ChartsLargeWidget : MusicWidgetProvider()
 class PinnedMusicWidget : ConfigurablePinnedMusicWidget()
 class PinnedMusicLargeWidget : ConfigurablePinnedMusicWidget()
 
@@ -480,19 +363,3 @@ abstract class ConfigurablePinnedMusicWidget : MusicWidgetProvider() {
     }
 }
 
-@EntryPoint
-@InstallIn(SingletonComponent::class)
-internal interface WidgetCommentDependencies {
-    fun providerRegistry(): com.ljyh.mei.source.core.ProviderRegistry
-    fun onlineRepository(): com.ljyh.mei.source.shared.SharedOnlineRepository
-}
-
-internal fun decodeWidgetContent(value: String): com.ljyh.mei.source.api.ContentRef? {
-    if (value.length > 1024) return null
-    val uri = Uri.parse(value)
-    if (uri.scheme != "meilox" || uri.authority != "widget-content" || uri.query != null || uri.fragment != null) return null
-    val parts = uri.pathSegments
-    if (parts.size != 3 || parts.any(String::isBlank)) return null
-    val (provider, type, id) = parts
-    return sourceContentRef(provider, type, id)
-}

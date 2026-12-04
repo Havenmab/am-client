@@ -787,7 +787,7 @@ fun SourceLibraryScreen(
     val featureOwner = "$selectedId:${System.identityHashCode(provider)}:${provider?.version.orEmpty()}:${accountRevision.orEmpty()}"
     val online = remember(context) { dagger.hilt.android.EntryPointAccessors.fromApplication(context, SourceLibraryOnlineEntryPoint::class.java) }
     val historyViewModel: HistoryViewModel? = if (page == LibraryPage.History && !showArtists) sourceLibraryFeatureViewModel("library-history:$featureOwner") {
-        HistoryViewModel(online.history(), online.repository().screen("library-history", selectedId))
+        HistoryViewModel(online.history())
     } else null
     val historyState = historyViewModel?.state?.collectAsState()?.value ?: HistoryUiState()
     val ownState = if (!hasCoreCollection) SourceContentState(providerId = selectedId)
@@ -1040,7 +1040,6 @@ fun SourceLibraryScreen(
 @dagger.hilt.EntryPoint
 @dagger.hilt.InstallIn(dagger.hilt.components.SingletonComponent::class)
 internal interface SourceLibraryOnlineEntryPoint {
-    fun repository(): com.ljyh.mei.source.shared.SharedOnlineRepository
     fun history(): com.ljyh.mei.di.repository.HistoryRepository
 }
 

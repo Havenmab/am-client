@@ -19,20 +19,10 @@ import com.ljyh.mei.playback.seekToPreviousTrack
 import com.ljyh.mei.playback.playbackOrderIndices
 import com.ljyh.mei.playback.queue.ListQueue
 import com.ljyh.mei.playback.toSystemLyricSong
-import com.ljyh.mei.source.api.ContentType
-import com.ljyh.mei.source.api.LibraryCollection
 import com.ljyh.mei.source.api.PageRequest
-import com.ljyh.mei.source.api.PlaylistRef
-import com.ljyh.mei.source.api.SourceCapability
-import com.ljyh.mei.source.api.SourceErrorCode
-import com.ljyh.mei.source.api.SourceException
-import com.ljyh.mei.source.api.SourceItem
-import com.ljyh.mei.source.api.SourcePage
-import com.ljyh.mei.source.api.SourcePlaylist
 import com.ljyh.mei.source.api.Track
 import com.ljyh.mei.source.api.TrackRef
 import com.ljyh.mei.source.api.TrackRefCodec
-import com.ljyh.mei.source.core.SourcePreferences
 import com.ljyh.mei.source.core.SourceRouter
 import com.ljyh.mei.utils.dataStore
 import com.ljyh.mei.utils.lyric.LyricManager
@@ -46,7 +36,6 @@ import kotlin.math.roundToInt
 internal class MeiloXTools @Inject constructor(
     @ApplicationContext private val context: Context,
     private val router: SourceRouter,
-    private val preferences: SourcePreferences,
     private val history: HistoryRepository,
     private val lyrics: Lazy<LyricManager>,
 ) {
@@ -91,25 +80,6 @@ internal class MeiloXTools @Inject constructor(
                     addProperty("total", order.size)
                 }
             }
-            "search_catalog" -> {
-                val provider = provider(args, search = true)
-                checkPermission()
-                router.search(provider, args.string("query")!!, ContentType.TRACK, page).let { result ->
-                    pageJson(result, page) { item -> (item as SourceItem.TrackItem).track.toJson() }
-                        .apply { addProperty("providerId", provider) }
-                }
-            }
-            "list_user_playlists" -> {
-                val provider = provider(args)
-                checkPermission()
-                val result = router.library(provider, LibraryCollection.CREATED_PLAYLISTS, page)
-                pageJson(result, page) { (it as SourceItem.PlaylistItem).playlist.toJson() }
-            }
-            "get_playlist_tracks" -> {
-                val playlist = playlist(args)
-                checkPermission()
-                pageJson(router.playlistTracks(playlist, page), page, Track::toJson)
-            }
             "get_listening_history" -> {
                 val items = history.getRecentSongs(page.limit + 1, page.offset)
                 checkPermission()
@@ -147,26 +117,6 @@ internal class MeiloXTools @Inject constructor(
                 audio.setStreamVolume(AudioManager.STREAM_MUSIC, level, 0)
                 accepted()
             }
-            "like_track" -> {
-                val ref = decodeTrack(args.string("trackId")!!)
-                checkPermission()
-                router.setLiked(ref, args.flag("liked"))
-                accepted()
-            }
-            "create_playlist" -> {
-                val provider = provider(args)
-                checkPermission()
-                router.createPlaylist(provider, args.string("title")!!, args.string("description")).toJson()
-            }
-            "modify_playlist_tracks" -> {
-                val playlist = playlist(args)
-                val refs = args.trackRefs().distinct()
-                if (refs.any { it.providerId != playlist.providerId }) throw McpToolError("Tracks must belong to the playlist's provider")
-                checkPermission()
-                if (args.string("action") == "add") router.addTracks(playlist, refs)
-                else router.removeTracks(playlist, refs)
-                accepted()
-            }
             else -> playbackCommand(tool, args, playback, checkPermission)
         }
     }
@@ -182,35 +132,17 @@ internal class MeiloXTools @Inject constructor(
         } ?: return JsonObject()
         val (item, data, position) = snapshot
         val lines = item.metadata?.toSystemLyricSong(data)?.lyrics.orEmpty()
-        if (lines.isNotEmpty()) {
-            val slice = lines.asSequence().drop(page.offset).take(page.limit).map { line ->
-                jsonObject {
-                    addProperty("startMs", line.begin)
-                    addProperty("endMs", line.end)
-                    addProperty("text", line.text?.take(256))
-                    addProperty("translation", line.translation?.take(256))
-                }
-            }.toList()
-            return pageJson(slice, page.offset, page.offset + slice.size < lines.size).apply {
-                addProperty("trackId", item.mediaId)
-                addProperty("positionMs", position)
-            }
-        }
-        val providerLyrics = try {
-            checkPermission()
-            router.lyrics(decodeTrack(item.mediaId))
-        } catch (error: SourceException) {
-            if (error.code == SourceErrorCode.UNSUPPORTED) null else throw error
-        }
-        return playback.use { service ->
-            checkPermission()
-            if (service.player.currentMediaItem?.mediaId != item.mediaId) throw McpToolError("The track changed while loading lyrics")
+        val slice = lines.asSequence().drop(page.offset).take(page.limit).map { line ->
             jsonObject {
-                addProperty("trackId", item.mediaId)
-                addProperty("positionMs", service.player.currentPosition)
-                addProperty("text", providerLyrics?.text?.take(48_000))
-                addProperty("translation", providerLyrics?.translation?.take(24_000))
+                addProperty("startMs", line.begin)
+                addProperty("endMs", line.end)
+                addProperty("text", line.text?.take(256))
+                addProperty("translation", line.translation?.take(256))
             }
+        }.toList()
+        return pageJson(slice, page.offset, page.offset + slice.size < lines.size).apply {
+            addProperty("trackId", item.mediaId)
+            addProperty("positionMs", position)
         }
     }
 
@@ -269,19 +201,6 @@ internal class MeiloXTools @Inject constructor(
         }
     }
 
-    private suspend fun provider(args: JsonObject, search: Boolean = false): String {
-        router.registry.awaitInitialized()
-        args.string("providerId")?.let { return router.registry.requireProvider(it).id }
-        val settings = preferences.snapshot()
-        if (!search) return router.registry.requireProvider(settings.preferredBrowseProvider).id
-        val preferred = router.registry.provider(settings.preferredSearchProvider)
-        if (preferred != null && SourceCapability.SEARCH in preferred.capabilities) return preferred.id
-        return router.registry.providers.value.firstOrNull { SourceCapability.SEARCH in it.capabilities && router.registry.provider(it.id) === it }?.id
-            ?: throw McpToolError("No searchable music source is available")
-    }
-
-    private suspend fun playlist(args: JsonObject) = PlaylistRef(provider(args), args.string("playlistId")!!)
-
     private fun JsonObject.trackRefs() = getAsJsonArray("trackIds").map { decodeTrack(it.asString) }
     private fun decodeTrack(id: String): TrackRef = TrackRefCodec.decode(id) ?: throw McpToolError("Invalid MeiloX track ID")
 
@@ -310,19 +229,6 @@ private fun MediaItem.toJson() = metadata?.toSourceTrack()?.toJson() ?: jsonObje
     addProperty("title", mediaMetadata.title?.toString()?.take(256))
     addProperty("artists", mediaMetadata.artist?.toString()?.take(512))
 }
-
-private fun SourcePlaylist.toJson() = jsonObject {
-    addProperty("playlistId", ref.playlistId)
-    addProperty("providerId", ref.providerId)
-    addProperty("title", title.take(256))
-    addProperty("trackCount", trackCount)
-}
-
-private fun <T> pageJson(page: SourcePage<T>, request: PageRequest, map: (T) -> JsonObject) =
-    pageJson(page.items.take(request.limit).map(map), request.offset, page.hasMore).apply {
-        val cursor = page.nextCursor?.takeIf { it.isNotBlank() && it.length <= 4096 && it != request.cursor }
-        if (page.hasMore && cursor != null) addProperty("nextCursor", cursor)
-    }
 
 private fun pageJson(items: List<JsonObject>, offset: Int, hasMore: Boolean) = jsonObject {
     add("items", items.jsonArray())
