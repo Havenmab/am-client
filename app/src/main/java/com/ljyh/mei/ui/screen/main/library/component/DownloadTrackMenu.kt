@@ -55,13 +55,13 @@ internal fun DownloadTrackMenu(
                 ))
             }
         }
-    }
-    onShare?.let { action ->
-        headerActions += GlasmioCascadingMenuItem(
-            title = stringResource(R.string.track_action_share),
-            systemName = "square.and.arrow.up.fill",
-            onClick = action,
-        )
+        onShare?.let { action ->
+            add(GlasmioCascadingMenuItem(
+                title = stringResource(R.string.track_action_share),
+                systemName = "square.and.arrow.up.fill",
+                onClick = action,
+            ))
+        }
     }
     val items = buildList {
         if (canPlay) {
