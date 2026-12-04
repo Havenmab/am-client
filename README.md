@@ -4,9 +4,11 @@ Apple Music 风格的 Android 客户端。基于 [MeiloX](https://github.com/Mei
 
 ## 状态
 
-- 阶段 1：导入 MeiloX 基线，验证构建。
-- 阶段 2：去除非 Apple Music 音源。
-- 阶段 3：接入 Apple Music 音源。
+- 阶段 1：导入 MeiloX 基线，验证构建。已完成。
+- 阶段 2：去除非 Apple Music 音源。已完成：网易云、QQ、插件体系、脚本沙箱、跨音源回退、网易专属功能与小组件都已删除。
+- 阶段 3：接入 Apple Music 音源。未开始。
+
+目前只有本地音乐可播；首页、发现、搜索的在线内容要等 Apple Music 音源。
 
 ## 构建
 
