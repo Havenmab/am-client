@@ -17,3 +17,4 @@ dependencyResolutionManagement {
 rootProject.name = "am-client"
 include(":app")
 include(":core", ":data", ":player", ":design")
+include(":lyrics")

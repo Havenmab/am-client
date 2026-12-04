@@ -57,6 +57,7 @@ dependencies {
     implementation(project(":data"))
     implementation(project(":player"))
     implementation(project(":design"))
+    implementation(project(":lyrics"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
