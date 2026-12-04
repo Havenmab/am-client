@@ -102,7 +102,7 @@ android {
     }
     defaultConfig {
         applicationId = providers.gradleProperty("mei.applicationId")
-            .orElse("com.neoruaa.meilox")
+            .orElse("com.havenmab.amclient")
             .get()
         minSdk = 31
         targetSdk = 37

@@ -24,3 +24,9 @@ temp/
 /ncm_workspace
 /accounts
 /.local-research/
+agent-notes/
+.secrets/
+*.apk
+*.aab
+*.jks
+*.keystore

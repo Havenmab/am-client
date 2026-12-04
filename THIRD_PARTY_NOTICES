@@ -1,3 +1,19 @@
+am-client
+---------
+
+am-client as a whole is distributed under the GNU Affero General Public License,
+version 3 only (see LICENSE). It is based on MeiloX
+(https://github.com/MeiloX/MeiloX, commit e4ce5dafcb5d7f18fcdc855cc0151e8295f66269);
+the MeiloX-derived code remains available under the GNU General Public License,
+version 3 (see licenses/GPL-3.0.txt). The notices below are MeiloX's and remain
+in effect for the imported code.
+
+LyricKt (lyrics/)
+-----------------
+
+lyrics/ is vendored from https://github.com/Zennmn/LyricKt (AGPL-3.0-only); see
+lyrics/LICENSE, lyrics/UPSTREAM.md and the upstream THIRD_PARTY_NOTICES.md.
+
 Third-Party Notices
 ===================
 

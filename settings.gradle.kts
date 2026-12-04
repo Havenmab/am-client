@@ -39,6 +39,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "music"
 include(":app")
+include(":lyrics")
 
 // Local and CI source builds use a sibling checkout; CI provisions its pinned revision.
 if (providers.gradleProperty("glasmio.source").orNull == "true") {
