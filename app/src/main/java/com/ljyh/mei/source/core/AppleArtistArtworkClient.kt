@@ -6,15 +6,24 @@ import com.google.gson.JsonParseException
 import com.google.gson.JsonParser
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.SourceException
-import com.ljyh.mei.source.script.ScriptNetworkPolicy
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.Proxy
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 
 private const val MAX_ARTWORK_EDGE = 8192
 private const val LOGO_SIZE_BUCKET_PX = 128
@@ -55,11 +64,23 @@ internal fun AppleArtistLogo.displayUrl(targetEdgePx: Int): String {
 
 @Singleton
 internal class AppleArtistArtworkClient @Inject constructor() : AppleArtistCatalog {
-    private val policy = ScriptNetworkPolicy(listOf(ITUNES_HOST, MUSIC_HOST))
-    private val client = policy.client.newBuilder()
-        .followRedirects(false)
-        .followSslRedirects(false)
+    private val client = OkHttpClient.Builder()
+        .dispatcher(Dispatcher().apply {
+            maxRequests = MAX_CONCURRENT_REQUESTS
+            maxRequestsPerHost = MAX_CONCURRENT_REQUESTS
+        })
+        .connectTimeout(8, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).writeTimeout(10, TimeUnit.SECONDS)
         .callTimeout(6, TimeUnit.SECONDS)
+        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+        .proxy(Proxy.NO_PROXY)
+        .dns(publicAddressDns)
+        .addInterceptor { chain ->
+            val url = chain.request().url
+            if (url.scheme != "https" || url.port != 443 || url.host !in REQUEST_HOSTS) {
+                throw SourceException(SourceErrorCode.PERMISSION_DENIED, "Apple request host is not allowed")
+            }
+            chain.proceed(chain.request())
+        }
         .build()
 
     override suspend fun searchArtists(name: String, storefront: String): List<AppleArtistCandidate> {
@@ -175,7 +196,7 @@ internal class AppleArtistArtworkClient @Inject constructor() : AppleArtistCatal
     private data class AppleResponse(val body: String = "", val location: String? = null)
 
     private suspend fun fetch(url: HttpUrl, byteLimit: Long): AppleResponse =
-        policy.exchange(client.newCall(Request.Builder().url(url).build()), {}) { response, _ ->
+        exchange(client.newCall(Request.Builder().url(url).build())) { response ->
             if (response.isRedirect) {
                 val location = response.header("Location") ?: throw IOException("Invalid Apple redirect")
                 return@exchange AppleResponse(location = location)
@@ -194,6 +215,36 @@ internal class AppleArtistArtworkClient @Inject constructor() : AppleArtistCatal
             }
             AppleResponse(body = source.readUtf8())
         }
+
+    /** Cancellation owns the socket until the response body has been consumed. */
+    private suspend fun <T> exchange(call: Call, consume: (Response) -> T): T =
+        suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, error: IOException) {
+                    if (continuation.isActive) continuation.resumeWithException(networkFailure(error))
+                }
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        val value = response.use { active ->
+                            if (!continuation.isActive) throw CancellationException("Apple request ended")
+                            val consumed = consume(active)
+                            if (!continuation.isActive) throw CancellationException("Apple request ended")
+                            consumed
+                        }
+                        continuation.resume(value) { _, _, _ -> }
+                    } catch (error: Throwable) {
+                        if (continuation.isActive) continuation.resumeWithException(
+                            if (error is IOException && error !is SourceException) networkFailure(error) else error,
+                        )
+                    }
+                }
+            })
+        }
+
+    private fun networkFailure(error: IOException): Throwable = SourceException(
+        if (error is InterruptedIOException) SourceErrorCode.TIMEOUT else SourceErrorCode.NETWORK,
+    )
 
     private fun canonicalArtistPage(value: String?, artistId: String, storefront: String): HttpUrl? =
         value?.toHttpUrlOrNull()
@@ -227,6 +278,8 @@ internal class AppleArtistArtworkClient @Inject constructor() : AppleArtistCatal
     private companion object {
         const val ITUNES_HOST = "itunes.apple.com"
         const val MUSIC_HOST = "music.apple.com"
+        val REQUEST_HOSTS = setOf(ITUNES_HOST, MUSIC_HOST)
+        const val MAX_CONCURRENT_REQUESTS = 4
         const val SEARCH_LIMIT = 12
         const val SONG_LIMIT = 100
         const val SEARCH_LIMIT_BYTES = 512L * 1024

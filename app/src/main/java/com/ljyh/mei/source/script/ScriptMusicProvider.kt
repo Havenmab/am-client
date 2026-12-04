@@ -5,6 +5,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
 import com.ljyh.mei.data.model.Lyric
 import com.ljyh.mei.source.api.*
+import com.ljyh.mei.source.core.SourceContentParser
 import com.ljyh.mei.source.lyrics.NeteaseCloudLyricClient
 import com.ljyh.mei.source.shared.OnlineSessionState
 import java.io.File
@@ -134,7 +135,7 @@ internal class ScriptMusicProvider(
 
     private val operations = Mutex()
     private val gson = Gson()
-    private val parser = ScriptContentParser(id, manifest.apiVersion, playlistEditActions, features, featureRoutes) { featureArtwork(it) }
+    private val parser = SourceContentParser(id, playlistEditActions, features, featureRoutes) { featureArtwork(it) }
 
     private class CatalogRead(val provider: ScriptMusicProvider, var owner: SourceCatalogCache.Owner, var generation: Long) :
         AbstractCoroutineContextElement(Key) {
@@ -586,7 +587,7 @@ internal class ScriptMusicProvider(
 
     private suspend fun parseCatalogTrack(value: JsonObject): Track {
         if (artworkStore != null) return parser.track(value)
-        val lazyArtwork = ScriptContentParser(id, manifest.apiVersion, playlistEditActions, features, featureRoutes) { url ->
+        val lazyArtwork = SourceContentParser(id, playlistEditActions, features, featureRoutes) { url ->
             try {
                 sanitizeFeatureArtwork(JsonObject().apply { addProperty("artworkUrl", url) })
                     .asJsonObject.get("artworkUrl").asString
