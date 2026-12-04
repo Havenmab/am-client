@@ -31,6 +31,7 @@ import com.ljyh.mei.source.api.SourcePage
 import com.ljyh.mei.source.api.SourcePlaylist
 import com.ljyh.mei.source.api.Track
 import com.ljyh.mei.source.api.TrackRef
+import com.ljyh.mei.source.api.type
 import com.ljyh.mei.source.shared.accountMembership
 
 /** Validates untrusted catalog values before the UI, database, or navigation can consume them. */
