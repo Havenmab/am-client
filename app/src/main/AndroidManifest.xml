@@ -143,11 +143,6 @@
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_comment_large" />
         </receiver>
 
-        <receiver android:name=".widget.PrivateRadioWidget" android:label="@string/widget_ncm_radio" android:exported="false">
-            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
-            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_radio" />
-        </receiver>
-
         <receiver android:name=".widget.CloseFriendsWidget" android:label="@string/widget_close_friends" android:exported="false">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_close_friends" />
@@ -161,11 +156,6 @@
         <receiver android:name=".widget.VinylMusicWidget" android:label="@string/widget_vinyl" android:exported="false">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_vinyl" />
-        </receiver>
-
-        <receiver android:name=".widget.AppleRadioWidget" android:label="@string/widget_apple_radio" android:exported="false">
-            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
-            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_apple_radio" />
         </receiver>
 
         <receiver android:name=".widget.MusicShortcutsWidget" android:label="@string/widget_shortcuts" android:exported="false">

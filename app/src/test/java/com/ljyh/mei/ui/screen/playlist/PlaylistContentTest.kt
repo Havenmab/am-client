@@ -709,7 +709,6 @@ class PlaylistContentTest {
             registry.register(replacement)
 
             assertTrue(runCatching { model.detailTracks(ref) }.exceptionOrNull() is CancellationException)
-            assertNull(model.pagedQueue(SourceContentRequest.Detail(ref), provider.tracks, 0, "Playlist"))
             runCurrent()
             val current = model.detailTracks(ref)
             assertSame(replacement, current.provider)

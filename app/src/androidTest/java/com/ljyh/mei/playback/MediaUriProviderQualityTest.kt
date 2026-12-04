@@ -142,7 +142,6 @@ class MediaUriProviderQualityTest {
             assertEquals(original.ref, resolution.originTrackRef)
             assertEquals(target.ref, resolution.resolvedTrackRef)
             assertEquals("fixture", resolution.actualAudioProviderId)
-            assertFalse(canReportProviderPlayback(original.ref, resolution))
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
                 assertEquals("1", player?.currentMediaItem?.mediaId)
                 assertEquals(original.ref, player?.currentMediaItem?.metadata?.trackRef)
@@ -756,7 +755,6 @@ class MediaUriProviderQualityTest {
             assertNotNull(source.localPlaybackInfo)
             assertEquals(actual, source.resolution?.resolvedTrackRef)
             assertEquals("standard", source.resolution?.resource?.quality)
-            assertFalse(canReportProviderPlayback(origin, source.resolution))
         }
     }
 

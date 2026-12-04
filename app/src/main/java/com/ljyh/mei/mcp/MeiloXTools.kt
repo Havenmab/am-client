@@ -26,7 +26,6 @@ import com.ljyh.mei.source.api.PlaylistRef
 import com.ljyh.mei.source.api.SourceCapability
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.SourceException
-import com.ljyh.mei.source.api.SourceFeatureCapability
 import com.ljyh.mei.source.api.SourceItem
 import com.ljyh.mei.source.api.SourcePage
 import com.ljyh.mei.source.api.SourcePlaylist
@@ -77,8 +76,6 @@ internal class MeiloXTools @Inject constructor(
                             Player.REPEAT_MODE_ALL -> "repeat_all"
                             else -> "off"
                         })
-                        addProperty("personalFm", service.isFmMode() && !service.queueManager.queueAutoplayEnabled.value)
-                        addProperty("queueAutoplay", service.queueManager.queueAutoplayEnabled.value)
                     }
                 }
             }
@@ -136,19 +133,6 @@ internal class MeiloXTools @Inject constructor(
                             repeatMode = service.player.repeatMode,
                         )
                     } else service.addToQueue(items)
-                }
-                accepted()
-            }
-            "start_personal_fm" -> {
-                val provider = provider(args)
-                val capability = router.registry.provider(provider) as? SourceFeatureCapability
-                if ("personalRadio" !in capability?.features?.get("discovery").orEmpty()) {
-                    throw McpToolError("The selected source does not support personal radio")
-                }
-                playback.use { service ->
-                    checkPermission()
-                    service.queueTitle = "私人 FM"
-                    service.queueManager.startFmModeById(null, provider)
                 }
                 accepted()
             }
@@ -278,12 +262,6 @@ internal class MeiloXTools @Inject constructor(
                 "set_sleep_timer" -> {
                     val minutes = args.long("minutes")!!.toInt()
                     if (minutes == 0) service.sleepTimer.clear() else service.sleepTimer.start(minutes)
-                }
-                "set_queue_autoplay" -> {
-                    if (!service.queueManager.setQueueAutoplayEnabled(args.flag("enabled"))) {
-                        throw McpToolError("Autoplay is unavailable for the current queue")
-                    }
-                    service.schedulePlaybackSnapshot()
                 }
                 else -> throw McpToolError("Unknown tool")
             }

@@ -18,7 +18,6 @@ import com.ljyh.mei.MainActivity
 import com.ljyh.mei.data.model.api.CommentSortType
 import com.ljyh.mei.data.model.metadata
 import com.ljyh.mei.data.network.Resource
-import com.ljyh.mei.playback.PrivateFmMode
 import com.ljyh.mei.source.api.AccountRevisionCapability
 import com.ljyh.mei.source.api.SourceFeatureCapability
 import com.ljyh.mei.source.api.TrackRefCodec
@@ -58,7 +57,6 @@ internal object MusicWidgets {
     const val ACTION_LIKE = PREFIX + "LIKE"
     const val ACTION_PLAY_RECENT = PREFIX + "PLAY_RECENT"
     const val ACTION_PLAY_COLLECTION = PREFIX + "PLAY_COLLECTION"
-    const val ACTION_START_FM = PREFIX + "START_FM"
     const val ACTION_PLAY_MODE = PREFIX + "PLAY_MODE"
     const val ACTION_WIDGET_SKIN = PREFIX + "WIDGET_SKIN"
     const val ACTION_OPEN_PLAYER = PREFIX + "OPEN_PLAYER"
@@ -74,8 +72,6 @@ internal object MusicWidgets {
     const val ACTION_OPEN_COMMENTS = PREFIX + "OPEN_COMMENTS"
     const val ACTION_OPEN_PLAYLISTS = PREFIX + "OPEN_PLAYLISTS"
     const val EXTRA_MEDIA_ID = PREFIX + "MEDIA_ID"
-    const val EXTRA_RADIO_MODE = PREFIX + "RADIO_MODE"
-    const val EXTRA_RADIO_SCENE = PREFIX + "RADIO_SCENE"
     private const val EXTRA_TOKEN = PREFIX + "TOKEN"
     private const val TOKEN = "command_token"
 
@@ -132,7 +128,7 @@ internal object MusicWidgets {
         }
     }
 
-    fun publish(context: Context, player: Player, radioMode: PrivateFmMode?, supportsRadioModes: Boolean = true) {
+    fun publish(context: Context, player: Player) {
         prepare(context)
         if (families.none { it.readsPlayback }) return
         val item = player.currentMediaItem
@@ -154,8 +150,6 @@ internal object MusicWidgets {
                 player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM),
             repeatMode = player.repeatMode,
             shuffle = player.shuffleModeEnabled,
-            radioMode = radioMode,
-            supportsRadioModes = supportsRadioModes,
         )
         if (playback != next) {
             playback = next
@@ -346,17 +340,13 @@ internal object MusicWidgets {
         context: Context,
         action: String,
         mediaId: String? = null,
-        radioMode: String? = null,
-        radioScene: String? = null,
     ): PendingIntent? {
         val privateToken = token(context, create = true) ?: return null
         val intent = Intent(context, WidgetPlaybackActivity::class.java).setAction(action)
-            .setIdentifier(mediaId ?: radioScene?.let { "$radioMode:$it" } ?: radioMode)
+            .setIdentifier(mediaId)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra(EXTRA_TOKEN, privateToken)
             .putExtra(EXTRA_MEDIA_ID, mediaId)
-            .putExtra(EXTRA_RADIO_MODE, radioMode)
-            .putExtra(EXTRA_RADIO_SCENE, radioScene)
         return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
@@ -451,9 +441,7 @@ class CommentWidget : MusicWidgetProvider()
 class CommentLargeWidget : MusicWidgetProvider()
 class CloseFriendsWidget : MusicWidgetProvider()
 class CloseFriendsLargeWidget : MusicWidgetProvider()
-class PrivateRadioWidget : MusicWidgetProvider()
 class VinylMusicWidget : MusicWidgetProvider()
-class AppleRadioWidget : MusicWidgetProvider()
 class MusicShortcutsWidget : ConfigurableMusicWidget()
 class MusicShortcutsWideWidget : ConfigurableMusicWidget()
 class MusicShortcutsLargeWidget : ConfigurableMusicWidget()

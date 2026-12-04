@@ -35,8 +35,6 @@ import androidx.media3.common.util.UnstableApi
 import com.ljyh.mei.source.api.*
 import com.ljyh.mei.source.core.AppleArtistLogoResolver
 import com.ljyh.mei.source.core.PlaybackResolutionException
-import com.ljyh.mei.source.core.SourceFeatureClient
-import com.ljyh.mei.source.core.SourcePreferences
 import com.ljyh.mei.source.api.TrackRefCodec
 import com.ljyh.mei.source.core.SourceRouter
 import androidx.media3.datasource.DataSource
@@ -90,12 +88,9 @@ import com.ljyh.mei.constants.LoopPlaybackKey
 import com.ljyh.mei.constants.NotificationAction
 import com.ljyh.mei.constants.NotificationLeftActionKey
 import com.ljyh.mei.constants.NotificationRightActionKey
-import com.ljyh.mei.constants.CloudShuffleEnabledKey
 import com.ljyh.mei.constants.MusicQuality
 import com.ljyh.mei.constants.MusicQualityKey
 import com.ljyh.mei.constants.NoAudioSourceKey
-import com.ljyh.mei.constants.PrivateFmModeKey
-import com.ljyh.mei.constants.PrivateFmSceneKey
 import com.ljyh.mei.constants.RepeatModeKey
 import com.ljyh.mei.constants.UserAgent
 import com.ljyh.mei.data.model.MediaMetadata
@@ -117,7 +112,6 @@ import com.ljyh.mei.playback.CacheManager.findFullyCachedPlaybackKey
 import com.ljyh.mei.playback.CacheManager.removePlaybackEntries
 import com.ljyh.mei.playback.queue.ListQueue
 import com.ljyh.mei.playback.queue.Queue
-import com.ljyh.mei.playback.queue.SourceContentQueue
 import com.ljyh.mei.utils.CoilBitmapLoader
 import com.ljyh.mei.utils.dataStore
 import com.ljyh.mei.utils.get
@@ -125,10 +119,10 @@ import com.ljyh.mei.utils.lyric.lyricStorageKey
 import com.ljyh.mei.utils.toEnum
 import com.ljyh.mei.widget.MusicWidgets
 import com.ljyh.mei.widget.WidgetLyrics
-import com.ljyh.mei.widget.decodeWidgetContent
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -198,20 +192,14 @@ class MusicService : MediaLibraryService(),
     private var floatingLyricsActivity = WeakReference<MainActivity>(null)
     private var floatingLyricsEnabled = false
 
-    @Inject
-    lateinit var sourceFeatures: SourceFeatureClient
-    @Inject
-    lateinit var sourcePreferences: SourcePreferences
-
     lateinit var sleepTimer: SleepTimer
     lateinit var sleepTimerNotification: SleepTimerNotification
         private set
     private val serviceJob = SupervisorJob()
     var scope = CoroutineScope(Dispatchers.Main + serviceJob)
     private val automaticCachePlayback = AutomaticCachePlaybackTracker(scope)
-    private lateinit var playbackHistoryReporter: PlaybackHistoryReporter
-    private val playbackHistorySession = PlaybackHistorySession()
-    private var platformHistorySuppressedFor: String? = null
+    private var historySessionMediaId: String? = null
+    private var historySessionStartedAtMs: Long? = null
     private var playbackSnapshotJob: Job? = null
     private var periodicSnapshotJob: Job? = null
     private var playbackRestoreJob: Job? = null
@@ -263,10 +251,6 @@ class MusicService : MediaLibraryService(),
     private var openedAudioEffectSessionId = C.AUDIO_SESSION_ID_UNSET
 
     @Inject
-    lateinit var queueFeatures: SourcePlaybackFeatures
-
-
-    @Inject
     lateinit var historyRepository: HistoryRepository
 
     @Inject
@@ -296,7 +280,6 @@ class MusicService : MediaLibraryService(),
                 }
             }
         }
-        playbackHistoryReporter = PlaybackHistoryReporter { provider, scopeId -> sourceFeatures.bind(provider, scopeId) }
         equalizerConfigurationState = EqualizerConfigurationState(this, scope)
         usbAudioOutput = UsbAudioOutput(this) {
             scope.launch {
@@ -425,16 +408,7 @@ class MusicService : MediaLibraryService(),
             }
         })
 
-        queueManager = PlaybackQueueManager(
-            player, queueFeatures, scope, sourceRouter = sourceRouter,
-            serverShuffleAllowed = { true },
-        )
-        scope.launch {
-            context.dataStore.data
-                .map { it[CloudShuffleEnabledKey] ?: true }
-                .distinctUntilChanged()
-                .collect { queueManager.setCloudShuffleEnabled(it) }
-        }
+        queueManager = PlaybackQueueManager(player, scope, sourceRouter = sourceRouter)
         playbackPersistence = PlaybackPersistence(this)
         autoMixController = AutoMixController(
             context = this,
@@ -509,11 +483,6 @@ class MusicService : MediaLibraryService(),
         }
         scope.launch {
             sourceRouter.contentRevision.collect { refreshNotificationLike(force = true) }
-        }
-        scope.launch {
-            combine(sourcePreferences.settings.map { it.preferredBrowseProvider }.distinctUntilChanged(),
-                sourceRouter.registry.revision) { preferred, _ -> preferred }
-                .collect { preferred -> if (!isRestoringPlayback) publishWidgetPlayback(preferred) }
         }
         systemLyricsBridge = SystemLyricsBridge(this, player, lyricManager, mediaSession)
         flymeLyricsPublisher = FlymeStatusBarLyricsPublisher(this, player, lyricManager, flymeNotificationProvider)
@@ -601,7 +570,7 @@ class MusicService : MediaLibraryService(),
 
     internal fun runWidgetCommand(intent: Intent): Job {
         val replacesQueue = when (intent.action) {
-            MusicWidgets.ACTION_PLAY_RECENT, MusicWidgets.ACTION_PLAY_COLLECTION, MusicWidgets.ACTION_START_FM -> true
+            MusicWidgets.ACTION_PLAY_RECENT, MusicWidgets.ACTION_PLAY_COLLECTION -> true
             else -> false
         }
         if (replacesQueue) widgetQueueCommandJob?.cancel()
@@ -653,80 +622,18 @@ class MusicService : MediaLibraryService(),
                 ))
             }
             MusicWidgets.ACTION_PLAY_COLLECTION -> if (mediaId != null) playWidgetCollection(mediaId)
-            MusicWidgets.ACTION_START_FM -> startWidgetRadio(
-                intent.getStringExtra(MusicWidgets.EXTRA_RADIO_MODE),
-                intent.getStringExtra(MusicWidgets.EXTRA_RADIO_SCENE),
-            )
-        }
-    }
-
-    private suspend fun startWidgetRadio(requestedMode: String?, requestedScene: String?) {
-        val preferences = dataStore.data.firstOrNull()
-        val savedScene = PrivateFmScene.decode(preferences?.get(PrivateFmSceneKey))
-        val savedMode = PrivateFmMode.entries.firstOrNull { it.storageKey == preferences?.get(PrivateFmModeKey) }
-            ?.takeUnless { it == PrivateFmMode.SCENE && savedScene == null } ?: PrivateFmMode.DEFAULT
-        val selectedMode = if (requestedMode == null) savedMode else PrivateFmMode.entries
-            .firstOrNull { it.name == requestedMode || it.storageKey == requestedMode } ?: return
-        sourceRouter.registry.awaitInitialized()
-        val owner = widgetRadioOwner(sourcePreferences.snapshot().preferredBrowseProvider) ?: return
-        val supportsModes = queueFeatures.supportsPrivateFmModes(owner.id)
-        val mode = if (supportsModes) selectedMode else PrivateFmMode.DEFAULT
-        if (owner.id == queueManager.fmProviderId && queueManager.isFmMode && queueManager.similarFmSourceIds == null &&
-            (!supportsModes || mode == savedMode && (requestedScene == null || requestedScene.equals(savedScene?.code, ignoreCase = true))) &&
-            queueManager.privateFmError.value == null && player.currentMediaItem != null
-        ) {
-            if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition()
-            if (player.playbackState == Player.STATE_IDLE) player.prepare()
-            player.play()
-            return
-        }
-        val scene = when {
-            mode != PrivateFmMode.SCENE -> null
-            requestedScene == null || requestedScene.equals(savedScene?.code, ignoreCase = true) -> savedScene ?: return
-            else -> queueManager.loadPrivateFmScenes(owner.id)
-                .firstOrNull { it.code.equals(requestedScene, ignoreCase = true) } ?: return
-        }
-        if (supportsModes && (mode != savedMode || scene != savedScene)) dataStore.edit {
-            it[PrivateFmModeKey] = mode.storageKey
-            if (scene != null) it[PrivateFmSceneKey] = scene.encode() else it.remove(PrivateFmSceneKey)
-        }
-        if (supportsModes) queueManager.setPrivateFmMode(mode, scene, refreshActiveSession = false)
-        val build = queueManager.startFmModeById(null, providerId = owner.id)
-        build.awaitWidgetQueue()
-        if (!build.isCancelled && queueManager.privateFmError.value == null) {
-            queueTitle = getString(R.string.widget_radio)
         }
     }
 
     private suspend fun playWidgetCollection(playlistId: String) {
-        val ref = decodeWidgetContent(playlistId)
-        if (ref != null) {
-            sourceRouter.registry.awaitInitialized()
-            when (ref) {
-                is PlaylistRef, is AlbumRef -> playWidgetQueue(SourceContentQueue(sourceRouter, ref, title = null))
-                is TrackRef -> {
-                    val track = sourceRouter.getTrack(ref) ?: return
-                    val item = track.toMediaMetadata().toMediaItem()
-                    playWidgetQueue(ListQueue("widget-track", track.title, listOf(item.mediaId to item)))
-                }
-                else -> Unit
-            }
-            return
-        }
         val playlist = widgetPlaylistRepository.getPlaylist(playlistId) ?: return
-        val queue = if (playlist.providerId != ProviderIds.LOCAL) {
-            val ref = PlaylistRef(playlist.providerId, playlist.providerPlaylistId.ifBlank { playlist.id })
-            SourceContentQueue(sourceRouter, ref, playlist.title)
-        } else {
-            if (playlist.type !in setOf(PlaylistType.USER, PlaylistType.FOLDER)) return
-            val ids = widgetPlaylistTracks.getSongIdsByPlaylist(playlistId).firstOrNull().orEmpty()
-            val items = ids.mapNotNull { id ->
-                TrackRefCodec.decode(id)?.let { TrackRefCodec.mediaId(it) to null }
-            }
-            if (items.isEmpty()) return
-            ListQueue(id = "widget-playlist:$playlistId", title = playlist.title, items = items)
+        if (playlist.type !in setOf(PlaylistType.USER, PlaylistType.FOLDER)) return
+        val ids = widgetPlaylistTracks.getSongIdsByPlaylist(playlistId).firstOrNull().orEmpty()
+        val items = ids.mapNotNull { id ->
+            TrackRefCodec.decode(id)?.let { TrackRefCodec.mediaId(it) to null }
         }
-        playWidgetQueue(queue)
+        if (items.isEmpty()) return
+        playWidgetQueue(ListQueue(id = "widget-playlist:$playlistId", title = playlist.title, items = items))
     }
 
     private suspend fun playWidgetQueue(queue: Queue) {
@@ -749,23 +656,9 @@ class MusicService : MediaLibraryService(),
         if (MusicWidgets.hasLikeWidgets(this)) refreshNotificationLike()
     }
 
-    private fun widgetRadioOwner(preferred: String?): MusicProvider? {
-        val ready = sourceRouter.registry.providers.value.filter {
-            it.status == SourceStatus.READY && "personalRadio" in (it as? SourceFeatureCapability)?.features
-                ?.get("discovery").orEmpty()
-        }
-        val current = player.currentMetadata?.trackRef?.providerId
-            ?: player.currentMediaItem?.mediaId?.let { TrackRefCodec.decode(it)?.providerId }
-        return ready.firstOrNull { it.id == queueManager.fmProviderId } ?: ready.firstOrNull { it.id == current }
-            ?: ready.firstOrNull { it.id == preferred } ?: ready.firstOrNull()
-    }
-
-    private fun publishWidgetPlayback(preferred: String? = sourcePreferences.latest?.preferredBrowseProvider) {
+    private fun publishWidgetPlayback() {
         if (!::queueManager.isInitialized) return
-        val personalRadio = queueManager.isFmMode && queueManager.similarFmSourceIds == null
-        val supportsModes = widgetRadioOwner(preferred)?.id?.let(queueFeatures::supportsPrivateFmModes) == true
-        val radio = if (supportsModes) queueManager.privateFmMode.value else PrivateFmMode.DEFAULT
-        MusicWidgets.publish(this, player, radio.takeIf { personalRadio }, supportsModes)
+        MusicWidgets.publish(this, player)
     }
 
     private fun syncWidgetProgress() {
@@ -832,7 +725,6 @@ class MusicService : MediaLibraryService(),
                 val (preferences, restoredState) = withContext(Dispatchers.IO) {
                     val preferences = context.dataStore.data.firstOrNull() ?: return@withContext null
                     val restored = playbackPersistence.load()?.withRestorePreferences(preferences)?.let { snapshot ->
-                        if (snapshot.isFmMode) sourceRouter.registry.awaitInitialized()
                         val items = playbackPersistence.restoreItems(snapshot)
                         val current = items.getOrNull(snapshot.currentIndex.coerceIn(0, items.lastIndex.coerceAtLeast(0)))
                         val online = getSystemService(ConnectivityManager::class.java)?.let { it.activeNetwork != null } ?: true
@@ -847,10 +739,6 @@ class MusicService : MediaLibraryService(),
                 if (player.mediaItemCount > 0 || queueTitle != null) return@launch
                 applyAudioOutputMode(preferences[AudioOutputModeKey].toEnum(AudioOutputMode.AudioTrack))
                 player.setHandleAudioFocus(!(preferences[AllowConcurrentPlaybackKey] ?: false))
-                val scene = PrivateFmScene.decode(preferences[PrivateFmSceneKey])
-                val mode = PrivateFmMode.entries.firstOrNull { it.storageKey == preferences[PrivateFmModeKey] }
-                    ?.takeUnless { it == PrivateFmMode.SCENE && scene == null } ?: PrivateFmMode.DEFAULT
-                queueManager.setPrivateFmMode(mode, scene, refreshActiveSession = false)
                 val snapshot = restoredState?.first
                 if (snapshot != null && snapshot.items.isNotEmpty()) {
                     val restoredItems = restoredState.second
@@ -862,18 +750,13 @@ class MusicService : MediaLibraryService(),
                         restoredIndex,
                         snapshot.positionMs.coerceAtLeast(0L),
                     )
-                    queueManager.restoreFmMode(
-                        snapshot.isFmMode, snapshot.similarFmSourceIds, snapshot.queueAutoplayEnabled, snapshot.fmProviderId,
-                    )
-                    queueManager.restoreQueueAutoplayStartIndex(snapshot.queueAutoplayStartIndex)
                     player.repeatMode = snapshot.repeatMode.coerceIn(
                         Player.REPEAT_MODE_OFF,
                         Player.REPEAT_MODE_ALL,
                     )
                     snapshot.shuffleOrder?.takeIf { it.isPlaybackPermutation(restoredItems.size) }
                         ?.let { player.setPlaybackOrder(it) }
-                    player.shuffleModeEnabled = snapshot.shuffleModeEnabled &&
-                        (!snapshot.isFmMode || snapshot.queueAutoplayEnabled)
+                    player.shuffleModeEnabled = snapshot.shuffleModeEnabled
                     queueManager.restorePlaylistSource(snapshot.playlistSource)
                     if (restoredState.third) {
                         player.playWhenReady = snapshot.playWhenReady
@@ -881,7 +764,6 @@ class MusicService : MediaLibraryService(),
                     } else {
                         deferredRestorePrepare = true
                     }
-                    queueManager.restoreSourceContentQueue(snapshot.sourceContentContext, snapshot.queueTitle)
                     Timber.tag("MusicService").d(
                         "Restored playback snapshot -> items: ${restoredItems.size}, " +
                             "index: $restoredIndex, position: ${snapshot.positionMs}, " +
@@ -926,13 +808,7 @@ class MusicService : MediaLibraryService(),
         val snapshot = playbackPersistence.capture(
             player = player,
             queueTitle = queueTitle,
-            isFmMode = queueManager.isFmMode,
             playlistSource = queueManager.playlistSource,
-            similarFmSourceIds = queueManager.similarFmSourceIds,
-            fmProviderId = queueManager.fmProviderId,
-            queueAutoplayEnabled = queueManager.queueAutoplayEnabled.value,
-            queueAutoplayStartEntryId = queueManager.queueAutoplayStartEntryId.value,
-            sourceContentContext = queueManager.captureSourceContentContext(),
         )
         withContext(NonCancellable) {
             runCatching { playbackPersistence.save(snapshot) }
@@ -942,12 +818,7 @@ class MusicService : MediaLibraryService(),
 
     private fun persistPlaybackSnapshotBlocking() {
         if (isRestoringPlayback || !::playbackPersistence.isInitialized) return
-        val snapshot = playbackPersistence.capture(
-            player, queueTitle, queueManager.isFmMode, queueManager.playlistSource,
-            queueManager.similarFmSourceIds,
-            queueManager.queueAutoplayEnabled.value, queueManager.queueAutoplayStartEntryId.value,
-            queueManager.captureSourceContentContext(), fmProviderId = queueManager.fmProviderId,
-        )
+        val snapshot = playbackPersistence.capture(player, queueTitle, queueManager.playlistSource)
         runCatching {
             runBlocking(Dispatchers.IO) { playbackPersistence.save(snapshot) }
         }.onFailure { Timber.tag("MusicService").w(it, "Unable to save final playback snapshot") }
@@ -995,11 +866,6 @@ class MusicService : MediaLibraryService(),
         if (source.cacheKey?.let { mediaUriProvider.isRejectedCachedSource(mediaId, it) } == true) return
         val isLocal = source.localPlaybackInfo != null
         currentPlaybackResolution.value = source.resolution
-        source.resolution?.let { resolution ->
-            if (!canReportProviderPlayback(resolution.originTrackRef, resolution)) {
-                platformHistorySuppressedFor = mediaId
-            }
-        }
         isPlayingLocalSource.value = isLocal
         if (isLocal) localPlaybackInfo.value = source.localPlaybackInfo ?: LocalPlaybackInfo()
         val quality = source.actualQuality.takeIf { !isLocal }?.let { actual ->
@@ -1136,12 +1002,7 @@ class MusicService : MediaLibraryService(),
     override fun onPlaybackStateChanged(playbackState: Int) {
         if (playbackState != Player.STATE_IDLE) deferredRestorePrepare = false
         if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
-            recordPlaybackDuration(
-                playbackHistorySession.finish(
-                    SystemClock.elapsedRealtime(),
-                    endReason = if (playbackState == Player.STATE_ENDED) "playend" else "interrupt",
-                ),
-            )
+            historySessionStartedAtMs = null
         }
     }
 
@@ -1227,15 +1088,16 @@ class MusicService : MediaLibraryService(),
                     Timber.tag("MusicService").e(error, "record automatic cache playback error")
                 }
             }
-            val update = playbackHistorySession.update(
-                mediaId = mediaItem?.mediaId,
-                isPlaying = player.isPlaying,
-                wallClockMs = System.currentTimeMillis(),
-                realtimeMs = SystemClock.elapsedRealtime(),
-            )
-            recordPlaybackDuration(update.completed)
-            if (update.startedAtMs != null && mediaItem != null) {
-                recordPlaybackStart(mediaItem, update.startedAtMs)
+            if (player.isPlaying && mediaItem != null) {
+                if (historySessionMediaId != mediaItem.mediaId) {
+                    historySessionMediaId = mediaItem.mediaId
+                    historySessionStartedAtMs = null
+                }
+                if (historySessionStartedAtMs == null) {
+                    val startedAt = System.currentTimeMillis()
+                    historySessionStartedAtMs = startedAt
+                    recordPlaybackStart(mediaItem, startedAt)
+                }
             }
         }
         if (events.containsAny(EVENT_TIMELINE_CHANGED, EVENT_POSITION_DISCONTINUITY)) {
@@ -1330,7 +1192,7 @@ class MusicService : MediaLibraryService(),
                 ?.filter(String::isNotBlank)
                 ?.takeIf(List<String>::isNotEmpty)
             ?: listOf("未知歌手")
-        val storageId = playbackHistoryStorageId(mediaItem.mediaId, trackMetadata?.isLocal == true)
+        val storageId = localHistoryStorageId(mediaItem.mediaId, trackMetadata?.isLocal == true)
         val storedSong = songRepository.getSong(storageId).firstOrNull()
         val title = metadata.title?.toString().orEmpty().ifBlank {
             storedSong?.title ?: "未知标题"
@@ -1361,42 +1223,22 @@ class MusicService : MediaLibraryService(),
         historyRepository.addToHistory(song, playedAt)
     }
 
-    private fun MediaItem.playbackHistoryTrackOrNull(): TrackRef? {
-        val metadata = metadata ?: return null
-        if (metadata.isPodcast || metadata.isLocal) return null
-        val ref = metadata.trackRef
-        val actual = mediaUriProvider.resolvedMediaSource(mediaId)?.resolution
-        if (platformHistorySuppressedFor == mediaId || !canReportProviderPlayback(ref, actual)) return null
-        val provider = sourceRouter.registry.provider(ref.providerId) as? SourceFeatureCapability ?: return null
-        val actions = provider.features["history"].orEmpty()
-        if ("recordPlaybackStart" !in actions && "recordPlaybackDuration" !in actions) return null
-        return ref
+    /** Device-library media IDs use a negative number while Room retains its local_ identity. */
+    private fun localHistoryStorageId(mediaId: String, isLocal: Boolean): String {
+        val number = mediaId.toLongOrNull()
+        return if (isLocal && number != null && number < 0 && number != Long.MIN_VALUE) {
+            "local_${-number}"
+        } else mediaId
     }
 
     private fun recordPlaybackStart(mediaItem: MediaItem, startedAtMs: Long) {
-        scope.launchPlaybackHistoryPersistence {
-            try { recordHistory(mediaItem, startedAtMs) }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { Timber.tag("MusicService").e(error, "add history record error") }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(Dispatchers.IO + NonCancellable) {
+                try { recordHistory(mediaItem, startedAtMs) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (error: Exception) { Timber.tag("MusicService").e(error, "add history record error") }
+            }
         }
-        val ref = mediaItem.playbackHistoryTrackOrNull() ?: return
-        val metadata = mediaItem.metadata
-        playbackHistoryReporter.recordStart(
-            mediaId = mediaItem.mediaId, ref = ref, startedAtMs = startedAtMs,
-            title = metadata?.title.orEmpty().ifBlank { mediaItem.mediaMetadata.title?.toString().orEmpty() },
-            artist = metadata?.artists?.map { it.name }?.filter(String::isNotBlank)?.joinToString(", ")
-                .orEmpty().ifBlank { mediaItem.mediaMetadata.artist?.toString().orEmpty() },
-            durationMs = metadata?.duration?.takeIf { it > 0L }
-                ?: player.duration.takeIf { it > 0L && it != C.TIME_UNSET },
-        )
-    }
-
-    private fun recordPlaybackDuration(completed: CompletedPlaybackHistorySession?) {
-        completed ?: return
-        val actual = mediaUriProvider.resolvedMediaSource(completed.mediaId)?.resolution
-        val origin = TrackRefCodec.decode(completed.mediaId) ?: return
-        if (platformHistorySuppressedFor == completed.mediaId || !canReportProviderPlayback(origin, actual)) return
-        playbackHistoryReporter.recordDuration(completed, System.currentTimeMillis())
     }
 
     private fun notificationLikeTrack(): TrackRef? {
@@ -1711,10 +1553,6 @@ class MusicService : MediaLibraryService(),
         playbackSnapshotJob?.cancel()
         artistLogoPrefetchJob?.cancel()
         automaticCachePlayback.reset()
-        if (::playbackHistoryReporter.isInitialized) {
-            recordPlaybackDuration(playbackHistorySession.finish(SystemClock.elapsedRealtime()))
-            playbackHistoryReporter.close()
-        }
         persistPlaybackSnapshotBlocking()
         CacheManager.release()
         mediaSession.release()
@@ -2098,18 +1936,9 @@ class MusicService : MediaLibraryService(),
         mediaItem?.metadata?.let { mediaUriProvider.rememberTrack(it, mediaItem.mediaId) }
         playbackFailures.onMediaItemTransition(mediaItem?.queueEntryId ?: mediaItem?.mediaId, reason)
         if (mediaItem?.mediaId != qualityMediaId) resetCurrentQualityState(mediaItem?.mediaId)
-        recordPlaybackDuration(
-            playbackHistorySession.onMediaItemTransition(
-                mediaId = mediaItem?.mediaId,
-                reason = reason,
-                realtimeMs = SystemClock.elapsedRealtime(),
-            ),
-        )
-        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT ||
-            mediaItem?.mediaId != sourceRecoveryMediaId || mediaItem?.queueEntryId != sourceRecoveryEntryId
-        ) {
-            platformHistorySuppressedFor = null
-        }
+        val startsNewHistorySession = mediaItem?.mediaId != historySessionMediaId || reason in NEW_HISTORY_SESSION_REASONS
+        historySessionMediaId = mediaItem?.mediaId
+        if (startsNewHistorySession) historySessionStartedAtMs = null
         if (mediaItem?.mediaId != sourceRecoveryMediaId || mediaItem?.queueEntryId != sourceRecoveryEntryId) {
             sourceRecoveryJob?.cancel()
             sourceRecoveryJob = null
@@ -2124,34 +1953,6 @@ class MusicService : MediaLibraryService(),
             stallRecoveryAttempts = 0
             temporaryRecoveryAttempts = 0
         }
-        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
-            reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) {
-            checkFmModeLoadMore()
-        }
-    }
-
-    private fun checkFmModeLoadMore() {
-        if (!queueManager.isFmMode) return
-
-        val current = player.currentMediaItemIndex
-        val total = player.mediaItemCount
-        val threshold = 3 // 剩余少于3首时加载
-        val remaining = if (queueManager.queueAutoplayEnabled.value) {
-            val order = player.playbackOrderIndices()
-            order.indexOf(current).takeIf { it >= 0 }?.let { order.size - it } ?: (total - current)
-        } else {
-            total - current
-        }
-
-        if (remaining <= threshold) {
-            scope.launch {
-                queueManager.fetchAndAppendFmRecommendations()
-            }
-        }
-    }
-
-    fun isFmMode(): Boolean {
-        return queueManager.isFmMode
     }
 
     companion object {
@@ -2165,6 +1966,11 @@ class MusicService : MediaLibraryService(),
         private const val STUCK_BUFFERING_TIMEOUT_MS = 30_000
         private const val PLAYBACK_SNAPSHOT_INTERVAL_MS = 5_000L
         private const val FAILURE_PROGRESS_SAMPLE_MS = 500L
+        private val NEW_HISTORY_SESSION_REASONS = setOf(
+            Player.MEDIA_ITEM_TRANSITION_REASON_AUTO,
+            Player.MEDIA_ITEM_TRANSITION_REASON_SEEK,
+            Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT,
+        )
         const val ACTION_CANCEL_SLEEP_TIMER = "com.ljyh.mei.action.CANCEL_SLEEP_TIMER"
         const val ACTION_TOGGLE_PLAYBACK = "com.ljyh.mei.action.TOGGLE_PLAYBACK"
         const val ACTION_PREVIOUS = "com.ljyh.mei.action.PREVIOUS"

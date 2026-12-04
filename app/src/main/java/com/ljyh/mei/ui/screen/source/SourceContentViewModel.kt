@@ -4,8 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
 import java.security.MessageDigest
-import com.ljyh.mei.playback.queue.Queue
-import com.ljyh.mei.playback.queue.SourceContentQueue
 import com.ljyh.mei.source.api.*
 import com.ljyh.mei.source.core.AppleArtistLogo
 import com.ljyh.mei.source.core.AppleArtistLogoResolver
@@ -781,30 +779,6 @@ class SourceContentViewModel internal constructor(
         }
     }
 
-    fun pagedQueue(value: SourceContentRequest, initialTracks: List<Track>, startIndex: Int, title: String?): Queue? {
-        val current = state.value
-        val tracks = current.items.filterIsInstance<SourceItem.TrackItem>().map { it.track }
-        if (tracks.isEmpty() || startIndex !in tracks.indices || initialTracks.size != tracks.size ||
-            tracks.indices.any { initialTracks[it].ref != tracks[it].ref } ||
-            provider(current.providerId) !== displayedProvider || provider(current.providerId)?.version != current.providerVersion) return null
-        val total = when (val detail = current.detail) {
-            is SourceItem.PlaylistItem -> detail.playlist.trackCount
-            is SourceItem.AlbumItem -> detail.album.trackCount
-            else -> null
-        }?.takeIf { it >= tracks.size && (!current.hasMore || it > tracks.size) }
-        return when (value) {
-            is SourceContentRequest.Detail -> if (value.ref is TrackRef || value.ref != current.detail?.ref) null else SourceContentQueue(
-                router, value.ref, title, tracks, startIndex, current.hasMore, current.nextCursor, current.nextOffset,
-                knownTotalCount = total, account = current.account, initialAccountRevision = current.accountRevision)
-            is SourceContentRequest.Library -> if (value.collection.type != ContentType.TRACK ||
-                value.providerId != null && value.providerId != current.providerId ||
-                (request.value as? SourceContentRequest.Library)?.collection != value.collection) null else SourceContentQueue.forLibrary(
-                router, current.providerId, value.collection, title, tracks, startIndex, current.hasMore,
-                current.nextCursor, current.nextOffset, account = current.account, initialAccountRevision = current.accountRevision)
-            else -> null
-        }
-    }
-
     fun canReorder(playlist: SourcePlaylist): Boolean {
         val current = state.value
         val editor = provider(playlist.ref.providerId) as? PlaylistEditCapability
@@ -998,22 +972,31 @@ class SourceContentViewModel internal constructor(
                 loaded.toList()
             } else if (ref is TrackRef) listOf((detail as? SourceItem.TrackItem)?.track
                 ?: throw SourceException(SourceErrorCode.INVALID_RESPONSE)) else {
-                val queue = SourceContentQueue(router, ref, displayed.title, initialTracks,
-                    hasMore = refreshedPage?.hasMore ?: (reloadDetail || displayed.hasMore),
-                    nextCursor = refreshedPage?.nextCursor ?: if (reloadDetail) null else displayed.nextCursor,
-                    nextOffset = refreshedPage?.items?.size ?: if (reloadDetail) 0 else displayed.nextOffset,
-                    pageSize = pageSize.coerceIn(1, MAX_PAGE_SIZE), knownTotalCount = total, account = base.account,
-                    initialAccountRevision = displayed.accountRevision, mediaItemFactory = { null })
-                try {
-                    while (queue.hasNextPage()) {
-                        ensureDetailCurrent(base)
-                        when (val result = queue.nextPage()) {
-                            is Queue.Result.Error -> throw result.exception ?: SourceException(SourceErrorCode.INVALID_RESPONSE)
-                            is Queue.Result.Success -> publishProgress(queue.loadedTracks(), !queue.hasNextPage(), queue.nextPageRequest())
-                        }
+                val limit = pageSize.coerceIn(1, MAX_PAGE_SIZE)
+                val loaded = initialTracks.toMutableList()
+                var hasMore = refreshedPage?.hasMore ?: (reloadDetail || displayed.hasMore)
+                var cursor = refreshedPage?.nextCursor ?: if (reloadDetail) null else displayed.nextCursor
+                var offset = refreshedPage?.items?.size ?: if (reloadDetail) 0 else displayed.nextOffset
+                val seenCursors = mutableSetOf<String>()
+                while (hasMore) {
+                    ensureDetailCurrent(base)
+                    val page = when (ref) {
+                        is AlbumRef -> router.albumTracks(ref, PageRequest(offset, limit, cursor))
+                        is ArtistRef -> router.artistTracks(ref, PageRequest(offset, limit, cursor))
+                        is PlaylistRef -> router.playlistTracks(ref, PageRequest(offset, limit, cursor))
+                        else -> throw SourceException(SourceErrorCode.UNSUPPORTED)
                     }
-                    queue.loadedTracks()
-                } finally { queue.release() }
+                    if (page.hasMore && (page.items.isEmpty() || page.nextCursor != null && !seenCursors.add(page.nextCursor))) {
+                        throw SourceException(SourceErrorCode.INVALID_RESPONSE)
+                    }
+                    loaded.addAll(page.items)
+                    offset += page.items.size
+                    cursor = page.nextCursor
+                    hasMore = page.hasMore && page.items.isNotEmpty() &&
+                        (cursor != null || total == null || loaded.size < total)
+                    publishProgress(loaded.toList(), !hasMore, PageRequest(offset, limit, cursor))
+                }
+                loaded.toList()
             }
             ensureDetailCurrent(base)
             if (expectedCount != null && tracks.size != expectedCount ||

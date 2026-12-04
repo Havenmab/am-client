@@ -95,9 +95,6 @@ class PlayerStateContainer(
     lateinit var canSkipNext: State<Boolean>
         internal set
 
-    lateinit var isFMMode: State<Boolean>
-        internal set
-
     var controlsVisible by mutableStateOf(true)
         internal set
 
@@ -157,7 +154,6 @@ fun rememberPlayerStateContainer(
     var nextMediaItem by remember(playerConnection) { mutableStateOf<MediaItem?>(null) }
     container.canSkipPrevious = playerConnection.canSkipPrevious.collectAsStateWithLifecycle()
     container.canSkipNext = playerConnection.canSkipNext.collectAsStateWithLifecycle()
-    container.isFMMode = playerConnection.isFMMode.collectAsStateWithLifecycle()
 
     container.qqLyricSearch = playerViewModel.searchResult.collectAsStateWithLifecycle()
     container.checkSongLike = playerViewModel.like.collectAsStateWithLifecycle()

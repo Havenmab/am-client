@@ -122,27 +122,22 @@ internal fun navigateSourcePlaylistEditor(nav: MeiNavigator, providerId: String,
 internal fun rememberSourceQueuePlayer(
     id: String,
     title: String,
-    viewModel: SourceContentViewModel? = null,
-    queueRequest: SourceContentRequest? = null,
     shuffle: Boolean? = null,
     preserveRepeatMode: Boolean = true,
     randomStart: Boolean = false,
 ): (List<Track>, Int) -> Unit {
     val player = LocalPlayerConnection.current
-    return remember(player, id, title, viewModel, queueRequest, shuffle, preserveRepeatMode, randomStart) {
+    return remember(player, id, title, shuffle, preserveRepeatMode, randomStart) {
         { tracks, index ->
-            if (tracks.isNotEmpty() && index in tracks.indices) {
-                val paged = queueRequest != null && !(queueRequest is SourceContentRequest.Detail && queueRequest.ref is TrackRef)
-                val queue = if (paged) viewModel?.pagedQueue(queueRequest!!, tracks, index, title) else ListQueue(
+            if (tracks.isNotEmpty() && index in tracks.indices && player != null) {
+                val queue = ListQueue(
                     id = id, title = title,
                     items = tracks.map { track -> track.toMediaMetadata().toMediaItem().let { it.mediaId to it } },
                     startIndex = index, position = 0,
                 )
-                if (queue != null && player != null) {
-                    if (preserveRepeatMode) player.playQueue(queue, shuffle = shuffle,
-                        repeatMode = player.player.repeatMode, randomStart = randomStart)
-                    else player.playQueue(queue, shuffle = shuffle, randomStart = randomStart)
-                }
+                if (preserveRepeatMode) player.playQueue(queue, shuffle = shuffle,
+                    repeatMode = player.player.repeatMode, randomStart = randomStart)
+                else player.playQueue(queue, shuffle = shuffle, randomStart = randomStart)
             }
         }
     }
@@ -251,13 +246,11 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
     var savedAttempt by remember(ref) { mutableIntStateOf(0) }
     var query by rememberSaveable(ref) { mutableStateOf("") }
     var searchActive by rememberSaveable(ref) { mutableStateOf(false) }
-    val play = rememberSourceQueuePlayer("source-${ref.providerId}-${ref.type.wireName}-${ref.contentId}", state.title,
-        viewModel = viewModel, queueRequest = SourceContentRequest.Detail(ref))
+    val play = rememberSourceQueuePlayer("source-${ref.providerId}-${ref.type.wireName}-${ref.contentId}", state.title)
     val playAll = rememberSourceQueuePlayer("source-${ref.providerId}-${ref.type.wireName}-${ref.contentId}", state.title,
-        viewModel = viewModel, queueRequest = SourceContentRequest.Detail(ref), preserveRepeatMode = false)
+        preserveRepeatMode = false)
     val shuffle = rememberSourceQueuePlayer("source-${ref.providerId}-${ref.type.wireName}-${ref.contentId}", state.title,
-        viewModel = viewModel, queueRequest = SourceContentRequest.Detail(ref), shuffle = true,
-        preserveRepeatMode = false, randomStart = true)
+        shuffle = true, preserveRepeatMode = false, randomStart = true)
     LaunchedEffect(ref) { viewModel.open(SourceContentRequest.Detail(ref), artistLogo = ref is ArtistRef) }
     val provider = providers.firstOrNull { it.id == ref.providerId && it.status == SourceStatus.READY }
     val collections = (provider as? CollectionCapability)?.takeIf {
@@ -886,8 +879,7 @@ fun SourceArtistCatalogScreen(ref: ArtistRef, albums: Boolean, viewModel: Source
     val visibleAlbums = remember(records, query.text) { records.filter { album ->
         listOf(album.title, album.artists.joinToString(" ") { it.name }).joinToString(" ").contains(query.text.trim(), true)
     } }
-    val play = rememberSourceQueuePlayer("source-artist:${ref.providerId}:${ref.artistId}", state.title,
-        viewModel, SourceContentRequest.Detail(ref))
+    val play = rememberSourceQueuePlayer("source-artist:${ref.providerId}:${ref.artistId}", state.title)
     val searchQuery = query.text.trim()
     val listState = rememberLazyListState()
     var searchSettled by remember(ref, albums, searchQuery) { mutableStateOf(searchQuery.isEmpty()) }

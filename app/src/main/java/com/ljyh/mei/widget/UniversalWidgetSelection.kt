@@ -8,7 +8,6 @@ internal enum class UniversalWidgetSelection(@StringRes val label: Int) {
     RECOMMENDATIONS(R.string.widget_discover),
     RECENT(R.string.widget_recent),
     FAVORITES(R.string.widget_favorites),
-    RADIO(R.string.widget_radio),
     DAILY(R.string.widget_daily),
     PLAYLIST_DISCOVERY(R.string.widget_universal_playlists);
 

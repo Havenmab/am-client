@@ -13,18 +13,15 @@ import android.graphics.Shader
 import android.os.SystemClock
 import android.util.LruCache
 import android.util.SizeF
-import android.view.View
 import android.widget.RemoteViews
 import androidx.core.os.BundleCompat
 import androidx.media3.common.Player
-import androidx.palette.graphics.Palette
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.size.Precision
 import coil3.toBitmap
 import com.ljyh.mei.R
-import com.ljyh.mei.playback.PrivateFmMode
 import com.ljyh.mei.source.shared.OnlineComment
 import com.ljyh.mei.ui.component.player.component.mesh.AlbumTextureProcessor
 import kotlinx.coroutines.CancellationException
@@ -144,12 +141,7 @@ internal class MusicWidgetRenderer(
                 else -> emptyList()
             }
         }
-        val playback = when {
-            !family.readsPlayback -> null
-            family in radioFamilies && content.playback.radioMode == null ->
-                WidgetPlayback(null, supportsRadioModes = content.playback.supportsRadioModes)
-            else -> content.playback
-        }
+        val playback = content.playback.takeIf { family.readsPlayback }
         val urls = (tracks.map(WidgetTrack::artwork) + listOfNotNull(playback?.track?.artwork))
             .filter(String::isNotBlank)
         val heroArtwork = when (family) {
@@ -199,7 +191,6 @@ internal class MusicWidgetRenderer(
             WidgetFamily.PLAYER, WidgetFamily.PLAYER_MINI_WIDE, WidgetFamily.PLAYER_BAR,
             WidgetFamily.PLAYER_WIDE, WidgetFamily.PLAYER_LARGE, WidgetFamily.VINYL -> player(id, frame)
             WidgetFamily.LYRICS, WidgetFamily.LYRICS_LARGE -> lyrics(frame)
-            WidgetFamily.RADIO -> radio(frame)
             WidgetFamily.NCM_RECENT -> recent(frame)
             WidgetFamily.CLOSE_FRIENDS, WidgetFamily.CLOSE_FRIENDS_LARGE ->
                 views(R.layout.widget_ncm_close_friends)
@@ -239,7 +230,6 @@ internal class MusicWidgetRenderer(
             WidgetFamily.CHARTS_LARGE -> WidgetFamily.CHARTS to AppleWidgetSize.LARGE
             WidgetFamily.PINS_LARGE -> WidgetFamily.PINS to AppleWidgetSize.LARGE
             WidgetFamily.RECOMMENDATIONS_LARGE -> WidgetFamily.RECOMMENDATIONS to AppleWidgetSize.LARGE
-            WidgetFamily.APPLE_RADIO -> WidgetFamily.APPLE_RADIO to AppleWidgetSize.LARGE
             else -> frame.family to AppleWidgetSize.MEDIUM
         }
         fun render(size: AppleWidgetSize, bounds: SizeF? = null) =
@@ -388,41 +378,6 @@ internal class MusicWidgetRenderer(
             setOnClickPendingIntent(R.id.widget_root, MusicWidgets.open(context, MusicWidgets.ACTION_OPEN_LYRICS))
         }
 
-    private fun radio(frame: Frame): RemoteViews = views(R.layout.widget_radio).apply {
-        val track = frame.playback?.track
-        val start = MusicWidgets.transport(context, MusicWidgets.ACTION_START_FM)
-        setOnClickPendingIntent(R.id.widget_root, if (track == null) start else MusicWidgets.open(context, MusicWidgets.ACTION_OPEN_PLAYER))
-        val title = track?.title?.takeIf(String::isNotBlank)
-        val artist = track?.artist.orEmpty()
-        setTextViewText(R.id.widget_title, when {
-            title == null -> text(R.string.widget_ncm_radio_welcome)
-            artist.isBlank() -> title
-            else -> "$title - $artist"
-        })
-        val mode = when (frame.playback?.radioMode) {
-            PrivateFmMode.DEFAULT -> R.string.private_fm_default_mode
-            PrivateFmMode.EXPLORE -> R.string.private_fm_explore_mode
-            PrivateFmMode.SCENE -> R.string.private_fm_scene_mode
-            else -> R.string.private_fm_familiar_mode
-        }
-        setTextViewText(R.id.widget_subtitle, text(mode))
-        val modeVisibility = if (frame.playback?.supportsRadioModes == false) View.GONE else View.VISIBLE
-        setViewVisibility(R.id.widget_subtitle, modeVisibility)
-        bindOutlinedCover(R.id.widget_artwork, frame.covers[track?.artwork], 0)
-        playButton(track, frame.playback?.playing == true, R.drawable.widget_ncm_radio_play, R.drawable.widget_ncm_radio_pause, start)
-        likeButton(track, frame.liked, R.drawable.widget_ncm_radio_like, R.drawable.widget_ncm_radio_liked)
-        val background = track?.artwork?.let { url ->
-            frame.covers[url]?.let { artwork.radioBackground(url, it) }
-        }
-        setCover(R.id.widget_radio_background, background, 0)
-        for ((view, scene) in radioSlots) {
-            setViewVisibility(view, modeVisibility)
-            setOnClickPendingIntent(
-                view, MusicWidgets.transport(context, MusicWidgets.ACTION_START_FM, radioMode = PrivateFmMode.SCENE.name, radioScene = scene),
-            )
-        }
-    }
-
     private fun comment(frame: Frame): RemoteViews =
         views(if (frame.family == WidgetFamily.COMMENT_LARGE) R.layout.widget_comment_card_large else R.layout.widget_comment_card).apply {
             val track = frame.playback?.track
@@ -480,14 +435,12 @@ internal class MusicWidgetRenderer(
             val surface = when (selection) {
                 UniversalWidgetSelection.DAILY -> R.drawable.widget_ncm_feature_daily
                 UniversalWidgetSelection.FAVORITES -> R.drawable.widget_ncm_feature_favorites
-                UniversalWidgetSelection.RADIO -> R.drawable.widget_ncm_feature_radio
                 UniversalWidgetSelection.PLAYLIST_DISCOVERY, UniversalWidgetSelection.RECOMMENDATIONS ->
                     R.drawable.widget_ncm_feature_playlists
                 UniversalWidgetSelection.RECENT -> R.drawable.widget_ncm_recent_background
             }
             setInt(R.id.widget_root, "setBackgroundResource", surface)
             val pending = when (selection) {
-                UniversalWidgetSelection.RADIO -> MusicWidgets.transport(context, MusicWidgets.ACTION_START_FM)
                 UniversalWidgetSelection.RECOMMENDATIONS, UniversalWidgetSelection.PLAYLIST_DISCOVERY ->
                     MusicWidgets.open(context, if (track == null) MusicWidgets.ACTION_OPEN_PLAYLISTS else MusicWidgets.ACTION_OPEN_CONTENT, track?.id)
                 UniversalWidgetSelection.FAVORITES -> MusicWidgets.open(context, MusicWidgets.ACTION_OPEN_FAVORITES)
@@ -557,13 +510,8 @@ internal class MusicWidgetRenderer(
             R.drawable.widget_ncm_classic_large_play, R.drawable.widget_ncm_classic_large_pause, R.drawable.widget_ncm_classic_large_previous,
             R.drawable.widget_ncm_classic_large_next, R.drawable.widget_ncm_classic_large_like, R.drawable.widget_ncm_classic_large_liked,
         )
-        val radioFamilies = setOf(WidgetFamily.RADIO, WidgetFamily.APPLE_RADIO)
         val tabletAppleFamilies = setOf(WidgetFamily.RECENT_LARGE, WidgetFamily.RECOMMENDATIONS_LARGE, WidgetFamily.CHARTS_LARGE)
         val commentFamilies = setOf(WidgetFamily.COMMENT, WidgetFamily.COMMENT_LARGE)
-        val radioSlots = listOf(
-            R.id.widget_action to "NIGHT_EMO", R.id.widget_radio_familiar to "EXERCISE",
-            R.id.widget_radio_explore to "RELAX", R.id.widget_radio_scenes to "CHEERFUL",
-        )
         val recentSlots = intArrayOf(R.id.widget_recent_one, R.id.widget_recent_two, R.id.widget_recent_three, R.id.widget_recent_four)
         val vinylSlots = intArrayOf(
             R.id.widget_vinyl_one, R.id.widget_vinyl_two, R.id.widget_vinyl_three, R.id.widget_vinyl_four, R.id.widget_vinyl_five,
@@ -588,20 +536,12 @@ internal class MusicWidgetRenderer(
         private val cached = object : LruCache<ArtworkRequest, Bitmap>(6 * 1024 * 1024) {
             override fun sizeOf(key: ArtworkRequest, value: Bitmap) = value.byteCount
         }
-        private val radioBackgrounds = LruCache<String, Bitmap>(3)
         private val miniBackgrounds = LruCache<String, Bitmap>(3)
         private val discCovers = LruCache<String, Bitmap>(4)
         private val jobs = mutableMapOf<ArtworkRequest, Job>()
         private val failed = mutableMapOf<ArtworkRequest, Long>()
 
         fun get(request: ArtworkRequest): Bitmap? = cached.get(request)
-
-        fun radioBackground(url: String, source: Bitmap): Bitmap = radioBackgrounds.get(url) ?: run {
-            val color = Palette.from(source).maximumColorCount(8).generate().getDominantColor(0xFF283248.toInt())
-            Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply {
-                eraseColor(color)
-            }.also { radioBackgrounds.put(url, it) }
-        }
 
         fun miniBackground(url: String, source: Bitmap, compact: Boolean): Bitmap {
             val key = "${if (compact) "square" else "wide"}:$url"

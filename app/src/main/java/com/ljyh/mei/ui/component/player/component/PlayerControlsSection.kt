@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.runtime.Composable
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.LayerOutsets
@@ -52,7 +51,6 @@ fun PlayerControlsSection(
     onQualityMenuVisibilityChanged: (Boolean) -> Unit = {},
     viewportBounds: Rect? = null,
 ) {
-    val isFM = playerConnection.isFMMode.collectAsStateWithLifecycle()
     val spacerHeight = controlSpacing ?: if (isCompact) 8.dp else AppleMusicDimensions.controlsGap
 
     Column(
@@ -69,7 +67,7 @@ fun PlayerControlsSection(
         ) {
             PlayerControls(
                 playerConnection = playerConnection,
-                canSkipPrevious = !isFM.value || playerConnection.player.hasPreviousMediaItem(),
+                canSkipPrevious = playerConnection.player.hasPreviousMediaItem(),
                 canSkipNext = playerConnection.player.hasNextMediaItem(),
                 isPlaying = isPlaying,
                 playbackState = playbackState,

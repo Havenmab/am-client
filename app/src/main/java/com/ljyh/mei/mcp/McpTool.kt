@@ -89,8 +89,6 @@ internal val MeiloXMcpTools = listOf(
     tool("play_tracks", "Replace the queue and start playback from track media IDs returned by MeiloX.", Playback,
         "trackIds" to tracksField),
     tool("enqueue_tracks", "Append tracks by the media IDs returned by MeiloX.", Playback, "trackIds" to tracksField),
-    tool("start_personal_fm", "Start personal radio for the selected or preferred source.", Playback, provider),
-    tool("set_queue_autoplay", "Enable or disable automatic recommendations after the queue ends.", Playback, "enabled" to toggle()),
     tool("like_track", "Set whether a track is liked, using a media ID returned by MeiloX.", Write,
         "trackId" to text(required = true, max = 1024), "liked" to toggle()),
     tool("create_playlist", "Create a playlist in the selected or preferred source.", Write, provider,

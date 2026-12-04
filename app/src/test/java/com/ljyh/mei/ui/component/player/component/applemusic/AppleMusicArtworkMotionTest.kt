@@ -123,48 +123,27 @@ class AppleMusicArtworkMotionTest {
         assertEquals("Empty-history feedback must return to the visible header", 0f, historyPull.offset, 0f)
     }
 
-    @Test fun autoplaySectionSeparatesOnlyTheDisplayedUpcomingEntries() {
-        for (count in listOf(0, 1, 2, 7)) {
-            for (current in -1 until count) {
-                for (autoplay in -1 until count) {
-                    for (inlineCurrent in listOf(false, true)) {
-                        val displayed = (0 until count).filter { !inlineCurrent || it > current }
-                        val section = playerQueueAutoplaySectionIndex(current, autoplay, displayed.size, inlineCurrent)
-                        val queuedSongs = displayed.filter { autoplay < 0 || it < autoplay }
-                        val autoplaySongs = displayed.filter { autoplay >= 0 && it >= autoplay }
-                        assertEquals("Queued songs must precede the divider", queuedSongs, displayed.take(section))
-                        assertEquals("Autoplay songs must follow the divider", autoplaySongs, displayed.drop(section))
-                    }
-                }
-            }
-        }
-    }
-
     private fun queueSnapshot(
         current: Int,
         order: List<Int> = (0..12).toList(),
         headerTop: Float = 0f,
         controlsBottom: Float = 160f,
         viewport: Float = 320f,
-        autoplayKey: String? = null,
     ) = QueueRowsSnapshot(
         entries = order.map { PhoneQueueEntry(it.toString(), MediaItem.Builder().setMediaId(it.toString()).build(), it) },
         currentKey = current.toString(),
         tops = mapOf(PlayerQueueCurrentHeaderKey to headerTop, "queue_upcoming_controls_bottom" to controlsBottom),
         viewportHeight = viewport, rowHeight = 56f, historyGap = 16f,
-        autoplayKey = autoplayKey, autoplayEnabled = autoplayKey != null, autoplayHeight = 70f,
     )
 
     @Test fun queueHeaderOffsetSurvivesLeavingTheMeasuredWindowInEitherDirection() {
-        val snapshot = queueSnapshot(4).copy(autoplayHeight = 44f)
+        val snapshot = queueSnapshot(4)
         assertEquals(200f, snapshot.copy(tops = mapOf(PlayerQueueCurrentHeaderKey to 200f))
             .headerTop(84f, 140f)!!, 0f)
         assertEquals(228f, snapshot.copy(tops = mapOf("2" to 100f)).headerTop(84f, 140f)!!, 0f)
         assertEquals(276f, snapshot.copy(tops = mapOf("5" to 500f)).headerTop(84f, 140f)!!, 0f)
-        assertEquals(260f, snapshot.copy(tops = mapOf("7" to 640f), autoplayKey = "6", autoplayEnabled = true)
-            .headerTop(84f, 140f)!!, 0f)
-        assertEquals(276f, snapshot.copy(tops = mapOf("6" to 600f), autoplayKey = "1", autoplayEnabled = true)
-            .headerTop(84f, 140f)!!, 0f)
+        assertEquals(304f, snapshot.copy(tops = mapOf("7" to 640f)).headerTop(84f, 140f)!!, 0f)
+        assertEquals(320f, snapshot.copy(tops = mapOf("6" to 600f)).headerTop(84f, 140f)!!, 0f)
         assertNull(snapshot.copy(tops = emptyMap()).headerTop(84f, 140f))
         assertEquals(-84f, snapshot.copy(tops = mapOf("queue_upcoming_controls_bottom" to 140f))
             .headerTop(84f, 140f)!!, 0f)
@@ -190,7 +169,7 @@ class AppleMusicArtworkMotionTest {
         val destination = after.rows(before.rows().keys)
         val source = before.rows(destination.keys)
         assertTrue("A neighbor below the viewport must be available before entry", "upcoming:8" in source)
-        assertTrue("The current header is never a song animation", source.values.none { it.entry?.key == "3" })
+        assertTrue("The current header is never a song animation", source.values.none { it.entry.key == "3" })
         assertFalse(destination.containsKey("upcoming:4"))
         for (progress in listOf(0f, 0.2f, 0.5f, 0.8f, 1f)) {
             val departing = queueRowPlacement(source.getValue("upcoming:4").placement, null, progress)
@@ -228,16 +207,15 @@ class AppleMusicArtworkMotionTest {
         assertEquals(328f, destination.getValue("upcoming:7").placement.top, 0f)
     }
 
-    @Test fun historyUsesTheSameStationaryFadesWithShuffleAndAutoplaySectionGeometry() {
+    @Test fun historyUsesTheSameStationaryFadesWithShuffleGeometry() {
         val order = listOf(6, 2, 7, 0, 8, 1, 3)
-        fun snapshot(current: Int) = queueSnapshot(current, order, 300f, 480f, 800f, "1")
+        fun snapshot(current: Int) = queueSnapshot(current, order, 300f, 480f, 800f)
         val before = snapshot(0).rows()
         val next = snapshot(8).rows(before.keys)
         val previous = snapshot(7).rows(before.keys)
         assertEquals(listOf("history:6", "history:2", "history:7"), before.keys.filter { it.startsWith("history:") })
-        assertEquals(536f, before.getValue("upcoming:autoplay_section").placement.top, 0f)
-        assertEquals(606f, before.getValue("upcoming:1").placement.top, 0f)
-        assertFalse(before.values.any { it.entry?.key == "0" })
+        assertEquals(536f, before.getValue("upcoming:1").placement.top, 0f)
+        assertFalse(before.values.any { it.entry.key == "0" })
         for (progress in listOf(0f, 0.25f, 0.5f, 0.75f, 1f)) {
             val entering = queueRowPlacement(null, next.getValue("history:0").placement, progress)
             assertEquals(228f, entering.top, 0f)

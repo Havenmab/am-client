@@ -95,8 +95,6 @@ fun AppleMusicTabletLayout(
     var footerHeightPx by remember { mutableIntStateOf(0) }
     var albumActionsHeightPx by remember { mutableIntStateOf(0) }
     val shuffleEnabled by stateContainer.playerConnection.shuffleModeEnabled.collectAsState()
-    val fmEnabled by stateContainer.playerConnection.isFMMode.collectAsState()
-    val autoplayEnabled by stateContainer.playerConnection.queueAutoplayEnabled.collectAsState()
     val player = stateContainer.playerConnection.player
     var repeatMode by remember(player) { mutableIntStateOf(player.repeatMode) }
     DisposableEffect(player) {
@@ -248,14 +246,9 @@ fun AppleMusicTabletLayout(
                             isSelected = shuffleEnabled,
                             iconSize = 22.dp,
                             pressedAlpha = 0.6f,
-                            enabled = !fmEnabled || autoplayEnabled,
                             showSelectedBackground = false,
                             modifier = Modifier.playerAdditiveBlend()
-                                .alpha(when {
-                                    fmEnabled && !autoplayEnabled -> 0.1f
-                                    shuffleEnabled -> 0.5f
-                                    else -> 0.2f
-                                }),
+                                .alpha(if (shuffleEnabled) 0.5f else 0.2f),
                             onClick = {
                                 stateContainer.playerConnection.service.setShuffleModeEnabled(!shuffleEnabled)
                             },

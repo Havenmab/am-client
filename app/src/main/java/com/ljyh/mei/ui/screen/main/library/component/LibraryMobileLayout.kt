@@ -400,16 +400,6 @@ fun LibraryMobileLayout(
                                             enabled = !isSearching || (!likedSongSearchLoading && likedSongsError == null),
                                             onClick = { playLikedSongs() },
                                         )
-                                        GlasmioListRow(
-                                            title = stringResource(R.string.library_heart_mode),
-                                            systemName = "heart.circle.fill",
-                                            onClick = {
-                                                val seeds = if (isSearching) {
-                                                    likedSongs.itemSnapshotList.items.map { it.id }
-                                                } else likedSongIds
-                                                playerConnection?.fmStart(seeds.randomOrNull()?.toString())
-                                            },
-                                        )
                                     }
                                 }
                                 item(key = "liked-top-divider") {
