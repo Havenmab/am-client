@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import com.google.gson.*
 import com.ljyh.mei.source.api.*
-import com.ljyh.mei.source.script.ScriptContentParser
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.net.URI
@@ -174,7 +173,7 @@ class SourceHomeFeedCache internal constructor(
 
     private suspend fun decode(value: JsonObject, owner: SourceHomeCacheOwner, provider: MusicProvider): SourceFeedPage {
         val sections = value.getAsJsonArray("sections").also { require(it.size() <= 300) }
-        val parser = ScriptContentParser(owner.providerId, 2, (provider as? PlaylistEditCapability)?.playlistEditActions.orEmpty(),
+        val parser = SourceContentParser(owner.providerId, (provider as? PlaylistEditCapability)?.playlistEditActions.orEmpty(),
             (provider as? SourceFeatureCapability)?.features.orEmpty(), (provider as? FeatureContribution)?.featureRoutes.orEmpty()) { artwork ->
             val uri = URI(artwork)
             require(uri.scheme == "file" && uri.rawAuthority.isNullOrEmpty() && uri.rawQuery == null && uri.rawFragment == null)

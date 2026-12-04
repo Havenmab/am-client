@@ -1,22 +1,47 @@
-package com.ljyh.mei.source.script
+package com.ljyh.mei.source.core
 
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
-import com.ljyh.mei.source.api.*
+import com.ljyh.mei.source.api.AlbumRef
+import com.ljyh.mei.source.api.ArtistRef
+import com.ljyh.mei.source.api.ContentType
+import com.ljyh.mei.source.api.PageRequest
+import com.ljyh.mei.source.api.PlaylistEditAction
+import com.ljyh.mei.source.api.PlaylistRef
+import com.ljyh.mei.source.api.ProviderAccountId
+import com.ljyh.mei.source.api.ProviderInstanceId
+import com.ljyh.mei.source.api.SourceAccount
+import com.ljyh.mei.source.api.SourceAccountRef
+import com.ljyh.mei.source.api.SourceAlbum
+import com.ljyh.mei.source.api.SourceAlbumInfo
+import com.ljyh.mei.source.api.SourceArtist
+import com.ljyh.mei.source.api.SourceArtistExpertise
+import com.ljyh.mei.source.api.SourceArtistInfo
+import com.ljyh.mei.source.api.SourceCategory
+import com.ljyh.mei.source.api.SourceErrorCode
+import com.ljyh.mei.source.api.SourceException
+import com.ljyh.mei.source.api.SourceFeedCard
+import com.ljyh.mei.source.api.SourceFeedLayout
+import com.ljyh.mei.source.api.SourceFeedPage
+import com.ljyh.mei.source.api.SourceFeedSection
+import com.ljyh.mei.source.api.SourceFeedTarget
+import com.ljyh.mei.source.api.SourceItem
+import com.ljyh.mei.source.api.SourcePage
+import com.ljyh.mei.source.api.SourcePlaylist
+import com.ljyh.mei.source.api.Track
+import com.ljyh.mei.source.api.TrackRef
 import com.ljyh.mei.source.shared.accountMembership
 
 /** Validates untrusted catalog values before the UI, database, or navigation can consume them. */
-internal class ScriptContentParser(
+internal class SourceContentParser(
     private val providerId: String,
-    private val apiVersion: Int,
     private val playlistActions: Set<PlaylistEditAction>,
     private val features: Map<String, Set<String>> = emptyMap(),
     private val featureRoutes: Set<String> = emptySet(),
     private val resolveArtwork: suspend (String) -> String,
 ) {
     suspend fun track(value: JsonObject): Track {
-        if (apiVersion == 1) return legacyTrack(value)
         val artists = optionalArray(value, "artists", 50).map { element ->
             if (element.isJsonPrimitive) SourceArtist(string(element, 1000)) else {
                 val artist = element.asJsonObject
@@ -33,19 +58,6 @@ internal class ScriptContentParser(
             optionalLong(value, "durationMs") ?: 0L, artwork(value), optionalText(value, "isrc", 100),
             optionalText(value, "version", 1000), optionalBoolean(value, "explicit") ?: false,
             hasAlternateVersion = optionalBoolean(value, "hasAlternateVersion") ?: false)
-    }
-
-    private suspend fun legacyTrack(value: JsonObject): Track {
-        val trackId = value.get("trackId")?.asString?.takeIf { it.isNotEmpty() && it.length <= 2048 } ?: invalid()
-        val title = value.get("title")?.asString?.takeIf { it.isNotBlank() && it.length <= 1000 } ?: invalid()
-        val artists = value.getAsJsonArray("artists")?.take(50)?.map { element ->
-            if (element.isJsonPrimitive) element.asString else element.asJsonObject.get("name")?.asString ?: invalid()
-        }.orEmpty()
-        val album = value.get("album")?.let { if (it.isJsonPrimitive) it.asString else it.asJsonObject.get("title")?.asString }.orEmpty()
-        val duration = value.get("durationMs")?.asLong ?: 0L
-        if (duration < 0 || artists.any { it.length > 1000 }) invalid()
-        return Track(TrackRef(providerId, trackId), title, artists.map { SourceArtist(it) }, SourceAlbum(album), duration,
-            artwork(value), value.get("isrc")?.asString, value.get("version")?.asString, value.get("explicit")?.asBoolean ?: false)
     }
 
     suspend fun album(value: JsonObject): SourceAlbumInfo = SourceAlbumInfo(
