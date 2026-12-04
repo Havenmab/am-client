@@ -53,7 +53,6 @@ internal data class SourceDetailTracks(
     val contentRevision: Long,
     val editableActions: Set<PlaylistEditAction> = emptySet(),
     val isComplete: Boolean = true,
-    val requiresRevalidation: Boolean = false,
 )
 
 data class SourceContentState(
@@ -222,7 +221,7 @@ class SourceContentViewModel @Inject constructor(
                             mutableState.value = state.value.copy(refreshing = false)
                             if (requested is SourceContentRequest.Detail && requested.ref is PlaylistRef &&
                                 state.value.error == null && !state.value.cachedSnapshot) {
-                                warmPlaylist(requested.ref, token, refreshing)
+                                warmPlaylist(requested.ref, token)
                             }
                         }
                     }
@@ -779,24 +778,16 @@ class SourceContentViewModel @Inject constructor(
     }
 
     /** Browsing warms the same collection snapshot used by search and bulk actions. */
-    private fun warmPlaylist(ref: PlaylistRef, token: Long, reload: Boolean) {
+    private fun warmPlaylist(ref: PlaylistRef, token: Long) {
         val browsing = state.value
         playlistPreload?.cancel()
         playlistPreload = viewModelScope.launch {
             try {
-                var complete = detailTracks(ref, pageSize = MAX_PAGE_SIZE)
+                val complete = detailTracks(ref, pageSize = MAX_PAGE_SIZE)
                 ensureDetailCurrent(complete)
                 if (token == generation) {
                     mutableState.value = state.value.copy(items = complete.tracks.map(SourceItem::TrackItem),
                         hasMore = false, nextCursor = null, nextOffset = complete.tracks.size, error = null)
-                }
-                if (complete.requiresRevalidation) {
-                    complete = detailTracks(ref, reload = true, pageSize = MAX_PAGE_SIZE)
-                    ensureDetailCurrent(complete)
-                    if (token == generation) {
-                        mutableState.value = state.value.copy(items = complete.tracks.map(SourceItem::TrackItem),
-                            hasMore = false, nextCursor = null, nextOffset = complete.tracks.size, error = null)
-                    }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {

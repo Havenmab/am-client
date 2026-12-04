@@ -1032,9 +1032,6 @@ class MainActivity : ComponentActivity() {
                                 if (playerBottomSheetState.isContentVisible) playerBottomSheetState.collapseSoft()
                                 when (action) {
                                     MusicWidgets.ACTION_OPEN_HISTORY -> openDestination(Index.History)
-                                    MusicWidgets.ACTION_OPEN_FAVORITES -> Screen.LibraryCategory.navigate(navController) {
-                                        addPath(LibraryPage.Songs.name)
-                                    }
                                     MusicWidgets.ACTION_OPEN_SEARCH -> {
                                         openSearchTab(true)
                                     }
@@ -1705,7 +1702,6 @@ class MainActivity : ComponentActivity() {
             MusicWidgets.ACTION_OPEN_PLAYER,
             MusicWidgets.ACTION_OPEN_LYRICS,
             MusicWidgets.ACTION_OPEN_HISTORY,
-            MusicWidgets.ACTION_OPEN_FAVORITES,
             MusicWidgets.ACTION_OPEN_SEARCH,
             MusicWidgets.ACTION_OPEN_LIBRARY,
             MusicWidgets.ACTION_OPEN_CONTENT,
