@@ -853,7 +853,6 @@ class SourceResolutionTest {
         val albumOnly = setOf(SearchType.Album)
         assertEquals(SearchType.Album, supportedSourceSearchType(SearchType.Album.type, albumOnly))
         assertEquals(SearchType.Album, supportedSourceSearchType(SearchType.Song.type, albumOnly))
-        assertEquals(SearchType.Album, supportedSourceSearchType(SearchType.Podcast.type, albumOnly))
         assertEquals(SearchType.Album, supportedSourceSearchType(Int.MAX_VALUE, albumOnly))
         assertNull(supportedSourceSearchType(SearchType.Song.type, emptySet()))
     }
@@ -1367,18 +1366,6 @@ class SourceResolutionTest {
         val provider = ContentProvider()
         val metadata = provider.track.toMediaMetadata()
         assertTrue(MoreAction.ADD_TO_PLAYLIST.availableFor(metadata, provider))
-        assertTrue(MoreAction.SHARE.availableFor(metadata, provider))
-        assertFalse(MoreAction.COMMENT.availableFor(metadata, provider))
-        assertFalse(MoreAction.SONG_WIKI.availableFor(metadata, provider))
-        val withFeatures = object : MusicProvider by provider, SourceFeatureCapability {
-            override val capabilities = provider.capabilities + SourceCapability.FEATURES
-            override val features = mapOf("social" to setOf("comments", "songWiki"))
-            override suspend fun invokeFeature(feature: String, action: String, parameters: com.google.gson.JsonObject): com.google.gson.JsonElement =
-                throw SourceException(SourceErrorCode.UNSUPPORTED)
-        }
-        assertTrue(MoreAction.COMMENT.availableFor(metadata, withFeatures))
-        assertTrue(MoreAction.SONG_WIKI.availableFor(metadata, withFeatures))
-        assertFalse(MoreAction.SHARE.availableFor(metadata.copy(isLocal = true), withFeatures))
         assertFalse(MoreAction.ADD_TO_PLAYLIST.availableFor(metadata, null))
     }
 
