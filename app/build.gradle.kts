@@ -142,8 +142,7 @@ android {
             isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro",
-                "netease-sdk-rules.pro"
+                "proguard-rules.pro"
             )
         }
     }
@@ -200,10 +199,8 @@ dependencies {
     implementation("io.github.neoruaa.glasmio:glasmio-scaffold:${glasmioVersion.get()}")
     implementation("io.github.neoruaa.glasmio:glasmio-preference:${glasmioVersion.get()}")
 
-    implementation(libs.androidx.webkit)
     implementation(libs.oboe)
     implementation(libs.androidx.core.ktx)
-    implementation(libs.bcprov.jdk18on)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))
@@ -214,11 +211,6 @@ dependencies {
     implementation(libs.androidx.activity.ktx)
     implementation(libs.androidx.navigation.runtime.ktx)
     implementation(libs.androidx.navigation.compose)
-    implementation(libs.androidx.camera.camera2)
-    implementation(libs.androidx.camera.lifecycle)
-    implementation(libs.androidx.camera.view)
-    implementation(libs.mlkit.barcode.scanning)
-    implementation(libs.qr.code.generator)
     implementation(libs.miuix.navigation3.ui.android)
     implementation(libs.miuix.ui.android)
     implementation(libs.androidx.navigation3.runtime)
@@ -228,10 +220,7 @@ dependencies {
     implementation(libs.annotations)
     implementation(libs.androidx.core.animation)
     implementation(libs.androidx.compose.material3.window.size.class1)
-    // Android needs the AAR's JNI libraries; the default artifact is a desktop JVM JAR.
-    implementation(variantOf(libs.zstd.jni) { artifactType("aar") })
     testImplementation(libs.junit)
-    testRuntimeOnly(libs.zstd.jni)
     testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.androidx.junit)
     // Use the public input service instead of removed InputManager reflection on API 37.
