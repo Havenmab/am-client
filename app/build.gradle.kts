@@ -164,10 +164,6 @@ android {
     }
 }
 
-configurations.all {
-    exclude("com.soywiz.korlibs.krypto","krypto-android")
-}
-
 // Local JVM tests need OkHttp's classpath PSL resource instead of Android assets.
 val okhttpJvmForUnitTests = "com.squareup.okhttp3:okhttp-jvm:${libs.versions.loggingInterceptor.get()}"
 configurations.matching { it.name.contains("UnitTest") }.configureEach {
@@ -268,9 +264,6 @@ dependencies {
     implementation(libs.ktor.client.android)
     implementation(libs.kotlinx.serialization.core)
 
-    implementation(libs.korlibs.crypto){
-        exclude("com.soywiz.korlibs.krypto", "krypto-android")
-    }
     implementation(libs.logging.interceptor)
     // implementation(kotlin("reflect"))
     implementation(libs.kotlin.reflect)

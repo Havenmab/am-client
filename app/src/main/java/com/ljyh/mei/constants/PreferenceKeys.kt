@@ -38,9 +38,6 @@ val FloatingLyricsNextLineKey = booleanPreferencesKey("floatingLyrics.showsNextL
 val FloatingLyricsFontScaleKey = floatPreferencesKey("floatingLyrics.fontScale")
 
 
-val NeteaseCsrfKey = stringPreferencesKey("neteaseCsrf")
-val NeteaseMusicAKey = stringPreferencesKey("neteaseMusicA")
-val NeteaseRefreshTokenKey = stringPreferencesKey("neteaseRefreshToken")
 val MusicQualityKey = stringPreferencesKey("musicQuality")
 
 
@@ -89,7 +86,6 @@ val EqualizerBandGainsKey = stringPreferencesKey("equalizer.bandGains")
 
 val DebugKey = booleanPreferencesKey("debug")
 val DevModeKey = booleanPreferencesKey("dev_mode")
-val AndroidIdKey = stringPreferencesKey("androidId")
 
 // 原图封面
 val OriginalCoverKey = booleanPreferencesKey("originalCover")
