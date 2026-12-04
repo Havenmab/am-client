@@ -280,7 +280,6 @@ import io.github.neoruaa.glasmio.icons.SfSymbol
 import io.github.neoruaa.glasmio.glass.rememberSharedGlassBackdrop
 import com.ljyh.mei.ui.screen.Index
 import com.ljyh.mei.ui.screen.Screen
-import com.ljyh.mei.ui.screen.account.NeteaseLegacyWebSessionNotice
 import com.ljyh.mei.ui.screen.navigationEntry
 import com.ljyh.mei.ui.screen.search.SearchScreen
 import com.ljyh.mei.ui.screen.playlist.component.LocalPlaylistLocateHost
@@ -323,9 +322,6 @@ import javax.inject.Inject
 class MainActivity : ComponentActivity() {
     @Inject
     lateinit var database: AppDatabase
-
-    @Inject
-    lateinit var sourceEffects: com.ljyh.mei.source.platform.SourcePlatformEffects
 
     @Inject
     lateinit var colorRepository: ColorRepository
@@ -1055,7 +1051,6 @@ class MainActivity : ComponentActivity() {
                                     MusicWidgets.ACTION_OPEN_FAVORITES -> Screen.LibraryCategory.navigate(navController) {
                                         addPath(LibraryPage.Songs.name)
                                     }
-                                    MusicWidgets.ACTION_OPEN_STATS -> Screen.ListeningStats.navigate(navController)
                                     MusicWidgets.ACTION_OPEN_SEARCH -> {
                                         openSearchTab(true)
                                     }
@@ -1704,7 +1699,6 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        com.ljyh.mei.ui.screen.source.SourcePlatformEffectHost(sourceEffects)
                         TrackAlternateVersionSheet(
                             alternateVersionPicker,
                             sourceFeatures,
@@ -1777,7 +1771,6 @@ class MainActivity : ComponentActivity() {
             MusicWidgets.ACTION_OPEN_HISTORY,
             MusicWidgets.ACTION_OPEN_DAILY,
             MusicWidgets.ACTION_OPEN_FAVORITES,
-            MusicWidgets.ACTION_OPEN_STATS,
             MusicWidgets.ACTION_OPEN_SEARCH,
             MusicWidgets.ACTION_OPEN_CHARTS,
             MusicWidgets.ACTION_OPEN_LIBRARY,

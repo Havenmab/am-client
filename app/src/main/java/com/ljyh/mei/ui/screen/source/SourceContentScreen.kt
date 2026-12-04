@@ -104,7 +104,6 @@ import io.github.neoruaa.glasmio.ui.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import com.ljyh.mei.ui.screen.account.observedAccountRevision
 import kotlinx.coroutines.launch
 
 internal fun navigateSourceContent(nav: MeiNavigator, ref: ContentRef) {
@@ -280,8 +279,6 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
     val toggleCollection: () -> Unit = {
         when {
             saved != null -> viewModel.setSaved(ref, saved != true)
-            savedError == SourceErrorCode.AUTH_REQUIRED || savedError == SourceErrorCode.AUTH_EXPIRED ->
-                Screen.SourceAccount.navigate(nav) { addPath(Uri.encode(ref.providerId)) }
             else -> savedAttempt++
         }
     }
@@ -857,8 +854,6 @@ private fun SourceArtistFeaturedAlbum(
             ) {
                 when {
                     saved != null -> viewModel.setSaved(album.ref, saved != true)
-                    error == SourceErrorCode.AUTH_REQUIRED || error == SourceErrorCode.AUTH_EXPIRED ->
-                        Screen.SourceAccount.navigate(nav) { addPath(Uri.encode(album.ref.providerId)) }
                     else -> attempt++
                 }
             }, contentAlignment = Alignment.Center) {

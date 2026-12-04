@@ -3,7 +3,6 @@ package com.ljyh.mei.ui.screen
 import com.ljyh.mei.source.api.*
 import com.ljyh.mei.ui.screen.source.SourceArtistCatalogScreen
 import com.ljyh.mei.ui.screen.source.SourceContentScreen
-import com.ljyh.mei.ui.screen.source.SourceAccountScreen
 import com.ljyh.mei.ui.screen.source.SourcePlaylistEditorScreen
 import com.ljyh.mei.ui.screen.source.SourcePlaylistPickerScreen
 
@@ -48,21 +47,6 @@ import com.ljyh.mei.ui.screen.setting.LyricsSettings
 import com.ljyh.mei.ui.screen.setting.SettingScreen
 import com.ljyh.mei.ui.screen.log.LogScreen
 import com.ljyh.mei.ui.screen.search.SearchLandingScreen
-import com.ljyh.mei.ui.screen.account.NeteaseLoginScreen
-import com.ljyh.mei.ui.screen.account.NeteaseWebLoginScreen
-import com.ljyh.mei.ui.screen.account.PcQrLoginScreen
-import com.ljyh.mei.ui.screen.account.ListeningStatsScreen
-import com.ljyh.mei.ui.screen.account.AccountHomeScreen
-import com.ljyh.mei.ui.screen.account.OfficialNeteasePage
-import com.ljyh.mei.ui.screen.account.OfficialNeteasePageScreen
-import com.ljyh.mei.ui.screen.account.AccountSecurityScreen
-import com.ljyh.mei.ui.screen.account.MusicianAccountScreen
-import com.ljyh.mei.ui.screen.account.AccountBindingsScreen
-import com.ljyh.mei.ui.screen.account.AccountDevicesScreen
-import com.ljyh.mei.ui.screen.account.AccountDeviceTab
-import com.ljyh.mei.ui.screen.account.AccountConnectionsScreen
-import com.ljyh.mei.data.model.melox.AccountConnectionType
-import com.ljyh.mei.ui.screen.account.ListeningRankScreen
 
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -106,60 +90,6 @@ fun NavGraphBuilder.navigationBuilder(
 
     composable(Screen.Search.route) {
         SearchLandingScreen()
-    }
-
-    sourceScoped(Screen.NeteaseLogin) {
-        NeteaseLoginScreen()
-    }
-    sourceScoped(Screen.NeteaseWebLogin) {
-        NeteaseWebLoginScreen()
-    }
-
-    sourceScoped(Screen.PcQrLogin) {
-        PcQrLoginScreen()
-    }
-
-    sourceScoped(Screen.AccountHome) {
-        AccountHomeScreen()
-    }
-    sourceScoped(Screen.NeteaseMusician) {
-        MusicianAccountScreen()
-    }
-    sourceScoped(Screen.AccountSecurity) {
-        AccountSecurityScreen()
-    }
-    sourceScoped(Screen.AccountBindings) { AccountBindingsScreen() }
-    sourceScoped(Screen.AccountDevices) { AccountDevicesScreen() }
-    sourceScoped(Screen.AccountAuthorizations) { AccountDevicesScreen(initialTab = AccountDeviceTab.Authorizations) }
-    composable(
-        route = "${Screen.AccountWeb.route}/{page}?providerId={providerId}",
-        arguments = listOf(navArgument("providerId") { type = NavType.StringType; nullable = true; defaultValue = null }, navArgument("page") { type = NavType.StringType }),
-    ) { entry ->
-        OfficialNeteasePage.entries.firstOrNull { it.name == entry.arguments?.getString("page") }
-            ?.let { OfficialNeteasePageScreen(it) }
-    }
-
-    sourceScoped(Screen.ListeningStats) {
-        ListeningStatsScreen()
-    }
-
-    composable(
-        route = "${Screen.AccountConnections.route}/{userId}/{type}?providerId={providerId}",
-        arguments = listOf(navArgument("providerId") { type = NavType.StringType; nullable = true; defaultValue = null },
-            navArgument("userId") { type = NavType.StringType },
-            navArgument("type") { type = NavType.StringType },
-        ),
-    ) { entry ->
-        AccountConnectionType.entries.firstOrNull { it.name == entry.arguments?.getString("type") }?.let {
-            AccountConnectionsScreen(entry.arguments!!.getString("userId").orEmpty(), it)
-        }
-    }
-
-    composable(
-        route = "${Screen.AccountListeningRank.route}/{userId}?providerId={providerId}",
-        arguments = listOf(navArgument("providerId") { type = NavType.StringType; nullable = true; defaultValue = null }, navArgument("userId") { type = NavType.StringType }),
-    ) {
-        ListeningRankScreen(it.arguments!!.getString("userId").orEmpty())
     }
 
     composable(Screen.Test.route) {
@@ -233,9 +163,6 @@ fun NavGraphBuilder.navigationBuilder(
                 entry.arguments?.getString("artistId").orEmpty()) as? ArtistRef
             if (ref != null) SourceArtistCatalogScreen(ref, albums) else MissingSourceContentPage()
         }
-    }
-    composable("${Screen.SourceAccount.route}/{providerId}", arguments = listOf(navArgument("providerId") { type = NavType.StringType })) {
-        SourceAccountScreen(it.arguments?.getString("providerId").orEmpty())
     }
     composable("${Screen.SourcePlaylistCreate.route}/{providerId}", arguments = listOf(navArgument("providerId") { type = NavType.StringType })) {
         SourcePlaylistEditorScreen(it.arguments?.getString("providerId").orEmpty())
@@ -420,21 +347,6 @@ fun navigationEntry(
             val navigator = com.ljyh.mei.ui.local.LocalNavController.current
             SearchLandingScreen(onNavigateBack = if (isNavigationTab) null else ({ navigator.navigateUp() }))
         }
-        path == Screen.NeteaseLogin.route -> NeteaseLoginScreen()
-        path == Screen.NeteaseWebLogin.route -> NeteaseWebLoginScreen()
-        path == Screen.PcQrLogin.route -> PcQrLoginScreen()
-        path == Screen.AccountHome.route -> AccountHomeScreen()
-        path == Screen.NeteaseMusician.route -> MusicianAccountScreen()
-        path == Screen.AccountSecurity.route -> AccountSecurityScreen()
-        path == Screen.AccountBindings.route -> AccountBindingsScreen()
-        path == Screen.AccountDevices.route -> AccountDevicesScreen()
-        path == Screen.AccountAuthorizations.route -> AccountDevicesScreen(initialTab = AccountDeviceTab.Authorizations)
-        path.startsWith("${Screen.AccountWeb.route}/") -> {
-            OfficialNeteasePage.entries.firstOrNull {
-                it.name == path.substringAfter("${Screen.AccountWeb.route}/")
-            }?.let { OfficialNeteasePageScreen(it) }
-        }
-        path == Screen.ListeningStats.route -> ListeningStatsScreen()
         path == Screen.Test.route -> Test()
         path == Screen.Setting.route -> SettingScreen(scrollBehavior)
         path == Screen.AppearanceSettings.route -> AppearanceSettings(scrollBehavior)
@@ -466,7 +378,6 @@ fun navigationEntry(
                 android.net.Uri.decode(parts[1])) as? ArtistRef else null
             if (ref != null) SourceArtistCatalogScreen(ref, albums) else MissingSourceContentPage()
         }
-        path.startsWith("${Screen.SourceAccount.route}/") -> SourceAccountScreen(android.net.Uri.decode(path.substringAfter("${Screen.SourceAccount.route}/")))
         path.startsWith("${Screen.SourcePlaylistCreate.route}/") -> SourcePlaylistEditorScreen(android.net.Uri.decode(path.substringAfter("${Screen.SourcePlaylistCreate.route}/")))
         path.startsWith("${Screen.SourcePlaylistEdit.route}/") -> {
             val parts = path.substringAfter("${Screen.SourcePlaylistEdit.route}/").split('/')
@@ -485,16 +396,6 @@ fun navigationEntry(
         path == Screen.About.route -> AboutScreen()
         path == Screen.Log.route -> LogScreen()
         path == Screen.History.route -> HistoryScreen(isNavigationTab = isNavigationTab)
-        path.startsWith("${Screen.AccountListeningRank.route}/") -> {
-            path.substringAfter("${Screen.AccountListeningRank.route}/").let(android.net.Uri::decode)
-                .let { userId -> ListeningRankScreen(userId) }
-        }
-        path.startsWith("${Screen.AccountConnections.route}/") -> {
-            val arguments = path.substringAfter("${Screen.AccountConnections.route}/").split('/', limit = 2)
-            val userId = arguments.firstOrNull()?.let(android.net.Uri::decode)?.takeIf(String::isNotBlank)
-            val type = AccountConnectionType.entries.firstOrNull { it.name == arguments.getOrNull(1) }
-            if (userId != null && type != null) AccountConnectionsScreen(userId, type)
-        }
         path.startsWith("${Screen.LocalSongList.route}/") -> {
             val args = path.substringAfter("${Screen.LocalSongList.route}/").split('/', limit = 2)
             if (args.size == 2) {

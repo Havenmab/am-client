@@ -41,7 +41,6 @@ import com.ljyh.mei.R
 import com.ljyh.mei.data.model.room.DownloadStatus
 import com.ljyh.mei.data.model.room.DownloadTask
 import com.ljyh.mei.di.AppDatabase
-import com.ljyh.mei.ui.component.globalProfileHeaderAction
 import io.github.neoruaa.glasmio.ui.GlasmioCard
 import io.github.neoruaa.glasmio.glass.GlassEmphasis
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
@@ -123,7 +122,6 @@ fun DownloadManageScreen(
                         }
                     },
                 ) { SfIcon("trash", null) } else null,
-                if (isNavigationTab) globalProfileHeaderAction() else null,
             )
         },
     ) {

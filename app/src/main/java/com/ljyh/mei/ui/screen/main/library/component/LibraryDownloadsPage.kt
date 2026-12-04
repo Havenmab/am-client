@@ -81,7 +81,6 @@ import com.ljyh.mei.data.model.toMediaItem
 import com.ljyh.mei.data.model.toMediaMetadata
 import com.ljyh.mei.di.AppDatabase
 import com.ljyh.mei.playback.queue.ListQueue
-import com.ljyh.mei.ui.component.globalProfileHeaderAction
 import com.ljyh.mei.ui.component.player.PlayerViewModel
 import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
@@ -192,7 +191,6 @@ internal fun LibraryDownloadsPage(
                     onClick = { sortOpen = true },
                     menuAnchor = sortAnchor,
                 ) { SfIcon("arrow.up.arrow.down", null, size = 18.dp) },
-                if (isNavigationTab) globalProfileHeaderAction() else null,
             )
         },
     ) {

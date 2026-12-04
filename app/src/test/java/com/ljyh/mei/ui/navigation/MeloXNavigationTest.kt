@@ -17,7 +17,7 @@ class MeloXNavigationTest {
         assertTrue(allowsBottomNavigation("${Screen.Album.route}/42?providerId=local"))
         assertFalse(allowsBottomNavigation(Screen.Search.route))
         assertFalse(allowsBottomNavigation("${Screen.SearchResult.route}/query/1"))
-        assertFalse(allowsBottomNavigation(Screen.NeteaseWebLogin.route))
+        assertTrue(allowsBottomNavigation(Screen.AppearanceSettings.route))
     }
 
     @Test

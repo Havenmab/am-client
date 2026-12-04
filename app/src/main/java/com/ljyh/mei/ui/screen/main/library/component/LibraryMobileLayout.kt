@@ -82,7 +82,6 @@ import com.ljyh.mei.playback.PlayerConnection
 import com.ljyh.mei.playback.queue.ListQueue
 import com.ljyh.mei.playback.queue.PlaylistQueueSource
 import com.ljyh.mei.ui.component.AutomaticPagination
-import com.ljyh.mei.ui.component.globalProfileHeaderAction
 import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderAction
 import com.ljyh.mei.ui.component.player.OverlayState
 import com.ljyh.mei.ui.component.player.PlayerViewModel
@@ -307,7 +306,7 @@ fun LibraryMobileLayout(
         collapseProgressProvider = remember(collapseState) { { collapseState.value } },
         topBarBlurProgressProvider = remember(scrollEdgeState) { { scrollEdgeState.value } },
         onNavigateBack = if (isNavigationTab) null else ({ navController.navigateUp() }),
-        actions = { listOfNotNull(sourceAction?.invoke(), if (isNavigationTab) globalProfileHeaderAction() else null) },
+        actions = { listOfNotNull(sourceAction?.invoke()) },
     ) { contentPadding ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val albumColumns = (maxWidth / 180.dp).toInt().coerceAtLeast(2)
@@ -468,20 +467,6 @@ fun LibraryMobileLayout(
                                     onSelected = { playlistFilter = it },
                                     modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                                 )
-                            }
-                            if (!isSearching) {
-                                item(key = "playlist-rank") {
-                                    GlasmioGroupedList(modifier = Modifier.padding(bottom = 12.dp)) {
-                                        GlasmioListRow(
-                                            title = stringResource(R.string.account_listening_rank),
-                                            systemName = "chart.bar.xaxis",
-                                            showTopSeparator = false,
-                                            onClick = {
-                                                Screen.AccountListeningRank.navigate(navController) { addPath(userId) }
-                                            },
-                                        )
-                                    }
-                                }
                             }
                             if (visiblePlaylists.isEmpty() && !playlistState.isLoading && playlistState.error == null && !playlistState.hasMore) {
                                 item(key = "playlist-empty") {

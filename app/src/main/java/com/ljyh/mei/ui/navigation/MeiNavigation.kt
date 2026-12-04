@@ -162,7 +162,7 @@ internal fun allowsBottomNavigation(route: String?): Boolean {
     val path = route?.substringBefore('?')
     return when (path?.substringBefore('/')) {
         Screen.Search.route, Screen.SearchResult.route -> false
-        else -> path != Screen.NeteaseWebLogin.route
+        else -> true
     }
 }
 

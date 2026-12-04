@@ -17,16 +17,6 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarScrollBehavior
-import android.net.Uri
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import com.ljyh.mei.source.api.ProviderIds
-import com.ljyh.mei.ui.screen.source.SourceProfileState
-import com.ljyh.mei.ui.screen.source.SourceProfileViewModel
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.LocalActivity
-import com.ljyh.mei.ui.component.sourceProfileClick
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -36,8 +26,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.ljyh.mei.R
-import com.ljyh.mei.ui.component.AccountNameWithMembership
-import com.ljyh.mei.ui.component.globalProfileHeaderAction
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioCard
 import io.github.neoruaa.glasmio.ui.glasmioGroupedListSeparator
@@ -49,10 +37,6 @@ import io.github.neoruaa.glasmio.core.LocalGlassContentColor
 import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.screen.Screen
-import com.ljyh.mei.data.network.NeteaseSessionType
-import com.ljyh.mei.ui.screen.account.accountDestinations
-import com.ljyh.mei.ui.screen.account.rememberNeteaseSessionType
-import androidx.compose.ui.draw.alpha
 
 private val LocalSettingsGroup = staticCompositionLocalOf { false }
 
@@ -62,9 +46,6 @@ fun SettingScreen(
     @Suppress("UNUSED_PARAMETER") scrollBehavior: TopAppBarScrollBehavior,
 ) {
     val navController = LocalNavController.current
-    val profileViewModel: SourceProfileViewModel = hiltViewModel(LocalActivity.current as ComponentActivity)
-    val profile by profileViewModel.state.collectAsState()
-    val openAccount = sourceProfileClick(profileViewModel, profile.providerId)
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
     MeiloXPinnedListPage(
         title = stringResource(R.string.settings),
@@ -77,17 +58,7 @@ fun SettingScreen(
                 awaitHorizontalPointerSlopOrCancellation(down.id, down.type) { change, _ -> change.consume() }
             }
         },
-        actions = { listOf(globalProfileHeaderAction()) },
     ) {
-        if ("accountProfile" in profile.features["account"].orEmpty()) {
-            item { SettingsSectionTitle(stringResource(R.string.settings_account)) }
-            item { SourceSettingsAccountGroup(profile, openAccount) }
-        } else if (profile.providerId.isNotBlank() && profile.providerId != ProviderIds.LOCAL) {
-            item { SettingsSectionTitle(stringResource(R.string.settings_account)) }
-            item { GlasmioGroupedList {
-                SettingsAccountEntry(profile, openAccount)
-            } }
-        }
         item { SettingsSectionTitle(stringResource(R.string.settings_application)) }
         item {
             GlasmioGroupedList {
@@ -107,42 +78,6 @@ fun SettingScreen(
             }
         }
     }
-}
-
-@Composable
-private fun SourceSettingsAccountGroup(profile: SourceProfileState, openAccount: () -> Unit) {
-    val navController = LocalNavController.current
-    val sessionType = rememberNeteaseSessionType(profile.providerId)
-    fun open(screen: Screen) = screen.navigate(navController) { addQuery("providerId", Uri.encode(profile.providerId)) }
-    GlasmioGroupedList {
-        SettingsAccountEntry(profile, openAccount)
-        if (profile.account != null) {
-            val destinations = accountDestinations(profile.providerId, profile.featureRoutes, profile.features)
-            if (Screen.NeteaseMusician in destinations) SettingsEntry(stringResource(R.string.netease_musician), "mic") { open(Screen.NeteaseMusician) }
-            if (Screen.AccountSecurity in destinations) SettingsEntry(stringResource(R.string.account_security), "shield") { open(Screen.AccountSecurity) }
-            if ((sessionType == NeteaseSessionType.Mobile || sessionType == NeteaseSessionType.Web) &&
-                "preparePcQrLoginSecurity" in profile.features["login"].orEmpty()) {
-                val canAuthorize = sessionType == NeteaseSessionType.Mobile
-                GlasmioListRow(title = stringResource(R.string.pc_qr_login), systemName = "viewfinder",
-                    subtitle = if (sessionType == NeteaseSessionType.Web) stringResource(R.string.pc_qr_login_mobile_only) else null,
-                    modifier = Modifier.alpha(if (canAuthorize) 1f else 0.38f),
-                    onClick = if (canAuthorize) { { open(Screen.PcQrLogin) } } else null)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsAccountEntry(profile: SourceProfileState, openAccount: () -> Unit) {
-    GlasmioListRow(
-        titleContent = {
-            AccountNameWithMembership(profile.account?.displayName?.ifBlank { stringResource(R.string.account_home) }
-                ?: profile.providerName, profile.account?.membership)
-        },
-        systemName = "person.crop.circle",
-        showTopSeparator = false,
-        onClick = openAccount,
-    )
 }
 
 @Composable

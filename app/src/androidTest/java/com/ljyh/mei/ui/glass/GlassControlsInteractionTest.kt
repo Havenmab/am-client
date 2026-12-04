@@ -159,11 +159,6 @@ import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.MeiloXSwitch
 import com.ljyh.mei.ui.screen.setting.SettingsCard
 import com.ljyh.mei.ui.screen.setting.SettingsGroupedList
-import com.ljyh.mei.data.model.melox.AccountDevice
-import com.ljyh.mei.data.model.melox.AccountAuthorization
-import com.ljyh.mei.ui.screen.account.accountDeviceRecordItems
-import com.ljyh.mei.ui.screen.account.AccountDevicesState
-import com.ljyh.mei.ui.screen.account.AccountDeviceTab
 import com.ljyh.mei.ui.theme.MusicTheme
 import com.ljyh.mei.R
 import com.ljyh.mei.source.update.SourcePluginUpdate
@@ -358,84 +353,6 @@ class GlassControlsInteractionTest {
         assertTopSeparator("settingsSecond", false)
         assertTopSeparator("nextGroupFirst", false)
         compose.onNodeWithTag("settingsFooter").assertIsDisplayed()
-    }
-
-    @Test
-    fun accountDeviceGroupsKeepDestructiveActionsScopedAndBorderless() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val removeDescription = context.getString(R.string.account_remove_device)
-        val revokeDescription = context.getString(R.string.account_revoke_authorization)
-        val current = AccountDevice("current", "Current phone", "Singapore", 0, true, "Android")
-        val other = AccountDevice("other", "Other phone", "Tokyo", 0, false, "Android")
-        val replacement = other.copy(key = "replacement", name = "Replacement phone")
-        val application = AccountAuthorization("music-client", "Music client", "Account access")
-        val records = mutableStateOf(AccountDevicesState(devices = listOf(current, other)))
-        val actionsEnabled = mutableStateOf(true)
-        val removed = mutableListOf<String>()
-        val revoked = mutableListOf<String>()
-        compose.setContent {
-            MusicTheme(seedColor = Color.Red, isDark = false) {
-                LazyColumn(
-                    modifier = Modifier.width(360.dp).height(320.dp).testTag("accountRecords"),
-                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(0.dp),
-                ) {
-                    accountDeviceRecordItems(
-                        state = records.value,
-                        enabled = actionsEnabled.value,
-                        onRemoveDevice = { removed += it.key },
-                        onRevokeAuthorization = { revoked += it.clientId },
-                    )
-                }
-            }
-        }
-        val firstTop = compose.onNodeWithText(current.name).getUnclippedBoundsInRoot().top.value
-        val secondTop = compose.onNodeWithText(other.name).getUnclippedBoundsInRoot().top.value
-        assertEquals("Grouped rows have no inter-card gap", 68f, secondTop - firstTop, .1f)
-        compose.onNodeWithText(context.getString(R.string.account_current_device)).assertIsDisplayed()
-        compose.onNodeWithContentDescription(removeDescription)
-            .assertWidthIsEqualTo(44.dp).assertHeightIsEqualTo(44.dp).performClick()
-        assertEquals(listOf(other.key), removed)
-        compose.runOnIdle { actionsEnabled.value = false }
-        compose.onNodeWithContentDescription(removeDescription).assertIsNotEnabled()
-        compose.runOnIdle {
-            actionsEnabled.value = true
-            records.value = records.value.copy(devices = listOf(current, replacement))
-        }
-        compose.onNodeWithContentDescription(removeDescription).performClick()
-        assertEquals(listOf(other.key, replacement.key), removed)
-        compose.runOnIdle {
-            records.value = records.value.copy(
-                tab = AccountDeviceTab.Authorizations, applications = listOf(application),
-            )
-        }
-        compose.onAllNodes(hasContentDescription(removeDescription)).assertCountEquals(0)
-        compose.onNodeWithContentDescription(revokeDescription)
-            .assertWidthIsEqualTo(44.dp).assertHeightIsEqualTo(44.dp).performClick()
-        assertEquals(listOf(application.clientId), revoked)
-        compose.runOnIdle { actionsEnabled.value = false }
-        compose.onNodeWithContentDescription(revokeDescription).assertIsNotEnabled()
-        compose.runOnIdle { records.value = records.value.copy(tab = AccountDeviceTab.History) }
-        compose.onNodeWithText(application.name).assertIsDisplayed()
-        compose.onAllNodes(hasContentDescription(revokeDescription)).assertCountEquals(0)
-        assertEquals(listOf(application.clientId), revoked)
-
-        val paginated = List(90) { index ->
-            AccountAuthorization("client-$index", "Client $index", "Authorization $index")
-        }
-        compose.runOnIdle {
-            actionsEnabled.value = true
-            records.value = records.value.copy(tab = AccountDeviceTab.Authorizations, applications = paginated)
-        }
-        compose.onAllNodes(hasText(paginated.last().name)).assertCountEquals(0)
-        compose.onNodeWithTag("accountRecords").performScrollToNode(hasText(paginated.last().name))
-        compose.onNodeWithText(paginated.last().name).assertIsDisplayed()
-        compose.runOnIdle { records.value = records.value.copy(tab = AccountDeviceTab.History) }
-        compose.onNodeWithTag("accountRecords").performScrollToNode(hasText(paginated.first().name))
-        compose.onAllNodes(hasText(paginated.last().name)).assertCountEquals(0)
-        compose.onNodeWithTag("accountRecords").performScrollToNode(hasText(paginated.last().name))
-        compose.onNodeWithText(paginated.last().name).assertIsDisplayed()
-        compose.onAllNodes(hasContentDescription(revokeDescription)).assertCountEquals(0)
-        assertEquals(listOf(application.clientId), revoked)
     }
 
 

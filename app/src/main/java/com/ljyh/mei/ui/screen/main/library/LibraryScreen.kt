@@ -9,7 +9,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.ljyh.mei.R
 import com.ljyh.mei.source.api.LibraryCollection
-import com.ljyh.mei.ui.component.globalProfileHeaderAction
 import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.navigation.ContentFeature
@@ -64,7 +63,6 @@ fun LibraryScreen(
                     sourceViewModel.useBrowsePreference()
                     sourceViewModel.selectProvider(id)
                 },
-                if (isNavigationTab) globalProfileHeaderAction() else null,
             ) },
         ) {
             item("source-library-unsupported") { GlasmioGroupedList {

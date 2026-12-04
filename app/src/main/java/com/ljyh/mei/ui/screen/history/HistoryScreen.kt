@@ -27,7 +27,6 @@ import com.ljyh.mei.R
 import com.ljyh.mei.data.model.toMediaItem
 import com.ljyh.mei.playback.queue.ListQueue
 import com.ljyh.mei.ui.component.MeiloXProgressIndicator
-import com.ljyh.mei.ui.component.globalProfileHeaderAction
 import io.github.neoruaa.glasmio.ui.GlasmioCard
 import com.ljyh.mei.ui.component.item.GroupedSongRow
 import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
@@ -69,7 +68,6 @@ fun HistoryScreen(
                     contentDescription = stringResource(R.string.clear_history),
                     onClick = viewModel::clearHistory,
                 ) { SfIcon("trash", null) } else null,
-                if (isNavigationTab) globalProfileHeaderAction() else null,
             )
         },
     ) {
