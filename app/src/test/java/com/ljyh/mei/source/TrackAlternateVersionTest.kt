@@ -99,22 +99,6 @@ class TrackAlternateVersionTest {
         picker.updateLocalRefs(emptySet())
         assertTrue(picker.shouldInterceptClick(origin))
 
-        // Active cross-source fallback: keeps badge clickable, lets row click play via fallback.
-        picker.updateSettings(SourceSettings(
-            autoFallbackEnabled = true,
-            fallbackOrder = listOf(qq.instanceId.value),
-        ))
-        assertTrue(picker.supports(origin))
-        assertFalse(picker.shouldInterceptClick(origin))
-
-        // Disabled fallback for this specific track restores row interception.
-        picker.updateSettings(SourceSettings(
-            autoFallbackEnabled = true,
-            fallbackOrder = listOf(qq.instanceId.value),
-            disabledTrackFallbacks = setOf(TrackRefCodec.encode(origin)),
-        ))
-        assertTrue(picker.shouldInterceptClick(origin))
-
         // Auto alternate versions in PlaybackResolver lets row click proceed without UI hijack.
         picker.updateSettings(SourceSettings(allowAlternateVersions = true))
         assertTrue(picker.supports(origin))

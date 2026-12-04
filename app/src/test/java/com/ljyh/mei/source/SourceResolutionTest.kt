@@ -1412,225 +1412,7 @@ class SourceResolutionTest {
         }
     }
 
-    private class PlaybackOnlyProvider(
-        override val id: String,
-        private val supportedProvider: String = "original",
-        private val failure: SourceErrorCode? = null,
-        override val status: SourceStatus = SourceStatus.READY,
-    ) : MusicProvider, PlaybackCapability, OriginalTrackPlaybackCapability {
-        override val displayName = id
-        override val capabilities = setOf(SourceCapability.PLAYBACK)
-        val calls = mutableListOf<Pair<Track, String>>()
-
-        override fun supportsOriginalTrack(ref: TrackRef) = ref.providerId == supportedProvider
-
-        override suspend fun resolve(ref: TrackRef, requestedQuality: String): AudioResource =
-            error("Playback-only sources must receive the original recording metadata")
-
-        override suspend fun resolveOriginalTrack(track: Track, requestedQuality: String, acceptsResource: (AudioResource) -> Boolean): AudioResource {
-            calls += track to requestedQuality
-            failure?.let { throw SourceException(it) }
-            return AudioResource("https://audio.example/$id", requestedQuality)
-        }
-    }
-
-    private fun resolver(providers: List<MusicProvider>, settings: SourceSettings = SourceSettings(autoFallbackEnabled = true, fallbackOrder = listOf("a", "b", "c"))) = PlaybackResolver(ProviderRegistry(providers), { settings })
-
-    @Test fun originalSuccessStopsFallbackAndPreservesIdentity() = runTest {
-        val origin = Provider("original", original)
-        val a = Provider("a", track("a"))
-        val result = resolver(listOf(origin, a)).resolve(original, "standard")
-        assertEquals(original.ref, result.originTrackRef)
-        assertEquals(original.ref, result.resolvedTrackRef)
-        assertEquals(0, a.calls)
-    }
-    @Test fun failuresFollowOrderStopOnSuccessAndKeepOrigin() = runTest {
-        val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE)
-        val a = Provider("a", track("a"), SourceErrorCode.TIMEOUT)
-        val b = Provider("b", track("b"))
-        val c = Provider("c", track("c"))
-        val result = resolver(listOf(origin, a, b, c)).resolve(original, "standard")
-        assertEquals(listOf("original", "a", "b"), result.attempts.map { it.instanceId.value })
-        assertEquals(original.ref, result.originTrackRef)
-        assertEquals("b", result.resolvedTrackRef.providerId)
-        assertEquals(0, c.calls)
-    }
-    @Test fun disabledFallbackNeverCallsOtherSources() = runTest {
-        val origin = Provider("original", original, SourceErrorCode.AUTH_EXPIRED)
-        val a = Provider("a", track("a"))
-        try { resolver(listOf(origin, a), SourceSettings()).resolve(original, "standard"); fail() }
-        catch (error: PlaybackResolutionException) { assertEquals(SourceErrorCode.AUTH_EXPIRED, error.attempts.single().error) }
-        assertEquals(0, a.calls)
-    }
-
-    @Test fun playbackOnlySourcesRequireFallbackOptInAndAnEnabledSource() = runTest {
-        val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE)
-        val lx = PlaybackOnlyProvider("lx")
-        val disabled = PlaybackOnlyProvider("disabled-lx", status = SourceStatus.DISABLED)
-        val enabledSettings = SourceSettings(autoFallbackEnabled = true, fallbackOrder = listOf(lx.id))
-        val settings = listOf(
-            SourceSettings(),
-            enabledSettings.copy(autoFallbackEnabled = false),
-            enabledSettings.copy(fallbackOrder = listOf(disabled.id)),
-            enabledSettings.copy(disabledTrackFallbacks = setOf(TrackRefCodec.encode(original.ref))),
-        )
-        for (policy in settings) {
-            assertFailsWithUnavailable { resolver(listOf(origin, lx, disabled), policy).resolve(original, "standard") }
-        }
-        assertTrue(lx.calls.isEmpty())
-        assertTrue(disabled.calls.isEmpty())
-    }
-
-    @Test fun explicitOrderIncludesPlaybackOnlyAndOriginalAtTheirConfiguredPositions() = runTest {
-        val origin = Provider("original", original)
-        val lx = PlaybackOnlyProvider("lx")
-        val unavailable = PlaybackOnlyProvider("failed", failure = SourceErrorCode.PLUGIN)
-        val ordered = listOf(unavailable.id, lx.id, origin.id)
-        val settings = SourceSettings(autoFallbackEnabled = true, preferOriginalProvider = false, fallbackOrder = ordered)
-        val providers = listOf(origin, lx, unavailable)
-        val result = resolver(providers, settings).resolve(original, "standard")
-        assertEquals(listOf(unavailable.instanceId, lx.instanceId), result.attempts.map { it.instanceId })
-        assertEquals(0, origin.calls)
-        val reordered = settings.copy(fallbackOrder = listOf(unavailable.id, origin.id, lx.id))
-        val second = resolver(providers, reordered).resolve(original, "standard")
-        assertEquals(listOf(unavailable.instanceId, origin.instanceId), second.attempts.map { it.instanceId })
-        assertEquals(1, origin.calls)
-        val originalFirst = resolver(providers, settings.copy(preferOriginalProvider = true)).resolve(original, "standard")
-        assertEquals(listOf(origin.instanceId), originalFirst.attempts.map { it.instanceId })
-    }
-
-    @Test fun missingCatalogMatchesDoNotHideSourcePermissionFailures() = runTest {
-        val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE)
-        val restricted = PlaybackOnlyProvider("restricted", failure = SourceErrorCode.PERMISSION_DENIED)
-        val missing = Provider("catalog", track("catalog"), SourceErrorCode.NOT_FOUND)
-        val settings = SourceSettings(autoFallbackEnabled = true, fallbackOrder = listOf(restricted.id, missing.id))
-        try {
-            resolver(listOf(origin, restricted, missing), settings).resolve(original, "dolby")
-            fail("Expected the permission failure")
-        } catch (error: PlaybackResolutionException) {
-            assertEquals(SourceErrorCode.PERMISSION_DENIED, error.code)
-            assertEquals(listOf(SourceErrorCode.UNAVAILABLE, SourceErrorCode.PERMISSION_DENIED, SourceErrorCode.NOT_FOUND),
-                error.attempts.map { it.error })
-        }
-    }
-
-    @Test fun playbackOnlyResolutionUsesHydratedOriginalAndKeepsStreamingProvenance() = runTest {
-        val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE)
-        val lx = PlaybackOnlyProvider("lx")
-        val settings = SourceSettings(autoFallbackEnabled = true, fallbackOrder = listOf(lx.id))
-        val playback = resolver(listOf(origin, lx), settings)
-        val restored = Track(original.ref, "", emptyList())
-        val result = playback.resolve(restored, "lossless")
-
-        assertEquals(listOf(original to "lossless"), lx.calls)
-        assertEquals(listOf(SourceErrorCode.UNAVAILABLE, null), result.attempts.map { it.error })
-        assertEquals(original.ref, result.originTrackRef)
-        assertEquals(TrackRef(lx.id, TrackRefCodec.encode(original.ref)), result.resolvedTrackRef)
-        assertEquals(lx.id, result.actualAudioProviderId)
-        assertEquals(lx.instanceId, result.instanceId)
-        assertEquals(CachePolicy.NO_STORE, result.resource.cachePolicy)
-        assertFailsWithUnavailable { playback.resolve(restored, "lossless", allowPlaybackOnlyFallback = false) }
-        assertEquals(1, lx.calls.size)
-    }
-
-    @Test fun directPlaybackCanUseRestoredIdsWhileCatalogMatchingWaitsForMetadata() = runTest {
-        val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE).apply {
-            metadataFailure = SourceErrorCode.NETWORK
-        }
-        val restored = Track(original.ref, "", emptyList(), durationMs = original.durationMs)
-        val direct = PlaybackOnlyProvider("direct")
-        val settings = SourceSettings(autoFallbackEnabled = true, fallbackOrder = listOf("direct", "catalog"))
-        val catalog = Provider("catalog", track("catalog"))
-        val result = resolver(listOf(origin, direct, catalog), settings).resolve(restored, "standard")
-        assertEquals(listOf(restored to "standard"), direct.calls)
-        assertEquals(direct.id, result.actualAudioProviderId)
-
-        val unavailable = PlaybackOnlyProvider("direct", failure = SourceErrorCode.UNAVAILABLE)
-        val playback = resolver(listOf(origin, unavailable, catalog), settings)
-        val failure = runCatching { playback.resolve(restored, "standard") }.exceptionOrNull() as PlaybackResolutionException
-        assertEquals(listOf(SourceErrorCode.UNAVAILABLE, SourceErrorCode.UNAVAILABLE, SourceErrorCode.NETWORK),
-            failure.attempts.map { it.error })
-        origin.metadataFailure = null
-        assertEquals(catalog.id, playback.resolve(restored, "standard").actualAudioProviderId)
-    }
-
-    @Test fun unsupportedAndFailedPlaybackOnlySourcesAllowCatalogFallback() = runTest {
-        val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE)
-        val unsupported = PlaybackOnlyProvider("unsupported-lx", supportedProvider = "other")
-        val failed = PlaybackOnlyProvider("failed-lx", failure = SourceErrorCode.NETWORK)
-        val catalog = Provider("catalog", track("catalog"))
-        val settings = SourceSettings(autoFallbackEnabled = true, fallbackOrder = listOf(unsupported.id, failed.id, catalog.id))
-        val result = resolver(listOf(origin, unsupported, failed, catalog), settings).resolve(original, "standard")
-
-        assertTrue(unsupported.calls.isEmpty())
-        assertEquals(listOf(original to "standard"), failed.calls)
-        assertEquals(listOf(origin.instanceId, failed.instanceId, catalog.instanceId), result.attempts.map { it.instanceId })
-        assertEquals(SourceErrorCode.NETWORK, result.attempts[1].error)
-        assertEquals(catalog.candidate.ref, result.resolvedTrackRef)
-        assertEquals(CachePolicy.ALLOW, result.resource.cachePolicy)
-    }
-
-    @Test fun duplicateSourcesAreAttemptedOnce() = runTest {
-        val a = Provider("a", track("a"), SourceErrorCode.UNAVAILABLE)
-        try { resolver(listOf(a), SourceSettings(true, true, listOf("a", "a", "a"))).resolve(original, "standard"); fail() }
-        catch (_: PlaybackResolutionException) { assertEquals(1, a.calls) }
-    }
-    @Test fun orderCanPrecedeOriginalWhenExplicitlyConfigured() = runTest {
-        val origin = Provider("original", original)
-        val a = Provider("a", track("a"))
-        val result = resolver(listOf(origin, a), SourceSettings(true, false, listOf("a"))).resolve(original, "standard")
-        assertEquals("a", result.actualAudioProviderId)
-        assertEquals(0, origin.calls)
-    }
-    @Test fun originalCallbackCompletesItsQualityLadderBeforeCrossSource() = runTest {
-        val origin = Provider("original", original)
-        val a = Provider("a", track("a"))
-        val attempted = mutableListOf<String>()
-        val result = resolver(listOf(origin, a)).resolve(original, "lossless", originalResolver = {
-            attempted += listOf("lossless", "exhigh", "standard")
-            AudioResource("https://original.example/song", "standard")
-        })
-        assertEquals(listOf("lossless", "exhigh", "standard"), attempted)
-        assertEquals("standard", result.resource.quality)
-        assertEquals(0, a.calls)
-    }
-    @Test fun unavailableRuntimeStopsProviderFallbackAndDoesNotCacheTheFailure() = runTest {
-        val origin = Provider("original", original)
-        val alternate = Provider("a", track("a"))
-        val resolver = resolver(listOf(origin, alternate))
-        val failure = SourceRuntimeUnavailableException(outcomeUnknown = true)
-        var calls = 0
-
-        repeat(2) {
-            try {
-                resolver.resolve(original, "exhigh", originalResolver = {
-                    calls++
-                    throw failure
-                })
-                fail("Runtime availability must be retried on the same source")
-            } catch (error: PlaybackResolutionException) {
-                assertSame(failure, error.cause)
-                assertTrue(error.outcomeUnknown)
-                assertEquals(SourceErrorCode.UNAVAILABLE, error.code)
-                assertEquals(listOf("original"), error.attempts.map { it.instanceId.value })
-            }
-        }
-
-        assertEquals(2, calls)
-        assertEquals(0, alternate.calls)
-        assertEquals(SourceErrorCode.UNAVAILABLE, resolver.lastAttempts.value.single().error)
-    }
-    @Test fun ordinaryUnavailableResourceStillAllowsConfiguredProviderFallback() = runTest {
-        val origin = Provider("original", original)
-        val alternate = Provider("a", track("a"))
-        val result = resolver(listOf(origin, alternate)).resolve(original, "exhigh", originalResolver = {
-            throw SourceException(SourceErrorCode.UNAVAILABLE)
-        })
-
-        assertEquals(listOf("original", "a"), result.attempts.map { it.instanceId.value })
-        assertEquals("a", result.actualAudioProviderId)
-        assertEquals(1, alternate.calls)
-    }
+    private fun resolver(providers: List<MusicProvider>, settings: SourceSettings = SourceSettings()) = PlaybackResolver(ProviderRegistry(providers), { settings })
 
     @Test fun optInCanResolveAnAlternateRecordingWithinTheOriginalSource() = runTest {
         val alternate = original.copy(ref = TrackRef(original.ref.providerId, "live-1"), title = "Song (Live)", durationMs = 213_000)
@@ -1688,34 +1470,11 @@ class SourceResolutionTest {
             }
         }
     }
-    @Test fun cancellationDoesNotBecomeFallbackFailure() = runTest {
-        val origin = Provider("original", original)
-        val a = Provider("a", track("a"))
-        try { resolver(listOf(origin, a)).resolve(original, "standard", originalResolver = { throw CancellationException() }); fail() }
-        catch (_: CancellationException) { assertEquals(0, a.calls) }
-    }
-    @Test fun timeoutIsBoundedAndContinues() = runTest {
-        val origin = Provider("original", original)
-        val a = Provider("a", track("a"))
-        val resolver = PlaybackResolver(ProviderRegistry(listOf(origin, a)), { SourceSettings(true, true, listOf("a")) }, 100)
-        val result = resolver.resolve(original, "standard", originalResolver = { delay(500); error("unreachable") })
-        assertEquals(SourceErrorCode.TIMEOUT, result.attempts.first().error)
-        assertEquals("a", result.actualAudioProviderId)
-    }
     @Test fun repeatedConcurrentRequestsShareTheSuccessfulResolution() = runTest {
         val origin = Provider("original", original)
         val resolver = resolver(listOf(origin))
         coroutineScope { List(5) { async { resolver.resolve(original, "standard") } }.awaitAll() }
         assertEquals(1, origin.calls)
-    }
-    @Test fun rejectedActualBytesNeverResolveAgain() = runTest {
-        val origin = Provider("original", original)
-        val a = Provider("a", track("a"))
-        val resolver = resolver(listOf(origin, a))
-        val first = resolver.resolve(original, "standard")
-        val next = resolver.resolve(original, "standard", setOf(audioResourceIdentity(first)))
-        assertEquals("a", next.actualAudioProviderId)
-        assertNotEquals(audioResourceIdentity(first), audioResourceIdentity(next))
     }
     @Test fun matchingRejectsVersionsCoversAndAmbiguity() {
         val matcher = TrackMatcher()
@@ -1724,16 +1483,6 @@ class SourceResolutionTest {
         assertNull(matcher.automatic(matcher.rank(original, listOf(track("a", duration = 230_000)))))
         assertNotNull(matcher.automatic(matcher.rank(original, listOf(track("a")))))
         assertTrue(matcher.rank(original, listOf(track("a").copy(album = SourceAlbum("Live")))).isEmpty())
-    }
-    @Test fun manualMatchesAndPerTrackDisableArePersistablePolicyInputs() = runTest {
-        val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE)
-        val a = Provider("a", track("a", "User-selected alternate"))
-        val mappingKey = TrackRefCodec.encode(original.ref) + "|a"
-        val settings = SourceSettings(true, true, listOf("a"), manualMatches = mapOf(mappingKey to TrackRefCodec.encode(a.candidate.ref)))
-        assertEquals(a.candidate.ref, resolver(listOf(origin, a), settings).resolve(original, "standard").resolvedTrackRef)
-        val disabled = settings.copy(disabledTrackFallbacks = setOf(TrackRefCodec.encode(original.ref)))
-        try { resolver(listOf(origin, a), disabled).resolve(original, "standard"); fail() }
-        catch (_: PlaybackResolutionException) { assertEquals(1, a.calls) }
     }
     @Test fun reservedProviderCannotBeReplacedAndCapabilitiesAreExplicit() = runTest {
         try { ProviderRegistry(listOf(Provider(ProviderIds.LOCAL, track(ProviderIds.LOCAL)))); fail() }
@@ -1751,20 +1500,6 @@ class SourceResolutionTest {
         assertTrue(registry.playable().isEmpty())
         try { SourceRouter(registry).search("lyrics", "song"); fail() }
         catch (error: SourceException) { assertEquals(SourceErrorCode.UNSUPPORTED, error.code) }
-    }
-
-    @Test fun parentTimeoutStopsInsteadOfTryingAnotherProvider() = runTest {
-        val origin = Provider("original", original)
-        val alternate = Provider("a", track("a"))
-        val resolver = resolver(listOf(origin, alternate))
-        try {
-            withTimeout(10) {
-                resolver.resolve(original, "standard", originalResolver = { delay(1000); error("unreachable") })
-            }
-            fail("Expected parent cancellation")
-        } catch (_: TimeoutCancellationException) { }
-        assertEquals(0, alternate.calls)
-        assertTrue(resolver.lastAttempts.value.isEmpty())
     }
 
     @Test fun invalidationPreventsOldAccountRequestFromPublishingOrCaching() = runTest {
@@ -1836,18 +1571,6 @@ class SourceResolutionTest {
         assertEquals(refs.filterNot { it.trackId == "missing" }, router.getTracks(refs).map { it.ref })
         assertEquals(1, batchCalls)
         assertEquals(2, singleCalls)
-    }
-
-    @Test fun manualBindingRejectsAProviderReturningAnotherTrack() = runTest {
-        val origin = Provider("original", original, SourceErrorCode.UNAVAILABLE)
-        val alternate = Provider("a", track("a"))
-        val selected = TrackRef("a", "another-track")
-        val settings = SourceSettings(true, true, listOf("a"), manualMatches = mapOf(
-            TrackRefCodec.encode(original.ref) + "|a" to TrackRefCodec.encode(selected),
-        ))
-        try { resolver(listOf(origin, alternate), settings).resolve(original, "standard"); fail() }
-        catch (error: PlaybackResolutionException) { assertEquals(SourceErrorCode.INVALID_RESPONSE, error.attempts.last().error) }
-        assertEquals(0, alternate.calls)
     }
 
     @Test fun invalidStrongIdsCannotBypassRecordingEvidence() {

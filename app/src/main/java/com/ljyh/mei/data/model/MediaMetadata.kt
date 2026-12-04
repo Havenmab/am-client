@@ -9,7 +9,6 @@ import androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC
 import androidx.media3.common.util.UnstableApi
 import com.ljyh.mei.constants.MusicQuality
 import androidx.core.net.toUri
-import com.ljyh.mei.utils.netease.NeteaseUtils.getResourceLink
 import com.ljyh.mei.source.api.AlbumRef
 import com.ljyh.mei.source.api.ArtistRef
 import com.ljyh.mei.source.api.ProviderIds
@@ -92,7 +91,7 @@ fun PlaylistDetail.Playlist.Track.toMediaMetadata() = MediaMetadata(
 fun AlbumDetail.Song.toMediaMetadata() = MediaMetadata(
     id = id,
     title = name,
-    coverUrl= getResourceLink(al.pic.toString()),
+    coverUrl = "",
     artists = ar.map {
         MediaMetadata.Artist(
             id = it.id,

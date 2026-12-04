@@ -16,13 +16,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 data class SourceSettings(
-    val autoFallbackEnabled: Boolean = false,
-    val preferOriginalProvider: Boolean = true,
-    val fallbackOrder: List<String> = emptyList(),
     val preferredBrowseProvider: String = ProviderIds.APPLE_MUSIC,
     val preferredSearchProvider: String = ProviderIds.APPLE_MUSIC,
-    val disabledTrackFallbacks: Set<String> = emptySet(),
-    val manualMatches: Map<String, String> = emptyMap(),
     val allowAlternateVersions: Boolean = false,
 )
 
@@ -49,8 +44,5 @@ class SourcePreferences internal constructor(private val store: DataStore<Prefer
             val old = prefs[key]?.let { runCatching { gson.fromJson(it, SourceSettings::class.java) }.getOrNull() } ?: SourceSettings()
             prefs[key] = gson.toJson(transform(old))
         }
-    }
-    suspend fun bind(origin: TrackRef, target: TrackRef) = update {
-        it.copy(manualMatches = it.manualMatches + (TrackRefCodec.encode(origin) + "|" + target.providerId to TrackRefCodec.encode(target)))
     }
 }
