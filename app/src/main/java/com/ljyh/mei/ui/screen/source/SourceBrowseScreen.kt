@@ -835,10 +835,7 @@ fun SourceLibraryScreen(
             return false
         }
         return when (page) {
-            LibraryPage.History -> historyViewModel?.let {
-                it.refresh()
-                it.state.value.isRefreshing
-            } == true
+            LibraryPage.History -> false
             else -> {
                 val coreRefreshing = hasCoreCollection && refreshCollection(viewModel, libraryRequest)
                 val createdRefreshing = needsCreated && resolvedCreatedViewModel != null &&

@@ -30,10 +30,9 @@ data class HistoryUiState(
 }
 
 @HiltViewModel
-class HistoryViewModel internal constructor(
+class HistoryViewModel @Inject constructor(
     private val localRepository: HistoryRepository,
 ) : ViewModel() {
-    @Inject constructor(localRepository: HistoryRepository) : this(localRepository)
     private val _state = MutableStateFlow(HistoryUiState(isRefreshing = true))
     val state: StateFlow<HistoryUiState> = _state
 

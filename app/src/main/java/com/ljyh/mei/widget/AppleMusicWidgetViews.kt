@@ -254,16 +254,10 @@ internal class AppleMusicWidgetViews(private val context: Context) {
             Row(R.id.widget_apple_cell_4, R.id.widget_apple_cover_4, R.id.widget_apple_title_4, R.id.widget_apple_row_play_4),
             Row(R.id.widget_apple_cell_5, R.id.widget_apple_cover_5, R.id.widget_apple_title_5, R.id.widget_apple_row_play_5),
             Row(R.id.widget_apple_cell_6, R.id.widget_apple_cover_6, R.id.widget_apple_title_6, R.id.widget_apple_row_play_6),
-            Row(R.id.widget_apple_cell_7, R.id.widget_apple_cover_7, R.id.widget_apple_title_7, R.id.widget_apple_row_play_7),
-            Row(R.id.widget_apple_cell_8, R.id.widget_apple_cover_8, R.id.widget_apple_title_8, R.id.widget_apple_row_play_8),
-            Row(R.id.widget_apple_cell_9, R.id.widget_apple_cover_9, R.id.widget_apple_title_9, R.id.widget_apple_row_play_9),
-            Row(R.id.widget_apple_cell_10, R.id.widget_apple_cover_10, R.id.widget_apple_title_10, R.id.widget_apple_row_play_10),
         )
         val detailViews = intArrayOf(
             R.id.widget_apple_detail_1, R.id.widget_apple_detail_2, R.id.widget_apple_detail_3,
             R.id.widget_apple_detail_4, R.id.widget_apple_detail_5, R.id.widget_apple_detail_6,
-            R.id.widget_apple_detail_7, R.id.widget_apple_detail_8, R.id.widget_apple_detail_9,
-            R.id.widget_apple_detail_10,
         )
     }
 }
