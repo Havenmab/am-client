@@ -207,7 +207,6 @@ import com.ljyh.mei.constants.MiniPlayerHeight
 import com.ljyh.mei.constants.NavigationBarHeight
 import com.ljyh.mei.constants.NavigationBarSurfaceHeight
 import com.ljyh.mei.constants.NavigationBarBottomMargin
-import com.ljyh.mei.data.model.UserData
 import com.ljyh.mei.data.model.toMediaMetadata
 import com.ljyh.mei.data.model.toMediaItem
 import com.ljyh.mei.di.AppDatabase
@@ -243,7 +242,6 @@ import com.ljyh.mei.ui.local.LocalPlayerConnection
 import com.ljyh.mei.ui.local.LocalPageAppearance
 import com.ljyh.mei.ui.local.LocalColorfulPageBackgrounds
 import com.ljyh.mei.ui.component.player.LocalMiniPlayerAppearance
-import com.ljyh.mei.ui.local.LocalUserData
 import io.github.neoruaa.glasmio.ui.GlasmioNavigationBar
 import io.github.neoruaa.glasmio.glass.BottomNavigationContact
 import io.github.neoruaa.glasmio.glass.LocalBottomControlContact
@@ -329,7 +327,6 @@ class MainActivity : ComponentActivity() {
     lateinit var sourcePreferences: com.ljyh.mei.source.core.SourcePreferences
 
     private val startupUpdates by viewModels<StartupUpdateViewModel>()
-    private var userData by mutableStateOf(UserData.VISITOR)
     private var pictureInPictureMode by mutableStateOf(false)
     private var floatingLyricsRequest: Boolean? = null
     private var musicService: MusicService? = null
@@ -1080,7 +1077,6 @@ class MainActivity : ComponentActivity() {
                         LocalNavController provides navController,
                         LocalPlayerConnection provides playerConnection,
                         LocalPlayerAwareWindowInsets provides pageWindowInsets,
-                        LocalUserData provides userData,
                         LocalTrackAlternateVersionPicker provides alternateVersionPicker,
                     ) {
                     GlasmioAdaptiveNavigationScaffold(
