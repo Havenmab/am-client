@@ -95,7 +95,7 @@ internal fun SourceContentState.playlistEditActions(ref: ContentRef, provider: M
 
 /** Every page is pinned to its provider and account; stale work cannot refill a replacement page. */
 @HiltViewModel
-class SourceContentViewModel internal constructor(
+class SourceContentViewModel @Inject constructor(
     private val router: SourceRouter,
     private val preferences: SourcePreferences,
     private val registry: ProviderRegistry,
@@ -103,12 +103,6 @@ class SourceContentViewModel internal constructor(
     private val homeCache: SourceHomeFeedCache? = null,
     private val artistLogos: AppleArtistLogoResolver? = null,
 ) : ViewModel() {
-    // The casts pick the primary constructor: with non-null arguments the delegation would resolve to this constructor itself.
-    @Inject constructor(router: SourceRouter, preferences: SourcePreferences, registry: ProviderRegistry,
-        features: SourceFeatureClient, homeCache: SourceHomeFeedCache,
-        artistLogos: AppleArtistLogoResolver) :
-        this(router, preferences, registry, features as SourceFeatureClient?, homeCache as SourceHomeFeedCache?,
-            artistLogos as AppleArtistLogoResolver?)
     val providers = registry.providers
     val contentRevision = router.contentRevision
     val selectedProviderId = preferences.settings.map { it.preferredBrowseProvider }
