@@ -175,7 +175,6 @@ import io.github.neoruaa.glasmio.scaffold.navigation.iosTransitionSpec
 import com.ljyh.mei.constants.AppBarHeight
 import com.ljyh.mei.constants.AppAppearance
 import com.ljyh.mei.constants.AppAppearanceKey
-import com.ljyh.mei.constants.DeviceIdKey
 import com.ljyh.mei.constants.DynamicThemeKey
 import com.ljyh.mei.constants.AccentColorKey
 import com.ljyh.mei.constants.DefaultAccentColorArgb
@@ -208,7 +207,6 @@ import com.ljyh.mei.constants.MiniPlayerHeight
 import com.ljyh.mei.constants.NavigationBarHeight
 import com.ljyh.mei.constants.NavigationBarSurfaceHeight
 import com.ljyh.mei.constants.NavigationBarBottomMargin
-import com.ljyh.mei.data.model.UserData
 import com.ljyh.mei.data.model.toMediaMetadata
 import com.ljyh.mei.data.model.toMediaItem
 import com.ljyh.mei.di.AppDatabase
@@ -244,7 +242,6 @@ import com.ljyh.mei.ui.local.LocalPlayerConnection
 import com.ljyh.mei.ui.local.LocalPageAppearance
 import com.ljyh.mei.ui.local.LocalColorfulPageBackgrounds
 import com.ljyh.mei.ui.component.player.LocalMiniPlayerAppearance
-import com.ljyh.mei.ui.local.LocalUserData
 import io.github.neoruaa.glasmio.ui.GlasmioNavigationBar
 import io.github.neoruaa.glasmio.glass.BottomNavigationContact
 import io.github.neoruaa.glasmio.glass.LocalBottomControlContact
@@ -296,7 +293,6 @@ import com.ljyh.mei.utils.cache.preloadImage
 import com.ljyh.mei.playback.nextPlaybackMediaItemIndex
 import com.ljyh.mei.utils.dataStore
 import com.ljyh.mei.utils.get
-import com.ljyh.mei.utils.netease.NeteaseUtils.getAndroidId
 import com.ljyh.mei.utils.rememberPreference
 import com.ljyh.mei.utils.rememberEnumPreference
 import com.ljyh.mei.widget.MusicWidgets
@@ -331,7 +327,6 @@ class MainActivity : ComponentActivity() {
     lateinit var sourcePreferences: com.ljyh.mei.source.core.SourcePreferences
 
     private val startupUpdates by viewModels<StartupUpdateViewModel>()
-    private var userData by mutableStateOf(UserData.VISITOR)
     private var pictureInPictureMode by mutableStateOf(false)
     private var floatingLyricsRequest: Boolean? = null
     private var musicService: MusicService? = null
@@ -1037,9 +1032,6 @@ class MainActivity : ComponentActivity() {
                                 if (playerBottomSheetState.isContentVisible) playerBottomSheetState.collapseSoft()
                                 when (action) {
                                     MusicWidgets.ACTION_OPEN_HISTORY -> openDestination(Index.History)
-                                    MusicWidgets.ACTION_OPEN_FAVORITES -> Screen.LibraryCategory.navigate(navController) {
-                                        addPath(LibraryPage.Songs.name)
-                                    }
                                     MusicWidgets.ACTION_OPEN_SEARCH -> {
                                         openSearchTab(true)
                                     }
@@ -1082,7 +1074,6 @@ class MainActivity : ComponentActivity() {
                         LocalNavController provides navController,
                         LocalPlayerConnection provides playerConnection,
                         LocalPlayerAwareWindowInsets provides pageWindowInsets,
-                        LocalUserData provides userData,
                         LocalTrackAlternateVersionPicker provides alternateVersionPicker,
                     ) {
                     GlasmioAdaptiveNavigationScaffold(
@@ -1711,7 +1702,6 @@ class MainActivity : ComponentActivity() {
             MusicWidgets.ACTION_OPEN_PLAYER,
             MusicWidgets.ACTION_OPEN_LYRICS,
             MusicWidgets.ACTION_OPEN_HISTORY,
-            MusicWidgets.ACTION_OPEN_FAVORITES,
             MusicWidgets.ACTION_OPEN_SEARCH,
             MusicWidgets.ACTION_OPEN_LIBRARY,
             MusicWidgets.ACTION_OPEN_CONTENT,

@@ -91,10 +91,6 @@ fun NavGraphBuilder.navigationBuilder(
         SearchLandingScreen()
     }
 
-    composable(Screen.Test.route) {
-        Test()
-    }
-
     composable(Screen.Setting.route) {
         SettingScreen(scrollBehavior)
     }
@@ -328,7 +324,6 @@ fun navigationEntry(
             val navigator = com.ljyh.mei.ui.local.LocalNavController.current
             SearchLandingScreen(onNavigateBack = if (isNavigationTab) null else ({ navigator.navigateUp() }))
         }
-        path == Screen.Test.route -> Test()
         path == Screen.Setting.route -> SettingScreen(scrollBehavior)
         path == Screen.AppearanceSettings.route -> AppearanceSettings(scrollBehavior)
         path == Screen.GeneralSettings.route -> GeneralSettings()

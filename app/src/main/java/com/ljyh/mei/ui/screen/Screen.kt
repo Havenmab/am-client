@@ -40,7 +40,6 @@ sealed class Screen(val route:String) {
     data object ArtistAlbums: Screen("artist-albums")
     data object History: Screen("history")
     data object Search: Screen("search")
-    data object Test:Screen("test")
     data object About: Screen("about")
     data object Log: Screen("log")
 

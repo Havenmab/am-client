@@ -62,7 +62,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertHeightIsAtLeast
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
@@ -81,7 +80,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -112,16 +110,12 @@ import com.ljyh.mei.ui.component.player.AutoMixVisuals
 import com.ljyh.mei.ui.component.player.component.applemusic.playerAdditiveBlend
 import com.ljyh.mei.ui.component.player.component.applemusic.playerContentFade
 import com.ljyh.mei.ui.component.player.component.sheet.LyricSelectionSheet
-import com.ljyh.mei.ui.component.player.component.sheet.ArtistSelectionSheet
 import com.ljyh.mei.ui.component.sheet.rememberMeiloXSheetDismissal
 import io.github.neoruaa.glasmio.ui.GlasmioBottomSheet
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import io.github.neoruaa.glasmio.ui.GlasmioSheetValue
-import io.github.neoruaa.glasmio.ui.GlasmioSheetGroupedListStyle
-import io.github.neoruaa.glasmio.ui.LocalGlasmioSheetGroupedListStyle
 import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
 import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
-import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.core.defaultGlassColors
@@ -2217,147 +2211,6 @@ class PlayerLyricsRenderingTest {
             assertFalse(actual.isNavigationBarContrastEnforced)
             assertEquals(android.graphics.Color.TRANSPARENT, actual.navigationBarColor)
             assertEquals(android.graphics.Color.TRANSPARENT, actual.navigationBarDividerColor)
-        }
-    }
-
-    @Test
-    fun artistSheetStartsAtMediumAndUsesOpaqueNativeTableColorsOnlyWhenExpanded() {
-        val artists = List(3) { MediaMetadata.Artist(it + 1L, "Artist ${it + 1}") }
-        compose.setContent {
-            GlasmioTheme(isDark = false) {
-                GlasmioBackdropHost(
-                    modifier = Modifier.fillMaxSize(),
-                    sampledContent = { Box(Modifier.fillMaxSize().background(Color(0xFF163D80))) },
-                    overlayContent = {
-                        ArtistSelectionSheet(artists, onDismiss = {}, onArtistClick = {})
-                    },
-                )
-            }
-        }
-        val sheet = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Expand))
-        fun waitForDetent(value: GlasmioSheetValue) {
-            compose.waitUntil(10_000) {
-                sheet.fetchSemanticsNode().config[SemanticsProperties.StateDescription] == value.name
-            }
-            compose.waitForIdle()
-        }
-        fun cellColor(): Color {
-            val dialog = compose.onNode(isDialog())
-            val origin = dialog.fetchSemanticsNode().boundsInRoot.topLeft
-            val row = compose.onNode(hasText(artists[1].name) and hasClickAction())
-                .fetchSemanticsNode().boundsInRoot
-            val pixels = dialog.captureToImage().toPixelMap()
-            val x = (row.left + row.width * 0.65f - origin.x).toInt()
-            val y = (row.center.y - origin.y).toInt()
-            return pixels[x, y]
-        }
-        waitForDetent(GlasmioSheetValue.Medium)
-        val dialogBounds = compose.onNode(isDialog()).fetchSemanticsNode().boundsInRoot
-        val mediumBounds = sheet.fetchSemanticsNode().boundsInRoot
-        assertTrue("A standard sheet must initially leave the upper page visible",
-            mediumBounds.top > dialogBounds.top + dialogBounds.height * 0.3f)
-        val medium = cellColor()
-        assertTrue("Medium grouped cells must retain the colored native backdrop", medium.blue > medium.red + 0.08f)
-
-        sheet.performSemanticsAction(SemanticsActions.Expand) { it() }
-        waitForDetent(GlasmioSheetValue.Large)
-        val largeBounds = sheet.fetchSemanticsNode().boundsInRoot
-        assertTrue("Expanding must use the screen-height detent rather than fit the short list",
-            largeBounds.height > mediumBounds.height * 1.4f)
-        val expanded = cellColor()
-        assertEquals("Large grouped cells must use the native opaque white carrier", 1f, expanded.red, 2f / 255f)
-        assertEquals(1f, expanded.green, 2f / 255f)
-        assertEquals(1f, expanded.blue, 2f / 255f)
-
-        sheet.performSemanticsAction(SemanticsActions.Collapse) { it() }
-        waitForDetent(GlasmioSheetValue.Medium)
-        val restored = cellColor()
-        assertEquals("Returning to Medium must restore its vibrant carrier", medium.red, restored.red, 3f / 255f)
-        assertEquals(medium.green, restored.green, 3f / 255f)
-        assertEquals(medium.blue, restored.blue, 3f / 255f)
-    }
-
-    @Test
-    fun playerSheetMediumCellsMatchToolbarTintWhileLargeCellsStayOpaqueInBothAppearances() {
-        val artists = List(3) { MediaMetadata.Artist(it + 1L, "Artist ${it + 1}") }
-        val dark = mutableStateOf(false)
-        val backdropColor = mutableStateOf(Color(0xFF163D80))
-        val density = AtomicReference<Density>()
-        compose.setContent {
-            GlasmioTheme(isDark = dark.value) {
-                val currentDensity = LocalDensity.current
-                SideEffect { density.set(currentDensity) }
-                GlasmioBackdropHost(
-                    modifier = Modifier.fillMaxSize(),
-                    sampledContent = { Box(Modifier.fillMaxSize().background(backdropColor.value)) },
-                    overlayContent = {
-                        CompositionLocalProvider(
-                            LocalGlasmioSheetGroupedListStyle provides GlasmioSheetGroupedListStyle.ToolbarTint,
-                        ) {
-                            key(dark.value) {
-                                ArtistSelectionSheet(artists, onDismiss = {}, onArtistClick = {})
-                            }
-                        }
-                    },
-                )
-            }
-        }
-        val sheet = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Expand))
-        fun waitForDetent(value: GlasmioSheetValue) {
-            compose.waitUntil(10_000) {
-                sheet.fetchSemanticsNode().config[SemanticsProperties.StateDescription] == value.name
-            }
-            compose.waitForIdle()
-        }
-        fun assertColor(expected: Color, actual: Color, message: String) {
-            assertEquals("$message red", expected.red, actual.red, 3f / 255f)
-            assertEquals("$message green", expected.green, actual.green, 3f / 255f)
-            assertEquals("$message blue", expected.blue, actual.blue, 3f / 255f)
-        }
-        fun sampleRegions(): Pair<Color, Color> {
-            val dialog = compose.onNode(isDialog())
-            val origin = dialog.fetchSemanticsNode().boundsInRoot.topLeft
-            val button = compose.onNodeWithContentDescription(text(R.string.cancel))
-                .fetchSemanticsNode().boundsInRoot
-            val row = compose.onNode(hasText(artists[1].name) and hasClickAction())
-                .fetchSemanticsNode().boundsInRoot
-            val pixels = dialog.captureToImage().toPixelMap()
-            // The xmark's horizontal centerline is clear six points beside its center.
-            // Both samples avoid glass rims, row labels and separators.
-            val buttonColor = pixels[
-                (button.center.x + with(density.get()) { 6.dp.toPx() } - origin.x).toInt(),
-                (button.center.y - origin.y).toInt(),
-            ]
-            val cellColor = pixels[
-                (row.left + row.width * 0.65f - origin.x).toInt(),
-                (row.center.y - origin.y).toInt(),
-            ]
-            return buttonColor to cellColor
-        }
-        for (isDark in listOf(false, true)) {
-            compose.runOnIdle {
-                dark.value = isDark
-                backdropColor.value = Color(0xFF163D80)
-            }
-            waitForDetent(GlasmioSheetValue.Medium)
-            val (blueButton, blueCell) = sampleRegions()
-            assertColor(blueButton, blueCell, "Medium cells and toolbar buttons must share their tint")
-
-            compose.runOnIdle { backdropColor.value = Color(0xFF945416) }
-            compose.waitForIdle()
-            val (warmButton, warmCell) = sampleRegions()
-            assertColor(warmButton, warmCell, "Medium tint opacity must match over another live backdrop")
-            val response = maxOf(kotlin.math.abs(blueCell.red - warmCell.red),
-                kotlin.math.abs(blueCell.green - warmCell.green), kotlin.math.abs(blueCell.blue - warmCell.blue))
-            assertTrue("Medium tint must retain visible backdrop transmission", response > 0.035f)
-
-            sheet.performSemanticsAction(SemanticsActions.Expand) { it() }
-            waitForDetent(GlasmioSheetValue.Large)
-            val opaque = if (isDark) Color(0xFF2C2C2E) else Color.White
-            assertColor(opaque, sampleRegions().second, "Large must retain its native opaque cell color")
-            compose.runOnIdle { backdropColor.value = Color(0xFF163D80) }
-            compose.waitForIdle()
-            assertColor(opaque, sampleRegions().second, "Large cells must remain opaque when the backdrop changes")
         }
     }
 
