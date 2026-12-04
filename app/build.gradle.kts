@@ -153,7 +153,6 @@ android {
 
     }
     buildFeatures {
-        aidl = true
         buildConfig = true
         compose = true
         prefab = true
@@ -202,7 +201,6 @@ dependencies {
     implementation("io.github.neoruaa.glasmio:glasmio-preference:${glasmioVersion.get()}")
 
     implementation(libs.androidx.webkit)
-    implementation(libs.quickjs.kt)
     implementation(libs.oboe)
     implementation(libs.androidx.core.ktx)
     implementation(libs.bcprov.jdk18on)

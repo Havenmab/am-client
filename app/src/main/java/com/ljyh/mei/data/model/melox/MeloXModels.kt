@@ -156,53 +156,6 @@ data class PrivateMessage(
     val payload: PrivateMessagePayload,
 )
 
-data class ListenTogetherUser(
-    val id: String,
-    val nickname: String,
-    val avatarUrl: String?,
-)
-
-data class ListenTogetherRoom(
-    val id: String,
-    val creatorId: String,
-    val users: List<ListenTogetherUser>,
-    val createTime: Long?,
-    val effectiveDurationMs: Long?,
-)
-
-/** Legacy serialized invitation shape; live source invitations use provider-scoped string refs. */
-data class ListenTogetherInvitation(
-    val roomId: String,
-    val inviterId: String,
-    val songId: Long?,
-)
-
-data class ListenTogetherStatus(
-    val isInRoom: Boolean,
-    val room: ListenTogetherRoom?,
-    val status: String?,
-)
-
-enum class ListenTogetherCommand(val wireValue: String) {
-    Play("PLAY"), Pause("PAUSE"), Next("NEXT"), Previous("PREV"), GoTo("GOTO"), Progress("PROGRESS")
-}
-
-data class ListenTogetherPlaybackCommand(
-    val commandType: String?,
-    val targetSongId: Long?,
-    val formerSongId: Long?,
-    val progressMs: Long,
-    val isPlaying: Boolean?,
-    val clientSequence: Long,
-    val serverSequence: Long,
-)
-
-data class ListenTogetherPlaybackSnapshot(
-    val songIds: List<Long>,
-    val playMode: String?,
-    val command: ListenTogetherPlaybackCommand?,
-)
-
 data class RecognizedSong(
     val ref: com.ljyh.mei.source.api.TrackRef,
     val name: String,

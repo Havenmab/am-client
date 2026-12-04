@@ -9,7 +9,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.SourceException
-import com.ljyh.mei.source.script.ScriptNetworkPolicy
+import com.ljyh.mei.source.core.isPublicAddress
 import com.ljyh.mei.data.network.netease.NcblCodec
 import java.io.File
 import java.security.MessageDigest
@@ -105,7 +105,7 @@ internal object SourceNativeSdk {
             .retryOnConnectionFailure(false).connectTimeout(10, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS)
             .writeTimeout(10, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS)
             .dns(Dns { host ->
-                NeteaseSecurityDns.lookup(host).also { if (it.isEmpty() || it.any { address -> !ScriptNetworkPolicy.isPublicAddress(address) }) denied() }
+                NeteaseSecurityDns.lookup(host).also { if (it.isEmpty() || it.any { address -> !isPublicAddress(address) }) denied() }
             }).addInterceptor { chain ->
                 val request = chain.request()
                 if (request.url.username.isNotEmpty() || request.url.password.isNotEmpty()) denied()

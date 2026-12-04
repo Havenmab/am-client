@@ -7,9 +7,6 @@ import com.ljyh.mei.playback.PlaybackHistoryReporter
 import com.ljyh.mei.ui.model.MoreAction
 import com.ljyh.mei.ui.model.availableFor
 import com.ljyh.mei.source.core.*
-import com.ljyh.mei.source.platform.SourceWebOwner
-import com.ljyh.mei.source.platform.SourceWebRecipe
-import com.ljyh.mei.source.platform.SourceWebRequest
 import com.ljyh.mei.ui.screen.source.mergeFallbackOrder
 import com.ljyh.mei.ui.screen.source.orderedPlayableInstances
 import com.ljyh.mei.ui.screen.search.SearchType
@@ -23,7 +20,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.runCurrent
 import org.junit.Assert.*
 import org.junit.Test
-import okhttp3.RequestBody.Companion.toRequestBody
 
 class SourceResolutionTest {
     @Test fun appleArtistIdentityRequiresTwoDistinctCorroboratedRecordings() {
@@ -210,7 +206,7 @@ class SourceResolutionTest {
         Track(TrackRef("netease", id), title, listOf(SourceArtist("Artist")), SourceAlbum(title), durationMs)
 
     @Test fun sharedArtistInformationPreservesOriginalFieldsAndOpaqueIdentity() = runTest {
-        val parser = com.ljyh.mei.source.script.ScriptContentParser("qq", 2, emptySet()) { it }
+        val parser = com.ljyh.mei.source.core.SourceContentParser("qq", emptySet()) { it }
         val artist = parser.artist(com.google.gson.JsonParser.parseString("""{
             "artistId":"artist/A-001","name":"Artist","description":"Biography",
             "alternateNames":["Alias"],"trackCount":12,"albumCount":4,"musicVideoCount":0,
@@ -236,7 +232,7 @@ class SourceResolutionTest {
 
     @Test fun dailyRecommendationsKeepTypedQueuesReasonsAndEmptyDays() = runTest {
         val parser = com.ljyh.mei.source.shared.SourceOnlineParser("qq", ProviderInstanceId("installed:qq"))
-        val tracks = com.ljyh.mei.source.script.ScriptContentParser("qq", 2, emptySet()) { it }
+        val tracks = com.ljyh.mei.source.core.SourceContentParser("qq", emptySet()) { it }
         val value = com.google.gson.JsonParser.parseString("""{
             "title":"Daily","creatorName":"QQ","updatedAtMs":1234,
             "tracks":[{"trackId":"mid:0007","title":"Song","artists":[{"name":"Artist","artistId":"artist/A"}]}],
@@ -287,197 +283,6 @@ class SourceResolutionTest {
         }"""))
         assertEquals(TrackRef("qq", "song-00042"), program.mainTrackRef)
         assertEquals(program.mainTrackRef, program.toMediaMetadata().trackRef)
-    }
-
-    @Test fun webRecipesSeparatePageOriginsFromApprovedStaticResourceOrigins() {
-        val owner = SourceWebOwner(setOf("music.example.com", "static.example.com"), sdkNamespace = "fixture.web")
-        val parameters = com.google.gson.JsonObject().apply {
-            addProperty("url", "https://music.example.com/account#details")
-            add("allowedHosts", com.google.gson.JsonArray().apply { add("music.example.com") })
-        }
-        val recipe = SourceWebRecipe.parse(SourceHostEffect("web.page", parameters), owner)
-        assertEquals("https://static.example.com/app.js", recipe.checkedUrl("https://static.example.com/app.js"))
-        assertEquals("https://music.example.com/next", recipe.checkedPageUrl("/next", recipe.url))
-        for (url in listOf("https://static.example.com/", "http://music.example.com/", "https://music.example.com:444/",
-            "https://user:password@music.example.com/", "https://127.0.0.1/", "https://music.example.com.attacker.test/",
-            "file:///data/user/0/file", "content://fixture/file", "javascript:alert(1)", "intent://fixture")) {
-            try { recipe.checkedPageUrl(url); fail("An undeclared page URL must be blocked") }
-            catch (error: SourceException) { assertEquals(SourceErrorCode.PLUGIN, error.code) }
-        }
-
-        val wildcardOwner = SourceWebOwner(setOf("music.example.com", "*.cdn.example.com"), sdkNamespace = "fixture.web")
-        val wildcardRecipe = SourceWebRecipe.parse(SourceHostEffect("web.page", parameters), wildcardOwner)
-        for (url in listOf("https://m803.cdn.example.com/app.js", "https://deep.m803.cdn.example.com/app.js")) {
-            assertEquals(url, wildcardRecipe.checkedUrl(url))
-            try { wildcardRecipe.checkedPageUrl(url); fail("Resource grants must not widen page navigation") }
-            catch (error: SourceException) { assertEquals(SourceErrorCode.PLUGIN, error.code) }
-        }
-        for (url in listOf("https://cdn.example.com/", "https://m803.cdn.example.com.attacker.test/", "https://*.cdn.example.com/")) {
-            try { wildcardRecipe.checkedUrl(url); fail("Only concrete descendant resource hosts may match wildcard grants") }
-            catch (error: SourceException) { assertEquals(SourceErrorCode.PLUGIN, error.code) }
-        }
-        val narrowed = com.google.gson.JsonObject().apply {
-            addProperty("url", "https://page.tenant.cdn.example.com/account")
-            add("allowedHosts", com.google.gson.JsonArray().apply { add("*.tenant.cdn.example.com") })
-        }
-        val narrowedRecipe = SourceWebRecipe.parse(SourceHostEffect("web.page", narrowed), wildcardOwner)
-        assertEquals(setOf("page.tenant.cdn.example.com"), narrowedRecipe.cookieHosts)
-        assertEquals("https://next.tenant.cdn.example.com/", narrowedRecipe.checkedPageUrl("https://next.tenant.cdn.example.com/"))
-        assertEquals("https://other.cdn.example.com/app.js", narrowedRecipe.checkedUrl("https://other.cdn.example.com/app.js"))
-        for (url in listOf("https://other.cdn.example.com/", "https://tenant.cdn.example.com/")) {
-            try { narrowedRecipe.checkedPageUrl(url); fail("Page navigation must remain within the narrowed subtree") }
-            catch (error: SourceException) { assertEquals(SourceErrorCode.PLUGIN, error.code) }
-        }
-        for ((name, host) in listOf("allowedHosts" to "*.example.com", "cookieHosts" to "*.tenant.cdn.example.com",
-            "cookieHosts" to "other.cdn.example.com", "cookieHosts" to "tenant.cdn.example.com")) {
-            val invalid = narrowed.deepCopy().apply { add(name, com.google.gson.JsonArray().apply { add(host) }) }
-            try { SourceWebRecipe.parse(SourceHostEffect("web.page", invalid), wildcardOwner); fail("Page grants and concrete cookie hosts must stay scoped") }
-            catch (error: SourceException) { assertEquals(SourceErrorCode.PLUGIN, error.code) }
-        }
-        val defaultHosts = narrowed.deepCopy().apply { remove("allowedHosts") }
-        val defaultRecipe = SourceWebRecipe.parse(SourceHostEffect("web.page", defaultHosts), wildcardOwner)
-        assertEquals("https://other.cdn.example.com/", defaultRecipe.checkedPageUrl("https://other.cdn.example.com/"))
-    }
-
-    @Test fun webRecipesOnlyMapDeclaredFeatureActionsAndFixedPromptVerbs() {
-        val owner = SourceWebOwner(setOf("music.example.com"), sdkNamespace = "fixture.web", features = mapOf("web" to setOf("openPage")))
-        val parameters = com.google.gson.JsonParser.parseString("""{
-            "url":"https://music.example.com/","userAgentSuffix":"ExampleMusic/9.6.36","clientAppVersion":"9.6.36",
-            "bridgeAliases":{"page.setTitle":"page.title"},
-            "urlMappings":[{"scheme":"fixture","host":"page","pathPrefix":"/artist","feature":"web","action":"openPage","parameters":{"page":"Artist"}}]
-        }""").asJsonObject
-        val recipe = SourceWebRecipe.parse(SourceHostEffect("web.page", parameters), owner)
-        assertEquals("ExampleMusic/9.6.36", recipe.userAgentSuffix)
-        assertEquals("9.6.36", recipe.clientAppVersion)
-        assertEquals("page.title", recipe.bridgeAliases["page.setTitle"])
-        assertEquals("Artist", recipe.navigation("fixture://page/artist/details", owner)?.parameters?.get("page")?.asString)
-        assertNull(recipe.navigation("fixture://page/artists", owner))
-        assertNull(recipe.navigation("fixture://other/artist", owner))
-        assertNull(recipe.navigation("fixture://user@page/artist", owner))
-        for (mutate in listOf<(com.google.gson.JsonObject) -> Unit>(
-            { it.getAsJsonObject("bridgeAliases").addProperty("execute", "android.reflect") },
-            { it.getAsJsonArray("urlMappings")[0].asJsonObject.addProperty("action", "deleteAccount") },
-            { it.getAsJsonArray("urlMappings")[0].asJsonObject.addProperty("scheme", "intent") },
-            { it.addProperty("userAgentSuffix", "ExampleMusic/9.6.36\r\nX-Other: value") },
-            { it.addProperty("clientAppVersion", "9.6.36 (Android)") },
-        )) {
-            val invalid = parameters.deepCopy().also(mutate)
-            try { SourceWebRecipe.parse(SourceHostEffect("web.page", invalid), owner); fail("An undeclared bridge action must be blocked") }
-            catch (error: SourceException) { assertEquals(SourceErrorCode.PLUGIN, error.code) }
-        }
-    }
-
-    @Test fun webAuthenticationRequiresExplicitSourceOwnedCookieNames() {
-        val owner = SourceWebOwner(setOf("music.example.com"), cookieHeaders = mapOf("music.example.com" to "SESSION=private-fixture"), sdkNamespace = "fixture.web")
-        val parameters = com.google.gson.JsonObject().apply { addProperty("url", "https://music.example.com/login") }
-        try { SourceWebRecipe.parse(SourceHostEffect("web.auth", parameters), owner); fail("Authentication must declare returned cookies") }
-        catch (error: SourceException) { assertEquals(SourceErrorCode.PLUGIN, error.code) }
-        parameters.add("cookieNames", com.google.gson.JsonArray().apply { add("SESSION") })
-        val recipe = SourceWebRecipe.parse(SourceHostEffect("web.auth", parameters), owner)
-        assertEquals(setOf("SESSION"), recipe.cookieNames)
-        assertFalse(owner.toString().contains("private-fixture"))
-        val cookies = com.google.gson.JsonObject().apply { add("cookies", com.google.gson.JsonObject()) }
-        assertFalse(recipe.acceptsCookieResult(cookies))
-        parameters.addProperty("allowEmptyCookies", false)
-        assertFalse(SourceWebRecipe.parse(SourceHostEffect("web.auth", parameters), owner).acceptsCookieResult(cookies))
-        parameters.addProperty("allowEmptyCookies", true)
-        val recovery = SourceWebRecipe.parse(SourceHostEffect("web.auth", parameters), owner)
-        assertTrue(recovery.acceptsCookieResult(cookies))
-        assertFalse(recovery.acceptsCookieResult(com.google.gson.JsonObject()))
-        cookies.getAsJsonObject("cookies").addProperty("SESSION", "fixture")
-        assertTrue(recipe.acceptsCookieResult(cookies))
-        val invalid = parameters.deepCopy().apply { addProperty("allowEmptyCookies", "true") }
-        assertThrows(SourceException::class.java) { SourceWebRecipe.parse(SourceHostEffect("web.auth", invalid), owner) }
-        val missingNames = parameters.deepCopy().apply { remove("cookieNames") }
-        assertThrows(SourceException::class.java) { SourceWebRecipe.parse(SourceHostEffect("web.auth", missingNames), owner) }
-        parameters.add("cookieHosts", com.google.gson.JsonArray().apply { add("other.example.com") })
-        try { SourceWebRecipe.parse(SourceHostEffect("web.auth", parameters), owner); fail("Cookies may only leave approved page hosts") }
-        catch (error: SourceException) { assertEquals(SourceErrorCode.PLUGIN, error.code) }
-    }
-
-    @Test fun browserLoginCanStartEachAttemptWithoutThePreviousWebSession() {
-        val netease = ProviderInstanceId("script:org.meilox.source.netease:default")
-        val owner = SourceWebOwner(setOf("music.example.com"), mapOf("music.example.com" to "MUSIC_A=previous"),
-            SourceAccount(SourceAccountRef(netease, ProviderAccountId("A")), "Previous"), "fixture")
-        val parameters = com.google.gson.JsonObject().apply {
-            addProperty("url", "https://music.example.com/login")
-            add("cookieNames", com.google.gson.JsonArray().apply { add("MUSIC_U") })
-        }
-        val anchor = "source-session-generation"
-        fun request(type: String = "web.auth", provider: String = ProviderIds.NETEASE,
-            instance: ProviderInstanceId = netease, feature: String = "login", action: String = "webLogin"): SourceWebRequest {
-            val scope = SourceEffectScope(provider, instance, "1", null, feature, action, "screen", "token",
-                active = { true }, validate = {})
-            return SourceWebRequest(SourceWebRecipe.parse(SourceHostEffect(type, parameters), owner), scope, owner, anchor)
-        }
-        val login = request()
-        assertEquals(anchor, login.profileName)
-        assertNotEquals(anchor, login.browserProfileName)
-        assertNotEquals(login.browserProfileName, request().browserProfileName)
-        assertTrue(login.owner.cookieHeaders.isEmpty())
-        assertNull(login.owner.account)
-        for (ordinary in listOf(request(type = "web.page"), request(feature = "web", action = "openPage"),
-                request(provider = "other"), request(instance = ProviderInstanceId("fixture:other")))) {
-            assertEquals(anchor, ordinary.browserProfileName)
-            assertSame(owner, ordinary.owner)
-        }
-        parameters.addProperty("freshProfile", true)
-        val qq = request(provider = "qqmusic", instance = ProviderInstanceId("script:org.meilox.qqmusic:default"), action = "wechatWebLogin")
-        assertNotEquals(anchor, qq.browserProfileName)
-        assertNull(qq.owner.account)
-        assertTrue(qq.owner.cookieHeaders.isEmpty())
-        assertThrows(SourceException::class.java) { request(type = "web.page") }
-    }
-
-    @Test fun webMultipartKeepsSelectedFilesNativeAndPreservesRepeatedFields() {
-        val parameters = com.google.gson.JsonParser.parseString("""{"multipart":[
-            {"name":"tag","value":"first"},{"name":"tag","value":"second"},
-            {"name":"asset","filename":"fixture.bin","file":{"handle":"selected","offset":2,"length":3}},
-            {"name":"generated","filename":"empty.txt","bytes":"","mimeType":"text/plain"}
-        ]}""").asJsonObject
-        val handles = mutableListOf<String>()
-        val body = com.ljyh.mei.source.platform.sourceWebRequestBody(parameters, emptyMap()) { file ->
-            handles += file.get("handle").asString
-            assertEquals(2, file.get("offset").asInt)
-            assertEquals(3, file.get("length").asInt)
-            "abc".toRequestBody()
-        } as okhttp3.MultipartBody
-        assertEquals(listOf("selected"), handles)
-        assertEquals(4, body.parts.size)
-        val serialized = okio.Buffer().also(body::writeTo).readUtf8()
-        assertTrue(serialized.contains("name=\"tag\""))
-        assertTrue(serialized.indexOf("first") < serialized.indexOf("second"))
-        assertTrue(serialized.contains("filename=\"fixture.bin\""))
-        assertTrue(serialized.contains("abc"))
-        val empty = com.google.gson.JsonParser.parseString("""{"multipart":[]}""").asJsonObject
-        assertNotNull(com.ljyh.mei.source.platform.sourceWebRequestBody(empty, emptyMap()) { error("No file was selected") })
-    }
-
-    @Test fun webUploadDescriptorsRejectAmbiguousBodiesAndUnselectedFiles() {
-        val inputs = listOf("""{"body":"YWJj","file":{"handle":"selected"}}""",
-            """{"multipart":[{"name":"asset","file":{"handle":"missing"}}]}""",
-            """{"multipart":[{"name":"asset","bytes":"?"}]}""")
-        for (input in inputs) {
-            try {
-                com.ljyh.mei.source.platform.sourceWebRequestBody(com.google.gson.JsonParser.parseString(input).asJsonObject, emptyMap()) {
-                    throw SourceException(SourceErrorCode.PERMISSION_DENIED)
-                }
-                fail("A malformed or unselected upload must be rejected")
-            } catch (_: SourceException) { }
-        }
-        val repeated = com.google.gson.JsonParser.parseString("""{"multipart":[
-            {"name":"a","file":{"handle":"selected"}},{"name":"b","file":{"handle":"selected"}}
-        ]}""").asJsonObject
-        try {
-            com.ljyh.mei.source.platform.sourceWebRequestBody(repeated, emptyMap()) {
-                object : okhttp3.RequestBody() {
-                    override fun contentType(): okhttp3.MediaType? = null
-                    override fun contentLength() = 1_073_741_824L
-                    override fun writeTo(sink: okio.BufferedSink) { fail("Oversized multipart must reject before opening a file") }
-                }
-            }
-            fail("Repeating a selected handle cannot multiply the upload budget")
-        } catch (_: SourceException) { }
     }
 
     private class EffectProvider : MusicProvider, AccountScopedFeatureCapability, AccountRevisionCapability, CatalogIndexCapability {
@@ -1048,7 +853,6 @@ class SourceResolutionTest {
         val albumOnly = setOf(SearchType.Album)
         assertEquals(SearchType.Album, supportedSourceSearchType(SearchType.Album.type, albumOnly))
         assertEquals(SearchType.Album, supportedSourceSearchType(SearchType.Song.type, albumOnly))
-        assertEquals(SearchType.Album, supportedSourceSearchType(SearchType.Podcast.type, albumOnly))
         assertEquals(SearchType.Album, supportedSourceSearchType(Int.MAX_VALUE, albumOnly))
         assertNull(supportedSourceSearchType(SearchType.Song.type, emptySet()))
     }
@@ -1562,18 +1366,6 @@ class SourceResolutionTest {
         val provider = ContentProvider()
         val metadata = provider.track.toMediaMetadata()
         assertTrue(MoreAction.ADD_TO_PLAYLIST.availableFor(metadata, provider))
-        assertTrue(MoreAction.SHARE.availableFor(metadata, provider))
-        assertFalse(MoreAction.COMMENT.availableFor(metadata, provider))
-        assertFalse(MoreAction.SONG_WIKI.availableFor(metadata, provider))
-        val withFeatures = object : MusicProvider by provider, SourceFeatureCapability {
-            override val capabilities = provider.capabilities + SourceCapability.FEATURES
-            override val features = mapOf("social" to setOf("comments", "songWiki"))
-            override suspend fun invokeFeature(feature: String, action: String, parameters: com.google.gson.JsonObject): com.google.gson.JsonElement =
-                throw SourceException(SourceErrorCode.UNSUPPORTED)
-        }
-        assertTrue(MoreAction.COMMENT.availableFor(metadata, withFeatures))
-        assertTrue(MoreAction.SONG_WIKI.availableFor(metadata, withFeatures))
-        assertFalse(MoreAction.SHARE.availableFor(metadata.copy(isLocal = true), withFeatures))
         assertFalse(MoreAction.ADD_TO_PLAYLIST.availableFor(metadata, null))
     }
 
