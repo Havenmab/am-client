@@ -240,7 +240,6 @@ dependencies {
     implementation(libs.converter.gson)
     implementation(libs.kotlinx.coroutines.guava)
     implementation(libs.retrofit)
-    implementation(libs.retrofit.scalars)
     ksp(libs.androidx.room.compiler)
 
     implementation(libs.androidx.room.runtime)
@@ -268,7 +267,6 @@ dependencies {
     implementation(libs.ktor.client.core)
     implementation(libs.ktor.client.android)
     implementation(libs.kotlinx.serialization.core)
-    implementation(libs.serialization.android)
 
     implementation(libs.korlibs.crypto){
         exclude("com.soywiz.korlibs.krypto", "krypto-android")
