@@ -12,7 +12,14 @@ set -euo pipefail
 # am-client-debug 产物并删除被它取代的旧包；失败则打印失败步骤日志里的关键行。
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-TOKEN_FILE="${AMCLIENT_TOKEN_FILE:-/home/havenmab/DSH-Workspace/applemusic/.secrets/gh-token}"
+# token 优先取项目自己的 .secrets/gh-token（已 gitignore），其次取 applemusic 工作区那份。
+if [ -n "${AMCLIENT_TOKEN_FILE:-}" ]; then
+  TOKEN_FILE=$AMCLIENT_TOKEN_FILE
+elif [ -f "$ROOT/.secrets/gh-token" ]; then
+  TOKEN_FILE="$ROOT/.secrets/gh-token"
+else
+  TOKEN_FILE="/home/havenmab/DSH-Workspace/applemusic/.secrets/gh-token"
+fi
 [ -f "$TOKEN_FILE" ] || { echo "找不到 token 文件：$TOKEN_FILE" >&2; exit 1; }
 TOKEN=$(cat "$TOKEN_FILE")
 REPO="${AMCLIENT_REPO:-Havenmab/am-client}"
