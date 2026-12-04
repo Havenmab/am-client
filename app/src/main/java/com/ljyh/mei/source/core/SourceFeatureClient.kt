@@ -19,13 +19,12 @@ class SourceFeatureClient @Inject constructor(
     private val router: SourceRouter,
     private val executor: SourceFeatureExecutor,
     private val preferences: SourcePreferences,
-    private val platform: com.ljyh.mei.source.platform.SourcePlatformEffects,
 ) {
-    suspend fun current(scopeId: String, handler: SourceHostEffectHandler = platform): BoundSourceFeatures =
+    suspend fun current(scopeId: String, handler: SourceHostEffectHandler = SourceHostEffectHandler.Unsupported): BoundSourceFeatures =
         bind(preferences.settings.first().preferredBrowseProvider, scopeId, handler)
 
     suspend fun bind(providerId: String, scopeId: String,
-        handler: SourceHostEffectHandler = platform, expectedProvider: MusicProvider? = null,
+        handler: SourceHostEffectHandler = SourceHostEffectHandler.Unsupported, expectedProvider: MusicProvider? = null,
         expectedAccountRevision: String? = null): BoundSourceFeatures {
         require(scopeId.isNotBlank() && scopeId.length <= 200)
         router.registry.awaitInitialized()
