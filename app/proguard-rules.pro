@@ -168,40 +168,12 @@
 # These enums are nested in rememberSaveable MutableState via Java serialization.
 -keepnames enum com.ljyh.mei.ui.navigation.LibraryPage
 -keepnames enum com.ljyh.mei.ui.screen.main.library.LibraryPlaylistFilter
--keepnames enum com.ljyh.mei.ui.screen.account.NeteaseMobileLoginMethod
 
 -keepattributes Signature
 -keep class com.google.gson.reflect.TypeToken { *; }
 -keep class * extends com.google.gson.reflect.TypeToken
 -keepattributes AnnotationDefault,RuntimeVisibleAnnotations
 
-
-# 奇怪的问题，ArtistDetail需要免去r8混淆，但是其他类正常s com.google.common.reflect.** { *; }
--keep class com.ljyh.mei.data.model.api.** { *; }
-
-# Shared source results decode these presentation records through Gson.
--keep class com.ljyh.mei.data.model.melox.AccountDevice { *; }
--keep class com.ljyh.mei.data.model.melox.AccountAuthorization { *; }
--keep class com.ljyh.mei.data.model.melox.AccountAuthorizationPage { *; }
--keep class com.ljyh.mei.data.model.melox.AccountBinding { *; }
--keep class com.ljyh.mei.data.model.melox.AccountSecuritySummary { *; }
--keep class com.ljyh.mei.data.model.melox.MusicianAccount { *; }
--keep class com.ljyh.mei.data.model.melox.ListeningStats* { *; }
--keep class com.ljyh.mei.data.model.melox.SongWikiMemoryKind { *; }
--keep class com.ljyh.mei.data.model.melox.SongWikiMemoryItem { *; }
--keep class com.ljyh.mei.data.model.melox.SongWikiTagGroup { *; }
--keep class com.ljyh.mei.data.model.melox.SongWikiAttribute { *; }
--keep class com.ljyh.mei.data.model.melox.SongWikiAssociationDetail { *; }
--keep class com.ljyh.mei.data.model.melox.SongWikiAssociationGroup { *; }
--keep class com.ljyh.mei.data.model.melox.SongWikiReview { *; }
-
-# ONNX Runtime's JNI and reflective Java API are required by minimized builds.
--keep class ai.onnxruntime.** { *; }
--keep class com.aegis.sdk.AegisNative { *; }
--keep class com.ljyh.mei.data.network.NeteaseNativeLogPolicy { *; }
-
-# zstd-jni resolves its native bindings by Java class and method name.
--keep class com.github.luben.zstd.** { *; }
 
 # Preserve SuperLyricApi's cross-process Parcelable and Binder contract.
 -keep class com.hchen.superlyricapi.* { *; }

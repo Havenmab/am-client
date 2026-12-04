@@ -27,7 +27,6 @@ fun audioResourceIdentity(instanceId: ProviderInstanceId, ref: TrackRef, resourc
 }
 fun audioResourceIdentity(resolution: PlaybackResolution): String = audioResourceIdentity(resolution.instanceId, resolution.resolvedTrackRef, resolution.resource)
 
-data class PendingSourceMatch(val origin: TrackRef, val instanceId: ProviderInstanceId, val candidates: List<MatchCandidate>, val originTitle: String = "")
 class PlaybackResolutionException(
     val attempts: List<ResolutionAttempt>,
     cause: SourceException? = null,
@@ -49,12 +48,8 @@ class PlaybackResolver(
     private val stateVersion = AtomicLong()
     private val publicationLock = Any()
     private val concurrency = Semaphore(3)
-    private data class Mapping(val expires: Long, val track: Track?)
     private data class CachedResolution(val expires: Long, val resolution: PlaybackResolution)
-    private val mappings = ConcurrentHashMap<String, Mapping>()
     private val resolved = ConcurrentHashMap<String, CachedResolution>()
-    private val mutablePending = MutableStateFlow<PendingSourceMatch?>(null)
-    val pendingMatch: StateFlow<PendingSourceMatch?> = mutablePending
     private val mutableLastResolution = MutableStateFlow<PlaybackResolution?>(null)
     val lastResolution: StateFlow<PlaybackResolution?> = mutableLastResolution
     private val mutableAttempts = MutableStateFlow<List<ResolutionAttempt>>(emptyList())
@@ -62,20 +57,16 @@ class PlaybackResolver(
 
     fun invalidate() = synchronized(publicationLock) {
         stateVersion.incrementAndGet()
-        mappings.clear()
         resolved.clear()
-        mutablePending.value = null
         mutableLastResolution.value = null
         mutableAttempts.value = emptyList()
     }
-    fun dismissPendingMatch() { mutablePending.value = null }
 
     suspend fun resolve(
         track: Track,
         quality: String,
         excludedResources: Set<String> = emptySet(),
         allowAlternateVersion: Boolean = true,
-        allowPlaybackOnlyFallback: Boolean = true,
         originalResolver: (suspend () -> AudioResource)? = null,
     ): PlaybackResolution {
         registry.awaitInitialized()
@@ -83,13 +74,13 @@ class PlaybackResolver(
         val settings = settingsProvider().let { if (allowAlternateVersion) it else it.copy(allowAlternateVersions = false) }
         val generation = registry.providers.value.joinToString { "${it.instanceId.value}:${it.version}:${it.status}" }
         val requestKey = listOf(version.toString(), TrackRefCodec.encode(track.ref), quality, settings.toString(), generation,
-            excludedResources.sorted().joinToString(), allowPlaybackOnlyFallback.toString()).joinToString("|")
+            excludedResources.sorted().joinToString()).joinToString("|")
         val key = MessageDigest.getInstance("SHA-256").digest(requestKey.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
         return gates[key.take(2).toInt(16) % gates.size].withLock {
             ensureCurrent(version)
             if (originalResolver == null) resolved[key]?.takeIf { it.expires > System.currentTimeMillis() }?.resolution?.let { return@withLock it }
             val resolution = try {
-                concurrency.withPermit { perform(track, quality, settings, excludedResources, originalResolver, version, allowPlaybackOnlyFallback) }
+                concurrency.withPermit { perform(track, quality, settings, excludedResources, originalResolver, version) }
             }
                 catch (error: PlaybackResolutionException) {
                     synchronized(publicationLock) { ensureCurrent(version); mutableAttempts.value = error.attempts }
@@ -108,45 +99,31 @@ class PlaybackResolver(
         }
     }
 
+    /** Only the original provider resolves audio; an opted-in alternate version stays inside it. */
     private suspend fun perform(
         track: Track, quality: String, settings: SourceSettings, excluded: Set<String>,
-        originalResolver: (suspend () -> AudioResource)?, version: Long, allowPlaybackOnlyFallback: Boolean,
+        originalResolver: (suspend () -> AudioResource)?, version: Long,
     ): PlaybackResolution {
         val attempts = mutableListOf<ResolutionAttempt>()
         var lastFailure: SourceException? = null
         var configurationFailure: SourceException? = null
         val original = registry.provider(track.ref.providerId)
-        val mayFallback = settings.autoFallbackEnabled && TrackRefCodec.encode(track.ref) !in settings.disabledTrackFallbacks
-        val ordered = if (mayFallback) settings.fallbackOrder.mapNotNull { registry.instance(ProviderInstanceId(it)) }
-            .filter { provider ->
-                provider === original || provider.status == SourceStatus.READY && provider.canSupplyFallback &&
-                    provider is PlaybackCapability && SourceCapability.PLAYBACK in provider.capabilities &&
-                    (provider !is OriginalTrackPlaybackCapability || !provider.originalTrackPlaybackOnly ||
-                        allowPlaybackOnlyFallback && provider.supportsOriginalTrack(track.ref))
-            } else emptyList()
-        val originalProviders = (if (settings.preferOriginalProvider) listOfNotNull(original) + ordered
-            else ordered + listOfNotNull(original)).distinctBy { it.instanceId }
-        val alternateProviders = originalProviders.filter {
-            settings.allowAlternateVersions && TrackRefCodec.encode(track.ref) !in settings.disabledTrackFallbacks &&
-                it is CatalogCapability && it is PlaybackCapability && it.status == SourceStatus.READY &&
-                SourceCapability.SEARCH in it.capabilities
-        }
+        if (original == null) attempts += ResolutionAttempt(ProviderInstanceId(track.ref.providerId), track.ref, SourceErrorCode.MISSING_PROVIDER)
+        val alternateAllowed = settings.allowAlternateVersions && original is CatalogCapability &&
+            original is PlaybackCapability && original.status == SourceStatus.READY &&
+            SourceCapability.SEARCH in original.capabilities
         var hydratedTrack: Track? = null
         var hydrationFailure: SourceException? = null
         var originalUnavailable = false
-        if (original == null) attempts += ResolutionAttempt(ProviderInstanceId(track.ref.providerId), track.ref, SourceErrorCode.MISSING_PROVIDER)
-        for ((provider, alternate) in originalProviders.map { it to false } + alternateProviders.map { it to true }) {
-            if (alternate && !originalUnavailable) continue
+        for (alternate in listOf(false, true)) {
+            if (alternate && (!alternateAllowed || !originalUnavailable)) continue
+            val provider = original ?: break
             ensureCurrent(version)
             var candidate: Track? = null
             try {
                 return withTimeout(attemptTimeoutMs) {
-                    val direct = (provider as? OriginalTrackPlaybackCapability)?.takeIf {
-                        !alternate && provider !== original && it.originalTrackPlaybackOnly
-                    }
-                    val manualKey = TrackRefCodec.encode(track.ref) + "|" + provider.id
                     val needsMetadata = track.title.isBlank() || track.durationMs <= 0 || track.artists.isEmpty()
-                    val matchOrigin = if (needsMetadata && (direct != null || alternate || provider !== original && manualKey !in settings.manualMatches)) {
+                    val matchOrigin = if (needsMetadata && alternate) {
                         if (hydratedTrack == null && hydrationFailure == null) {
                             try {
                                 hydratedTrack = (original as? CatalogCapability)?.getTrack(track.ref)
@@ -155,25 +132,14 @@ class PlaybackResolver(
                                 hydrationFailure = error
                             }
                         }
-                        // Direct platform playback can still use the queued identity and duration.
-                        hydrationFailure?.let { if (direct == null || track.durationMs <= 0) throw it }
+                        hydrationFailure?.let { throw it }
                         hydratedTrack ?: track
                     } else track
-                    candidate = when {
-                        direct != null -> matchOrigin.copy(ref = TrackRef(provider.id, TrackRefCodec.encode(matchOrigin.ref)))
-                        alternate -> matchAlternate(matchOrigin, provider as CatalogCapability, provider.id)
-                        provider === original -> track
-                        else -> match(matchOrigin, provider, settings, version)
-                    }
+                    candidate = if (alternate) matchAlternate(matchOrigin, provider as CatalogCapability, provider.id) else track
                     val target = candidate ?: throw SourceException(SourceErrorCode.NOT_FOUND)
                     if (target.ref.providerId != provider.id) throw SourceException(SourceErrorCode.INVALID_RESPONSE)
-                    val resource = when {
-                        direct != null -> direct.resolveOriginalTrack(matchOrigin, quality) {
-                            excluded.isEmpty() || audioResourceIdentity(provider.instanceId, target.ref, it) !in excluded
-                        }.copy(cachePolicy = CachePolicy.NO_STORE)
-                        !alternate && provider === original && originalResolver != null -> originalResolver()
-                        else -> (provider as? PlaybackCapability ?: throw SourceException(SourceErrorCode.UNSUPPORTED)).resolve(target.ref, quality)
-                    }
+                    val resource = if (!alternate && originalResolver != null) originalResolver()
+                        else (provider as? PlaybackCapability ?: throw SourceException(SourceErrorCode.UNSUPPORTED)).resolve(target.ref, quality)
                     validateResource(provider, resource)
                     if (audioResourceIdentity(provider.instanceId, target.ref, resource) in excluded) throw SourceException(SourceErrorCode.UNAVAILABLE)
                     attempts += ResolutionAttempt(provider.instanceId, target.ref)
@@ -195,7 +161,7 @@ class PlaybackResolver(
                 currentCoroutineContext().ensureActive()
                 ensureCurrent(version)
                 val failure = error as? SourceException ?: SourceException(SourceErrorCode.NETWORK)
-                if (!alternate && provider === original &&
+                if (!alternate &&
                     (failure.code == SourceErrorCode.UNAVAILABLE || failure.code == SourceErrorCode.NOT_FOUND)) {
                     originalUnavailable = true
                 }
@@ -206,10 +172,8 @@ class PlaybackResolver(
                     configurationFailure = failure
                 }
                 logResolutionFailure(provider, candidate?.ref ?: track.ref, quality, failure)
-                if (failure is SourceRuntimeUnavailableException &&
-                    (provider !is OriginalTrackPlaybackCapability || !provider.originalTrackPlaybackOnly)) {
-                    throw PlaybackResolutionException(attempts.toList(), failure)
-                }
+                // A host runtime failure does not establish that the recording is unavailable.
+                if (failure is SourceRuntimeUnavailableException) throw PlaybackResolutionException(attempts.toList(), failure)
             }
         }
         throw PlaybackResolutionException(attempts, configurationFailure ?: lastFailure)
@@ -229,30 +193,6 @@ class PlaybackResolver(
             provider.id, provider.instanceId.value, TrackRefCodec.encode(ref).take(512), quality, error.code,
             error.javaClass.simpleName,
         )
-    }
-
-    private suspend fun match(origin: Track, provider: MusicProvider, settings: SourceSettings, version: Long): Track? {
-        val catalog = provider as? CatalogCapability ?: throw SourceException(SourceErrorCode.UNSUPPORTED)
-        val manualKey = TrackRefCodec.encode(origin.ref) + "|" + provider.id
-        settings.manualMatches[manualKey]?.let { encoded ->
-            TrackRefCodec.decode(encoded)?.takeIf { it.providerId == provider.id }?.let { target ->
-                return catalog.getTrack(target)?.also { if (it.ref != target) throw SourceException(SourceErrorCode.INVALID_RESPONSE) }
-            }
-        }
-        val key = listOf(version.toString(), TrackRefCodec.encode(origin.ref), origin.title, origin.artists.toString(), origin.album.toString(), origin.durationMs.toString(), origin.isrc.orEmpty(), origin.version.orEmpty(), origin.explicit.toString(), provider.instanceId.value, provider.version)
-            .joinToString("") { "${it.length}:$it" }
-        val now = System.currentTimeMillis()
-        mappings[key]?.takeIf { it.expires > now }?.let { return it.track }
-        val candidates = catalog.search(origin.title + " " + origin.artists.joinToString(" ") { it.name }, PageRequest(limit = 20)).items
-        val ranked = matcher.rank(origin, candidates.filter { it.ref.providerId == provider.id })
-        val match = matcher.automatic(ranked)?.track
-        synchronized(publicationLock) {
-            ensureCurrent(version)
-            if (match == null && ranked.isNotEmpty()) mutablePending.value = PendingSourceMatch(origin.ref, provider.instanceId, ranked.take(5), origin.title)
-            mappings[key] = Mapping(now + if (match == null) 120_000 else 3_600_000, match)
-            if (mappings.size > 256) mappings.entries.sortedBy { it.value.expires }.take(mappings.size - 256).forEach { mappings.remove(it.key, it.value) }
-        }
-        return match
     }
 
     private fun ensureCurrent(version: Long) {

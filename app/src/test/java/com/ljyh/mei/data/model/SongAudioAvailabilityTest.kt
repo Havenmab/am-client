@@ -2,11 +2,7 @@ package com.ljyh.mei.data.model
 
 import com.google.gson.Gson
 import com.ljyh.mei.constants.MusicQuality
-import com.ljyh.mei.data.model.api.GetSongUrlV1
-import com.ljyh.mei.data.model.weapi.EveryDaySongs
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -18,7 +14,6 @@ class SongAudioAvailabilityTest {
         for ((translations, expected) in listOf("null" to null, "[]" to null, "[\"Translation\"]" to "Translation")) {
             val json = """{"id":1,"name":"Song","ar":[],"al":{"id":2,"name":"Album","picUrl":""},"tns":$translations}"""
             assertEquals(expected, gson.fromJson(json, PlaylistDetail.Playlist.Track::class.java).toMediaMetadata().tns)
-            assertEquals(expected, gson.fromJson(json, EveryDaySongs.Data.DailySong::class.java).toMediaMetadata().tns)
         }
     }
 
@@ -115,18 +110,6 @@ class SongAudioAvailabilityTest {
             track("""{"jm":{"size":123},"dl":{"size":456}}""")
                 .availableMusicQualities(privilege),
         )
-    }
-
-    @Test
-    fun dolbyCapabilityIsSentOnlyForDolbyRequests() {
-        val normal = gson.toJsonTree(GetSongUrlV1("[1]", "jymaster")).asJsonObject
-        val dolby = gson.toJsonTree(GetSongUrlV1("[1]", "dolby")).asJsonObject
-        val sky = GetSongUrlV1("[1]", "sky")
-
-        assertFalse(normal.has("supportDolby"))
-        assertTrue(dolby.get("supportDolby").asBoolean)
-        assertEquals("c51", sky.immerseType)
-        assertNull(sky.supportDolby)
     }
 
     @Test
