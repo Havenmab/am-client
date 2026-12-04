@@ -30,13 +30,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import javax.inject.Inject
-import com.ljyh.mei.source.script.ScriptPluginManager
 import timber.log.Timber
 
 @HiltAndroidApp
 class AppContext : Application(), SingletonImageLoader.Factory {
-    @Inject lateinit var sourcePlugins: ScriptPluginManager
-    @Inject lateinit var sourceArtwork: com.ljyh.mei.source.script.SourceArtworkStore
     @Inject internal lateinit var mcpService: McpService
     private val sourceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var imageCacheLimitMb = DefaultImageCacheLimitMb
@@ -59,8 +56,6 @@ class AppContext : Application(), SingletonImageLoader.Factory {
         if (BuildConfig.DEBUG) Timber.plant(Timber.DebugTree())
         Timber.plant(FileLoggingTree(applicationContext))
         imageCacheSettings.start()
-        com.ljyh.mei.source.script.SourceArtworkRegistry.attach(sourceArtwork)
-        sourceScope.launch { sourcePlugins.loadInstalled() }
         mcpService.start()
     }
 
@@ -96,7 +91,6 @@ class AppContext : Application(), SingletonImageLoader.Factory {
                     imageCacheSettings.await()
                     chain.proceed()
                 })
-                add(com.ljyh.mei.source.script.SourceArtworkRegistry.interceptor)
                 add(OkHttpNetworkFetcherFactory(okHttpClient))
                 add(AnimatedImageDecoder.Factory())
             }

@@ -19,8 +19,6 @@ import com.google.gson.reflect.TypeToken
 import com.ljyh.mei.MainActivity
 import com.ljyh.mei.R
 import com.ljyh.mei.source.api.*
-import com.ljyh.mei.source.script.ScriptAudioDataSource
-import com.ljyh.mei.source.script.ScriptPluginManager
 import androidx.media3.datasource.DataSpec
 import androidx.media3.common.C
 import dagger.hilt.EntryPoint
@@ -75,7 +73,6 @@ import java.util.concurrent.TimeUnit
 internal interface DownloadSourceEntryPoint {
     fun mediaUriProvider(): MediaUriProvider
     fun sourceRouter(): com.ljyh.mei.source.core.SourceRouter
-    fun sourcePlugins(): ScriptPluginManager
     fun lyricPreloader(): LyricPreloader
 }
 
@@ -162,16 +159,6 @@ class DownloadWorker(
         } }
         if (ownedTasks.isEmpty()) return Result.success()
         if (ownedTasks.any { it.originTrackRef != null }) {
-            try {
-                // A cold-start worker can run before the application's asynchronous source load.
-                EntryPointAccessors.fromApplication(applicationContext, DownloadSourceEntryPoint::class.java)
-                    .sourcePlugins().loadInstalled()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                Timber.w("Download source initialization unavailable (%s)", error.javaClass.simpleName)
-                return Result.retry()
-            }
         }
         try {
             notifications.start(id.toString(), totalCount, ::publishNotification)
@@ -259,9 +246,7 @@ class DownloadWorker(
             }
             try {
                 val onProgress: (Int) -> Unit = { progress.value = it }
-                if (ScriptAudioDataSource.accepts(audioUrl.toUri())) {
-                    downloadScriptAudio(applicationContext, audioUrl, tempFile, onProgress)
-                } else downloadAudioFile(okHttpClient, audioUrl, tempFile, audioHeaders, onProgress)
+                downloadAudioFile(okHttpClient, audioUrl, tempFile, audioHeaders, onProgress)
             } finally {
                 progressWriter.cancelAndJoin()
             }
@@ -578,44 +563,6 @@ internal suspend fun downloadAudioFile(
             check(received > 0 && (total < 0 || received == total)) { "Incomplete audio download" }
         }
     } catch (error: Throwable) { file.delete(); throw error }
-}
-
-/** Reads through the same permission-enforcing transport used by Media3. */
-internal suspend fun downloadScriptAudio(
-    context: Context,
-    resource: String,
-    file: File,
-    onProgress: (Int) -> Unit,
-) = withContext(Dispatchers.IO) {
-    val source = ScriptAudioDataSource.Factory(context).createDataSource()
-    val owner = currentCoroutineContext()
-    try {
-        suspendCancellableCoroutine<Unit> { continuation ->
-            continuation.invokeOnCancellation { runCatching { source.cancel() } }
-            try {
-                owner.ensureActive()
-                val total = source.open(DataSpec.Builder().setUri(resource).build())
-                var received = 0L
-                file.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        owner.ensureActive()
-                        val count = source.read(buffer, 0, buffer.size)
-                        if (count == C.RESULT_END_OF_INPUT) break
-                        if (count == 0) continue
-                        output.write(buffer, 0, count)
-                        received += count
-                        if (total > 0) onProgress((received * 100 / total).coerceAtMost(99).toInt())
-                    }
-                }
-                check(received > 0 && (total < 0 || received == total)) { "Incomplete audio download" }
-                continuation.resume(Unit)
-            } catch (error: Throwable) {
-                continuation.resumeWithException(error)
-            }
-        }
-    } catch (error: Throwable) { file.delete(); throw error
-    } finally { source.close() }
 }
 
 data class SongDownloadInfo(

@@ -16,7 +16,6 @@ import com.ljyh.mei.ui.navigation.LibraryPage
 import com.ljyh.mei.ui.navigation.MeiloXLoadingPage
 import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
 import com.ljyh.mei.ui.screen.search.SourceSearchViewModel
-import com.ljyh.mei.ui.screen.search.sourcePickerHeaderAction
 import com.ljyh.mei.ui.screen.source.SourceLibraryScreen
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
@@ -35,12 +34,10 @@ fun LibraryScreen(
     category: LibraryPage? = null,
     sourceViewModel: SourceSearchViewModel = hiltViewModel(key = "source-browse-choice"),
 ) {
-    val settings by sourceViewModel.settings.collectAsState()
-    val providers by sourceViewModel.libraryChoices.collectAsState()
+    val providerId by sourceViewModel.browseProviderId.collectAsState()
     val nav = LocalNavController.current
-    val providerId = settings?.preferredBrowseProvider
     when {
-        providerId == null -> MeiloXLoadingPage(
+        providerId.isBlank() -> MeiloXLoadingPage(
             title = stringResource(category?.titleRes ?: R.string.app_tab_library),
             onNavigateBack = if (isNavigationTab) null else ({ nav.navigateUp() }),
         )
@@ -58,12 +55,6 @@ fun LibraryScreen(
             title = stringResource(category?.titleRes ?: R.string.app_tab_library),
             bottomPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding(),
             onNavigateBack = if (isNavigationTab) null else ({ nav.navigateUp() }),
-            actions = { listOfNotNull(
-                sourcePickerHeaderAction(providers, providerId) { id ->
-                    sourceViewModel.useBrowsePreference()
-                    sourceViewModel.selectProvider(id)
-                },
-            ) },
         ) {
             item("source-library-unsupported") { GlasmioGroupedList {
                 GlasmioListRow(title = "此音源暂不支持这项功能", showTopSeparator = false, showDisclosure = false)

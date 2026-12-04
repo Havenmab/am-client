@@ -12,7 +12,6 @@ import androidx.compose.ui.unit.dp
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.ljyh.mei.source.api.TrackRef
-import com.ljyh.mei.source.script.sourceTrackArtwork
 import com.ljyh.mei.ui.screen.source.LibraryShareAsyncImage
 import com.ljyh.mei.ui.screen.source.LocalLibraryShareArtwork
 
@@ -25,7 +24,7 @@ fun PlayingImageView(
 ) {
     val context = LocalContext.current
     val request = remember(context, imageUrl, trackRef) {
-        ImageRequest.Builder(context).data(imageUrl).sourceTrackArtwork(trackRef).crossfade(true).build()
+        ImageRequest.Builder(context).data(imageUrl).crossfade(true).build()
     }
     Box(
         modifier = modifier,

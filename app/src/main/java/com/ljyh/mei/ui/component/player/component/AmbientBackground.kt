@@ -34,7 +34,6 @@ import com.ljyh.mei.ui.component.player.LocalAutoMixUpcomingArtwork
 import com.ljyh.mei.ui.component.player.LocalAutoMixVisuals
 import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
 import com.ljyh.mei.source.api.TrackRef
-import com.ljyh.mei.source.script.sourceTrackArtwork
 import com.skydoves.cloudy.cloudy
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import kotlinx.coroutines.Dispatchers
@@ -190,7 +189,6 @@ private fun rememberAmbientPalette(imageUrl: String, isDark: Boolean, trackRef: 
         val result = context.imageLoader.execute(
             ImageRequest.Builder(context)
                 .data(imageUrl)
-                .sourceTrackArtwork(trackRef)
                 .size(200)
                 .allowHardware(false)
                 .build(),

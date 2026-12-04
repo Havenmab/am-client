@@ -19,10 +19,6 @@ import com.ljyh.mei.source.shared.SourceShareResource
 import com.ljyh.mei.source.shared.shareResourceLink
 import com.ljyh.mei.source.shared.whileCurrent
 import com.ljyh.mei.data.model.melox.ShareResourceKind
-import com.ljyh.mei.source.script.ScriptMusicProvider
-import com.ljyh.mei.source.script.ScriptPluginManager
-import com.ljyh.mei.source.script.InstalledPlugin
-import com.ljyh.mei.source.script.SourceCatalogInvalidatedException
 import com.ljyh.mei.data.model.room.SourceTrackSearchIndex
 import com.ljyh.mei.di.dao.SourceTrackSearchIndexDao
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -115,18 +111,15 @@ class SourceContentViewModel internal constructor(
     private val router: SourceRouter,
     private val preferences: SourcePreferences,
     private val registry: ProviderRegistry,
-    val installedPlugins: StateFlow<List<InstalledPlugin>> = MutableStateFlow(emptyList()),
-    private val clearPluginSession: suspend (MusicProvider, String?) -> Unit = { _, _ -> throw SourceException(SourceErrorCode.UNSUPPORTED) },
     internal val features: SourceFeatureClient? = null,
     private val homeCache: SourceHomeFeedCache? = null,
     private val searchIndexDao: SourceTrackSearchIndexDao? = null,
     private val artistLogos: AppleArtistLogoResolver? = null,
 ) : ViewModel() {
     @Inject constructor(router: SourceRouter, preferences: SourcePreferences, registry: ProviderRegistry,
-        plugins: ScriptPluginManager, features: SourceFeatureClient, homeCache: SourceHomeFeedCache,
+        features: SourceFeatureClient, homeCache: SourceHomeFeedCache,
         searchIndexDao: SourceTrackSearchIndexDao, artistLogos: AppleArtistLogoResolver) :
-        this(router, preferences, registry, plugins.installed, plugins::clearSession,
-            features, homeCache, searchIndexDao, artistLogos)
+        this(router, preferences, registry, features, homeCache, searchIndexDao, artistLogos)
     val providers = registry.providers
     val contentRevision = router.contentRevision
     val selectedProviderId = preferences.settings.map { it.preferredBrowseProvider }
@@ -308,11 +301,8 @@ class SourceContentViewModel internal constructor(
             ?.shareResourceLink(SourceShareResource(ref, kind, title, null, null))
     }
 
-    fun selectProvider(id: String) { viewModelScope.launch { preferences.update { it.copy(preferredBrowseProvider = id) } } }
     fun dismissMessage() { mutableMessage.value = null }
     fun provider(id: String = state.value.providerId): MusicProvider? = registry.provider(id)
-    fun pluginId(id: String = state.value.providerId): String? = installedPlugins.value
-        .firstOrNull { it.manifest.providerId == id }?.manifest?.id
 
     fun loadMore() = loadMore(DEFAULT_PAGE_SIZE)
 
@@ -479,11 +469,7 @@ class SourceContentViewModel internal constructor(
                             async(start = CoroutineStart.UNDISPATCHED) { router.artist(ref) }
                         } else null
                         val pendingTracks = if (pendingInfo != null) {
-                            val manifest = (boundProvider as? ScriptMusicProvider)?.manifest
-                            val parallel = manifest != null && (!manifest.permissions.storage ||
-                                ("artist.get" in manifest.concurrentReadOperations && "artist.tracks" in manifest.concurrentReadOperations))
-                            val start = if (parallel) CoroutineStart.DEFAULT else CoroutineStart.LAZY
-                            async(start = start) { router.artistTracks(ref, page) }.also { tracks ->
+                            async(start = CoroutineStart.LAZY) { router.artistTracks(ref, page) }.also { tracks ->
                                 loadArtistLogo(requested, ref, boundProvider, previous, token,
                                     artist = { pendingInfo.await() }, tracks = { tracks.await().items })
                             }
@@ -548,19 +534,7 @@ class SourceContentViewModel internal constructor(
             cacheLibraryContent(requested, boundProvider, token, published)
         } catch (cancelled: CancellationException) {
             if (!ownsActivePage()) throw cancelled
-            if (retryCancellation && cancelled is SourceCatalogInvalidatedException) {
-                delay(50)
-                if (!ownsActivePage()) throw cancelled
-                // Catalog cancellation follows an invalidation. Reuse that invalidation on
-                // retry rather than making concurrent refreshes invalidate one another again.
-                withContext(cancelled.retryContext) {
-                    load(requested, id, token, append, refresh = refresh && requested is SourceContentRequest.Feed,
-                        pageLimit = page.limit,
-                        forceAccountRefresh = forceAccountRefresh, retryCancellation = false)
-                }
-            } else {
-                mutableState.value = state.value.copy(loading = false, refreshing = false, error = SourceErrorCode.UNAVAILABLE)
-            }
+            mutableState.value = state.value.copy(loading = false, refreshing = false, error = SourceErrorCode.UNAVAILABLE)
         } catch (error: Exception) {
             timber.log.Timber.tag("SourceContent").w(error, "Source content unavailable")
             val code = error.sourceCode()
@@ -1298,8 +1272,7 @@ class SourceContentViewModel internal constructor(
             }
             bound.logout()
         } else {
-            clearPluginSession(owner, revision)
-        }
+            }
     }
 
     private fun <T> mutate(id: String, onSuccess: (T) -> Unit = {}, expectedProvider: MusicProvider? = null,

@@ -269,46 +269,6 @@ class MainNavigationInstrumentedTest {
         assertTrue("Navigation must return before a top-boundary refresh", range.value() > 0f)
     }
 
-    @Test
-    fun startupPluginUpdateSurvivesRecreationAndOpensMarketOnce() {
-        assumeTrue(
-            "Run on an isolated install with an older market source and the current stable app",
-            InstrumentationRegistry.getArguments().getString("startupPluginUpdateLive") == "true",
-        )
-        fun awaitDisplayed(matcher: SemanticsMatcher, timeoutMillis: Long = 10_000L) {
-            compose.waitUntil(timeoutMillis) {
-                compose.onAllNodes(matcher, useUnmergedTree = true)
-                    .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
-            }
-            compose.onNode(matcher, useUnmergedTree = true).assertIsDisplayed()
-        }
-        val title = hasText(text(R.string.source_updates_title))
-        awaitDisplayed(title, timeoutMillis = 120_000L)
-        val retained = compose.runOnIdle { ViewModelProvider(compose.activity)[StartupUpdateViewModel::class.java] }
-        val update = retained.pending.value as StartupUpdate.Plugins
-        assertTrue(update.updates.any { !it.automaticallyUpdated })
-
-        compose.activityRule.scenario.recreate()
-
-        awaitDisplayed(title)
-        compose.runOnIdle {
-            assertSame(retained, ViewModelProvider(compose.activity)[StartupUpdateViewModel::class.java])
-            assertEquals(update, retained.pending.value)
-        }
-        compose.onNodeWithText(text(R.string.source_updates_view)).performClick()
-        val marketPage = hasTestTag("MeiloXPage:${Screen.SourceMarket.route}")
-        awaitDisplayed(marketPage)
-        assertNull(retained.pending.value)
-
-        compose.activityRule.scenario.recreate()
-
-        awaitDisplayed(marketPage)
-        compose.onNode(title, useUnmergedTree = true).assertDoesNotExist()
-        compose.runOnIdle {
-            assertSame(retained, ViewModelProvider(compose.activity)[StartupUpdateViewModel::class.java])
-            assertNull(retained.pending.value)
-        }
-    }
 
     @Test
     fun concurrentPlaybackSettingPersistsAcrossRecreation() = withNavigationPreferences {

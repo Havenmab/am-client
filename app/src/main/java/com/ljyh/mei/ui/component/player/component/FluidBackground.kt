@@ -44,7 +44,6 @@ import com.ljyh.mei.constants.MeshSubdivisionKey
 import com.ljyh.mei.playback.PlaybackBeatMeter
 import com.ljyh.mei.playback.PlaybackSpectrum
 import com.ljyh.mei.source.api.TrackRef
-import com.ljyh.mei.source.script.sourceTrackArtwork
 import com.ljyh.mei.ui.component.player.LocalAutoMixUpcomingArtwork
 import com.ljyh.mei.ui.component.player.LocalAutoMixVisuals
 import com.ljyh.mei.ui.component.player.LocalPlayerBackgroundReadyChanged
@@ -319,7 +318,6 @@ private fun rememberMeshAlbum(
         val result = context.imageLoader.execute(
             ImageRequest.Builder(context)
                 .data(imageUrl)
-                .sourceTrackArtwork(trackRef)
                 .size(256)
                 .allowHardware(false)
                 .build(),

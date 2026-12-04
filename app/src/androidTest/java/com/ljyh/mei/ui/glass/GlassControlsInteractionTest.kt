@@ -161,8 +161,6 @@ import com.ljyh.mei.ui.screen.setting.SettingsCard
 import com.ljyh.mei.ui.screen.setting.SettingsGroupedList
 import com.ljyh.mei.ui.theme.MusicTheme
 import com.ljyh.mei.R
-import com.ljyh.mei.source.update.SourcePluginUpdate
-import com.ljyh.mei.ui.component.SourcePluginUpdateAlert
 import com.ljyh.mei.ui.component.VersionUpdateAlert
 import com.ljyh.mei.utils.VersionUpdateResult
 import com.ljyh.mei.utils.color.ColorExtractionUtils
@@ -200,46 +198,6 @@ class GlassControlsInteractionTest {
         instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         compose.onNodeWithText(cancel).assertIsDisplayed().performClick()
         awaitUpdateAlertDismissal()
-    }
-
-    @Test fun pluginUpdateAlertKeepsActionsVisibleForLongAndCompletedLists() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val completed = SourcePluginUpdate("Automatic source", "3.0", "3.1", automaticallyUpdated = true)
-        val pending = List(24) { SourcePluginUpdate("Plugin $it", "1.0", "2.0", automaticallyUpdated = false) }
-        val updates = mutableStateOf<List<SourcePluginUpdate>?>(listOf(completed) + pending)
-        val view = context.getString(R.string.source_updates_view)
-        val later = context.getString(R.string.source_updates_later)
-        val done = context.getString(R.string.done)
-        var marketVisits = 0
-        compose.setContent {
-            val backdrop = emptyBackdrop()
-            CompositionLocalProvider(LocalGlassBackdrop provides backdrop, LocalBlurBackdrop provides backdrop) {
-                SourcePluginUpdateAlert(updates.value, onDismiss = { updates.value = null }, onOpenMarket = { marketVisits++ })
-            }
-        }
-
-        compose.onNodeWithText(pending.first().name).assertIsDisplayed()
-        compose.onAllNodes(hasText(context.getString(R.string.source_updates_available_version, "1.0", "2.0")))[0]
-            .assertIsDisplayed()
-        compose.onNodeWithText(view).assertIsDisplayed()
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(completed.name))
-        compose.onNodeWithText(context.getString(R.string.source_updates_automatic_version, "3.1")).assertIsDisplayed()
-        compose.onNodeWithText(view).assertIsDisplayed().performClick()
-        awaitUpdateAlertDismissal()
-        compose.runOnIdle {
-            assertEquals(1, marketVisits)
-            updates.value = pending.take(1)
-        }
-
-        compose.onNodeWithText(later).assertIsDisplayed().performClick()
-        awaitUpdateAlertDismissal()
-        compose.runOnIdle { updates.value = listOf(completed) }
-        compose.onNodeWithText(context.getString(R.string.source_updates_installed)).assertIsDisplayed()
-        compose.onNodeWithText(later).assertDoesNotExist()
-        compose.onNodeWithText(view).assertDoesNotExist()
-        compose.onNodeWithText(done).assertIsDisplayed().performClick()
-        awaitUpdateAlertDismissal()
-        compose.runOnIdle { assertEquals(1, marketVisits) }
     }
 
     private fun awaitUpdateAlertDismissal() {

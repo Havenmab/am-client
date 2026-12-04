@@ -2,7 +2,6 @@ package com.ljyh.mei.utils.lyric
 
 import com.google.gson.Gson
 import com.ljyh.mei.data.model.Lyric
-import com.ljyh.mei.source.lyrics.parseCloudLyric
 import com.ljyh.mei.ui.model.LyricSource
 import com.ljyh.mei.ui.model.LyricSourceData
 import org.junit.Assert.assertEquals
@@ -14,24 +13,6 @@ import org.junit.Test
 class LyricNullResponseTest {
     private fun source(json: String) =
         LyricSourceData.NetEase(Gson().fromJson(json, Lyric::class.java))
-
-    @Test fun privateCloudResponsePreservesUsableLyricFormats() {
-        val lrc = "[00:01.00]line"
-        val yrc = "[1000,900](1000,900,0)word"
-        assertNull(parseCloudLyric("{"))
-        for (empty in listOf("null", "123", "{}", "\"\"", "\"[00:00.00]暂无歌词\"")) {
-            assertNull(parseCloudLyric("""{"code":200,"lrc":$empty,"krc":null}"""))
-        }
-        assertNull(parseCloudLyric("""{"code":404,"lrc":"$lrc"}"""))
-        assertEquals(lrc, parseCloudLyric("""{"code":200,"lrc":null,"krc":"$lrc"}""")?.lrc?.lyric)
-        val words = parseCloudLyric("""{"code":200,"lrc":null,"krc":"$yrc"}""")
-        assertEquals(yrc, words?.yrc?.lyric)
-        assertNull(words?.lrc)
-        assertEquals(lrc, parseCloudLyric("""{"code":200,"lrc":"$lrc","krc":"$yrc"}""")?.lrc?.lyric)
-        val malformed = parseCloudLyric("""{"code":200,"lrc":"$lrc","krc":"[999999999999,5](0,5,0)word"}""")
-        assertEquals(lrc, malformed?.lrc?.lyric)
-        assertNull(malformed?.yrc)
-    }
 
     @Test
     fun nullOrMissingYrcTextFallsBackToLrc() {

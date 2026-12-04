@@ -53,9 +53,8 @@ fun SearchScreen(
     sourceViewModel: SourceSearchViewModel = hiltViewModel(key = "source-search-choice"),
     viewModel: SearchDiscoveryViewModel = hiltViewModel(),
 ) {
-    val providerId by sourceViewModel.selectedProviderId.collectAsState()
+    val providerId by sourceViewModel.searchProviderId.collectAsState()
     val suggestions by viewModel.suggestions.collectAsState()
-    LaunchedEffect(sourceViewModel) { sourceViewModel.useSearchPreference() }
     LaunchedEffect(query, providerId) { viewModel.updateInputQuery(query, providerId) }
     androidx.compose.runtime.DisposableEffect(viewModel) { onDispose { viewModel.cancelSuggestions() } }
     val lazyListState = rememberLazyListState()

@@ -11,21 +11,18 @@ import com.ljyh.mei.source.api.SourcePage
 import com.ljyh.mei.source.api.CatalogCapability
 import com.ljyh.mei.source.api.MusicProvider
 import com.ljyh.mei.source.api.PageRequest
-import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.source.api.SourceCapability
+import com.ljyh.mei.source.api.SourceStatus
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.SourceException
-import com.ljyh.mei.source.api.SourceStatus
 import com.ljyh.mei.source.api.Track
 import com.ljyh.mei.source.core.ProviderRegistry
 import com.ljyh.mei.source.core.SourcePreferences
 import com.ljyh.mei.source.core.SourceRouter
 import com.ljyh.mei.source.core.SourceSettings
-import com.ljyh.mei.source.script.ScriptMusicProvider
-import com.ljyh.mei.ui.screen.Screen
+import com.ljyh.mei.source.api.AccountRevisionCapability
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
-import com.ljyh.mei.source.api.AccountRevisionCapability
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.CancellationException
@@ -59,8 +56,7 @@ internal fun searchableProviders(providers: List<MusicProvider>): List<MusicProv
 internal fun browsableProviders(providers: List<MusicProvider>): List<MusicProvider> = providers.filter {
     it.status == SourceStatus.READY && (
         SourceCapability.FEED in it.capabilities && it is FeedCapability && it.feedKinds.isNotEmpty() ||
-        SourceCapability.LIBRARY in it.capabilities && it is LibraryCapability && it.collections.isNotEmpty() ||
-        (it as? ScriptMusicProvider)?.manifest?.compatibility != "musicfree" && it in searchableProviders(listOf(it)))
+        SourceCapability.LIBRARY in it.capabilities && it is LibraryCapability && it.collections.isNotEmpty())
 }
 
 internal fun libraryProviders(providers: List<MusicProvider>): List<MusicProvider> = providers.filter {
@@ -89,18 +85,12 @@ class SourceSearchViewModel @Inject constructor(
     registry: ProviderRegistry,
 ) : ViewModel() {
     val providers = registry.providers
-    val sourceChoices = combine(providers, registry.revision) { providers, _ -> searchableProviders(providers) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    val browseChoices = combine(providers, registry.revision) { providers, _ -> browsableProviders(providers) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    val libraryChoices = combine(providers, registry.revision) { providers, _ -> libraryProviders(providers) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val settings = preferences.settings.map<SourceSettings, SourceSettings?> { it }
         .stateIn(viewModelScope, SharingStarted.Eagerly, preferences.latest)
-    private val browseMode = MutableStateFlow(false)
-    val selectedProviderId = combine(settings, browseMode) { settings, browsing ->
-        if (browsing) settings?.preferredBrowseProvider.orEmpty() else settings?.preferredSearchProvider.orEmpty()
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, preferences.latest?.preferredSearchProvider.orEmpty())
+    val searchProviderId = settings.map { it?.preferredSearchProvider.orEmpty() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, preferences.latest?.preferredSearchProvider.orEmpty())
+    val browseProviderId = settings.map { it?.preferredBrowseProvider.orEmpty() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, preferences.latest?.preferredBrowseProvider.orEmpty())
     private val mutableState = MutableStateFlow(SourceSearchState())
     val state = mutableState.asStateFlow()
     private var request: Job? = null
@@ -111,7 +101,7 @@ class SourceSearchViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            combine(selectedProviderId, providers, registry.revision) { id, providers, revision -> Triple(id, providers, revision) }
+            combine(searchProviderId, providers, registry.revision) { id, providers, revision -> Triple(id, providers, revision) }
                 .flatMapLatest { (id, _, _) ->
                     val owner = registry.provider(id)
                     ((owner as? AccountRevisionCapability)?.accountRevision ?: flowOf(null)).map { Triple(id, owner, it) }
@@ -119,16 +109,9 @@ class SourceSearchViewModel @Inject constructor(
         }
     }
 
-    fun useSearchPreference() { browseMode.value = false }
-
-    fun useBrowsePreference() { browseMode.value = true }
-
-    fun supportsFeatureRoute(providerId: String, route: String): Boolean =
-        router.registry.supportsFeatureRoute(providerId, route)
-
     fun supportedSearchTypes(providerId: String): Set<SearchType> {
-        val provider = router.registry.provider(providerId) ?: return emptySet()
-        val types = router.searchTypes(providerId).mapNotNull {
+        router.registry.provider(providerId) ?: return emptySet()
+        return router.searchTypes(providerId).mapNotNull {
             when (it) {
                 ContentType.TRACK -> SearchType.Song
                 ContentType.ALBUM -> SearchType.Album
@@ -136,18 +119,6 @@ class SourceSearchViewModel @Inject constructor(
                 ContentType.PLAYLIST -> SearchType.Playlist
             }
         }.toSet()
-        return types
-    }
-
-    fun selectProvider(providerId: String) {
-        request?.cancel()
-        generation++
-        viewModelScope.launch {
-            preferences.update {
-                if (browseMode.value) it.copy(preferredBrowseProvider = providerId)
-                else it.copy(preferredSearchProvider = providerId)
-            }
-        }
     }
 
     fun search(query: String, force: Boolean = false, type: ContentType = ContentType.TRACK) {
@@ -211,7 +182,5 @@ class SourceSearchViewModel @Inject constructor(
         }
     }
 
-    private fun currentProviderId(): String = settings.value?.let {
-        if (browseMode.value) it.preferredBrowseProvider else it.preferredSearchProvider
-    }.orEmpty()
+    private fun currentProviderId(): String = searchProviderId.value
 }

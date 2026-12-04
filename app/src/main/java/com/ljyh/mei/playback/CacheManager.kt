@@ -12,7 +12,6 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
 import com.ljyh.mei.source.api.CachePolicy
-import com.ljyh.mei.source.script.ScriptAudioDataSource
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheDataSink
@@ -102,26 +101,8 @@ object CacheManager {
             .setUpstreamDataSourceFactory(defaultDataSourceFactory) // 改为 defaultDataSourceFactory
             .setFlags(FLAG_IGNORE_CACHE_ON_ERROR)
     }
-    /** Script resources remain opaque and use the plugin's restricted network transport. */
-    fun getUpstreamDataSourceFactory(context: Context): DataSource.Factory = DataSource.Factory {
-        val regular = DefaultDataSource.Factory(context, OkHttpDataSource.Factory(mediaHttpClient)).createDataSource()
-        val script = ScriptAudioDataSource.Factory(context).createDataSource()
-        object : DataSource {
-            private var active: DataSource = regular
-            override fun addTransferListener(listener: TransferListener) {
-                regular.addTransferListener(listener)
-                script.addTransferListener(listener)
-            }
-            override fun open(dataSpec: DataSpec): Long {
-                active = if (ScriptAudioDataSource.accepts(dataSpec.uri)) script else regular
-                return active.open(dataSpec)
-            }
-            override fun read(buffer: ByteArray, offset: Int, length: Int): Int = active.read(buffer, offset, length)
-            override fun getUri() = active.uri
-            override fun getResponseHeaders() = active.responseHeaders
-            override fun close() = active.close()
-        }
-    }
+    fun getUpstreamDataSourceFactory(context: Context): DataSource.Factory =
+        DefaultDataSource.Factory(context, OkHttpDataSource.Factory(mediaHttpClient))
 
     /** Cache permission belongs to the resolved resource, including analysis and preloading. */
     fun getPlaybackDataSourceFactory(context: Context, cache: Cache = getSimpleCache(context)): DataSource.Factory = DataSource.Factory {

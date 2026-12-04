@@ -20,7 +20,6 @@ import com.ljyh.mei.ui.component.player.OverlayState
 import com.ljyh.mei.ui.component.player.PlayerViewModel
 import com.ljyh.mei.ui.component.player.component.localPlaybackQualityTitle
 import com.ljyh.mei.ui.component.player.component.PlayerNavigationMenu
-import com.ljyh.mei.ui.component.player.component.PrivateFmSceneSheet
 import com.ljyh.mei.ui.component.player.component.sheet.AlbumArtistBottomSheet
 import com.ljyh.mei.ui.component.player.component.sheet.MoreActionsSheet
 import com.ljyh.mei.ui.component.player.component.sheet.PlayerActionSettingsSheet
@@ -76,21 +75,6 @@ fun CommonOverlayHandler(
     val sourceViewModel: SourceContentViewModel = hiltViewModel()
     val sourceProviders by sourceViewModel.providers.collectAsStateWithLifecycle()
     val currentMetadata = stateContainer.mediaMetadata.value
-    val privateFmError by stateContainer.playerConnection.service.queueManager.privateFmError.collectAsStateWithLifecycle()
-    val isPrivateFm = stateContainer.isFMMode.value &&
-        stateContainer.playerConnection.service.queueManager.similarFmSourceIds == null
-    val supportsFmModes by stateContainer.playerConnection.service.queueManager.privateFmModesAvailable.collectAsStateWithLifecycle()
-    val canChooseFmMode = isPrivateFm && supportsFmModes
-
-    LaunchedEffect(privateFmError, isPrivateFm) {
-        if (isPrivateFm) privateFmError?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
-    }
-    LaunchedEffect(canChooseFmMode, overlayHandler.currentOverlayValue) {
-        if (!canChooseFmMode && overlayHandler.currentOverlayValue == OverlayState.PrivateFmScenes) {
-            overlayHandler.dismiss()
-        }
-    }
-
     when (val overlay = overlayHandler.currentOverlayValue) {
         OverlayState.None -> {}
 
@@ -203,7 +187,6 @@ fun CommonOverlayHandler(
             val actionMetadata = currentMetadata
             MoreActionsSheet(
                 metadata = actionMetadata,
-                onChoosePrivateFmScene = if (canChooseFmMode) overlayHandler::showPrivateFmScenes else null,
                 onDismissRequest = {
                     overlayHandler.dismiss()
                 },
@@ -220,13 +203,6 @@ fun CommonOverlayHandler(
                         android.widget.Toast.makeText(context, "已删除QQ音乐歌词", android.widget.Toast.LENGTH_SHORT).show()
                     }
                 } else null,
-            )
-        }
-
-        OverlayState.PrivateFmScenes -> {
-            if (canChooseFmMode) PrivateFmSceneSheet(
-                connection = stateContainer.playerConnection,
-                onDismissRequest = overlayHandler::dismiss,
             )
         }
 

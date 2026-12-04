@@ -97,8 +97,6 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import coil3.compose.AsyncImage
 import com.ljyh.mei.R
-import com.ljyh.mei.source.script.ScriptMusicProvider
-import com.ljyh.mei.source.script.supportsSourceQrLogin
 import com.ljyh.mei.constants.LibraryStyle
 import com.ljyh.mei.constants.LibraryStyleKey
 import com.ljyh.mei.constants.LibraryDefaultPageKey
@@ -171,8 +169,6 @@ import io.github.neoruaa.glasmio.scaffold.glasmioHorizontalEdgeToEdge
 import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
 import com.ljyh.mei.ui.navigation.meiloxHeaderAction
 import com.ljyh.mei.ui.screen.Screen
-import com.ljyh.mei.ui.screen.search.browsableProviders
-import com.ljyh.mei.ui.screen.search.libraryProviders
 import com.ljyh.mei.ui.screen.playlist.component.TrackItemShimmer
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.core.swipeBackExcluded
@@ -215,7 +211,6 @@ fun SourceFeedScreen(
     val nav = LocalNavController.current
     val bottom = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
     val play = rememberSourceQueuePlayer("source-feed:$selectedId:${kind.name}", title)
-    val choices = remember(providers) { browsableProviders(providers) }
     val categories = state.categories.takeIf { state.providerId == selectedId }.orEmpty()
     var loadingCard by remember(selectedId, categoryId) { mutableStateOf<String?>(null) }
     var cardJob by remember { mutableStateOf<Job?>(null) }
@@ -288,8 +283,6 @@ fun SourceFeedScreen(
             backgroundColor = if (glassColors.isDark) glassColors.groupedBackground else Color.White,
             actions = {
                 listOfNotNull(
-                    if (providerId == null) sourceOptionsHeaderAction("source-feed-provider", "music.note.list", stringResource(R.string.source_choose), selectedId,
-                        choices.map { it.id to it.displayName }, viewModel::selectProvider) else null,
                     if (kind != FeedKind.DISCOVER && categories.isNotEmpty()) sourceOptionsHeaderAction(
                         "source-feed-category", "line.3.horizontal.decrease", stringResource(R.string.source_feed_categories), categoryId ?: categories.first().id,
                         categories.map { it.id to it.title },
@@ -364,7 +357,7 @@ fun SourceFeedScreen(
                             emptyText = emptyFeedText,
                             horizontalPadding = HomeRowHorizontalPadding,
                             onRetry = viewModel::refresh, onLoadMore = viewModel::loadMore,
-                            onConfigure = { openSourceConfiguration(viewModel.pluginId(), nav) },
+                            onConfigure = { },
                         )
                     } else item("source-feed-switching") { SourceBrowseLoading() }
                 }
@@ -710,7 +703,6 @@ fun SourceLibraryScreen(
         else Screen.LibraryCategory.navigate(nav) { addPath(value.name) }
     }
     val bottom = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
-    val choices = remember(providers) { libraryProviders(providers) }
     val landscape = rememberDeviceInfo().isLandscape
     val colors = LocalGlassColors.current
     val tabPosition = remember { Animatable(pages.indexOf(page).coerceAtLeast(0).toFloat(), 0.001f) }
@@ -755,8 +747,7 @@ fun SourceLibraryScreen(
         MeiloXPinnedListPage(title = stringResource(R.string.app_tab_library), bottomPadding = bottom,
             horizontalContentPadding = 6.dp, largeTitleHorizontalPadding = 14.dp,
             verticalArrangement = Arrangement.spacedBy(0.dp), backgroundColor = if (colors.isDark) colors.groupedBackground else Color.White,
-            onNavigateBack = if (isNavigationTab) null else ({ nav.navigateUp() }), actions = { listOfNotNull(
-                sourceOptionsHeaderAction("source-library-provider", "music.note.list", stringResource(R.string.source_choose), selectedId, choices.map { it.id to it.displayName }, viewModel::selectProvider)) }) {
+            onNavigateBack = if (isNavigationTab) null else ({ nav.navigateUp() })) {
             overviewPages.forEachIndexed { index, pageItem -> item("source-library-category:${pageItem.name}") {
                 GlasmioListRow(title = stringResource(pageItem.titleRes), leading = { SfIcon(pageItem.symbol, null, tint = colors.accent) },
                     showTopSeparator = index > 0, onClick = { Screen.LibraryCategory.navigate(nav) { addPath(pageItem.name) } })
@@ -784,9 +775,7 @@ fun SourceLibraryScreen(
     if (requiresSignIn) {
         MeiloXPinnedListPage(title = title, bottomPadding = bottom,
             onNavigateBack = if (showArtists) ({ showArtists = false }) else if (isNavigationTab) null else ({ nav.navigateUp() }),
-            actions = { listOfNotNull(
-                sourceOptionsHeaderAction("source-library-provider", "music.note.list", stringResource(R.string.source_choose), selectedId,
-                    choices.map { it.id to it.displayName }, viewModel::selectProvider)) }) {
+            ) {
             if (category == null) item("signed-out-downloads") {
                 GlasmioGroupedList {
                     GlasmioListRow(title = stringResource(R.string.app_tab_library_downloads),
@@ -797,9 +786,7 @@ fun SourceLibraryScreen(
             }
             item("source-library-sign-in") {
                 Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
-                    GlasmioCard(modifier = Modifier.padding(24.dp), onClick = {
-                        openSourceConfiguration(viewModel.pluginId(selectedId), nav)
-                    }) {
+                    GlasmioCard(modifier = Modifier.padding(24.dp), onClick = { }) {
                         Column(Modifier.padding(horizontal = 28.dp, vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             SfIcon("person.crop.circle", null, size = 42.dp)
                             Text(stringResource(R.string.library_sign_in), modifier = Modifier.padding(top = 12.dp))
@@ -922,7 +909,6 @@ fun SourceLibraryScreen(
         topBarBlurProgressProvider = scrollEdgeProvider,
         onNavigateBack = if (showArtists) ({ showArtists = false }) else if (isNavigationTab) null else ({ nav.navigateUp() }),
         actions = { listOfNotNull(
-            sourceOptionsHeaderAction("source-library-provider", "music.note.list", stringResource(R.string.source_choose), selectedId, choices.map { it.id to it.displayName }, viewModel::selectProvider),
             if (LibraryCollection.FOLLOWED_ARTISTS in available && !showArtists) sourceOptionsHeaderAction("source-library-more", "line.3.horizontal.decrease", "媒体库分类", "", listOf("artists" to "关注歌手"), { showArtists = true }) else null,
             if (page == LibraryPage.Playlists && PlaylistEditAction.CREATE in (provider as? PlaylistEditCapability)?.playlistEditActions.orEmpty()) meiloxHeaderAction("source-library-create", "新建歌单", { navigateSourcePlaylistEditor(nav, selectedId) }) { SfIcon("plus", null) } else null,
             if (page == LibraryPage.History && historyState.canClearLocalHistory && historyViewModel != null)
@@ -1044,7 +1030,7 @@ fun SourceLibraryScreen(
                         if (hasCoreCollection) sourceBrowseStatus(combined, filtered.size, emptyText,
                             emptySymbol = if (showArtists) SfSymbol.PersonFilled else page.symbol,
                             trackSkeleton = page == LibraryPage.Songs && !showArtists,
-                            onRetry = { refresh() }, onLoadMore = ::more, onConfigure = { openSourceConfiguration(viewModel.pluginId(), nav) })
+                            onRetry = { refresh() }, onLoadMore = ::more, onConfigure = { })
                     }
 
                 }
@@ -1152,11 +1138,6 @@ private fun SourceBrowseScrollRequests(listState: LazyListState) {
             entry?.savedStateHandle?.set("scrollToTop", false)
         }
     }
-}
-
-private fun openSourceConfiguration(pluginId: String?, nav: com.ljyh.mei.ui.navigation.MeiNavigator) {
-    if (pluginId == null) Screen.SourceManagement.navigate(nav)
-    else Screen.SourcePluginSettings.navigate(nav) { addPath(Uri.encode(pluginId)) }
 }
 
 private fun libraryCollectionTitle(collection: LibraryCollection): String = when (collection) {

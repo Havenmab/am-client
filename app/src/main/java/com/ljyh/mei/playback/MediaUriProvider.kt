@@ -71,7 +71,6 @@ class MediaUriProvider @Inject constructor(
     private val songRepository: SongRepository,
     @ApplicationContext private val context: Context,
     private val downloadRepository: DownloadRepository? = null,
-    private val sourceUpdatePlaybackGuard: com.ljyh.mei.source.update.SourceUpdatePlaybackGuard = com.ljyh.mei.source.update.SourceUpdatePlaybackGuard(),
 ) {
     private data class CachedUrl(
         val url: String,
@@ -195,13 +194,8 @@ class MediaUriProvider @Inject constructor(
     ): ResolvedMediaSource {
         resolveLocalSource(mediaId)?.let { return it }
         router.registry.awaitInitialized()
-        return sourceUpdatePlaybackGuard.withResolution({ resolutionUpdateSources(trackRef(mediaId)?.providerId) }) {
-            resolveOnlineMediaSource(mediaId, quality, allowDolby)
-        }
+        return resolveOnlineMediaSource(mediaId, quality, allowDolby)
     }
-
-    private fun resolutionUpdateSources(origin: String?): Set<String> =
-        router.registry.playable().mapTo(mutableSetOf()) { it.id }.apply { origin?.let(::add) }
 
     private suspend fun resolveOnlineMediaSource(
         mediaId: String,
@@ -248,14 +242,12 @@ class MediaUriProvider @Inject constructor(
     /** Downloads refresh credentials in the worker and never persist resource headers. */
     internal suspend fun resolveDownloadSource(track: Track, quality: String): PlaybackResolution {
         router.registry.awaitInitialized()
-        return sourceUpdatePlaybackGuard.withResolution({ resolutionUpdateSources(track.ref.providerId) }) {
-            val stateVersion = synchronized(qualityStateLock) { accountStateVersion.get() }
-            val resolution = playbackResolver.resolve(track, quality, allowAlternateVersion = false, allowPlaybackOnlyFallback = false, originalResolver = {
-                resolveOriginResource(TrackRefCodec.mediaId(track.ref), track.ref, quality, stateVersion, forDownload = true)
-            })
-            synchronized(qualityStateLock) { ensureCurrentState(stateVersion, forDownload = true) }
-            resolution
-        }
+        val stateVersion = synchronized(qualityStateLock) { accountStateVersion.get() }
+        val resolution = playbackResolver.resolve(track, quality, allowAlternateVersion = false, allowPlaybackOnlyFallback = false, originalResolver = {
+            resolveOriginResource(TrackRefCodec.mediaId(track.ref), track.ref, quality, stateVersion, forDownload = true)
+        })
+        synchronized(qualityStateLock) { ensureCurrentState(stateVersion, forDownload = true) }
+        return resolution
     }
 
     private suspend fun resolveOriginResource(
