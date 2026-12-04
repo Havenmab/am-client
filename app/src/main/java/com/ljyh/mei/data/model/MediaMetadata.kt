@@ -8,9 +8,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC
 import androidx.media3.common.util.UnstableApi
 import com.ljyh.mei.constants.MusicQuality
-import com.ljyh.mei.data.model.api.ArtistSong
-import com.ljyh.mei.data.model.melox.PodcastProgram
-import com.ljyh.mei.data.model.weapi.EveryDaySongs
 import androidx.core.net.toUri
 import com.ljyh.mei.utils.netease.NeteaseUtils.getResourceLink
 import com.ljyh.mei.source.api.AlbumRef
@@ -71,16 +68,6 @@ data class MediaMetadata(
 const val PLACEHOLDER_URI = "https://placeholder.media"
 internal const val EXTRA_HAS_ALTERNATE_VERSION = "com.ljyh.mei.hasAlternateVersion"
 
-fun PodcastProgram.toMediaMetadata() = MediaMetadata(
-    id = mainSongId ?: -id,
-    title = name,
-    coverUrl = coverUrl.orEmpty(),
-    artists = listOf(MediaMetadata.Artist(host?.id ?: 0, host?.nickname ?: radioName)),
-    duration = durationMs,
-    album = MediaMetadata.Album(radioId, radioName),
-    isPodcast = true,
-)
-
 fun PlaylistDetail.Playlist.Track.toMediaMetadata() = MediaMetadata(
     id = id,
     title = name,
@@ -118,78 +105,6 @@ fun AlbumDetail.Song.toMediaMetadata() = MediaMetadata(
         title = al.name
     )
 )
-
-
-
-fun EveryDaySongs.Data.DailySong.toMediaMetadata() = MediaMetadata(
-    id = id,
-    title = name,
-    coverUrl=al.picUrl,
-    artists = ar.map {
-        MediaMetadata.Artist(
-            id = it.id,
-            name = it.name,
-            alias = it.alias
-        )
-    },
-    duration = dt,
-    album = MediaMetadata.Album(
-        id = al.id,
-        title = al.name
-    ),
-    tns= tns?.firstOrNull()
-)
-
-
-
-
-fun ArtistSong.HotSong.toMediaMetadata() = MediaMetadata(
-    id = id,
-    title = name,
-    coverUrl= getResourceLink(al.pic.toString()),
-    artists = ar.map {
-        MediaMetadata.Artist(
-            id = it.id,
-            name = it.name,
-            alias = it.alia
-        )
-    },
-    duration = dt,
-    album = MediaMetadata.Album(
-        id = al.id,
-        title = al.name
-    )
-)
-
-
-// For Intelligence mode - converts Intelligence.Data.songInfo to MediaMetadata
-fun com.ljyh.mei.data.model.api.Data.toMediaMetadata() = MediaMetadata(
-    id = songInfo.id,
-    title = songInfo.name,
-    coverUrl = songInfo.al.picUrl,
-    artists = songInfo.ar.map {
-        MediaMetadata.Artist(id = it.id.toLong(), name = it.name, alias = it.tns)
-    },
-    duration = songInfo.dt.toLong(),
-    album = MediaMetadata.Album(id = songInfo.al.id.toLong(), title = songInfo.al.name),
-    tns = songInfo.tns?.firstOrNull()
-)
-
-// For FM mode - converts Radio.Data to MediaMetadata
-fun com.ljyh.mei.data.model.weapi.Data.toMediaMetadata() = MediaMetadata(
-    id = id,
-    title = name,
-    coverUrl = album.picUrl,
-    artists = artists.map {
-        MediaMetadata.Artist(id = it.id.toLong(), name = it.name, alias = it.alias)
-    },
-    duration = duration.toLong(),
-    album = MediaMetadata.Album(id = album.id.toLong(), title = album.name),
-    tns = transNames?.firstOrNull()
-)
-
-
-
 
 @OptIn(UnstableApi::class)
     fun PlaylistDetail.Playlist.Track.toMediaItem() =MediaItem.Builder()
