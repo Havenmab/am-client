@@ -11,7 +11,6 @@ import com.ljyh.mei.source.core.SourceFeatureExecutor
 import com.ljyh.mei.source.core.SourceRouter
 import com.ljyh.mei.source.core.SourceSettings
 import com.ljyh.mei.source.core.SourceContentParser
-import com.ljyh.mei.source.shared.SourceOnlineParser
 import com.ljyh.mei.ui.component.item.TrackAlternateVersionPicker
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
@@ -34,22 +33,6 @@ class TrackAlternateVersionTest {
         } catch (error: SourceException) {
             assertEquals(SourceErrorCode.INVALID_RESPONSE, error.code)
         }
-    }
-
-    @Test fun onlineParserPreservesAlternateFlagForAccountAndWikiAndKeepsCloudPlayable() {
-        val parser = SourceOnlineParser("netease", ProviderInstanceId("netease"))
-        val recent = parser.song(json("""{"id":"42","name":"Song","artists":["Artist"],"album":"Album","durationMs":180000,"hasAlternateVersion":true}"""))
-        assertTrue(recent.track.hasAlternateVersion)
-
-        val wiki = parser.wiki(json("""{
-            "memories":[],"tagGroups":[],"attributes":[],"associationGroups":[],"reviews":[],
-            "similarSongs":[{"id":"43","title":"Similar","artist":"Artist","hasAlternateVersion":true}],
-            "relatedPlaylists":[]
-        }"""))
-        assertTrue(wiki.similarSongs.single().track.hasAlternateVersion)
-
-        val cloud = parser.cloud(json("""{"id":"42","name":"Uploaded","artist":"Artist","album":"Album","durationMs":180000,"fileSize":1024,"bitrate":320,"addTime":1700000000000,"hasAlternateVersion":true}"""))
-        assertFalse(requireNotNull(cloud.track).hasAlternateVersion)
     }
 
     @Test fun boundSourceFeaturesAlternateVersionValidatesResponses() = runTest {

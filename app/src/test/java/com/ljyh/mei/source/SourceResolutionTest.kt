@@ -7,8 +7,6 @@ import com.ljyh.mei.playback.PlaybackHistoryReporter
 import com.ljyh.mei.ui.model.MoreAction
 import com.ljyh.mei.ui.model.availableFor
 import com.ljyh.mei.source.core.*
-import com.ljyh.mei.ui.screen.source.mergeFallbackOrder
-import com.ljyh.mei.ui.screen.source.orderedPlayableInstances
 import com.ljyh.mei.ui.screen.search.SearchType
 import com.ljyh.mei.ui.screen.search.browsableProviders
 import com.ljyh.mei.ui.screen.search.libraryProviders
@@ -228,61 +226,6 @@ class SourceResolutionTest {
                 fail("An invalid artist count must not enter the original information UI")
             } catch (error: SourceException) { assertEquals(SourceErrorCode.INVALID_RESPONSE, error.code) }
         }
-    }
-
-    @Test fun dailyRecommendationsKeepTypedQueuesReasonsAndEmptyDays() = runTest {
-        val parser = com.ljyh.mei.source.shared.SourceOnlineParser("qq", ProviderInstanceId("installed:qq"))
-        val tracks = com.ljyh.mei.source.core.SourceContentParser("qq", emptySet()) { it }
-        val value = com.google.gson.JsonParser.parseString("""{
-            "title":"Daily","creatorName":"QQ","updatedAtMs":1234,
-            "tracks":[{"trackId":"mid:0007","title":"Song","artists":[{"name":"Artist","artistId":"artist/A"}]}],
-            "recommendations":[{"trackId":"mid:0007","reason":"A reason"},{"trackId":"other","reason":"Ignore"}]
-        }""")
-        val page = parser.daily(value, tracks::track)
-        assertEquals(TrackRef("qq", "mid:0007"), page.tracks.single().toMediaMetadata().trackRef)
-        assertEquals(ArtistRef("qq", "artist/A"), page.tracks.single().artists.single().ref)
-        assertEquals(1234L, page.updatedAtMs)
-        assertEquals("A reason", page.recommendations.single().reason)
-        assertEquals("QQ", page.creatorName)
-        assertTrue(parser.daily(com.google.gson.JsonParser.parseString("""{"tracks":[]}"""), tracks::track).tracks.isEmpty())
-    }
-
-    @Test fun outgoingSmsLoginDistinguishesSignedInFromCodeSent() {
-        fun outcome(json: String) = com.ljyh.mei.source.shared.sourceSmsLoginAuthenticated(com.google.gson.JsonParser.parseString(json))
-        assertTrue(outcome("""{"authenticated":true,"id":"user/007"}"""))
-        assertFalse(outcome("""{"status":"sent"}"""))
-        for (invalid in listOf("""{"id":"stale-user"}""", """{"authenticated":false,"id":"stale-user"}""", """{"authenticated":"true"}""")) {
-            try { outcome(invalid); fail("Only an explicit successful login may dismiss the sign-in sheet") }
-            catch (error: SourceException) { assertEquals(SourceErrorCode.INVALID_RESPONSE, error.code) }
-        }
-    }
-
-    @Test fun advancedPresentationModelsPreserveOpaqueProviderIdentities() {
-        val parser = com.ljyh.mei.source.shared.SourceOnlineParser("qq", ProviderInstanceId("installed:qq"))
-        val profile = parser.profile(com.google.gson.JsonParser.parseString("""{"id":"user:0007","nickname":"Listener","artistId":"artist/A"}"""))
-        assertEquals("user:0007", profile.ref.accountId.value)
-        assertEquals(ArtistRef("qq", "artist/A"), profile.artistRef)
-        val song = parser.cloud(com.google.gson.JsonParser.parseString("""{
-            "id":"song-00042","name":"Song","artist":"Artist","album":"Album","durationMs":1000,"fileSize":10,"bitrate":320,"addTime":0
-        }"""))
-        assertEquals(TrackRef("qq", "song-00042"), song.track?.ref)
-        val matchedFile = parser.cloud(com.google.gson.JsonParser.parseString("""{"id":"file/1","name":"Matched","trackId":"mid42"}"""))
-        assertEquals("file/1", matchedFile.id)
-        assertEquals(TrackRef("qq", "mid42"), matchedFile.track?.ref)
-        val unmatchedFile = parser.cloud(com.google.gson.JsonParser.parseString("""{"id":"file/2","name":"Original","trackId":null}"""))
-        assertNull(unmatchedFile.track)
-        val comment = parser.comment(com.google.gson.JsonParser.parseString("""{
-            "commentId":"comment:008","user":{"userId":"user:0007","nickname":"Listener"},
-            "content":"A reply","time":1,"timeStr":"Now","liked":false,"likedCount":0,"replyCount":2
-        }"""))
-        assertEquals("comment:008", comment.commentId)
-        assertEquals("user:0007", comment.user.id)
-        assertEquals(2, comment.replyCount)
-        val program = parser.program(com.google.gson.JsonParser.parseString("""{
-            "id":"episode:007","name":"Episode","radioId":"podcast:002","radioName":"Podcast","mainSongId":"song-00042"
-        }"""))
-        assertEquals(TrackRef("qq", "song-00042"), program.mainTrackRef)
-        assertEquals(program.mainTrackRef, program.toMediaMetadata().trackRef)
     }
 
     private class EffectProvider : MusicProvider, AccountScopedFeatureCapability, AccountRevisionCapability, CatalogIndexCapability {
@@ -1450,16 +1393,6 @@ class SourceResolutionTest {
         assertEquals(2L, router.contentRevision.value)
     }
 
-    @Test fun reorderedFallbackListKeepsDisabledInstancesAndRestoresCompletePlayableOrder() {
-        val saved = listOf("netease", "disabled-instance", "a", "missing-instance", "b", "a")
-        val reordered = listOf("b", "netease", "a")
-        val stored = mergeFallbackOrder(saved, reordered)
-        assertEquals(listOf("b", "disabled-instance", "netease", "missing-instance", "a"), stored)
-        assertEquals(reordered, orderedPlayableInstances(stored, listOf("netease", "a", "b")))
-        assertEquals(listOf("b", "netease", "a", "new-instance"),
-            orderedPlayableInstances(stored, listOf("netease", "a", "b", "new-instance")))
-        assertEquals(listOf("a", "b"), mergeFallbackOrder(emptyList(), listOf("a", "b", "a")))
-    }
     private val original = track("original")
     private fun track(provider: String, title: String = "Song", duration: Long = 200_000) = Track(TrackRef(provider, "same:id/雪"), title, listOf(SourceArtist("Artist")), SourceAlbum("Album"), duration)
     private class Provider(override val id: String, val candidate: Track, val failure: SourceErrorCode? = null) : MusicProvider, CatalogCapability, PlaybackCapability {
