@@ -89,24 +89,6 @@ object ImageUtils {
 
     internal suspend fun downloadImageBytes(imageUrl: String, client: OkHttpClient): ByteArray? = withContext(Dispatchers.IO) {
         try {
-            if (com.ljyh.mei.source.script.SourceArtworkRegistry.owns(imageUrl)) {
-                val local = com.ljyh.mei.source.script.SourceArtworkRegistry.resolve(imageUrl)
-                val file = java.io.File(java.net.URI(local))
-                if (!file.isFile || file.length() > MAX_COVER_BYTES) return@withContext null
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                return@withContext file.inputStream().use { input ->
-                    val output = java.io.ByteArrayOutputStream()
-                    val buffer = ByteArray(65_536)
-                    while (true) {
-                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        if (output.size().toLong() + count > MAX_COVER_BYTES) return@withContext null
-                        output.write(buffer, 0, count)
-                    }
-                    output.toByteArray()
-                }
-            }
             val request = Request.Builder().url(imageUrl).build()
             readDownloadResponse(client, request) { response ->
                 if (response.isSuccessful) readCoverBytes(response.body) else null

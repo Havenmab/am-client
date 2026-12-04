@@ -133,21 +133,6 @@ fun NavGraphBuilder.navigationBuilder(
     composable(Screen.StorageManagement.route) {
         StorageManagementScreen()
     }
-    composable(Screen.SourceManagement.route) {
-        com.ljyh.mei.ui.screen.source.SourceManagementScreen()
-    }
-    composable(Screen.SourceMarket.route) {
-        com.ljyh.mei.ui.screen.source.SourceManagementScreen(market = true)
-    }
-    composable(
-        route = "${Screen.SourcePluginSettings.route}/{pluginId}",
-        arguments = listOf(navArgument("pluginId") { type = NavType.StringType }),
-    ) { entry ->
-        com.ljyh.mei.ui.screen.source.SourceManagementScreen(
-            pluginId = entry.arguments?.getString("pluginId").orEmpty(),
-        )
-    }
-
     composable("${Screen.SourceContent.route}/{providerId}/{kind}/{contentId}", arguments = listOf(
         navArgument("providerId") { type = NavType.StringType }, navArgument("kind") { type = NavType.StringType },
         navArgument("contentId") { type = NavType.StringType },
@@ -358,13 +343,6 @@ fun navigationEntry(
         path == Screen.EqualizerSettings.route -> EqualizerSettings()
         path == Screen.DownloadSettings.route -> DownloadSetting(scrollBehavior)
         path == Screen.StorageManagement.route -> StorageManagementScreen()
-        path == Screen.SourceManagement.route -> com.ljyh.mei.ui.screen.source.SourceManagementScreen()
-        path == Screen.SourceMarket.route -> com.ljyh.mei.ui.screen.source.SourceManagementScreen(market = true)
-        path.startsWith("${Screen.SourcePluginSettings.route}/") -> {
-            com.ljyh.mei.ui.screen.source.SourceManagementScreen(
-                pluginId = android.net.Uri.decode(path.substringAfter("${Screen.SourcePluginSettings.route}/")),
-            )
-        }
         path.startsWith("${Screen.SourceContent.route}/") -> {
             val parts = path.substringAfter("${Screen.SourceContent.route}/").split('/')
             val ref = if (parts.size == 3) sourceContentRef(android.net.Uri.decode(parts[0]), parts[1], android.net.Uri.decode(parts[2])) else null

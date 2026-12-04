@@ -46,6 +46,7 @@ fun TrackActionMenu(
     artistActions: List<Pair<String, () -> Unit>> = emptyList(),
     onOpenAlbum: (() -> Unit)? = null,
     anchorBounds: Rect? = null,
+    onShare: (() -> Unit)? = null,
     deleteEnabled: Boolean = true,
     playerViewModel: PlayerViewModel? = null,
     menuAnchorState: GlasmioMenuAnchorState? = null,
@@ -97,6 +98,14 @@ fun TrackActionMenu(
             onClick = it,
         )
     }
+    onShare?.let {
+        headerActions += GlasmioCascadingMenuItem(
+            title = stringResource(R.string.track_action_share),
+            systemName = "square.and.arrow.up.fill",
+            onClick = it,
+        )
+    }
+
     onDownloadTrack?.takeIf { canDownload }?.let { download ->
         val qualityOptions = downloadQualities
         val children = if (qualityOptions.isNullOrEmpty()) {

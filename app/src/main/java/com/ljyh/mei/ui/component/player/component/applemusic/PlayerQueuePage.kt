@@ -135,7 +135,6 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
-import com.ljyh.mei.source.script.sourceTrackArtwork
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.shapes.Capsule
 import com.ljyh.mei.R
@@ -1846,7 +1845,6 @@ internal fun QueueSongRow(
     val coverRequest = remember(context, cover, metadata?.trackRef) {
         ImageRequest.Builder(context)
             .data(cover.smallImage())
-            .sourceTrackArtwork(metadata?.trackRef)
             .build()
     }
     val coverSize = if (landscapeSongListStyle) songListCoverSize(true) else 46.dp

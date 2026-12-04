@@ -63,11 +63,6 @@ fun GeneralSettings() {
         item {
             SettingsGroup(stringResource(R.string.settings_application)) {
                 GlasmioListRow(
-                    title = stringResource(R.string.source_management),
-                    systemName = "music.note.list",
-                    onClick = { Screen.SourceManagement.navigate(navController) },
-                )
-                GlasmioListRow(
                     title = stringResource(R.string.mcp_title),
                     systemName = "server.rack",
                     onClick = { Screen.LocalMcpSettings.navigate(navController) },

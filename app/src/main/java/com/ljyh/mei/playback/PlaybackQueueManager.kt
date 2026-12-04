@@ -25,7 +25,6 @@ import com.ljyh.mei.source.api.SourceStatus
 import com.ljyh.mei.source.api.SourceException
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.core.SourceRouter
-import com.ljyh.mei.source.script.SourceArtworkRegistry
 import com.ljyh.mei.playback.queue.Queue
 import com.ljyh.mei.playback.queue.PlaylistQueueSource
 import com.ljyh.mei.playback.queue.SourceContentQueue
@@ -1741,7 +1740,7 @@ class PlaybackQueueManager(
         val revision = (provider as? AccountRevisionCapability)?.accountRevision?.first()
         val key = QueueArtworkRepairKey(metadata.trackRef, metadata.coverUrl, provider.instanceId, provider.version, revision)
         if (artworkRepairAttempts[key.ref] == key) return null
-        if (metadata.coverUrl.isNotBlank() && !SourceArtworkRegistry.needsMetadataRefresh(metadata.coverUrl)) return null
+        if (metadata.coverUrl.isNotBlank()) return null
         return key.takeIf { artworkRepairOwnerIsCurrent(it) }
     }
 

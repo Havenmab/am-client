@@ -14,14 +14,7 @@ fun SearchLandingScreen(
     sourceViewModel: SourceSearchViewModel = hiltViewModel(key = "source-search-choice"),
     onNavigateBack: (() -> Unit)? = null,
 ) {
-    LaunchedEffect(sourceViewModel) { sourceViewModel.useSearchPreference() }
-    val settings by sourceViewModel.settings.collectAsState()
-    val providers by sourceViewModel.sourceChoices.collectAsState()
-    val providerId = settings?.preferredSearchProvider
-    if (providerId == null) MeiloXLoadingPage(stringResource(R.string.app_tab_search), onNavigateBack)
-    else SharedSearchLandingScreen(
-        providerId = providerId,
-        onNavigateBack = onNavigateBack,
-        sourceAction = { sourcePickerHeaderAction(providers, providerId, sourceViewModel::selectProvider) },
-    )
+    val providerId by sourceViewModel.searchProviderId.collectAsState()
+    if (providerId.isBlank()) MeiloXLoadingPage(stringResource(R.string.app_tab_search), onNavigateBack)
+    else SharedSearchLandingScreen(providerId = providerId, onNavigateBack = onNavigateBack)
 }

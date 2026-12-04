@@ -223,7 +223,6 @@ import com.ljyh.mei.ui.component.item.LocalTrackAlternateVersionPicker
 import com.ljyh.mei.ui.component.item.TrackAlternateVersionSheet
 import com.ljyh.mei.ui.component.item.rememberTrackAlternateVersionPicker
 import com.ljyh.mei.ui.component.IconButton
-import com.ljyh.mei.ui.component.SourcePluginUpdateAlert
 import com.ljyh.mei.ui.component.VersionUpdateAlert
 import com.ljyh.mei.ui.screen.about.StartupUpdate
 import com.ljyh.mei.ui.screen.about.StartupUpdateViewModel
@@ -1732,15 +1731,6 @@ class MainActivity : ComponentActivity() {
                             VersionUpdateAlert(
                                 result = (startupUpdate as? StartupUpdate.App)?.release,
                                 onDismiss = startupUpdates::dismiss,
-                            )
-                            SourcePluginUpdateAlert(
-                                updates = (startupUpdate as? StartupUpdate.Plugins)?.updates,
-                                onDismiss = startupUpdates::dismiss,
-                                onOpenMarket = {
-                                    playerLyricsRequest.value = false
-                                    if (playerBottomSheetState.isContentVisible) playerBottomSheetState.collapseSoft()
-                                    Screen.SourceMarket.navigate(navController)
-                                },
                             )
                         }
                         }

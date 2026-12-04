@@ -30,8 +30,6 @@ import com.ljyh.mei.di.dao.LikeDao
 import com.ljyh.mei.di.dao.SongDao
 import com.ljyh.mei.source.api.SourceException
 import com.ljyh.mei.source.api.TrackRef
-import com.ljyh.mei.source.script.SourceArtworkRegistry
-import com.ljyh.mei.source.script.sourceTrackArtwork
 import com.ljyh.mei.utils.color.CoverBrightness
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -136,13 +134,8 @@ class ColorRepository @Inject constructor(private val colorDao: ColorDao) {
     private suspend fun loadCoverBitmap(context: Context, url: String, trackRef: TrackRef? = null): Bitmap? {
         // Identical requests share Coil's existing memory and disk caches.
         val request = ImageRequest.Builder(context)
-            .data(url).sourceTrackArtwork(trackRef).allowHardware(false).size(128).build()
+            .data(url).allowHardware(false).size(128).build()
         val result = context.imageLoader.execute(request)
-        if (result is ErrorResult && trackRef != null && SourceArtworkRegistry.owns(url)) {
-            val failure = result.throwable
-            val reason = (failure as? SourceException)?.code?.name ?: failure.javaClass.simpleName
-            Timber.tag("SourceArtwork").w("Track artwork failed: %s", reason)
-        }
         return (result as? SuccessResult)?.image?.toBitmap()
     }
 

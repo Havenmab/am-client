@@ -15,6 +15,8 @@ enum class MoreAction(
     // --- 歌曲操作 ---
     ADD_TO_PLAYLIST("add", R.string.more_action_add_playlist, "text.badge.plus", 8, 2),
 
+    SHARE("share", R.string.more_action_share, "square.and.arrow.up", 5, 3),
+
     DOWNLOAD("download", R.string.more_action_download, "arrow.down.circle", 6, 4),
 
     DELETE("delete", R.string.more_action_delete, "trash", 1, 9),
@@ -52,6 +54,7 @@ internal fun MoreAction.availableFor(metadata: MediaMetadata?, provider: MusicPr
         MoreAction.ADD_TO_PLAYLIST -> online && SourceCapability.PLAYLIST_EDIT in owner?.capabilities.orEmpty() &&
             PlaylistEditAction.ADD_TRACKS in (owner as? PlaylistEditCapability)?.playlistEditActions.orEmpty()
         MoreAction.DOWNLOAD -> metadata != null && !metadata.isLocal
+        MoreAction.SHARE -> true
         else -> true
     }
 }

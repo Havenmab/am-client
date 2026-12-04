@@ -1,5 +1,6 @@
 package com.ljyh.mei.ui.component.player.overlay
 
+import com.ljyh.mei.ui.component.SystemShareSheet
 import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
 import android.widget.Toast
 import androidx.compose.animation.core.Spring
@@ -20,7 +21,6 @@ import com.ljyh.mei.ui.component.player.OverlayState
 import com.ljyh.mei.ui.component.player.PlayerViewModel
 import com.ljyh.mei.ui.component.player.component.localPlaybackQualityTitle
 import com.ljyh.mei.ui.component.player.component.PlayerNavigationMenu
-import com.ljyh.mei.ui.component.player.component.PrivateFmSceneSheet
 import com.ljyh.mei.ui.component.player.component.sheet.AlbumArtistBottomSheet
 import com.ljyh.mei.ui.component.player.component.sheet.MoreActionsSheet
 import com.ljyh.mei.ui.component.player.component.sheet.PlayerActionSettingsSheet
@@ -76,21 +76,6 @@ fun CommonOverlayHandler(
     val sourceViewModel: SourceContentViewModel = hiltViewModel()
     val sourceProviders by sourceViewModel.providers.collectAsStateWithLifecycle()
     val currentMetadata = stateContainer.mediaMetadata.value
-    val privateFmError by stateContainer.playerConnection.service.queueManager.privateFmError.collectAsStateWithLifecycle()
-    val isPrivateFm = stateContainer.isFMMode.value &&
-        stateContainer.playerConnection.service.queueManager.similarFmSourceIds == null
-    val supportsFmModes by stateContainer.playerConnection.service.queueManager.privateFmModesAvailable.collectAsStateWithLifecycle()
-    val canChooseFmMode = isPrivateFm && supportsFmModes
-
-    LaunchedEffect(privateFmError, isPrivateFm) {
-        if (isPrivateFm) privateFmError?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
-    }
-    LaunchedEffect(canChooseFmMode, overlayHandler.currentOverlayValue) {
-        if (!canChooseFmMode && overlayHandler.currentOverlayValue == OverlayState.PrivateFmScenes) {
-            overlayHandler.dismiss()
-        }
-    }
-
     when (val overlay = overlayHandler.currentOverlayValue) {
         OverlayState.None -> {}
 
@@ -203,7 +188,6 @@ fun CommonOverlayHandler(
             val actionMetadata = currentMetadata
             MoreActionsSheet(
                 metadata = actionMetadata,
-                onChoosePrivateFmScene = if (canChooseFmMode) overlayHandler::showPrivateFmScenes else null,
                 onDismissRequest = {
                     overlayHandler.dismiss()
                 },
@@ -223,10 +207,10 @@ fun CommonOverlayHandler(
             )
         }
 
-        OverlayState.PrivateFmScenes -> {
-            if (canChooseFmMode) PrivateFmSceneSheet(
-                connection = stateContainer.playerConnection,
-                onDismissRequest = overlayHandler::dismiss,
+        is OverlayState.Share -> {
+            SystemShareSheet(
+                metadata = overlay.metadata,
+                onDismiss = overlayHandler::dismiss,
             )
         }
 
@@ -241,6 +225,7 @@ fun CommonOverlayHandler(
                 viewModel = sourceViewModel,
                 playerViewModel = playerViewModel,
                 onAddToPlaylist = { overlayHandler.showAddToPlaylist(overlay.track) },
+                onShare = { overlayHandler.showShare(overlay.track) },
                 onDownloadTrack = { quality -> playerViewModel.downloadSong(overlay.track, context, quality) },
                 onNavigate = collapsePlayer,
             )

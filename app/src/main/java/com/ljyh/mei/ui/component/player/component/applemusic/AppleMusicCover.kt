@@ -48,7 +48,6 @@ import com.ljyh.mei.constants.OriginalCoverKey
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.playback.PlayerConnection
 import com.ljyh.mei.source.api.TrackRef
-import com.ljyh.mei.source.script.sourceTrackArtwork
 import com.ljyh.mei.ui.component.player.PlayerArtworkTransition
 import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
 import com.ljyh.mei.ui.component.sheet.playerArtwork
@@ -129,7 +128,6 @@ fun Cover(
                     model = ImageRequest.Builder(context)
                         .placeholderMemoryCacheKey(url.smallImage())
                         .data(if (originalCover) url else url.size1600())
-                        .sourceTrackArtwork(trackRef)
                         .crossfade(false)
                         .build(),
                     contentScale = ContentScale.Crop,
@@ -180,7 +178,6 @@ fun FullScreenImageViewer(
             AsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(imageUrl)
-                    .sourceTrackArtwork(trackRef)
                     .crossfade(true)
                     .build(),
                 contentDescription = "Full Screen Image",

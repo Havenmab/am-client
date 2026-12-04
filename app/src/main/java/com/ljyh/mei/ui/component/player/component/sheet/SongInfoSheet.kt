@@ -26,7 +26,6 @@ import com.ljyh.mei.source.api.TrackRefCodec
 import com.ljyh.mei.ui.local.LocalPlayerConnection
 import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.screen.Screen
-import com.ljyh.mei.ui.screen.source.SourceManagementViewModel
 import com.ljyh.mei.ui.component.item.LocalTrackAlternateVersionPicker
 import com.ljyh.mei.ui.component.sheet.rememberMeiloXSheetDismissal
 import com.ljyh.mei.utils.TimeUtils
@@ -46,9 +45,6 @@ fun SongInfoSheet(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val sourceViewModel: SourceManagementViewModel = hiltViewModel()
-    val sourceSettings by sourceViewModel.settings.collectAsState()
-    val providers by sourceViewModel.providers.collectAsState()
     val connection = LocalPlayerConnection.current
     val resolution = connection?.currentPlaybackResolution?.collectAsState()?.value
         ?.takeIf { it.originTrackRef == metadata.trackRef }
@@ -100,7 +96,7 @@ fun SongInfoSheet(
             }
             item("basic") {
                 InfoSection("基本信息", buildList {
-                    add("音源" to (providers.find { it.id == metadata.trackRef.providerId }?.displayName ?: metadata.trackRef.providerId))
+                    add("音源" to metadata.trackRef.providerId)
                     add("歌曲 ID" to metadata.trackRef.trackId)
                     add("歌曲名称" to metadata.title)
                     metadata.tns?.let { add("译名" to it) }
@@ -109,7 +105,7 @@ fun SongInfoSheet(
             if (resolution != null) item("playback-source") {
                 InfoSection("播放音源", buildList {
                     resolution?.let { actual ->
-                        add("实际音源" to (providers.find { it.id == actual.actualAudioProviderId }?.displayName ?: actual.actualAudioProviderId))
+                        add("实际音源" to actual.actualAudioProviderId)
                         add("实际音质" to actual.resource.quality)
                         if (actual.alternateVersion) add("状态" to stringResource(R.string.source_playing_alternate_version))
                         else if (actual.resolvedTrackRef != actual.originTrackRef) add("状态" to "已自动切换音源")
@@ -117,21 +113,12 @@ fun SongInfoSheet(
                 })
             }
             item("playback-controls") {
-                val key = TrackRefCodec.encode(metadata.trackRef)
-                GlasmioGroupedList {
-                    GlasmioListRow(title = "允许此歌曲自动切换音源", showDisclosure = false, trailing = {
-                        com.ljyh.mei.ui.component.MeiloXSwitch(key !in sourceSettings.disabledTrackFallbacks, { allowed ->
-                            sourceViewModel.update { it.copy(disabledTrackFallbacks = if (allowed) it.disabledTrackFallbacks - key else it.disabledTrackFallbacks + key) }
-                        })
-                    })
-                    if (playbackFailed && alternatePicker?.supports(metadata.trackRef) == true) {
+                if (playbackFailed && alternatePicker?.supports(metadata.trackRef) == true) {
+                    GlasmioGroupedList {
                         GlasmioListRow(title = stringResource(R.string.track_find_alternate_version), onClick = {
                             dismissal.requestDismiss { alternatePicker.open(metadata.trackRef, metadata.title) }
                         })
                     }
-                    GlasmioListRow(title = "音源与歌曲匹配", onClick = {
-                        dismissal.requestDismiss { Screen.SourceManagement.navigate(nav) }
-                    })
                 }
             }
             if (qqSongId != null) item("qq") { InfoSection("QQ 音乐", listOf("QQ 歌曲 ID" to qqSongId)) }

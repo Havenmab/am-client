@@ -59,7 +59,6 @@ import com.ljyh.mei.R
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.data.model.metadata
 import com.ljyh.mei.playback.PrivateFmMode
-import com.ljyh.mei.source.script.sourceTrackArtwork
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCombinedBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 
@@ -215,7 +214,6 @@ fun BottomSheetPlayer(
             rememberAsyncImagePainter(
                 ImageRequest.Builder(context)
                     .data(url)
-                    .sourceTrackArtwork(track.trackRef)
                     .size(1440)
                     .precision(Precision.INEXACT)
                     .build(),

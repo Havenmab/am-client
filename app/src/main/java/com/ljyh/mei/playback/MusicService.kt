@@ -282,16 +282,10 @@ class MusicService : MediaLibraryService(),
 
     @Inject
     lateinit var artistLogoResolver: AppleArtistLogoResolver
-    @Inject
-    lateinit var scriptRuntime: com.ljyh.mei.source.script.ScriptRuntime
-    @Inject
-    lateinit var sourceUpdatePlaybackGuard: com.ljyh.mei.source.update.SourceUpdatePlaybackGuard
-    private var sourceUpdateRestoreBarrier: kotlinx.coroutines.Deferred<Unit>? = null
 
     @androidx.annotation.OptIn(androidx.media3.common.util.ExperimentalApi::class)
     override fun onCreate() {
         super.onCreate()
-        sourceUpdateRestoreBarrier = sourceUpdatePlaybackGuard.beginRestore()
         mediaUriProvider.clearQualityState()
         mediaUriProvider.onSourceResolved = { mediaId, source ->
             scope.launch {
@@ -835,7 +829,6 @@ class MusicService : MediaLibraryService(),
     private fun restorePlayerState() {
         playbackRestoreJob = scope.launch {
             try {
-                sourceUpdateRestoreBarrier?.await()
                 val (preferences, restoredState) = withContext(Dispatchers.IO) {
                     val preferences = context.dataStore.data.firstOrNull() ?: return@withContext null
                     val restored = playbackPersistence.load()?.withRestorePreferences(preferences)?.let { snapshot ->
@@ -909,7 +902,6 @@ class MusicService : MediaLibraryService(),
                 Timber.tag("MusicService").e(error, "Unable to restore playback snapshot")
             } finally {
                 isRestoringPlayback = false
-                sourceUpdatePlaybackGuard.finishRestore(protectedUpdateSources())
                 // Save a queue selected during loading, but never replace disk data
                 // with an empty queue after a failed or cancelled startup read.
                 if (currentCoroutineContext().isActive) {
@@ -998,17 +990,11 @@ class MusicService : MediaLibraryService(),
         resetCurrentQualityState(player.currentMediaItem?.mediaId)
     }
 
-    private fun protectedUpdateSources(): Set<String> = buildSet {
-        if (::player.isInitialized) player.currentMetadata?.trackRef?.providerId?.let(::add)
-        currentPlaybackResolution.value?.let { add(it.originTrackRef.providerId); add(it.actualAudioProviderId) }
-    }
-
     private fun publishResolvedQuality(source: ResolvedMediaSource) {
         val mediaId = player.currentMediaItem?.mediaId ?: return
         if (source.cacheKey?.let { mediaUriProvider.isRejectedCachedSource(mediaId, it) } == true) return
         val isLocal = source.localPlaybackInfo != null
         currentPlaybackResolution.value = source.resolution
-        sourceUpdatePlaybackGuard.updateSources(protectedUpdateSources())
         source.resolution?.let { resolution ->
             if (!canReportProviderPlayback(resolution.originTrackRef, resolution)) {
                 platformHistorySuppressedFor = mediaId
@@ -1119,20 +1105,11 @@ class MusicService : MediaLibraryService(),
         }
     }
 
-    private fun updateSandboxKeepWarm() {
-        if (!::scriptRuntime.isInitialized) return
-        val hasOnlineTrack = player.currentMediaItem?.let { it.metadata?.isLocal != true } == true
-        val active = player.playWhenReady && hasOnlineTrack &&
-            player.playbackState in setOf(Player.STATE_BUFFERING, Player.STATE_READY)
-        scriptRuntime.setPlaybackKeepWarm(active)
-    }
-
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
         if (playWhenReady && deferredRestorePrepare && player.mediaItemCount > 0) {
             deferredRestorePrepare = false
             if (player.playbackState == Player.STATE_IDLE) player.prepare()
         }
-        updateSandboxKeepWarm()
         if (playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
             playbackFailures.reset()
             if (!isRefreshingPlaybackSource) {
@@ -1176,7 +1153,6 @@ class MusicService : MediaLibraryService(),
                 Player.EVENT_TIMELINE_CHANGED,
             )
         ) {
-            updateSandboxKeepWarm()
         }
         if (events.contains(Player.EVENT_POSITION_DISCONTINUITY)) playbackFailures.resetProgress()
         if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
@@ -1264,7 +1240,6 @@ class MusicService : MediaLibraryService(),
         }
         if (events.containsAny(EVENT_TIMELINE_CHANGED, EVENT_POSITION_DISCONTINUITY)) {
             currentMediaMetadata.value = player.currentMetadata
-            sourceUpdatePlaybackGuard.updateSources(protectedUpdateSources())
         }
         if (events.containsAny(
                 EVENT_TIMELINE_CHANGED,
@@ -1753,8 +1728,6 @@ class MusicService : MediaLibraryService(),
 
         closeAudioEffectSession()
         player.release()
-        if (::scriptRuntime.isInitialized) scriptRuntime.setPlaybackKeepWarm(false)
-        sourceUpdatePlaybackGuard.release()
         usbAudioOutput.release()
         serviceJob.cancel()
         super.onDestroy()

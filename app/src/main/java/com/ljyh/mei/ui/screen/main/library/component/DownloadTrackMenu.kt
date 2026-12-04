@@ -27,6 +27,7 @@ internal fun DownloadTrackMenu(
     onAddToQueue: () -> Unit,
     onDelete: () -> Unit,
     onAddToPlaylist: (() -> Unit)? = null,
+    onShare: (() -> Unit)? = null,
     onMatch: (() -> Unit)? = null,
     onInfo: (() -> Unit)? = null,
     onPause: (() -> Unit)? = null,
@@ -54,6 +55,13 @@ internal fun DownloadTrackMenu(
                 ))
             }
         }
+    }
+    onShare?.let { action ->
+        headerActions += GlasmioCascadingMenuItem(
+            title = stringResource(R.string.track_action_share),
+            systemName = "square.and.arrow.up.fill",
+            onClick = action,
+        )
     }
     val items = buildList {
         if (canPlay) {

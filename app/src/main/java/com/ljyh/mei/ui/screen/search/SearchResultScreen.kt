@@ -50,11 +50,11 @@ fun SearchResultScreen(
     type: Int,
     viewModel: SourceSearchViewModel = hiltViewModel(key = "source-search-choice"),
 ) {
-    LaunchedEffect(viewModel) { viewModel.useSearchPreference() }
+
     val state by viewModel.state.collectAsState()
-    val providerId by viewModel.selectedProviderId.collectAsState()
+    val providerId by viewModel.searchProviderId.collectAsState()
     val providers by viewModel.providers.collectAsState()
-    val choices by viewModel.sourceChoices.collectAsState()
+
     val context = LocalContext.current
     val player = LocalPlayerConnection.current
     val navController = LocalNavController.current
@@ -99,7 +99,7 @@ fun SearchResultScreen(
             topContentPaddingAdjustment = if (com.ljyh.mei.ui.component.utils.rememberDeviceInfo().isLandscape)
                 com.ljyh.mei.constants.LandscapeSearchTopAdjustment else 0.dp,
             verticalArrangement = Arrangement.spacedBy(0.dp), onNavigateBack = navController::navigateUp,
-            actions = { listOf(sourcePickerHeaderAction(choices, providerId, viewModel::selectProvider)) },
+
             isRefreshing = state.refreshing,
             onRefresh = { if (!searchActive && selectedType != null) viewModel.refreshOnPull() },
         ) {

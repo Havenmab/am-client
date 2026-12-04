@@ -23,11 +23,10 @@ fun FindMusicScreen(
     sourceViewModel: SourceSearchViewModel = hiltViewModel(key = "source-browse-choice"),
     providerId: String? = null,
 ) {
-    val settings by sourceViewModel.settings.collectAsState()
-    LaunchedEffect(sourceViewModel) { sourceViewModel.useBrowsePreference() }
-    val selectedProviderId = providerId ?: settings?.preferredBrowseProvider
+    val browseProviderId by sourceViewModel.browseProviderId.collectAsState()
+    val selectedProviderId = providerId ?: browseProviderId
     when {
-        selectedProviderId == null -> MeiloXLoadingPage(titleOverride ?: stringResource(R.string.app_tab_explore))
+        selectedProviderId.isBlank() -> MeiloXLoadingPage(titleOverride ?: stringResource(R.string.app_tab_explore))
         else -> Box(modifier) { SourceFeedScreen(titleOverride ?: stringResource(R.string.app_tab_explore), FeedKind.DISCOVER, initialCategory = initialCategory, isNavigationTab = isNavigationTab, providerId = providerId) }
     }
 }

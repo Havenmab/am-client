@@ -2,7 +2,6 @@ package com.ljyh.mei.utils
 
 import com.google.gson.JsonElement
 import com.google.gson.JsonParser
-import com.ljyh.mei.source.update.SourcePluginUpdate
 import com.ljyh.mei.ui.screen.about.StartupUpdate
 import com.ljyh.mei.ui.screen.about.checkStartupUpdates
 import kotlinx.coroutines.CancellationException
@@ -32,37 +31,7 @@ class VersionUpdateCheckerTest {
         }
     }
 
-    @Test
-    fun startupOffersOnlyInstalledPluginChangesAfterTheAppCheck() = runBlocking {
-        val pending = SourcePluginUpdate("LX", "1.0", "2.0", false)
-        val installed = SourcePluginUpdate("Native", "2.0", "2.1", true)
-        for (updates in listOf(emptyList(), listOf(pending, installed))) {
-            val requests = mutableListOf<String>()
-            val result = checkStartupUpdates({ false }, {
-                requests += "app"
-                VersionUpdateResult.UpToDate
-            }, {
-                requests += "plugins"
-                updates
-            })
-            assertEquals(listOf("app", "plugins"), requests)
-            assertEquals(updates.takeIf { it.isNotEmpty() }?.let(StartupUpdate::Plugins), result)
-        }
-    }
 
-    @Test
-    fun changingChannelsDiscardsThePreviousChannelCheck() = runBlocking {
-        var beta = false
-        assertNull(checkStartupUpdates({ beta }, {
-            beta = true
-            VersionUpdateResult.UpToDate
-        }, { error("Unexpected plugin check") }))
-
-        assertNull(checkStartupUpdates({ beta }, { VersionUpdateResult.UpToDate }, {
-            beta = false
-            listOf(SourcePluginUpdate("LX", "1.0", "2.0", false))
-        }))
-    }
 
     @Test
     fun betaUsesBuildNumberEvenWhenVersionNameHasNotChanged() = runBlocking {
