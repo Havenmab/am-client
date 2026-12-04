@@ -164,11 +164,6 @@ class LocalLibraryInstrumentedTest {
             val hits = router.search(ProviderIds.LOCAL, candidate.title, ContentType.TRACK)
             assertEquals(setOf(localTrack.ref, origin.ref), hits.items.map { it.ref }.toSet())
             assertEquals(listOf(localTrack.ref), local.search(candidate.title, PageRequest()).items.map { it.ref })
-            val settings = SourceSettings(autoFallbackEnabled = true, fallbackOrder = listOf(local.instanceId.value))
-            val fallback = PlaybackResolver(registry, { settings }).resolve(origin, "standard")
-            assertEquals(localTrack.ref, fallback.resolvedTrackRef)
-            assertEquals(rescanned.path, fallback.resource.uri)
-            assertArrayEquals(audio, checkNotNull(resolver.openInputStream(android.net.Uri.parse(fallback.resource.uri))).use { it.readBytes() })
 
             // A cursor opened before deletion must not restore a cleared local path.
             database.songDao().updatePath(fixtureId, null)

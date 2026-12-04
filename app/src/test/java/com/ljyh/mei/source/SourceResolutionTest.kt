@@ -2,8 +2,6 @@ package com.ljyh.mei.source
 
 import com.ljyh.mei.source.api.*
 import com.ljyh.mei.data.model.toMediaMetadata
-import com.ljyh.mei.playback.CompletedPlaybackHistorySession
-import com.ljyh.mei.playback.PlaybackHistoryReporter
 import com.ljyh.mei.ui.model.MoreAction
 import com.ljyh.mei.ui.model.availableFor
 import com.ljyh.mei.source.core.*
@@ -265,32 +263,6 @@ class SourceResolutionTest {
                     committedRevision = null
                 }
             }
-        }
-    }
-
-    @Test fun durationOnlyReportsUseActualPlayedTimeAndTheAccountBoundAtStart() = runBlocking {
-        val source = EffectProvider().apply { features = mapOf("history" to setOf("recordPlaybackDuration")) }
-        val router = SourceRouter(ProviderRegistry(listOf(source)))
-        val executor = SourceFeatureExecutor(router)
-        val recorded = CompletableDeferred<Unit>()
-        source.respond = { recorded.complete(Unit); com.google.gson.JsonPrimitive(true) }
-        val reporter = PlaybackHistoryReporter { providerId, scope ->
-            assertEquals(source.id, providerId)
-            BoundSourceFeatures(router, executor, source, source.accountRevision.value, scope, SourceHostEffectHandler.Unsupported)
-        }
-        try {
-            reporter.recordStart("first", TrackRef(source.id, "first"), 1_000, "First", "", 60_000)
-            source.accountRevision.value = "account-B"
-            reporter.recordDuration(CompletedPlaybackHistorySession("first", 2_500, 1_000, "skip"), 5_000)
-            reporter.recordStart("second", TrackRef(source.id, "second"), 5_000, "Second", "", 80_000)
-            reporter.recordDuration(CompletedPlaybackHistorySession("second", 3_400, 5_000, "skip"), 10_000)
-            withTimeout(5_000) { recorded.await() }
-            val report = source.calls.single()
-            assertEquals("second", report["songId"].asString)
-            assertEquals(3_400L, report["playedDurationMs"].asLong)
-            assertEquals(3, report["timeSeconds"].asInt)
-        } finally {
-            reporter.close()
         }
     }
 

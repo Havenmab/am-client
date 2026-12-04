@@ -243,7 +243,7 @@ class MediaUriProvider @Inject constructor(
     internal suspend fun resolveDownloadSource(track: Track, quality: String): PlaybackResolution {
         router.registry.awaitInitialized()
         val stateVersion = synchronized(qualityStateLock) { accountStateVersion.get() }
-        val resolution = playbackResolver.resolve(track, quality, allowAlternateVersion = false, allowPlaybackOnlyFallback = false, originalResolver = {
+        val resolution = playbackResolver.resolve(track, quality, allowAlternateVersion = false, originalResolver = {
             resolveOriginResource(TrackRefCodec.mediaId(track.ref), track.ref, quality, stateVersion, forDownload = true)
         })
         synchronized(qualityStateLock) { ensureCurrentState(stateVersion, forDownload = true) }

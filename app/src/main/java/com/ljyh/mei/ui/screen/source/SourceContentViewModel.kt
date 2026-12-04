@@ -1084,9 +1084,6 @@ class SourceContentViewModel internal constructor(
                     .bind(providerId, "source-login:${java.util.UUID.randomUUID()}")
                 if (registry.provider(providerId) !== owner) throw CancellationException("Source changed while opening login")
                 bound.login(action)
-                preferences.update { settings ->
-                    settings.copy(fallbackOrder = (settings.fallbackOrder + registry.playable().map { it.instanceId.value }).distinct())
-                }
                 if (request.value == requested && registry.provider(providerId) === owner) refresh()
             } catch (cancelled: CancellationException) { throw cancelled
             } catch (error: Exception) {

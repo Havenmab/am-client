@@ -30,15 +30,11 @@ import androidx.compose.ui.unit.dp
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.ljyh.mei.R
 import com.ljyh.mei.di.AppDatabase
-import com.ljyh.mei.source.api.PlaybackCapability
-import com.ljyh.mei.source.api.ProviderInstanceId
-import com.ljyh.mei.source.api.SourceCapability
 import com.ljyh.mei.source.api.SourceFeatureCapability
 import com.ljyh.mei.source.api.SourceHostEffectHandler
 import com.ljyh.mei.source.api.SourceStatus
 import com.ljyh.mei.source.api.Track
 import com.ljyh.mei.source.api.TrackRef
-import com.ljyh.mei.source.api.TrackRefCodec
 import com.ljyh.mei.source.core.BoundSourceFeatures
 import com.ljyh.mei.source.core.ProviderRegistry
 import com.ljyh.mei.source.core.SourceFeatureClient
@@ -90,7 +86,6 @@ internal class TrackAlternateVersionPicker internal constructor(
     private var supportedProviders by mutableStateOf(computeSupportedProviders(registry))
     private var settings by mutableStateOf(initialSettings)
     private var localRefs by mutableStateOf(initialLocalRefs)
-    private var playableFallbackIds by mutableStateOf(computePlayableFallbackIds(registry, initialSettings))
 
     internal fun refreshProviders() {
         val nextProviders = computeSupportedProviders(registry)
@@ -100,16 +95,11 @@ internal class TrackAlternateVersionPicker internal constructor(
                 if (current.ref.providerId !in nextProviders) request = null
             }
         }
-        val nextFallbacks = computePlayableFallbackIds(registry, settings)
-        if (nextFallbacks != playableFallbackIds) {
-            playableFallbackIds = nextFallbacks
-        }
     }
 
     internal fun updateSettings(next: SourceSettings) {
         if (next != settings) {
             settings = next
-            playableFallbackIds = computePlayableFallbackIds(registry, next)
         }
     }
 
@@ -124,11 +114,7 @@ internal class TrackAlternateVersionPicker internal constructor(
 
     fun shouldInterceptClick(ref: TrackRef): Boolean {
         if (!supports(ref)) return false
-        val encoded = TrackRefCodec.encode(ref)
-        if (encoded in settings.disabledTrackFallbacks) return true
-        if (settings.allowAlternateVersions) return false
-        if (settings.autoFallbackEnabled && playableFallbackIds.any { it != ref.providerId }) return false
-        return true
+        return !settings.allowAlternateVersions
     }
 
     fun open(ref: TrackRef, title: String, onSelectTrack: ((Track) -> Unit)? = null) {
@@ -146,16 +132,6 @@ internal class TrackAlternateVersionPicker internal constructor(
                     "alternateVersion" in (it as? SourceFeatureCapability)?.features?.get("playback").orEmpty()
             }.mapTo(mutableSetOf()) { it.id }
 
-        fun computePlayableFallbackIds(registry: ProviderRegistry, settings: SourceSettings): Set<String> {
-            if (!settings.autoFallbackEnabled) return emptySet()
-            return settings.fallbackOrder.mapNotNullTo(mutableSetOf()) { id ->
-                registry.instance(ProviderInstanceId(id))?.takeIf {
-                    it.status == SourceStatus.READY &&
-                        it is PlaybackCapability &&
-                        SourceCapability.PLAYBACK in it.capabilities
-                }?.id
-            }
-        }
     }
 }
 
