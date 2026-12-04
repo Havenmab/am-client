@@ -124,7 +124,6 @@ fun LocalSongListScreen(
     }
     var actionAnchor by remember { mutableStateOf<Rect?>(null) }
     val trackMenuAnchor = rememberTrackMenuAnchorState()
-    var shareTrack by remember { mutableStateOf<MediaMetadata?>(null) }
     var actionTrack by remember { mutableStateOf<MediaMetadata?>(null) }
     val coverUrl = remember(songs) {
         songs.firstOrNull { it.cover.isNotEmpty() }?.cover
@@ -235,12 +234,6 @@ fun LocalSongListScreen(
             }
         }
 
-        shareTrack?.let { track ->
-            com.ljyh.mei.ui.screen.social.NeteaseShareSheet(
-                metadata = track,
-                onDismiss = { shareTrack = null },
-            )
-        }
         actionTrack?.let { track ->
             fun openCollection(type: String, name: String) {
                 Screen.LocalSongList.navigate(navController) {
@@ -252,7 +245,6 @@ fun LocalSongListScreen(
                 targetTrack = track,
                 anchorBounds = actionAnchor,
                 menuAnchorState = trackMenuAnchor.sourceFor(actionAnchor),
-                onShare = if (track.isLocal || track.isPodcast) null else ({ shareTrack = track }),
                 onDismiss = { actionTrack = null },
                 artistActions = track.artists.map { it.name }.filter(String::isNotBlank).distinct()
                     .map { name -> name to { openCollection("artist", name) } },

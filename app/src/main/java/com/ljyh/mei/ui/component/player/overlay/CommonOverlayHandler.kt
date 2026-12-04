@@ -50,7 +50,6 @@ import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.icons.SfIcon
 import com.ljyh.mei.ui.local.LocalPlayerConnection
-import com.ljyh.mei.ui.screen.social.NeteaseShareSheet
 import timber.log.Timber
 
 /**
@@ -208,23 +207,7 @@ fun CommonOverlayHandler(
                 onDismissRequest = {
                     overlayHandler.dismiss()
                 },
-                onActionClick = { action ->
-                    if ((action == MoreAction.COMMENT || action == MoreAction.SONG_WIKI) && playerViewModel.isActionAvailable(action, actionMetadata)) {
-                        actionMetadata?.let { v->
-                            val destination = if (action == MoreAction.COMMENT) Screen.Comment else Screen.SongWiki
-                            destination.navigate(navController) {
-                                addPath(android.net.Uri.encode(v.trackRef.trackId))
-                                addQuery("providerId", v.trackRef.providerId)
-                            }
-                            overlayHandler.dismiss()
-                            collapsePlayer()
-                        }
-
-                    }else{
-                        overlayHandler.handleMoreAction(action, actionMetadata)
-                    }
-
-                },
+                onActionClick = { action -> overlayHandler.handleMoreAction(action, actionMetadata) },
                 viewModel = playerViewModel,
                 onFindLyrics = if (actionMetadata != null) {
                     {
@@ -247,13 +230,6 @@ fun CommonOverlayHandler(
             )
         }
 
-        is OverlayState.Share -> {
-            NeteaseShareSheet(
-                metadata = overlay.metadata,
-                onDismiss = overlayHandler::dismiss,
-            )
-        }
-
         is OverlayState.MusicQualitySelection -> Unit
 
         is OverlayState.TrackActionMenu -> {
@@ -265,7 +241,6 @@ fun CommonOverlayHandler(
                 viewModel = sourceViewModel,
                 playerViewModel = playerViewModel,
                 onAddToPlaylist = { overlayHandler.showAddToPlaylist(overlay.track) },
-                onShare = { overlayHandler.showShare(overlay.track) },
                 onDownloadTrack = { quality -> playerViewModel.downloadSong(overlay.track, context, quality) },
                 onNavigate = collapsePlayer,
             )

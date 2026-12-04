@@ -1176,16 +1176,6 @@
     <string name="widget_collection_empty">No playlists available</string>
     <string name="widget_collection_load_error">Couldn’t load playlists</string>
     <string name="widget_collection_save_error">Couldn’t save your selection. Try again.</string>
-    <string name="widget_listening_monthly">Listening time</string>
-    <string name="widget_listening_local">Listening days</string>
-    <string name="widget_listening_unit_days">d</string>
-    <string name="widget_listening_unit_hours">h</string>
-    <string name="widget_listening_unit_minutes">min</string>
-    <plurals name="widget_listening_days">
-        <item quantity="one">%d day listened</item>
-        <item quantity="other">%d days listened</item>
-    </plurals>
-    <string name="widget_listening_active_dates">Days with listening: %1$s</string>
     <string name="widget_ncm_comment_author">Comment from %1$s</string>
     <string name="widget_ncm_lyrics_intro">“Let these lyrics take you back to that moment.”</string>
     <string name="widget_ncm_radio_welcome">Welcome to Private FM</string>
@@ -1200,7 +1190,6 @@
     <string name="widget_radio">Personal Radio</string>
     <string name="widget_ncm_radio">Personal Roaming</string>
     <string name="widget_shortcuts">Music Shortcuts</string>
-    <string name="widget_listening">Listening Activity</string>
     <string name="widget_discover">Music Recommendations</string>
     <string name="widget_charts">Music Charts</string>
     <string name="widget_open_music">Open MeiloX</string>
@@ -1220,7 +1209,6 @@
     <string name="widget_lyrics_description">Follow the current song’s lyrics.</string>
     <string name="widget_radio_description">Start your personal radio and control playback.</string>
     <string name="widget_shortcuts_description">Open daily music, favorites, search, and more.</string>
-    <string name="widget_listening_description">Open listening statistics and replay recent tracks.</string>
     <string name="widget_pins_description">Play a favorite selection from the home screen.</string>
     <string name="widget_discover_description">Find music suggested by your music source.</string>
     <string name="widget_charts_description">Explore recommended charts and playlists.</string>

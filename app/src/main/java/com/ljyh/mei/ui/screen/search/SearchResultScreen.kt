@@ -23,7 +23,6 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.media3.common.util.UnstableApi
 import com.ljyh.mei.R
-import com.ljyh.mei.constants.PodcastsEnabledKey
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.data.model.toMediaItem
 import com.ljyh.mei.data.model.toMediaMetadata
@@ -39,13 +38,6 @@ import com.ljyh.mei.ui.screen.playlist.component.StandaloneTrackActionOverlay
 import com.ljyh.mei.source.api.*
 import com.ljyh.mei.ui.screen.Screen
 import com.ljyh.mei.ui.screen.source.*
-import com.ljyh.mei.ui.screen.main.library.component.groupedLazyItems
-import android.net.Uri
-import coil3.compose.AsyncImage
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
-import com.kyant.capsule.ContinuousRoundedRectangle
-import com.ljyh.mei.utils.rememberPreference
 import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
 import io.github.neoruaa.glasmio.ui.GlasmioSearchBar
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
@@ -95,7 +87,7 @@ fun SearchResultScreen(
     }
 
     LaunchedEffect(submittedQuery, providerId, selectedType) {
-        if (selectedType != null) viewModel.search(submittedQuery, type = contentType, podcasts = selectedType == SearchType.Podcast)
+        if (selectedType != null) viewModel.search(submittedQuery, type = contentType)
         else viewModel.search("", force = true)
     }
     LaunchedEffect(submittedQuery) { context.recordSearchHistory(submittedQuery) }
@@ -141,23 +133,6 @@ fun SearchResultScreen(
                     GlasmioListRow("此音源不支持搜索", showTopSeparator = false, showDisclosure = false)
                 }
             }
-            else if (selectedType == SearchType.Podcast) {
-                groupedLazyItems(state.podcasts, key = { "search-podcast:${it.providerId}:${it.id}" }, contentType = "search-podcast", firstItemTopPadding = 10.dp) { podcast, index ->
-                    GlasmioListRow(title = podcast.name,
-                        subtitle = listOfNotNull(podcast.host?.nickname, podcast.category).filter(String::isNotBlank).joinToString(" · ").takeIf(String::isNotBlank),
-                        showTopSeparator = index > 0, leading = { AsyncImage(podcast.picUrl, null, Modifier.size(44.dp).clip(ContinuousRoundedRectangle(10.dp)), contentScale = ContentScale.Crop) },
-                        onClick = { Screen.PodcastDetail.navigate(navController) { addPath(Uri.encode(podcast.id)); addQuery("providerId", Uri.encode(podcast.providerId)) } })
-                }
-                if (state.loading && !state.refreshing) item("search-podcast-loading") { LoadingView() }
-                state.error?.let { error -> item("search-podcast-error") { ErrorView(sourceSearchErrorText(error)) } }
-                if (!state.loading && state.error == null && state.podcasts.isEmpty()) item("search-podcast-empty") {
-                    GlasmioGroupedList(Modifier.padding(top = 10.dp)) { EmptyView() }
-                }
-                if (!state.loading && state.hasMore && state.error == null) item("search-podcast-more") {
-                    LaunchedEffect(providerId, state.query, state.podcasts.size) { viewModel.loadMore() }
-                    LoadingView()
-                }
-            }
             else if (selectedType == SearchType.Song) SourceTrackResults(state, providers,
                 onPlay = { tracks, index -> playTracks(tracks.map { it.toMediaMetadata() }, index) },
                 onLoadMore = viewModel::loadMore, onRetry = { viewModel.search(submittedQuery, force = true) },
@@ -200,9 +175,8 @@ fun SearchTypeFilterRow(
     availableTypes: Set<SearchType> = SearchType.entries.toSet(),
     modifier: Modifier = Modifier,
 ) {
-    val podcastsEnabled by rememberPreference(PodcastsEnabledKey, true)
     val tabItems = SearchType.entries
-        .filter { it in availableTypes && it != SearchType.History && (it != SearchType.Podcast || podcastsEnabled) }
+        .filter { it in availableTypes && it != SearchType.History }
         .map { it to stringResource(it.labelRes) }
 
     GlasmioSegmentedControl(

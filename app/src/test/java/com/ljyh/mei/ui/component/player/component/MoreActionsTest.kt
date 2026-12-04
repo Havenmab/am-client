@@ -9,7 +9,6 @@ import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.data.model.supportsNeteaseSongActions
 import com.ljyh.mei.source.api.TrackRef
 import com.ljyh.mei.source.api.MusicProvider
-import com.ljyh.mei.source.api.SourceFeatureCapability
 import com.ljyh.mei.source.api.SourceCapability
 import com.ljyh.mei.source.api.SourceStatus
 import com.ljyh.mei.source.api.PlaylistEditCapability
@@ -57,38 +56,20 @@ class MoreActionsTest {
         val external = native.copy(id = 0L, trackRef = TrackRef("demo", "42"))
         assertTrue(native.supportsNeteaseSongActions)
         assertFalse(external.supportsNeteaseSongActions)
-        assertTrue(MoreAction.SHARE.availableFor(native))
-        assertTrue(MoreAction.SHARE.availableFor(external))
-        for (action in listOf(MoreAction.ADD_TO_PLAYLIST, MoreAction.COMMENT, MoreAction.SONG_WIKI)) {
-            assertFalse(action.availableFor(native))
-            assertFalse(action.availableFor(external))
-        }
-        val source = object : MusicProvider, SourceFeatureCapability {
-            override val id = "demo"
-            override val displayName = "Fixture"
-            override val capabilities = setOf(SourceCapability.FEATURES)
-            override val features = mapOf("social" to setOf("comments", "songWiki"))
-            override var status = SourceStatus.READY
-            override suspend fun invokeFeature(feature: String, action: String, parameters: com.google.gson.JsonObject) =
-                error("Menu discovery must not invoke a source")
-        }
-        for (action in listOf(MoreAction.COMMENT, MoreAction.SONG_WIKI)) {
-            assertTrue(action.availableFor(external, source))
-            assertFalse(action.availableFor(native, source))
-        }
-        source.status = SourceStatus.DISABLED
-        assertFalse(MoreAction.COMMENT.availableFor(external, source))
+        assertFalse(MoreAction.ADD_TO_PLAYLIST.availableFor(native))
+        assertFalse(MoreAction.ADD_TO_PLAYLIST.availableFor(external))
         for (action in listOf(MoreAction.DOWNLOAD, MoreAction.SONG_INFO, MoreAction.VIEW_PLAYLIST, MoreAction.SLEEP_TIMER)) {
             assertTrue(action.availableFor(external))
         }
+        assertFalse(MoreAction.DOWNLOAD.availableFor(native.copy(isLocal = true)))
     }
     @Test
     fun customOrderSurvivesRemovedDuplicateAndNewActionsWithoutLosingMeiloXFeatures() {
-        val actions = resolveMoreActionOrder(SortOrder.CUSTOM, listOf("pip", "removed", "share", "pip"))
-        assertEquals(listOf(MoreAction.PICTURE_IN_PICTURE, MoreAction.SHARE), actions.take(2))
+        val actions = resolveMoreActionOrder(SortOrder.CUSTOM, listOf("pip", "removed", "download", "pip"))
+        assertEquals(listOf(MoreAction.PICTURE_IN_PICTURE, MoreAction.DOWNLOAD), actions.take(2))
         assertEquals(MoreAction.entries.toSet(), actions.toSet())
         assertEquals(MoreAction.entries.size, actions.size)
-        assertTrue(actions.contains(MoreAction.SONG_WIKI))
+        assertTrue(actions.contains(MoreAction.SONG_INFO))
     }
 
     @Test

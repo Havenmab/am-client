@@ -25,9 +25,6 @@ import com.ljyh.mei.source.script.ScriptMusicProvider
 import com.ljyh.mei.ui.screen.Screen
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
-import com.ljyh.mei.source.shared.SharedOnlineRepository
-import com.ljyh.mei.source.shared.SharedOnlineSession
-import com.ljyh.mei.source.shared.OnlinePodcast
 import com.ljyh.mei.source.api.AccountRevisionCapability
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -51,7 +48,6 @@ data class SourceSearchState(
     val error: SourceErrorCode? = null,
     val items: List<SourceItem> = emptyList(),
     val nextCursor: String? = null,
-    val podcasts: List<OnlinePodcast> = emptyList(),
     val refreshing: Boolean = false,
 )
 
@@ -91,7 +87,6 @@ class SourceSearchViewModel @Inject constructor(
     private val router: SourceRouter,
     private val preferences: SourcePreferences,
     registry: ProviderRegistry,
-    private val online: SharedOnlineRepository? = null,
 ) : ViewModel() {
     val providers = registry.providers
     val sourceChoices = combine(providers, registry.revision) { providers, _ -> searchableProviders(providers) }
@@ -112,8 +107,6 @@ class SourceSearchViewModel @Inject constructor(
     private var generation = 0L
     private var offset = 0
     private var contentType = ContentType.TRACK
-    private var podcastMode = false
-    private var podcastSession: SharedOnlineSession? = null
     private val seenCursors = mutableSetOf<String>()
 
     init {
@@ -122,7 +115,7 @@ class SourceSearchViewModel @Inject constructor(
                 .flatMapLatest { (id, _, _) ->
                     val owner = registry.provider(id)
                     ((owner as? AccountRevisionCapability)?.accountRevision ?: flowOf(null)).map { Triple(id, owner, it) }
-                }.distinctUntilChanged().collect { search(mutableState.value.query, force = true, type = contentType, podcasts = podcastMode) }
+                }.distinctUntilChanged().collect { search(mutableState.value.query, force = true, type = contentType) }
         }
     }
 
@@ -143,8 +136,7 @@ class SourceSearchViewModel @Inject constructor(
                 ContentType.PLAYLIST -> SearchType.Playlist
             }
         }.toSet()
-        return types + if ("search" in (provider as? com.ljyh.mei.source.api.SourceFeatureCapability)?.features?.get("podcasts").orEmpty())
-            setOf(SearchType.Podcast) else emptySet()
+        return types
     }
 
     fun selectProvider(providerId: String) {
@@ -158,15 +150,13 @@ class SourceSearchViewModel @Inject constructor(
         }
     }
 
-    fun search(query: String, force: Boolean = false, type: ContentType = ContentType.TRACK, podcasts: Boolean = false) {
+    fun search(query: String, force: Boolean = false, type: ContentType = ContentType.TRACK) {
         val query = query.trim()
-        if (!force && contentType == type && podcastMode == podcasts && mutableState.value.query == query && (mutableState.value.loading || mutableState.value.items.isNotEmpty() || mutableState.value.podcasts.isNotEmpty())) return
+        if (!force && contentType == type && mutableState.value.query == query && (mutableState.value.loading || mutableState.value.items.isNotEmpty())) return
         request?.cancel()
         generation++
         offset = 0
         contentType = type
-        podcastMode = podcasts
-        podcastSession = null
         seenCursors.clear()
         mutableState.value = SourceSearchState(query = query)
         if (query.isNotEmpty() && currentProviderId().isNotEmpty()) loadPage(append = false)
@@ -189,25 +179,12 @@ class SourceSearchViewModel @Inject constructor(
         val requestGeneration = generation
         val oldItems = if (append) previous.items else emptyList()
         val oldTracks = if (append) previous.tracks else emptyList()
-        val oldPodcasts = if (append) previous.podcasts else emptyList()
         val pageOffset = if (append) offset else 0
         val nextCursor = if (append) previous.nextCursor else null
         val requestedType = contentType
-        val requestedPodcasts = podcastMode
         mutableState.value = previous.copy(loading = true, refreshing = refreshing, error = null)
         request = viewModelScope.launch {
             try {
-                if (requestedPodcasts) {
-                    val session = podcastSession.takeIf { append } ?: online?.screen("podcast-search", providerId)
-                        ?: throw SourceException(SourceErrorCode.UNSUPPORTED)
-                    val page = session.searchPodcasts(query, pageOffset, 30)
-                    if (requestGeneration != generation || providerId != currentProviderId()) return@launch
-                    podcastSession = session
-                    offset = pageOffset + page.fetchedCount
-                    val values = (oldPodcasts + page.podcasts).distinctBy { it.providerId to it.id }
-                    mutableState.value = SourceSearchState(query = query, podcasts = values, hasMore = page.hasMore && page.fetchedCount > 0 && (!append || values.size > oldPodcasts.size))
-                    return@launch
-                }
                 val page = router.search(
                     providerId, query, requestedType, PageRequest(pageOffset, 30, nextCursor, refresh = refreshing),
                 )
@@ -229,7 +206,7 @@ class SourceSearchViewModel @Inject constructor(
                 if (requestGeneration != generation || providerId != currentProviderId()) return@launch
                 val code = (error as? SourceException)?.code ?: SourceErrorCode.NETWORK
                 mutableState.value = if (refreshing) previous.copy(hasMore = false, error = code)
-                else SourceSearchState(query, tracks = oldTracks, items = oldItems, nextCursor = nextCursor, podcasts = oldPodcasts, error = code)
+                else SourceSearchState(query, tracks = oldTracks, items = oldItems, nextCursor = nextCursor, error = code)
             }
         }
     }

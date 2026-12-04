@@ -19,8 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.ljyh.mei.R
-import com.ljyh.mei.constants.CloudMusicEnabledKey
-import com.ljyh.mei.constants.CloudMusicTabEnabledKey
 import com.ljyh.mei.constants.DownloadsEnabledKey
 import com.ljyh.mei.constants.DownloadsTabEnabledKey
 import com.ljyh.mei.constants.FindMusicTabEnabledKey
@@ -28,8 +26,6 @@ import com.ljyh.mei.constants.LibraryTabEnabledKey
 import com.ljyh.mei.constants.ListeningHistoryEnabledKey
 import com.ljyh.mei.constants.ListeningHistoryTabEnabledKey
 import com.ljyh.mei.constants.NavigationTabOrderKey
-import com.ljyh.mei.constants.PodcastsEnabledKey
-import com.ljyh.mei.constants.PodcastsTabEnabledKey
 import com.ljyh.mei.ui.component.MeiloXSwitch
 import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
 import io.github.neoruaa.glasmio.ui.GlasmioReorderableGroup
@@ -51,9 +47,7 @@ private data class ContentFeatureSetting(
 )
 
 private val contentFeatureSettings = listOf(
-    ContentFeatureSetting(ContentFeature.Podcasts, R.string.content_podcasts, R.string.content_podcasts_description, "dot.radiowaves.left.and.right"),
     ContentFeatureSetting(ContentFeature.Downloads, R.string.content_downloads, R.string.content_downloads_description, "arrow.down.circle"),
-    ContentFeatureSetting(ContentFeature.CloudMusic, R.string.content_cloud_music, R.string.content_cloud_music_description, "icloud"),
     ContentFeatureSetting(ContentFeature.ListeningHistory, R.string.content_history, R.string.content_history_description, "clock"),
 )
 
@@ -64,47 +58,35 @@ fun ContentsSetting(
 ) {
     val navController = LocalNavController.current
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
-    val (podcasts, setPodcasts) = rememberPreference(PodcastsEnabledKey, true)
     val (downloads, setDownloads) = rememberPreference(DownloadsEnabledKey, true)
-    val (cloud, setCloud) = rememberPreference(CloudMusicEnabledKey, true)
     val (history, setHistory) = rememberPreference(ListeningHistoryEnabledKey, true)
     val (findMusicTab, setFindMusicTab) = rememberPreference(FindMusicTabEnabledKey, true)
     val (libraryTab, setLibraryTab) = rememberPreference(LibraryTabEnabledKey, true)
-    val (podcastsTab, setPodcastsTab) = rememberPreference(PodcastsTabEnabledKey, false)
     val (downloadsTab, setDownloadsTab) = rememberPreference(DownloadsTabEnabledKey, false)
-    val (cloudTab, setCloudTab) = rememberPreference(CloudMusicTabEnabledKey, false)
     val (historyTab, setHistoryTab) = rememberPreference(ListeningHistoryTabEnabledKey, false)
     val (order, setOrder) = rememberPreference(
         NavigationTabOrderKey,
         Index.DefaultOrder.joinToString(",", transform = Index::name),
     )
     val enabledByFeature = mapOf(
-        ContentFeature.Podcasts to podcasts,
         ContentFeature.Downloads to downloads,
-        ContentFeature.CloudMusic to cloud,
         ContentFeature.ListeningHistory to history,
     )
     val setFeature: (ContentFeature, Boolean) -> Unit = { feature, value ->
         when (feature) {
-            ContentFeature.Podcasts -> setPodcasts(value)
             ContentFeature.Downloads -> setDownloads(value)
-            ContentFeature.CloudMusic -> setCloud(value)
             ContentFeature.ListeningHistory -> setHistory(value)
         }
     }
     val tabEnabled: (ContentFeature) -> Boolean = {
         when (it) {
-            ContentFeature.Podcasts -> podcastsTab
             ContentFeature.Downloads -> downloadsTab
-            ContentFeature.CloudMusic -> cloudTab
             ContentFeature.ListeningHistory -> historyTab
         }
     }
     val setTabEnabled: (ContentFeature, Boolean) -> Unit = { feature, value ->
         when (feature) {
-            ContentFeature.Podcasts -> setPodcastsTab(value)
             ContentFeature.Downloads -> setDownloadsTab(value)
-            ContentFeature.CloudMusic -> setCloudTab(value)
             ContentFeature.ListeningHistory -> setHistoryTab(value)
         }
     }
@@ -156,9 +138,7 @@ fun ContentsSetting(
                     val moduleEnabled = enabledByFeature.getValue(setting.feature)
                     val enabled = tabEnabled(setting.feature)
                     val navigationItem = when (setting.feature) {
-                        ContentFeature.Podcasts -> Index.Podcasts
                         ContentFeature.Downloads -> Index.Downloads
-                        ContentFeature.CloudMusic -> Index.Cloud
                         ContentFeature.ListeningHistory -> Index.History
                     }
                     SettingsCard(modifier = Modifier.fillMaxWidth(), onClick = if (moduleEnabled) ({ setTabEnabled(setting.feature, !enabled) }) else null) {

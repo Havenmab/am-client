@@ -54,7 +54,6 @@ import androidx.lifecycle.viewModelScope
 import coil3.compose.AsyncImage
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.ljyh.mei.R
-import com.ljyh.mei.constants.PodcastsEnabledKey
 import com.ljyh.mei.constants.HomeRowHorizontalPadding
 import com.ljyh.mei.constants.homeCardSpacing
 import com.ljyh.mei.constants.homePlaylistCardSize
@@ -87,12 +86,10 @@ private data class SearchCategory(
     val icon: SfSymbol,
     val startColor: Color,
     val endColor: Color,
-    val opensPodcasts: Boolean = false,
 )
 
 private val searchCategories = listOf(
     SearchCategory(R.string.search_category_rankings, "排行榜", SfSymbol.MusicNoteList, Color(0xFF5B5CE2), Color(0xFF9A6BFF)),
-    SearchCategory(R.string.search_category_podcasts, null, SfSymbol.RadioWaves, Color(0xFFDB4B83), Color(0xFFFF8B6A), opensPodcasts = true),
     SearchCategory(R.string.search_category_chinese, "华语", SfSymbol.MusicNote, Color(0xFF158CBA), Color(0xFF45D6C6)),
     SearchCategory(R.string.search_category_western, "欧美", SfSymbol.Safari, Color(0xFF1776D2), Color(0xFF55B4FF)),
     SearchCategory(R.string.search_category_japanese, "日语", SfSymbol.Sparkles, Color(0xFFE4568E), Color(0xFFFFA4C5)),
@@ -124,8 +121,7 @@ fun SharedSearchLandingScreen(
     val state by viewModel.state.collectAsState()
     val navController = LocalNavController.current
     val bottomPaddingValues = LocalPlayerAwareWindowInsets.current.asPaddingValues()
-    val podcastsEnabled by rememberPreference(PodcastsEnabledKey, true)
-    val categories = state.discovery?.categories.orEmpty().filterNot { it.kind == "podcasts" && !podcastsEnabled }
+    val categories = state.discovery?.categories.orEmpty()
     val categoryStyles = searchCategories
     val colors = LocalGlassColors.current
     val context = LocalContext.current
@@ -264,7 +260,7 @@ fun SharedSearchLandingScreen(
                     horizontalArrangement = Arrangement.spacedBy(categorySpacing),
                 ) {
                     row.forEach { category ->
-                        val matchingStyle = categoryStyles.firstOrNull { it.label == category.title || it.opensPodcasts && category.kind == "podcasts" }
+                        val matchingStyle = categoryStyles.firstOrNull { it.label == category.title }
                         val categoryStyle = matchingStyle ?: categoryStyles[categories.indexOf(category).coerceAtLeast(0) % categoryStyles.size]
                         val title = matchingStyle?.let { stringResource(it.titleRes) } ?: category.title
                         SearchCategoryCard(
@@ -273,14 +269,10 @@ fun SharedSearchLandingScreen(
                             modifier = Modifier.weight(1f),
                             landscape = isLandscape,
                             onClick = {
-                                if (category.kind == "podcasts") {
-                                    Screen.Podcasts.navigate(navController) { addQuery("providerId", Uri.encode(providerId)) }
-                                } else {
-                                    Screen.PlaylistCategory.navigate(navController) {
-                                        addPath(Uri.encode(category.id))
-                                        addPath(Uri.encode(title))
-                                        addQuery("providerId", Uri.encode(providerId))
-                                    }
+                                Screen.PlaylistCategory.navigate(navController) {
+                                    addPath(Uri.encode(category.id))
+                                    addPath(Uri.encode(title))
+                                    addQuery("providerId", Uri.encode(providerId))
                                 }
                             },
                         )

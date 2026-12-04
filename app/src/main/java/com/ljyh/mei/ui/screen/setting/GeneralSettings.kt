@@ -32,8 +32,6 @@ import androidx.compose.ui.unit.dp
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.AppAppearance
 import com.ljyh.mei.constants.AppAppearanceKey
-import com.ljyh.mei.constants.RecognizeClipboardLinksKey
-import com.ljyh.mei.ui.component.MeiloXSwitch
 import com.ljyh.mei.ui.screen.Screen
 import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
 import io.github.neoruaa.glasmio.ui.GlasmioPopUpButton
@@ -46,7 +44,6 @@ import io.github.neoruaa.glasmio.icons.SfSymbol
 import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.utils.rememberEnumPreference
-import com.ljyh.mei.utils.rememberPreference
 import com.ljyh.mei.utils.setClipboard
 import com.ljyh.mei.data.network.NeteaseSessionType
 import com.ljyh.mei.source.shared.SharedOnlineSession
@@ -62,7 +59,6 @@ fun GeneralSettings() {
     val context = LocalContext.current
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
     val (appearance, setAppearance) = rememberEnumPreference(AppAppearanceKey, AppAppearance.System)
-    val (recognizeClipboard, setRecognizeClipboard) = rememberPreference(RecognizeClipboardLinksKey, false)
     val profileViewModel: com.ljyh.mei.ui.screen.source.SourceProfileViewModel = androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel(LocalActivity.current as ComponentActivity)
     val profile by profileViewModel.state.collectAsState()
     val sessionType = rememberNeteaseSessionType(profile.providerId)
@@ -130,11 +126,6 @@ fun GeneralSettings() {
                     systemName = "server.rack",
                     onClick = { Screen.LocalMcpSettings.navigate(navController) },
                 )
-            }
-        }
-        item {
-            SettingsGroup(stringResource(R.string.general_clipboard)) {
-                GeneralToggle(R.string.general_recognize_clipboard, R.string.general_recognize_clipboard_description, "document.on.clipboard", recognizeClipboard, setRecognizeClipboard)
             }
         }
         item {
@@ -219,26 +210,6 @@ internal fun NeteaseLogoutConfirmation(title: String, onDismiss: () -> Unit, onC
             ),
         ),
     )
-}
-
-@Composable
-private fun GeneralToggle(
-    titleRes: Int,
-    descriptionRes: Int,
-    systemName: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    SettingsCard(Modifier.fillMaxWidth(), onClick = { onCheckedChange(!checked) }) {
-        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            SfIcon(systemName, null)
-            Column(Modifier.weight(1f).padding(horizontal = 13.dp)) {
-                Text(stringResource(titleRes))
-                Text(stringResource(descriptionRes), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            MeiloXSwitch(checked, onCheckedChange)
-        }
-    }
 }
 
 @Composable

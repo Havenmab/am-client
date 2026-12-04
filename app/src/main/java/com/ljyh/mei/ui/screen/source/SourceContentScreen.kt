@@ -463,15 +463,6 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                     enabled = !busy, onClick = { navigateSourcePlaylistEditor(nav, ref.providerId, ref) }))
             }
             if (state.detail?.ref == ref) {
-                if ((playlist?.supportsComments == true || album?.supportsComments == true) &&
-                    "comments" in (provider as? SourceFeatureCapability)?.features?.get("social").orEmpty()) {
-                    add(GlasmioCascadingMenuItem(stringResource(R.string.comment_title), "bubble.left.and.bubble.right",
-                        onClick = { Screen.Comment.navigate(nav) {
-                            addPath(Uri.encode(ref.contentId))
-                            addQuery("providerId", Uri.encode(ref.providerId))
-                            addQuery("contentType", ref.type.wireName)
-                        } }))
-                }
                 val cover = state.artworkUrl
                 if (cover.isNotBlank()) add(GlasmioCascadingMenuItem(
                     title = stringResource(R.string.detail_save_cover),

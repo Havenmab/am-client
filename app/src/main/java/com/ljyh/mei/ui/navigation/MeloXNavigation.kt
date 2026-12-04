@@ -6,9 +6,7 @@ import com.ljyh.mei.R
 import io.github.neoruaa.glasmio.icons.SfSymbol
 
 enum class ContentFeature {
-    Podcasts,
     Downloads,
-    CloudMusic,
     ListeningHistory,
 }
 
@@ -26,9 +24,7 @@ enum class LibraryPage(
     Songs(R.string.library_page_songs, SfSymbol.MusicNote),
     Playlists(R.string.library_page_playlists, SfSymbol.MusicNoteList),
     Albums(R.string.library_page_albums, SfSymbol.MusicNoteSquareStackFilled),
-    Podcasts(R.string.library_page_podcasts, SfSymbol.Microphone, ContentFeature.Podcasts),
     Downloads(R.string.library_page_downloads, SfSymbol.Download, ContentFeature.Downloads),
-    Cloud(R.string.library_page_cloud, SfSymbol.Cloud, ContentFeature.CloudMusic),
     History(R.string.library_page_history, SfSymbol.Clock, ContentFeature.ListeningHistory),
 }
 
@@ -41,29 +37,16 @@ enum class AppTab(
     Home(R.string.app_tab_home, SfSymbol.House),
     Recommended(R.string.app_tab_recommended, SfSymbol.Sparkles),
     Music(R.string.app_tab_music, SfSymbol.MusicNote),
-    Podcasts(R.string.app_tab_podcasts, SfSymbol.RadioWaves, requiredFeature = ContentFeature.Podcasts),
     Explore(R.string.app_tab_explore, SfSymbol.Safari),
     Library(R.string.app_tab_library, SfSymbol.MusicNoteList),
     LibrarySongs(R.string.app_tab_library_songs, SfSymbol.Heart, LibraryPage.Songs),
     LibraryPlaylists(R.string.app_tab_library_playlists, SfSymbol.MusicNoteList, LibraryPage.Playlists),
     LibraryAlbums(R.string.library_page_albums, SfSymbol.MusicNoteSquareStackFilled, LibraryPage.Albums),
-    LibraryPodcasts(
-        R.string.app_tab_library_podcasts,
-        SfSymbol.Microphone,
-        LibraryPage.Podcasts,
-        ContentFeature.Podcasts,
-    ),
     LibraryDownloads(
         R.string.app_tab_library_downloads,
         SfSymbol.Download,
         LibraryPage.Downloads,
         ContentFeature.Downloads,
-    ),
-    LibraryCloud(
-        R.string.app_tab_library_cloud,
-        SfSymbol.Cloud,
-        LibraryPage.Cloud,
-        ContentFeature.CloudMusic,
     ),
     LibraryHistory(
         R.string.app_tab_library_history,
@@ -82,14 +65,12 @@ enum class AppTab(
         }
 
     companion object {
-        val movablePrimaryContentPages = listOf(Music, Podcasts, Explore, Library)
+        val movablePrimaryContentPages = listOf(Music, Explore, Library)
         val libraryContentPages = listOf(
             LibrarySongs,
             LibraryPlaylists,
             LibraryAlbums,
-            LibraryPodcasts,
             LibraryDownloads,
-            LibraryCloud,
             LibraryHistory,
         )
         val configurablePages = movablePrimaryContentPages + libraryContentPages
@@ -98,9 +79,7 @@ enum class AppTab(
             LibraryPage.Songs -> LibrarySongs
             LibraryPage.Playlists -> LibraryPlaylists
             LibraryPage.Albums -> LibraryAlbums
-            LibraryPage.Podcasts -> LibraryPodcasts
             LibraryPage.Downloads -> LibraryDownloads
-            LibraryPage.Cloud -> LibraryCloud
             LibraryPage.History -> LibraryHistory
         }
     }
@@ -111,9 +90,8 @@ data class NavigationLayout(
     val homeTabs: List<AppTab> = listOf(
         AppTab.Recommended,
         AppTab.Music,
-        AppTab.Podcasts,
     ),
-    val separatedLibraryPages: List<LibraryPage> = listOf(LibraryPage.Cloud),
+    val separatedLibraryPages: List<LibraryPage> = emptyList(),
     val tabOrder: List<AppTab> = emptyList(),
     val enabledFeatures: Set<ContentFeature> = ContentFeature.entries.toSet(),
 ) {
@@ -209,16 +187,7 @@ sealed interface MusicDestination {
     data class PlaylistCategory(val category: String) : MusicDestination
     data class Album(val id: Long) : MusicDestination
     data class Artist(val id: Long) : MusicDestination
-    data object Podcasts : MusicDestination
-    data class Podcast(val id: Long) : MusicDestination
-    data class PodcastCategory(val id: Long, val name: String) : MusicDestination
-    data class PodcastProgram(val id: Long) : MusicDestination
     data object DailySongs : MusicDestination
     data object NewAlbums : MusicDestination
     data object Toplists : MusicDestination
-}
-
-sealed interface ContentDestination {
-    data object PrivateMessages : ContentDestination
-    data object SongRecognition : ContentDestination
 }

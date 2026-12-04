@@ -68,8 +68,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.ljyh.mei.MainActivity
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.AllowConcurrentPlaybackKey
-import com.ljyh.mei.constants.CloudMusicEnabledKey
-import com.ljyh.mei.constants.CloudMusicTabEnabledKey
 import com.ljyh.mei.constants.DownloadsEnabledKey
 import com.ljyh.mei.constants.DownloadsTabEnabledKey
 import com.ljyh.mei.constants.FindMusicTabEnabledKey
@@ -81,8 +79,6 @@ import com.ljyh.mei.constants.LibraryStyleKey
 import com.ljyh.mei.constants.LibraryTabEnabledKey
 import com.ljyh.mei.constants.ListeningHistoryEnabledKey
 import com.ljyh.mei.constants.ListeningHistoryTabEnabledKey
-import com.ljyh.mei.constants.PodcastsEnabledKey
-import com.ljyh.mei.constants.PodcastsTabEnabledKey
 import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.ui.component.sourceProfileFeatureScreen
 import com.ljyh.mei.ui.screen.source.SourceProfileState
@@ -118,13 +114,11 @@ class MainNavigationInstrumentedTest {
     private val optionalTabs = linkedMapOf(
         Index.FindMusic to FindMusicTabEnabledKey,
         Index.Library to LibraryTabEnabledKey,
-        Index.Podcasts to PodcastsTabEnabledKey,
         Index.Downloads to DownloadsTabEnabledKey,
-        Index.Cloud to CloudMusicTabEnabledKey,
         Index.History to ListeningHistoryTabEnabledKey,
     )
     private val contentKeys = listOf(
-        PodcastsEnabledKey, DownloadsEnabledKey, CloudMusicEnabledKey, ListeningHistoryEnabledKey,
+        DownloadsEnabledKey, ListeningHistoryEnabledKey,
     )
     private lateinit var sourceProfile: SourceProfileViewModel
     private val profileAction: SemanticsMatcher
@@ -450,19 +444,6 @@ class MainNavigationInstrumentedTest {
             assertDestinationChrome(destination, topLevel = true)
             openTab(Index.Home)
         }
-    }
-
-    @Test
-    fun podcastsOpenedFromSearchRemainSecondaryAfterRecreation() = withNavigationPreferences {
-        compose.onNodeWithContentDescription(text(R.string.app_tab_search)).performClick()
-        clickListItem(Index.Search.route, R.string.search_category_podcasts)
-        assertDestinationChrome(Index.Podcasts, topLevel = false)
-
-        compose.activityRule.scenario.recreate()
-
-        assertDestinationChrome(Index.Podcasts, topLevel = false)
-        compose.onNodeWithContentDescription(text(R.string.navigation_back)).performClick()
-        compose.onNode(hasSetTextAction()).assertIsDisplayed()
     }
 
     @Test

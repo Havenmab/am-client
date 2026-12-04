@@ -16,16 +16,10 @@ import com.ljyh.mei.source.api.AccountRevisionCapability
 import com.ljyh.mei.source.api.AccountCapability
 import com.ljyh.mei.source.api.SourceCapability
 import com.ljyh.mei.source.api.SourceStatus
-import com.ljyh.mei.ui.screen.cloud.CloudMusicViewModel
 import com.ljyh.mei.ui.screen.history.HistoryViewModel
 import com.ljyh.mei.ui.screen.history.HistoryUiState
-import com.ljyh.mei.ui.screen.podcast.PodcastViewModel
-import com.ljyh.mei.ui.screen.podcast.PodcastTab
-import com.ljyh.mei.ui.screen.main.library.component.LibraryCollectionHeading
 import com.ljyh.mei.ui.screen.main.library.component.LibraryCollectionRefresh
 import com.ljyh.mei.ui.screen.main.library.component.EmptyState
-import com.ljyh.mei.ui.screen.main.library.component.libraryPodcastItems
-import com.ljyh.mei.ui.screen.main.library.component.libraryCloudItems
 import com.ljyh.mei.ui.screen.main.library.component.libraryHistoryItems
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.DisposableEffect
@@ -112,8 +106,6 @@ import com.ljyh.mei.constants.LibraryStyle
 import com.ljyh.mei.constants.LibraryStyleKey
 import com.ljyh.mei.constants.LibraryDefaultPageKey
 import com.ljyh.mei.constants.DownloadsEnabledKey
-import com.ljyh.mei.constants.PodcastsEnabledKey
-import com.ljyh.mei.constants.CloudMusicEnabledKey
 import com.ljyh.mei.source.api.FeatureContribution
 import com.ljyh.mei.constants.ListeningHistoryEnabledKey
 import com.ljyh.mei.constants.LandscapeSearchTopAdjustment
@@ -687,21 +679,17 @@ fun SourceLibraryScreen(
     val available = (provider as? LibraryCapability)?.collections.orEmpty()
     val corePages = sourceLibraryPages(available, preferences?.get(DownloadsEnabledKey) != false)
     val featureRoutes = (provider as? FeatureContribution)?.featureRoutes.orEmpty()
-    val hasPodcasts = Screen.Podcasts.route in featureRoutes && preferences?.get(PodcastsEnabledKey) != false
-    val hasCloud = Screen.CloudMusic.route in featureRoutes && preferences?.get(CloudMusicEnabledKey) != false
     val hasHistory = preferences?.get(ListeningHistoryEnabledKey) != false
     val sourceFeatures = (provider as? SourceFeatureCapability)?.features.orEmpty()
     val hasRadio = "personalRadio" in sourceFeatures["discovery"].orEmpty()
     val hasListeningRank = Screen.AccountListeningRank in accountDestinations(selectedId, featureRoutes, sourceFeatures)
     val player = LocalPlayerConnection.current
-    val overviewPages = remember(corePages, style, hasPodcasts, hasCloud, hasHistory) {
-        LibraryPage.entries.filter { it in corePages ||
-            it == LibraryPage.Albums && style == LibraryStyle.Default && hasPodcasts ||
-            it == LibraryPage.Podcasts && hasPodcasts || it == LibraryPage.Cloud && hasCloud || it == LibraryPage.History && hasHistory }
+    val overviewPages = remember(corePages, hasHistory) {
+        LibraryPage.entries.filter { it in corePages || it == LibraryPage.History && hasHistory }
     }
-    val pages = remember(overviewPages) { overviewPages.filter { it != LibraryPage.Podcasts } }
+    val pages = remember(overviewPages) { overviewPages }
     val savedDefault = LibraryPage.entries.firstOrNull { it.name == preferences?.get(LibraryDefaultPageKey) }
-    val defaultPage = if (style == LibraryStyle.Default && savedDefault == LibraryPage.Podcasts) LibraryPage.Albums else savedDefault
+    val defaultPage = savedDefault
     val initialPage = category ?: when (initialCollection) {
         LibraryCollection.CREATED_PLAYLISTS, LibraryCollection.SAVED_PLAYLISTS -> LibraryPage.Playlists
         LibraryCollection.SAVED_ALBUMS -> LibraryPage.Albums
@@ -750,7 +738,7 @@ fun SourceLibraryScreen(
     }
     SourceBrowseScrollRequests(listState)
     val categoryOverview = style == LibraryStyle.AppleMusic && category == null && initialCollection == null && !showArtists
-    val hasCoreCollection = collection in available && page !in setOf(LibraryPage.Cloud, LibraryPage.History, LibraryPage.Downloads)
+    val hasCoreCollection = collection in available && page !in setOf(LibraryPage.History, LibraryPage.Downloads)
     val libraryRequest = remember(collection) { SourceContentRequest.Library(collection) }
     val createdLibraryRequest = remember { SourceContentRequest.Library(LibraryCollection.CREATED_PLAYLISTS) }
     LaunchedEffect(collection, page, selectedId, categoryOverview, hasCoreCollection, resolvedCreatedViewModel) {
@@ -834,19 +822,6 @@ fun SourceLibraryScreen(
     }
     val featureOwner = "$selectedId:${System.identityHashCode(provider)}:${provider?.version.orEmpty()}:${accountRevision.orEmpty()}"
     val online = remember(context) { dagger.hilt.android.EntryPointAccessors.fromApplication(context, SourceLibraryOnlineEntryPoint::class.java) }
-    val mergePodcasts = style == LibraryStyle.Default && category == null && page == LibraryPage.Albums && hasPodcasts && !showArtists
-    val podcastViewModel: PodcastViewModel? = if (mergePodcasts) sourceLibraryFeatureViewModel("library-podcasts:$featureOwner") {
-        PodcastViewModel(online.repository().screen("library-podcasts", selectedId), initialTab = PodcastTab.Subscriptions)
-    } else null
-    val podcastState = podcastViewModel?.state?.collectAsState()?.value
-    LaunchedEffect(podcastViewModel) {
-        podcastViewModel?.selectTab(PodcastTab.Subscriptions)
-        podcastViewModel?.ensureSubscriptionsLoaded()
-    }
-    val cloudViewModel: CloudMusicViewModel? = if (page == LibraryPage.Cloud && !showArtists) sourceLibraryFeatureViewModel("library-cloud:$featureOwner") {
-        CloudMusicViewModel(online.repository().screen("library-cloud", selectedId))
-    } else null
-    val cloudState = cloudViewModel?.state?.collectAsState()?.value
     val historyViewModel: HistoryViewModel? = if (page == LibraryPage.History && !showArtists) sourceLibraryFeatureViewModel("library-history:$featureOwner") {
         HistoryViewModel(online.history(), online.repository().screen("library-history", selectedId))
     } else null
@@ -896,10 +871,6 @@ fun SourceLibraryScreen(
             return false
         }
         return when (page) {
-            LibraryPage.Cloud -> cloudViewModel?.let {
-                it.refresh()
-                it.state.value.isLoading
-            } == true
             LibraryPage.History -> historyViewModel?.let {
                 it.refresh()
                 it.state.value.isRefreshing
@@ -908,13 +879,7 @@ fun SourceLibraryScreen(
                 val coreRefreshing = hasCoreCollection && refreshCollection(viewModel, libraryRequest)
                 val createdRefreshing = needsCreated && resolvedCreatedViewModel != null &&
                     refreshCollection(resolvedCreatedViewModel, createdLibraryRequest)
-                val podcastsRefreshing = podcastViewModel?.let {
-                    it.selectTab(PodcastTab.Subscriptions)
-                    it.refresh()
-                    val podcastStatus = it.state.value
-                    podcastStatus.isSubscriptionsLoading || podcastStatus.isCreatedPodcastsLoading
-                } == true
-                coreRefreshing || createdRefreshing || podcastsRefreshing
+                coreRefreshing || createdRefreshing
             }
         }
     }
@@ -931,10 +896,7 @@ fun SourceLibraryScreen(
     val scrollEdgeState = rememberGlasmioHeaderScrollEdgeState(listState)
     val collapseProvider = remember(collapseState) { { collapseState.value } }
     val scrollEdgeProvider = remember(scrollEdgeState) { { scrollEdgeState.value } }
-    val collectionLoading = combined.loading || ownState.refreshing || extra?.refreshing == true || podcastState?.isSubscriptionsLoading == true ||
-        podcastState?.isLoadingMoreSubscriptions == true || podcastState?.isCreatedPodcastsLoading == true ||
-        podcastState?.isLoadingMoreCreatedPodcasts == true || cloudState?.isLoading == true ||
-        cloudState?.isLoadingMore == true || historyState.isRefreshing
+    val collectionLoading = combined.loading || ownState.refreshing || extra?.refreshing == true || historyState.isRefreshing
     var pullRefreshing by remember(page, collection, featureOwner) { mutableStateOf(false) }
     LaunchedEffect(pullRefreshing, collectionLoading) {
         if (!collectionLoading) pullRefreshing = false
@@ -974,15 +936,13 @@ fun SourceLibraryScreen(
             sourceOptionsHeaderAction("source-library-provider", "music.note.list", stringResource(R.string.source_choose), selectedId, choices.map { it.id to it.displayName }, viewModel::selectProvider),
             if (LibraryCollection.FOLLOWED_ARTISTS in available && !showArtists) sourceOptionsHeaderAction("source-library-more", "line.3.horizontal.decrease", "媒体库分类", "", listOf("artists" to "关注歌手"), { showArtists = true }) else null,
             if (page == LibraryPage.Playlists && PlaylistEditAction.CREATE in (provider as? PlaylistEditCapability)?.playlistEditActions.orEmpty()) meiloxHeaderAction("source-library-create", "新建歌单", { navigateSourcePlaylistEditor(nav, selectedId) }) { SfIcon("plus", null) } else null,
-            if (page == LibraryPage.Cloud && cloudViewModel != null && cloudState?.canUpload == true) meiloxHeaderAction("source-library-upload", stringResource(R.string.cloud_upload),
-                { cloudViewModel.upload() }, enabled = cloudState?.isUploading != true) { SfIcon("arrow.up.circle.fill", null) } else null,
             if (page == LibraryPage.History && historyState.canClearLocalHistory && historyViewModel != null)
                 meiloxHeaderAction("source-library-clear-history", stringResource(R.string.clear_history), historyViewModel::clearHistory) { SfIcon("trash", null) } else null,
             if (isNavigationTab) globalProfileHeaderAction(shareContent) else null) }) { contentPadding ->
         Box(Modifier.fillMaxSize()) {
             val columns = (rememberDeviceInfo().screenWidthDp.dp / 180.dp).toInt().coerceAtLeast(2)
             LibraryCollectionRefresh(
-                enabled = hasCoreCollection || mergePodcasts || cloudViewModel != null || historyViewModel != null,
+                enabled = hasCoreCollection || historyViewModel != null,
                 isRefreshing = pullRefreshing && collectionLoading,
                 topPadding = contentPadding.calculateTopPadding(),
                 onRefresh = {
@@ -1037,9 +997,7 @@ fun SourceLibraryScreen(
                             }
                         }
                     }
-                    if (page == LibraryPage.Cloud && !showArtists) {
-                        cloudState?.let { libraryCloudItems(it, player, query.text.trim(), ownerKey = cloudViewModel) { cloudViewModel?.loadMore() } }
-                    } else if (page == LibraryPage.History && !showArtists) {
+                    if (page == LibraryPage.History && !showArtists) {
                         libraryHistoryItems(historyState, player, query.text.trim())
                     } else {
                     if (page in setOf(LibraryPage.Playlists, LibraryPage.Songs) && !showArtists && filtered.isNotEmpty()) item("source-library-top-divider") {
@@ -1047,9 +1005,6 @@ fun SourceLibraryScreen(
                             thickness = 0.5.dp, color = songListDividerColor())
                     }
                     if (page == LibraryPage.Albums || showArtists) {
-                        if (mergePodcasts && hasCoreCollection) item("source-library-albums-heading") {
-                            Box(Modifier.padding(bottom = 12.dp)) { LibraryCollectionHeading(stringResource(R.string.library_page_albums)) }
-                        }
                         items(filtered.chunked(columns), key = { row -> "source-library-grid:${row.first().ref}" }) { row ->
                             Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                 row.forEach { item -> LibraryGridItem(title = item.title, subtitle = when (item) {
@@ -1114,10 +1069,6 @@ fun SourceLibraryScreen(
                             emptySymbol = if (showArtists) SfSymbol.PersonFilled else page.symbol,
                             trackSkeleton = page == LibraryPage.Songs && !showArtists,
                             onRetry = { refresh() }, onLoadMore = ::more, onConfigure = { openSourceConfiguration(viewModel.pluginId(), nav) })
-                        if (mergePodcasts && podcastViewModel != null && podcastState != null) {
-                            item("source-library-podcasts-heading") { Box(Modifier.padding(bottom = 12.dp)) { LibraryCollectionHeading(stringResource(R.string.library_page_podcasts)) } }
-                            libraryPodcastItems(nav, podcastState, podcastViewModel, query.text.trim(), columns, rowSpacing = 12.dp)
-                        }
                     }
 
                 }

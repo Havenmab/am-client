@@ -124,11 +124,6 @@ class PlayerOverlayHandler(
     /**
      * 显示轨道操作菜单
      */
-    fun showShare(metadata: MediaMetadata) {
-        if (!stateContainer.playerViewModel.isActionAvailable(MoreAction.SHARE, metadata)) return
-        _currentOverlay.value = OverlayState.Share(metadata)
-    }
-
     fun showTrackActionMenu(track: MediaMetadata) {
         _currentOverlay.value = OverlayState.TrackActionMenu(track)
     }
@@ -155,11 +150,6 @@ class PlayerOverlayHandler(
         when (action) {
             MoreAction.ADD_TO_PLAYLIST -> {
                 mediaMetadata?.let(::showAddToPlaylist)
-            }
-            MoreAction.SHARE -> {
-                mediaMetadata?.let { metadata ->
-                    _currentOverlay.value = OverlayState.Share(metadata)
-                }
             }
             MoreAction.DOWNLOAD -> {
                 mediaMetadata?.let {

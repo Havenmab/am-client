@@ -100,21 +100,6 @@ fun SettingScreen(
                 SettingsEntry(stringResource(R.string.storage_management), "internaldrive.fill") { Screen.StorageManagement.navigate(navController) }
             }
         }
-        val extensionScreens = listOf(
-            Triple(Screen.PrivateMessages, R.string.private_messages, "message"),
-            Triple(Screen.ListenTogether, R.string.listen_together, "person.2.wave.2"),
-            Triple(Screen.SongRecognition, R.string.song_recognition, "waveform.badge.magnifyingglass"),
-        ).filter { it.first.route in profile.featureRoutes }
-        if (extensionScreens.isNotEmpty()) {
-            item { SettingsSectionTitle(stringResource(R.string.settings_extensions)) }
-            item { GlasmioGroupedList {
-                extensionScreens.forEachIndexed { index, (screen, title, icon) ->
-                    SettingsEntry(stringResource(title), icon, index > 0) {
-                        screen.navigate(navController) { addQuery("providerId", Uri.encode(profile.providerId)) }
-                    }
-                }
-            } }
-        }
         item { SettingsSectionTitle(stringResource(R.string.settings_information)) }
         item {
             GlasmioGroupedList {

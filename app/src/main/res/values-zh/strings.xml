@@ -1171,15 +1171,6 @@
     <string name="widget_collection_empty">暂无可用歌单</string>
     <string name="widget_collection_load_error">无法加载歌单</string>
     <string name="widget_collection_save_error">保存失败，请重试</string>
-    <string name="widget_listening_monthly">本月收听时长</string>
-    <string name="widget_listening_local">本月收听天数</string>
-    <string name="widget_listening_unit_days">天</string>
-    <string name="widget_listening_unit_hours">小时</string>
-    <string name="widget_listening_unit_minutes">分钟</string>
-    <plurals name="widget_listening_days">
-        <item quantity="other">收听 %d 天</item>
-    </plurals>
-    <string name="widget_listening_active_dates">有收听记录的日期：%1$s</string>
     <string name="widget_ncm_comment_author">来自村民%1$s的评论</string>
     <string name="widget_ncm_lyrics_intro">“让这几句歌词带你回去那个心动瞬间”</string>
     <string name="widget_ncm_radio_welcome">欢迎使用「私人漫游」</string>
@@ -1194,7 +1185,6 @@
     <string name="widget_radio">私人电台</string>
     <string name="widget_ncm_radio">私人漫游</string>
     <string name="widget_shortcuts">特色功能</string>
-    <string name="widget_listening">听歌足迹</string>
     <string name="widget_discover">音乐推荐</string>
     <string name="widget_charts">音乐榜单</string>
     <string name="widget_open_music">打开 MeiloX</string>
@@ -1214,7 +1204,6 @@
     <string name="widget_lyrics_description">在桌面查看当前歌曲的歌词。</string>
     <string name="widget_radio_description">从桌面打开私人电台并控制播放。</string>
     <string name="widget_shortcuts_description">打开每日推荐、收藏、搜索等功能。</string>
-    <string name="widget_listening_description">查看听歌统计和重听最近播放的歌曲。</string>
     <string name="widget_pins_description">从桌面直接播放选好的音乐。</string>
     <string name="widget_discover_description">查看当前音乐源推荐的音乐。</string>
     <string name="widget_charts_description">浏览音乐榜单和歌单。</string>

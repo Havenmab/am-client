@@ -17,8 +17,6 @@ class MeloXNavigationTest {
         assertTrue(allowsBottomNavigation("${Screen.Album.route}/42?providerId=local"))
         assertFalse(allowsBottomNavigation(Screen.Search.route))
         assertFalse(allowsBottomNavigation("${Screen.SearchResult.route}/query/1"))
-        assertFalse(allowsBottomNavigation("${Screen.Comment.route}/42?providerId=local"))
-        assertFalse(allowsBottomNavigation("${Screen.PrivateConversation.route}/42"))
         assertFalse(allowsBottomNavigation(Screen.NeteaseWebLogin.route))
     }
 
@@ -57,16 +55,15 @@ class MeloXNavigationTest {
         val layout = NavigationLayout()
 
         assertEquals(
-            listOf(AppTab.Recommended, AppTab.Music, AppTab.Podcasts),
+            listOf(AppTab.Recommended, AppTab.Music),
             layout.normalizedHomeTabs,
         )
-        assertEquals(listOf(LibraryPage.Cloud), layout.normalizedSeparatedPages)
+        assertTrue(layout.normalizedSeparatedPages.isEmpty())
         assertEquals(
             listOf(
                 AppTab.Home,
                 AppTab.Explore,
                 AppTab.Library,
-                AppTab.LibraryCloud,
                 AppTab.Search,
             ),
             layout.visibleTabs,
@@ -75,44 +72,42 @@ class MeloXNavigationTest {
 
     @Test
     fun disabledFeaturesRemoveDependentDestinations() {
-        val enabled = setOf(ContentFeature.Downloads, ContentFeature.ListeningHistory)
+        val enabled = setOf(ContentFeature.ListeningHistory)
         val layout = NavigationLayout(
-            homeTabs = listOf(AppTab.Recommended, AppTab.Podcasts, AppTab.LibraryCloud),
+            homeTabs = listOf(AppTab.Recommended, AppTab.LibraryDownloads),
             separatedLibraryPages = listOf(
-                LibraryPage.Podcasts,
-                LibraryPage.Cloud,
+                LibraryPage.Downloads,
                 LibraryPage.History,
             ),
             enabledFeatures = enabled,
         )
 
-        assertFalse(AppTab.Podcasts in layout.normalizedHomeTabs)
-        assertFalse(AppTab.LibraryCloud in layout.visibleTabs)
-        assertFalse(AppTab.LibraryPodcasts in layout.visibleTabs)
+        assertFalse(AppTab.LibraryDownloads in layout.normalizedHomeTabs)
+        assertFalse(AppTab.LibraryDownloads in layout.visibleTabs)
         assertTrue(AppTab.LibraryHistory in layout.visibleTabs)
     }
 
     @Test
-    fun albumAndPodcastPlacementsRemainIndependentlyConfigurable() {
+    fun albumAndHistoryPlacementsRemainIndependentlyConfigurable() {
         val layout = NavigationLayout(
             homeTabs = listOf(AppTab.Recommended, AppTab.LibraryAlbums),
-            separatedLibraryPages = listOf(LibraryPage.Albums, LibraryPage.Podcasts),
+            separatedLibraryPages = listOf(LibraryPage.Albums, LibraryPage.History),
         )
 
         assertTrue(AppTab.LibraryAlbums in AppTab.configurablePages)
-        assertTrue(AppTab.LibraryPodcasts in AppTab.configurablePages)
+        assertTrue(AppTab.LibraryHistory in AppTab.configurablePages)
         assertEquals(AppTab.LibraryAlbums, AppTab.fromLibraryPage(LibraryPage.Albums))
-        assertEquals(AppTab.LibraryPodcasts, AppTab.fromLibraryPage(LibraryPage.Podcasts))
-        assertEquals(listOf(LibraryPage.Albums, LibraryPage.Podcasts), layout.normalizedSeparatedPages)
+        assertEquals(AppTab.LibraryHistory, AppTab.fromLibraryPage(LibraryPage.History))
+        assertEquals(listOf(LibraryPage.Albums, LibraryPage.History), layout.normalizedSeparatedPages)
         assertEquals(listOf(AppTab.Recommended, AppTab.LibraryAlbums), layout.normalizedHomeTabs)
         assertEquals(AppPagePlacement.Home, layout.placementOf(AppTab.LibraryAlbums))
-        assertEquals(AppPagePlacement.TabBar, layout.placementOf(AppTab.LibraryPodcasts))
+        assertEquals(AppPagePlacement.TabBar, layout.placementOf(AppTab.LibraryHistory))
         assertFalse(AppTab.LibraryAlbums in layout.visibleTabs)
-        assertTrue(AppTab.LibraryPodcasts in layout.visibleTabs)
+        assertTrue(AppTab.LibraryHistory in layout.visibleTabs)
 
-        val embeddedPodcastLayout = layout.copy(separatedLibraryPages = listOf(LibraryPage.Albums))
-        assertEquals(AppPagePlacement.Home, embeddedPodcastLayout.placementOf(AppTab.LibraryAlbums))
-        assertEquals(AppPagePlacement.Library, embeddedPodcastLayout.placementOf(AppTab.LibraryPodcasts))
+        val embeddedHistoryLayout = layout.copy(separatedLibraryPages = listOf(LibraryPage.Albums))
+        assertEquals(AppPagePlacement.Home, embeddedHistoryLayout.placementOf(AppTab.LibraryAlbums))
+        assertEquals(AppPagePlacement.Library, embeddedHistoryLayout.placementOf(AppTab.LibraryHistory))
     }
 
     @Test
@@ -122,7 +117,7 @@ class MeloXNavigationTest {
         assertEquals(AppPagePlacement.Home, layout.placementOf(AppTab.Recommended))
         assertEquals(AppPagePlacement.Home, layout.placementOf(AppTab.Music))
         assertEquals(AppPagePlacement.Library, layout.placementOf(AppTab.LibrarySongs))
-        assertEquals(AppPagePlacement.TabBar, layout.placementOf(AppTab.LibraryCloud))
+        assertEquals(AppPagePlacement.Library, layout.placementOf(AppTab.LibraryHistory))
     }
 
     private fun navigationViewport(

@@ -27,7 +27,6 @@ internal fun DownloadTrackMenu(
     onAddToQueue: () -> Unit,
     onDelete: () -> Unit,
     onAddToPlaylist: (() -> Unit)? = null,
-    onShare: (() -> Unit)? = null,
     onMatch: (() -> Unit)? = null,
     onInfo: (() -> Unit)? = null,
     onPause: (() -> Unit)? = null,
@@ -51,13 +50,6 @@ internal fun DownloadTrackMenu(
                 add(GlasmioCascadingMenuItem(
                     title = stringResource(R.string.track_action_add_playlist),
                     systemName = "plus.circle.fill",
-                    onClick = action,
-                ))
-            }
-            onShare?.let { action ->
-                add(GlasmioCascadingMenuItem(
-                    title = stringResource(R.string.track_action_share),
-                    systemName = "square.and.arrow.up.fill",
                     onClick = action,
                 ))
             }

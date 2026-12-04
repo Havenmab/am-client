@@ -1260,15 +1260,6 @@
     <string name="widget_collection_empty">目前沒有可選擇的歌單</string>
     <string name="widget_collection_load_error">無法載入歌單</string>
     <string name="widget_collection_save_error">無法儲存，請再試一次。</string>
-    <string name="widget_listening_monthly">本月收聽時數</string>
-    <string name="widget_listening_local">本月收聽天數</string>
-    <string name="widget_listening_unit_days">天</string>
-    <string name="widget_listening_unit_hours">小時</string>
-    <string name="widget_listening_unit_minutes">分鐘</string>
-    <plurals name="widget_listening_days">
-        <item quantity="other">收聽了 %d 天</item>
-    </plurals>
-    <string name="widget_listening_active_dates">有收聽紀錄的日期：%1$s</string>
     <string name="widget_ncm_comment_author">來自 %1$s 的留言</string>
     <string name="widget_ncm_lyrics_intro">「讓這幾句歌詞帶你回到心動的瞬間。」</string>
     <string name="widget_ncm_radio_welcome">歡迎使用「私人漫遊」</string>
@@ -1283,7 +1274,6 @@
     <string name="widget_radio">私人電台</string>
     <string name="widget_ncm_radio">私人漫遊</string>
     <string name="widget_shortcuts">音樂捷徑</string>
-    <string name="widget_listening">聽歌足跡</string>
     <string name="widget_discover">音樂推薦</string>
     <string name="widget_charts">音樂排行榜</string>
     <string name="widget_open_music">開啟 MeiloX</string>
@@ -1303,7 +1293,6 @@
     <string name="widget_lyrics_description">在主畫面查看目前歌曲的歌詞。</string>
     <string name="widget_radio_description">從主畫面開啟私人電台並控制播放。</string>
     <string name="widget_shortcuts_description">開啟每日推薦、收藏、搜尋等功能。</string>
-    <string name="widget_listening_description">查看聽歌統計，或重聽最近播放的歌曲。</string>
     <string name="widget_pins_description">從主畫面直接播放選好的音樂。</string>
     <string name="widget_discover_description">查看目前音源為你推薦的音樂。</string>
     <string name="widget_charts_description">瀏覽音樂排行榜和歌單。</string>

@@ -57,18 +57,7 @@ sealed class Screen(val route:String) {
     data object ArtistSongs: Screen("artist-songs")
     data object ArtistAlbums: Screen("artist-albums")
     data object History: Screen("history")
-    data object Podcasts: Screen("podcasts")
-    data object PodcastDetail: Screen("podcast")
-    data object CloudMusic: Screen("cloud_music")
     data object Search: Screen("search")
-    data object PrivateMessages: Screen("private_messages")
-    data object OfficialMessages: Screen("official_messages")
-    data object PrivateConversation: Screen("private_message")
-    data object MessageContacts: Screen("message_contacts")
-    data object ListenTogether: Screen("listen_together")
-    data object SongRecognition: Screen("song_recognition")
-    data object Comment: Screen("comment")
-    data object SongWiki: Screen("song_wiki")
     data object Test:Screen("test")
     data object About: Screen("about")
     data object Log: Screen("log")
@@ -82,7 +71,7 @@ sealed class Screen(val route:String) {
 
     companion object {
         val MainScreens: List<Screen>
-            get() = listOf(Home, FindMusic, Podcasts, Library, DownloadManage, CloudMusic, History, Search, Setting)
+            get() = listOf(Home, FindMusic, Library, DownloadManage, History, Search, Setting)
     }
 }
 
@@ -94,10 +83,8 @@ enum class Index(
 ) {
     Home(Screen.Home.route, R.string.app_tab_home, SfSymbol.HouseFilled),
     FindMusic(Screen.FindMusic.route, R.string.app_tab_explore, SfSymbol.SafariFilled),
-    Podcasts(Screen.Podcasts.route, R.string.app_tab_podcasts, SfSymbol.RadioFilled, ContentFeature.Podcasts),
     Library(Screen.Library.route, R.string.app_tab_library, SfSymbol.MusicNoteSquareStackFilled),
     Downloads(Screen.DownloadManage.route, R.string.app_tab_library_downloads, SfSymbol.DownloadFilled, ContentFeature.Downloads),
-    Cloud(Screen.CloudMusic.route, R.string.app_tab_library_cloud, SfSymbol.CloudFilled, ContentFeature.CloudMusic),
     History(Screen.History.route, R.string.app_tab_library_history, SfSymbol.ClockFilled, ContentFeature.ListeningHistory),
     Settings(Screen.Setting.route, R.string.settings, SfSymbol.Settings),
     Search(Screen.Search.route, R.string.app_tab_search, SfSymbol.Search),

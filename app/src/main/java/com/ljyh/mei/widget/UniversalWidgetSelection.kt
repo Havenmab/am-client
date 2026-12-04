@@ -10,8 +10,7 @@ internal enum class UniversalWidgetSelection(@StringRes val label: Int) {
     FAVORITES(R.string.widget_favorites),
     RADIO(R.string.widget_radio),
     DAILY(R.string.widget_daily),
-    PLAYLIST_DISCOVERY(R.string.widget_universal_playlists),
-    RECOGNITION(R.string.song_recognition);
+    PLAYLIST_DISCOVERY(R.string.widget_universal_playlists);
 
     companion object {
         fun read(context: Context, appWidgetId: Int): UniversalWidgetSelection? {
