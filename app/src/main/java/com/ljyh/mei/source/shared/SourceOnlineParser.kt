@@ -161,7 +161,7 @@ internal class SourceOnlineParser(val providerId: String, private val instanceId
     private fun safeContributionUrl(value: String?): String? = value?.let { target -> runCatching {
         val uri = java.net.URI(target)
         if (uri.scheme !in setOf("http", "https") || uri.rawUserInfo != null || uri.port !in setOf(-1, 443) || uri.host == null) return@runCatching null
-        com.ljyh.mei.source.script.ScriptNetworkPolicy.validateDomain(uri.host)
+        com.ljyh.mei.source.core.validateDomain(uri.host)
         if (uri.scheme == "http") target.replaceFirst("http://", "https://") else target
     }.getOrNull() }
 }
