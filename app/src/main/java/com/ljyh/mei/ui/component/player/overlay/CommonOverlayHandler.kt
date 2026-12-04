@@ -1,5 +1,6 @@
 package com.ljyh.mei.ui.component.player.overlay
 
+import com.ljyh.mei.ui.component.SystemShareSheet
 import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
 import android.widget.Toast
 import androidx.compose.animation.core.Spring
@@ -206,6 +207,13 @@ fun CommonOverlayHandler(
             )
         }
 
+        is OverlayState.Share -> {
+            SystemShareSheet(
+                metadata = overlay.metadata,
+                onDismiss = overlayHandler::dismiss,
+            )
+        }
+
         is OverlayState.MusicQualitySelection -> Unit
 
         is OverlayState.TrackActionMenu -> {
@@ -217,6 +225,7 @@ fun CommonOverlayHandler(
                 viewModel = sourceViewModel,
                 playerViewModel = playerViewModel,
                 onAddToPlaylist = { overlayHandler.showAddToPlaylist(overlay.track) },
+                onShare = { overlayHandler.showShare(overlay.track) },
                 onDownloadTrack = { quality -> playerViewModel.downloadSong(overlay.track, context, quality) },
                 onNavigate = collapsePlayer,
             )

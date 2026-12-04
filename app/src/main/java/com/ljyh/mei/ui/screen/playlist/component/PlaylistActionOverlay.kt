@@ -7,6 +7,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.ljyh.mei.constants.MusicQuality
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.data.model.room.Playlist
+import com.ljyh.mei.ui.component.SystemShareSheet
 import com.ljyh.mei.ui.component.player.OverlayState
 import com.ljyh.mei.ui.component.player.PlayerViewModel
 import com.ljyh.mei.ui.component.player.component.sheet.SongInfoSheet
@@ -29,6 +30,9 @@ fun PlaylistActionOverlay(
     sourceViewModel: SourceContentViewModel = hiltViewModel(),
 ) {
     when (overlay) {
+        is OverlayState.Share -> SystemShareSheet(
+            metadata = overlay.metadata, onDismiss = onDismiss,
+        )
         is OverlayState.SongInfo -> {
             val qqSongId by produceState<String?>(null, overlay.metadata.trackRef) {
                 value = playerViewModel.getQQSongId(overlay.metadata)
@@ -44,6 +48,7 @@ fun PlaylistActionOverlay(
             viewModel = sourceViewModel,
             playerViewModel = playerViewModel,
             onAddToPlaylist = { onUpdateOverlay(OverlayState.AddToPlaylist(overlay.track.trackRef)) },
+            onShare = { onUpdateOverlay(OverlayState.Share(overlay.track)) },
             onDownloadTrack = onDownloadTrack?.let { download -> { quality -> download(overlay.track, quality) } },
         )
         OverlayState.CreatePlaylist -> CreatePlaylistSheet(

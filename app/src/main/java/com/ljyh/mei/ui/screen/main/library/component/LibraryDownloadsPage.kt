@@ -134,6 +134,7 @@ internal fun LibraryDownloadsPage(
     var info by remember { mutableStateOf<Song?>(null) }
     var deleteEntry by remember { mutableStateOf<DownloadLibraryEntry?>(null) }
     var permissionDenied by rememberSaveable { mutableStateOf(false) }
+    var share by remember { mutableStateOf<MediaMetadata?>(null) }
     var playlistTrack by remember { mutableStateOf<TrackRef?>(null) }
     var pendingSystemDelete by remember { mutableStateOf<Song?>(null) }
     val playerViewModel: PlayerViewModel = hiltViewModel()
@@ -327,6 +328,7 @@ internal fun LibraryDownloadsPage(
             onPlayNext = { metadata?.toMediaItem()?.let { player?.playNext(it) } },
             onAddToQueue = { metadata?.toMediaItem()?.let { player?.addToQueue(it) } },
             onDelete = { deleteEntry = entry },
+            onShare = metadata?.let { { share = it } },
             onMatch = song?.let { { viewModel.openMatch(it) } },
             onInfo = song?.let { { info = it } },
             onAddToPlaylist = metadata?.takeIf { playerViewModel.isActionAvailable(MoreAction.ADD_TO_PLAYLIST, it) }?.let { track -> {
@@ -337,6 +339,7 @@ internal fun LibraryDownloadsPage(
             onRetry = retryMetadata?.let { { playerViewModel.downloadSong(it, context, retryQuality) } },
         )
     }
+    share?.let { SystemShareSheet(it, onDismiss = { share = null }) }
     playlistTrack?.let { SourcePlaylistPickerSheet(it, onDismiss = { playlistTrack = null }) }
     info?.let { song -> LocalFileInfo(song) { info = null } }
     LocalMatchSheet(viewModel)
