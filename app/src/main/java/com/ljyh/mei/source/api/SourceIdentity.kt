@@ -7,6 +7,7 @@ import java.util.Base64
 
 object ProviderIds {
     const val NETEASE = "netease"
+    const val APPLE_MUSIC = "applemusic"
     const val LOCAL = "local"
 }
 
