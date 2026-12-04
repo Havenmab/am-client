@@ -49,7 +49,6 @@ import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.local.LocalPlayerConnection
 import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
 import com.ljyh.mei.ui.navigation.meiloxHeaderAction
-import com.ljyh.mei.ui.component.globalProfileHeaderAction
 import com.ljyh.mei.ui.component.item.TrackMenuAnchorState
 import com.ljyh.mei.ui.component.item.TrackMenuTrigger
 import com.ljyh.mei.ui.component.shimmer.ShimmerHost
@@ -132,7 +131,6 @@ fun SourceCatalogScreen(title: String, viewModel: SourceSearchViewModel, showPro
     MeiloXPinnedListPage(title, bottomPadding = bottom, verticalArrangement = Arrangement.spacedBy(0.dp), actions = {
         listOfNotNull(
             sourcePickerHeaderAction(choices, selectedId, viewModel::selectProvider),
-            if (showProfileAction) globalProfileHeaderAction() else null,
         )
     }) {
         item("source-query") {

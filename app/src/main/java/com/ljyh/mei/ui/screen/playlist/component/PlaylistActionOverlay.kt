@@ -29,9 +29,6 @@ fun PlaylistActionOverlay(
     sourceViewModel: SourceContentViewModel = hiltViewModel(),
 ) {
     when (overlay) {
-        is OverlayState.Share -> com.ljyh.mei.ui.screen.social.NeteaseShareSheet(
-            metadata = overlay.metadata, onDismiss = onDismiss,
-        )
         is OverlayState.SongInfo -> {
             val qqSongId by produceState<String?>(null, overlay.metadata.trackRef) {
                 value = playerViewModel.getQQSongId(overlay.metadata)
@@ -47,7 +44,6 @@ fun PlaylistActionOverlay(
             viewModel = sourceViewModel,
             playerViewModel = playerViewModel,
             onAddToPlaylist = { onUpdateOverlay(OverlayState.AddToPlaylist(overlay.track.trackRef)) },
-            onShare = { onUpdateOverlay(OverlayState.Share(overlay.track)) },
             onDownloadTrack = onDownloadTrack?.let { download -> { quality -> download(overlay.track, quality) } },
         )
         OverlayState.CreatePlaylist -> CreatePlaylistSheet(

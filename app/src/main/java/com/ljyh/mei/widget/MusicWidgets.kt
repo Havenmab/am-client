@@ -24,7 +24,10 @@ import com.ljyh.mei.source.api.SourceFeatureCapability
 import com.ljyh.mei.source.api.TrackRefCodec
 import com.ljyh.mei.source.shared.OnlineComment
 import com.ljyh.mei.ui.screen.sourceContentRef
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -91,12 +94,10 @@ internal object MusicWidgets {
     @Volatile private var favorite: Pair<String, Boolean?>? = null
     private var historyObserver: Job? = null
     private var catalogObserver: Job? = null
-    private var listeningObserver: Job? = null
     private var commentObserver: Job? = null
     private val commentTrack = MutableStateFlow<String?>(null)
     @Volatile private var recent = emptyList<WidgetTrack>()
     @Volatile private var catalog = WidgetCatalog()
-    @Volatile private var listening: WidgetListeningCalendar? = null
     @Volatile private var comment: Pair<String, OnlineComment>? = null
     private lateinit var renderer: MusicWidgetRenderer
     private var commandToken: String? = null
@@ -238,18 +239,6 @@ internal object MusicWidgets {
                 }
             }
         }
-        if (WidgetFamily.LISTENING !in families) {
-            listeningObserver?.cancel()
-            listeningObserver = null
-            listening = null
-        } else if (listeningObserver?.isActive != true) {
-            listeningObserver = scope.launch {
-                observeWidgetListeningCalendar(application).collect {
-                    listening = it
-                    updates.trySend(Unit)
-                }
-            }
-        }
         if (WidgetFamily.COMMENT !in families && WidgetFamily.COMMENT_LARGE !in families) {
             commentObserver?.cancel()
             commentObserver = null
@@ -261,7 +250,7 @@ internal object MusicWidgets {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun observeComments() {
-        val dependencies = EntryPointAccessors.fromApplication(application, WidgetListeningDependencies::class.java)
+        val dependencies = EntryPointAccessors.fromApplication(application, WidgetCommentDependencies::class.java)
         val registry = dependencies.providerRegistry()
         combine(commentTrack, registry.revision) { id, _ ->
             val ref = id?.let(TrackRefCodec::decode)
@@ -312,7 +301,6 @@ internal object MusicWidgets {
             liked = favorite?.takeIf { it.first == id }?.second,
             recent = recent,
             catalog = catalog,
-            listening = listening,
             comment = comment?.takeIf { it.first == id }?.second,
         )
         renderer.render(installed, content)
@@ -483,7 +471,6 @@ abstract class ConfigurableMusicWidget : MusicWidgetProvider() {
         super.onRestored(context, oldWidgetIds, newWidgetIds)
     }
 }
-class ListeningWidget : MusicWidgetProvider()
 class OpenMusicWidget : MusicWidgetProvider()
 class RecommendationsWidget : MusicWidgetProvider()
 class RecommendationsLargeWidget : MusicWidgetProvider()
@@ -503,6 +490,13 @@ abstract class ConfigurablePinnedMusicWidget : MusicWidgetProvider() {
         WidgetCollection.restore(context, oldWidgetIds, newWidgetIds)
         super.onRestored(context, oldWidgetIds, newWidgetIds)
     }
+}
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+internal interface WidgetCommentDependencies {
+    fun providerRegistry(): com.ljyh.mei.source.core.ProviderRegistry
+    fun onlineRepository(): com.ljyh.mei.source.shared.SharedOnlineRepository
 }
 
 internal fun decodeWidgetContent(value: String): com.ljyh.mei.source.api.ContentRef? {

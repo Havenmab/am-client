@@ -1257,13 +1257,6 @@
     <string name="widget_collection_empty">選べるプレイリストがありません</string>
     <string name="widget_collection_load_error">プレイリストを読み込めませんでした</string>
     <string name="widget_collection_save_error">選択内容を保存できませんでした。もう一度お試しください。</string>
-    <string name="widget_listening_monthly">再生時間</string>
-    <string name="widget_listening_local">音楽を聴いた日数</string>
-    <string name="widget_listening_unit_days">日</string>
-    <string name="widget_listening_unit_hours">時間</string>
-    <string name="widget_listening_unit_minutes">分</string>
-    <plurals name="widget_listening_days"><item quantity="other">%d 日間再生</item></plurals>
-    <string name="widget_listening_active_dates">音楽を聴いた日：%1$s</string>
     <string name="widget_ncm_comment_author">%1$s さんのコメント</string>
     <string name="widget_ncm_lyrics_intro">「この歌詞とともに、あの瞬間へ。」</string>
     <string name="widget_ncm_radio_welcome">パーソナル FM へようこそ</string>
@@ -1278,7 +1271,6 @@
     <string name="widget_radio">パーソナルラジオ</string>
     <string name="widget_ncm_radio">パーソナルローミング</string>
     <string name="widget_shortcuts">音楽ショートカット</string>
-    <string name="widget_listening">リスニング記録</string>
     <string name="widget_discover">おすすめの音楽</string>
     <string name="widget_charts">音楽チャート</string>
     <string name="widget_open_music">MeiloX を開く</string>
@@ -1298,7 +1290,6 @@
     <string name="widget_lyrics_description">再生中の曲の歌詞を表示します。</string>
     <string name="widget_radio_description">パーソナルラジオを開始して再生を操作できます。</string>
     <string name="widget_shortcuts_description">デイリーミックスやお気に入り、検索などを開けます。</string>
-    <string name="widget_listening_description">リスニング統計を開いたり、最近聴いた曲をもう一度再生したりできます。</string>
     <string name="widget_pins_description">ホーム画面からお気に入りの音楽を再生できます。</string>
     <string name="widget_discover_description">音源が選んだおすすめの音楽を見つけられます。</string>
     <string name="widget_charts_description">おすすめのチャートやプレイリストをチェックできます。</string>

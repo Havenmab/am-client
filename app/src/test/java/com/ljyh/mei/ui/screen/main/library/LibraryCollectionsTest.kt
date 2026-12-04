@@ -1,6 +1,5 @@
 package com.ljyh.mei.ui.screen.main.library
 
-import com.ljyh.mei.constants.LibraryStyle
 import com.ljyh.mei.ui.screen.playlist.collectPlaylistTracksIncrementally
 import com.ljyh.mei.data.model.room.Playlist
 import com.ljyh.mei.di.repository.observeOwnedPlaylists
@@ -225,33 +224,22 @@ class LibraryCollectionsTest {
     }
 
     @Test
-    fun defaultPageUsesTheMergedAlbumPageOnlyForTheDefaultStyle() {
+    fun defaultPageResolvesEveryKnownPageWhenItsFeatureIsEnabled() {
         val enabledFeatures = ContentFeature.entries.toSet()
         LibraryPage.entries.forEach { page ->
-            assertEquals(
-                page,
-                resolveLibraryDefaultPage(page.name, LibraryStyle.AppleMusic, enabledFeatures),
-            )
-            assertEquals(
-                if (page == LibraryPage.Podcasts) LibraryPage.Albums else page,
-                resolveLibraryDefaultPage(page.name, LibraryStyle.Default, enabledFeatures),
-            )
+            assertEquals(page, resolveLibraryDefaultPage(page.name, enabledFeatures))
         }
     }
 
     @Test
     fun emptyUnknownAndDisabledDefaultPagesKeepTheStandardEntry() {
         val enabledFeatures = ContentFeature.entries.toSet()
-        LibraryStyle.entries.forEach { style ->
-            listOf("", "removed-page").forEach { value ->
-                assertNull(resolveLibraryDefaultPage(value, style, enabledFeatures))
-            }
-            LibraryPage.entries.forEach { page ->
-                page.requiredFeature?.let { feature ->
-                    assertNull(
-                        resolveLibraryDefaultPage(page.name, style, enabledFeatures - feature),
-                    )
-                }
+        listOf("", "removed-page").forEach { value ->
+            assertNull(resolveLibraryDefaultPage(value, enabledFeatures))
+        }
+        LibraryPage.entries.forEach { page ->
+            page.requiredFeature?.let { feature ->
+                assertNull(resolveLibraryDefaultPage(page.name, enabledFeatures - feature))
             }
         }
     }

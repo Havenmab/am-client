@@ -74,7 +74,6 @@ import com.ljyh.mei.ui.component.utils.rememberDeviceInfo
 import com.ljyh.mei.utils.TimeUtils.formatDuration
 import com.ljyh.mei.ui.component.item.LandscapeMediaRow
 import com.ljyh.mei.R
-import com.ljyh.mei.constants.PodcastsEnabledKey
 import com.ljyh.mei.data.model.toMediaMetadata
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.data.model.room.Playlist
@@ -83,7 +82,6 @@ import com.ljyh.mei.playback.PlayerConnection
 import com.ljyh.mei.playback.queue.ListQueue
 import com.ljyh.mei.playback.queue.PlaylistQueueSource
 import com.ljyh.mei.ui.component.AutomaticPagination
-import com.ljyh.mei.ui.component.globalProfileHeaderAction
 import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderAction
 import com.ljyh.mei.ui.component.player.OverlayState
 import com.ljyh.mei.ui.component.player.PlayerViewModel
@@ -106,27 +104,13 @@ import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.local.LocalPlayerConnection
 import com.ljyh.mei.ui.model.Album
-import com.ljyh.mei.source.shared.OnlinePodcast
 import com.ljyh.mei.ui.navigation.LibraryPage
-import com.ljyh.mei.ui.navigation.MeiNavigator
 import com.ljyh.mei.ui.screen.Screen
 import com.ljyh.mei.ui.screen.main.library.LibraryCollectionState
 import com.ljyh.mei.ui.screen.main.library.LibraryPlaylistFilter
-import com.ljyh.mei.ui.screen.cloud.CloudMusicViewModel
-import com.ljyh.mei.ui.screen.cloud.CloudMusicUiState
-import com.ljyh.mei.ui.screen.cloud.cloudPlaybackQueue
-import com.ljyh.mei.ui.screen.cloud.CloudMusicPaginationFooter
 import com.ljyh.mei.ui.screen.history.HistoryViewModel
 import com.ljyh.mei.ui.screen.history.HistoryUiState
 import com.ljyh.mei.ui.screen.playlist.component.StandaloneTrackActionOverlay
-import com.ljyh.mei.ui.screen.podcast.PodcastViewModel
-import com.ljyh.mei.ui.screen.podcast.PodcastUiState
-import com.ljyh.mei.ui.screen.podcast.PodcastTab
-import com.ljyh.mei.ui.screen.podcast.CreatedPodcastFooter
-import com.ljyh.mei.ui.screen.podcast.hasCreatedPodcastFooter
-import com.ljyh.mei.ui.screen.podcast.navigateToPodcastDetail
-import com.ljyh.mei.ui.screen.podcast.personalPodcastSubtitle
-import com.ljyh.mei.utils.rememberPreference
 import io.github.neoruaa.glasmio.scaffold.GlasmioPullToRefreshBox
 
 /**
@@ -221,10 +205,9 @@ fun LibraryMobileLayout(
     onPlaylistClick: (String) -> Unit,
     onAlbumClick: (String) -> Unit,
     isCategoryPage: Boolean = false,
-    mergeAlbumPodcasts: Boolean = false,
     sourceAction: (@Composable () -> GlasmioHeaderAction)? = null,
 ) {
-    val pages = LibraryPage.entries.filter { !mergeAlbumPodcasts || it != LibraryPage.Podcasts }
+    val pages = LibraryPage.entries
     val listState = rememberLazyListState()
     val tabPosition = remember {
         Animatable(pages.indexOf(selectedPage).coerceAtLeast(0).toFloat(), 0.001f)
@@ -250,18 +233,6 @@ fun LibraryMobileLayout(
     val playerViewModel: PlayerViewModel = hiltViewModel()
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
     val showsAlbums = selectedPage == LibraryPage.Albums
-    val showsPodcasts = selectedPage == LibraryPage.Podcasts || (mergeAlbumPodcasts && showsAlbums)
-    val podcastsEnabled by rememberPreference(PodcastsEnabledKey, true)
-    val podcastViewModel: PodcastViewModel? = if (showsPodcasts && podcastsEnabled && userId.isNotBlank()) {
-        hiltViewModel(key = "library-podcasts:$userId")
-    } else null
-    val podcastState = podcastViewModel?.state?.collectAsState()?.value
-    LaunchedEffect(podcastViewModel) {
-        podcastViewModel?.selectTab(PodcastTab.Subscriptions)
-        podcastViewModel?.ensureSubscriptionsLoaded()
-    }
-    val cloudViewModel: CloudMusicViewModel? = if (selectedPage == LibraryPage.Cloud) hiltViewModel() else null
-    val cloudState = cloudViewModel?.state?.collectAsState()?.value
     val historyViewModel: HistoryViewModel? = if (selectedPage == LibraryPage.History) hiltViewModel() else null
     val historyState = historyViewModel?.state?.collectAsState()?.value ?: HistoryUiState()
     LaunchedEffect(historyViewModel) {
@@ -272,8 +243,7 @@ fun LibraryMobileLayout(
     val scrollEdgeState = rememberGlasmioHeaderScrollEdgeState(listState)
     val title = stringResource(if (isCategoryPage) selectedPage.titleRes else R.string.app_tab_library)
     val likedTitle = stringResource(R.string.app_tab_library_songs)
-    val usesGroupedLazyRows = selectedPage == LibraryPage.Cloud ||
-        selectedPage == LibraryPage.History
+    val usesGroupedLazyRows = selectedPage == LibraryPage.History
     val pageSpacing = if (usesGroupedLazyRows || catalogRows) 12.dp else 0.dp
     var currentOverlay by remember { mutableStateOf<OverlayState>(OverlayState.None) }
     val songMenuAnchor = rememberTrackMenuAnchorState()
@@ -322,11 +292,9 @@ fun LibraryMobileLayout(
     val collectionLoading = if (selectedPage == LibraryPage.Playlists) {
         playlistState.isLoading
     } else {
-        (showsAlbums && albumState.isLoading) || (showsPodcasts && podcastState?.let {
-            it.isSubscriptionsLoading || it.isCreatedPodcastsLoading || it.isLoadingMoreCreatedPodcasts
-        } == true)
+        showsAlbums && albumState.isLoading
     }
-    var isPullRefreshing by remember(selectedPage, mergeAlbumPodcasts) { mutableStateOf(false) }
+    var isPullRefreshing by remember(selectedPage) { mutableStateOf(false) }
     LaunchedEffect(isPullRefreshing, collectionLoading) {
         if (!collectionLoading) isPullRefreshing = false
     }
@@ -338,22 +306,18 @@ fun LibraryMobileLayout(
         collapseProgressProvider = remember(collapseState) { { collapseState.value } },
         topBarBlurProgressProvider = remember(scrollEdgeState) { { scrollEdgeState.value } },
         onNavigateBack = if (isNavigationTab) null else ({ navController.navigateUp() }),
-        actions = { listOfNotNull(sourceAction?.invoke(), if (isNavigationTab) globalProfileHeaderAction() else null) },
+        actions = { listOfNotNull(sourceAction?.invoke()) },
     ) { contentPadding ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val albumColumns = (maxWidth / 180.dp).toInt().coerceAtLeast(2)
             LibraryCollectionRefresh(
-                enabled = showsAlbums || showsPodcasts || selectedPage == LibraryPage.Playlists,
+                enabled = showsAlbums || selectedPage == LibraryPage.Playlists,
                 isRefreshing = isPullRefreshing && collectionLoading,
                 topPadding = contentPadding.calculateTopPadding(),
                 onRefresh = {
                     isPullRefreshing = true
                     if (selectedPage == LibraryPage.Playlists) onRefreshPlaylists()
                     if (showsAlbums) onRefreshAlbums()
-                    if (showsPodcasts) {
-                        podcastViewModel?.selectTab(PodcastTab.Subscriptions)
-                        podcastViewModel?.refresh()
-                    }
                 },
             ) {
                 LazyColumn(
@@ -504,20 +468,6 @@ fun LibraryMobileLayout(
                                     modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                                 )
                             }
-                            if (!isSearching) {
-                                item(key = "playlist-rank") {
-                                    GlasmioGroupedList(modifier = Modifier.padding(bottom = 12.dp)) {
-                                        GlasmioListRow(
-                                            title = stringResource(R.string.account_listening_rank),
-                                            systemName = "chart.bar.xaxis",
-                                            showTopSeparator = false,
-                                            onClick = {
-                                                Screen.AccountListeningRank.navigate(navController) { addPath(userId) }
-                                            },
-                                        )
-                                    }
-                                }
-                            }
                             if (visiblePlaylists.isEmpty() && !playlistState.isLoading && playlistState.error == null && !playlistState.hasMore) {
                                 item(key = "playlist-empty") {
                                     EmptyState(
@@ -551,13 +501,8 @@ fun LibraryMobileLayout(
                             collectionPagingFooter("playlist-pagination", playlistState, onRefreshPlaylists, onLoadMorePlaylists)
                         }
 
-                        LibraryPage.Albums, LibraryPage.Podcasts -> {
+                        LibraryPage.Albums -> {
                             if (showsAlbums) {
-                                if (mergeAlbumPodcasts) {
-                                    item(key = "library-albums-heading") {
-                                        LibraryCollectionHeading(stringResource(R.string.library_page_albums))
-                                    }
-                                }
                                 if (visibleAlbums.isEmpty() && !albumState.isLoading && albumState.error == null && !albumState.hasMore) {
                                     item(key = "album-empty") {
                                         EmptyState(
@@ -584,27 +529,9 @@ fun LibraryMobileLayout(
                                 }
                                 collectionPagingFooter("album-pagination", albumState, onRefreshAlbums, onLoadMoreAlbums)
                             }
-                            if (showsPodcasts && podcastsEnabled) {
-                                if (mergeAlbumPodcasts) {
-                                    item(key = "library-podcasts-heading") {
-                                        LibraryCollectionHeading(stringResource(R.string.library_page_podcasts))
-                                    }
-                                }
-                                podcastViewModel?.let { viewModel ->
-                                    podcastState?.let { state ->
-                                        libraryPodcastItems(navController, state, viewModel, query, albumColumns)
-                                    }
-                                }
-                            }
                         }
 
                         LibraryPage.Downloads -> Unit
-
-                        LibraryPage.Cloud -> {
-                            cloudState?.let { state ->
-                                libraryCloudItems(state, playerConnection, query, ownerKey = cloudViewModel) { cloudViewModel?.loadMore() }
-                            }
-                        }
 
                         LibraryPage.History -> libraryHistoryItems(historyState, playerConnection, query)
                     }
@@ -757,126 +684,6 @@ private fun LibraryPlaylistRow(playlist: Playlist, showDivider: Boolean, onClick
         showPressIndication = true,
         showDivider = showDivider,
     )
-}
-
-internal fun LazyListScope.libraryPodcastItems(
-    navController: MeiNavigator,
-    state: PodcastUiState,
-    viewModel: PodcastViewModel,
-    query: String,
-    columns: Int,
-    rowSpacing: Dp = 0.dp,
-) {
-    val podcasts = state.personalPodcasts.filterIfSearching(query) { it.matchesLibraryPodcastQuery(query) }
-    items(podcasts.chunked(columns), key = { row -> row.first().let { "podcasts-${it.providerId}:${it.id}" } }) { row ->
-        Row(Modifier.fillMaxWidth().padding(bottom = rowSpacing), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            row.forEach { podcast ->
-                LibraryGridItem(
-                    title = podcast.name,
-                    subtitle = podcast.personalPodcastSubtitle().orEmpty(),
-                    cover = podcast.picUrl.orEmpty(),
-                    onClick = { podcast.navigateToPodcastDetail(navController) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
-        }
-    }
-    if (state.hasCreatedPodcastFooter) item("library-created-podcast-pagination") {
-        CreatedPodcastFooter(state, viewModel)
-    }
-    val loading = state.isSubscriptionsLoading || state.isLoadingMoreSubscriptions ||
-        (!state.subscriptionsLoaded && state.subscriptionsError == null)
-    val failed = state.subscriptionsError != null || state.subscriptionsLoadMoreError != null
-    if (loading || failed || state.hasMoreSubscriptions) {
-        item(key = "library-podcast-pagination") {
-            if (!loading && !failed && state.hasMoreSubscriptions) {
-                AutomaticPagination(viewModel to state.subscriptionOffset, viewModel::loadMoreSubscriptions)
-            }
-            CollectionFooter(
-                loading = loading || !failed,
-                onRetry = if (!state.subscriptionsLoaded || state.subscriptionsError != null) {
-                    viewModel::refresh
-                } else viewModel::loadMoreSubscriptions,
-            )
-        }
-    } else if (podcasts.isEmpty() && !state.hasCreatedPodcastFooter) {
-        item(key = "library-podcast-empty") {
-            val message = when {
-                query.isNotEmpty() -> R.string.no_search_results
-                state.supportsCreatedPodcasts -> R.string.podcast_empty_personal
-                else -> R.string.podcast_empty_subscriptions
-            }
-            EmptyState(
-                stringResource(message),
-                SfSymbol.Microphone,
-            )
-        }
-    }
-}
-
-private fun OnlinePodcast.matchesLibraryPodcastQuery(query: String): Boolean =
-    name.containsQuery(query) || host?.nickname.containsQuery(query) || category.containsQuery(query) ||
-        description.containsQuery(query) || recommendation.containsQuery(query)
-
-internal fun LazyListScope.libraryCloudItems(
-    state: CloudMusicUiState,
-    playerConnection: PlayerConnection?,
-    query: String,
-    ownerKey: Any? = null,
-    onLoadMore: () -> Unit,
-) {
-    val songs = state.page?.songs.orEmpty().filterIfSearching(query) { song ->
-        song.name.containsQuery(query) ||
-            song.artist.containsQuery(query) ||
-            song.album.containsQuery(query)
-    }
-    val hasMore = state.page?.hasMore == true
-    when {
-        state.isLoading && state.page == null -> item(key = "library-cloud-loading") {
-            Box(Modifier.fillMaxWidth()) {
-                Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
-                    MeiloXProgressIndicator()
-                }
-            }
-        }
-        songs.isEmpty() && !hasMore && !state.isLoadingMore && state.loadMoreError == null -> item(key = "library-cloud-empty") {
-            EmptyState(
-                if (query.isNotEmpty()) stringResource(R.string.no_search_results)
-                else state.error ?: stringResource(if (state.isNetease) R.string.library_empty_songs else R.string.cloud_music_empty),
-                SfSymbol.Cloud,
-            )
-        }
-        songs.isNotEmpty() -> groupedLazyItems(
-            items = songs,
-            key = { "cloud-${it.id}" },
-            contentType = "cloud-song",
-        ) { song, index ->
-            GroupedSongRow(
-                title = song.name,
-                artist = song.artist,
-                subtitle = listOf(song.artist, song.album).filter(String::isNotBlank).joinToString(" · "),
-                detail = if (song.trackId == null) stringResource(R.string.playlist_order_unavailable) else null,
-                showTopSeparator = index > 0,
-                leading = {
-                    AsyncImage(
-                        song.coverUrl,
-                        null,
-                        Modifier.size(44.dp).clip(ContinuousRoundedRectangle(10.dp)),
-                        contentScale = ContentScale.Crop,
-                    )
-                },
-                onClick = if (song.trackId == null) null else ({
-                    cloudPlaybackQueue("library-cloud", "Cloud", songs, song.id)?.let { playerConnection?.playQueue(it) }
-                }),
-            )
-        }
-    }
-    if (hasMore || state.isLoadingMore || state.loadMoreError != null) {
-        item(key = "library-cloud-pagination") {
-            CloudMusicPaginationFooter(state, onLoadMore, ownerKey = ownerKey)
-        }
-    }
 }
 
 internal fun LazyListScope.libraryHistoryItems(

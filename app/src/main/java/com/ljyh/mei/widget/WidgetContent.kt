@@ -68,7 +68,6 @@ internal data class WidgetContent(
     val liked: Boolean?,
     val recent: List<WidgetTrack>,
     val catalog: WidgetCatalog,
-    val listening: WidgetListeningCalendar?,
     val comment: OnlineComment?,
 )
 
@@ -107,7 +106,6 @@ internal enum class WidgetFamily(
     SHORTCUTS_LARGE(MusicShortcutsLargeWidget::class.java, readsHistory = true, readsCatalog = true),
     UNIVERSAL(UniversalMusicWidget::class.java, readsHistory = true, readsCatalog = true),
     UNIVERSAL_WIDE(UniversalMusicWideWidget::class.java, readsHistory = true, readsCatalog = true),
-    LISTENING(ListeningWidget::class.java),
     OPEN_MUSIC(OpenMusicWidget::class.java, apple = true),
     PINS(PinnedMusicWidget::class.java, apple = true),
     PINS_LARGE(PinnedMusicLargeWidget::class.java, apple = true),

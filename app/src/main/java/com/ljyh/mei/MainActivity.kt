@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.union
 
 import android.content.ComponentName
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.res.Configuration
 import android.content.Intent
@@ -180,15 +179,11 @@ import com.ljyh.mei.constants.DeviceIdKey
 import com.ljyh.mei.constants.DynamicThemeKey
 import com.ljyh.mei.constants.AccentColorKey
 import com.ljyh.mei.constants.DefaultAccentColorArgb
-import com.ljyh.mei.constants.PodcastsEnabledKey
 import com.ljyh.mei.constants.DownloadsEnabledKey
-import com.ljyh.mei.constants.CloudMusicEnabledKey
 import com.ljyh.mei.constants.ListeningHistoryEnabledKey
 import com.ljyh.mei.constants.FindMusicTabEnabledKey
 import com.ljyh.mei.constants.LibraryTabEnabledKey
-import com.ljyh.mei.constants.PodcastsTabEnabledKey
 import com.ljyh.mei.constants.DownloadsTabEnabledKey
-import com.ljyh.mei.constants.CloudMusicTabEnabledKey
 import com.ljyh.mei.constants.ListeningHistoryTabEnabledKey
 import com.ljyh.mei.constants.NavigationTabOrderKey
 import com.ljyh.mei.constants.KeepBottomBarExpandedKey
@@ -206,7 +201,6 @@ import com.ljyh.mei.constants.ReduceTransparencyKey
 import com.ljyh.mei.constants.LastSelectedTabKey
 import com.ljyh.mei.constants.PlaybackSnapshotKey
 import com.ljyh.mei.constants.PlayerKeepScreenOnKey
-import com.ljyh.mei.constants.RecognizeClipboardLinksKey
 import com.ljyh.mei.constants.LandscapeMiniPlayerHeight
 import com.ljyh.mei.ui.component.utils.rememberDeviceInfo
 import androidx.compose.foundation.layout.widthIn
@@ -224,9 +218,6 @@ import com.ljyh.mei.playback.MusicService
 import com.ljyh.mei.playback.PlayerConnection
 import com.ljyh.mei.playback.queue.ListQueue
 import com.ljyh.mei.data.model.metadata
-import com.ljyh.mei.recognition.RecognitionSource
-import com.ljyh.mei.recognition.SongRecognitionSession
-import com.ljyh.mei.ui.component.ClipboardLinkPrompt
 import com.ljyh.mei.ui.component.CopyNamePopoverHost
 import com.ljyh.mei.ui.component.item.LocalTrackAlternateVersionPicker
 import com.ljyh.mei.ui.component.item.TrackAlternateVersionSheet
@@ -289,7 +280,6 @@ import io.github.neoruaa.glasmio.icons.SfSymbol
 import io.github.neoruaa.glasmio.glass.rememberSharedGlassBackdrop
 import com.ljyh.mei.ui.screen.Index
 import com.ljyh.mei.ui.screen.Screen
-import com.ljyh.mei.ui.screen.account.NeteaseLegacyWebSessionNotice
 import com.ljyh.mei.ui.screen.navigationEntry
 import com.ljyh.mei.ui.screen.search.SearchScreen
 import com.ljyh.mei.ui.screen.playlist.component.LocalPlaylistLocateHost
@@ -307,8 +297,6 @@ import com.ljyh.mei.ui.theme.LocalAccentSeedColor
 import com.ljyh.mei.utils.log.CrashHandler
 import com.ljyh.mei.utils.cache.preloadImage
 import com.ljyh.mei.playback.nextPlaybackMediaItemIndex
-import com.ljyh.mei.ui.model.MoreAction
-import com.ljyh.mei.ui.model.availableFor
 import com.ljyh.mei.utils.dataStore
 import com.ljyh.mei.utils.get
 import com.ljyh.mei.utils.netease.NeteaseUtils.getAndroidId
@@ -320,7 +308,6 @@ import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -333,38 +320,24 @@ import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
-    companion object {
-        const val ACTION_OPEN_SONG_RECOGNITION = "com.ljyh.mei.action.OPEN_SONG_RECOGNITION"
-        const val EXTRA_RECOGNITION_PROVIDER = "recognition_provider"
-    }
-
     @Inject
     lateinit var database: AppDatabase
 
     @Inject
-    lateinit var sourceEffects: com.ljyh.mei.source.platform.SourcePlatformEffects
-
-    @Inject
     lateinit var colorRepository: ColorRepository
 
-    @Inject
-    lateinit var sourceLinks: com.ljyh.mei.source.core.SourceLinkRouter
     @Inject
     lateinit var sourceRouter: com.ljyh.mei.source.core.SourceRouter
     @Inject
     lateinit var sourceFeatures: com.ljyh.mei.source.core.SourceFeatureClient
     @Inject
     lateinit var sourcePreferences: com.ljyh.mei.source.core.SourcePreferences
-    @Inject
-    lateinit var recognitionSession: SongRecognitionSession
 
     private val startupUpdates by viewModels<StartupUpdateViewModel>()
     private var userData by mutableStateOf(UserData.VISITOR)
     private var pictureInPictureMode by mutableStateOf(false)
     private var floatingLyricsRequest: Boolean? = null
     private var musicService: MusicService? = null
-    private var openSongRecognition by mutableStateOf(false)
-    private var recognitionProviderId: String? = null
     private var widgetDestination by mutableStateOf<Pair<String, String?>?>(null)
 
 
@@ -374,7 +347,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         pictureInPictureMode = isInPictureInPictureMode
         readFloatingLyricsIntent(intent)
-        if (savedInstanceState == null) readRecognitionIntent(intent)
         readWidgetDestination(intent)
         enableEdgeToEdge()
         val contentRoot = findViewById<android.view.View>(android.R.id.content)
@@ -455,7 +427,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            val recognizeClipboardLinks by rememberPreference(RecognizeClipboardLinksKey, false)
             val navigationPreferencesFlow = remember(context) {
                 context.dataStore.data.distinctUntilChanged(::sameObservedAppPreferences)
             }
@@ -486,15 +457,11 @@ class MainActivity : ComponentActivity() {
                 navigationPreferences?.get(ReduceTransparencyKey) == true
             val predictiveBackAnimationEnabled =
                 navigationPreferences?.get(PredictiveBackAnimationEnabledKey) ?: true
-            val podcastsEnabled = navigationPreferences?.get(PodcastsEnabledKey) ?: true
             val downloadsEnabled = navigationPreferences?.get(DownloadsEnabledKey) ?: true
-            val cloudMusicEnabled = navigationPreferences?.get(CloudMusicEnabledKey) ?: true
             val listeningHistoryEnabled = navigationPreferences?.get(ListeningHistoryEnabledKey) ?: true
             val findMusicTabEnabled = navigationPreferences?.get(FindMusicTabEnabledKey) ?: true
             val libraryTabEnabled = navigationPreferences?.get(LibraryTabEnabledKey) ?: true
-            val podcastsTabEnabled = navigationPreferences?.get(PodcastsTabEnabledKey) ?: false
             val downloadsTabEnabled = navigationPreferences?.get(DownloadsTabEnabledKey) ?: false
-            val cloudMusicTabEnabled = navigationPreferences?.get(CloudMusicTabEnabledKey) ?: false
             val listeningHistoryTabEnabled = navigationPreferences?.get(ListeningHistoryTabEnabledKey) ?: false
             val keepScreenOnInPlayer by rememberPreference(PlayerKeepScreenOnKey, false)
             val navigationTabOrder = navigationPreferences?.get(NavigationTabOrderKey)
@@ -503,8 +470,6 @@ class MainActivity : ComponentActivity() {
             var playerVisibilitySynchronized by remember { mutableStateOf(false) }
             val playerLyricsRequest = remember { mutableStateOf(false) }
             val playerSavedState = rememberSaveableStateHolder()
-            var clipboardLink by remember { mutableStateOf<com.ljyh.mei.source.core.OwnedSourceLink?>(null) }
-            var clipboardInspected by rememberSaveable { mutableStateOf(false) }
             val startupUpdate by startupUpdates.pending.collectAsStateWithLifecycle()
 
             var isMeasured by remember { mutableStateOf(false) }
@@ -724,9 +689,7 @@ class MainActivity : ComponentActivity() {
                     val navigationInsets = WindowInsets.navigationBars
                     val currentEntry = navController.currentEntry
                     val currentRoute = currentEntry?.route
-                    val handlesKeyboardInsets = active || currentRoute == Screen.Search.route ||
-                        currentRoute?.startsWith("${Screen.PrivateConversation.route}/") == true ||
-                        currentRoute?.startsWith("${Screen.Comment.route}/") == true
+                    val handlesKeyboardInsets = active || currentRoute == Screen.Search.route
                     DisposableEffect(handlesKeyboardInsets) {
                         val previousMode = window.attributes.softInputMode
                         if (handlesKeyboardInsets) {
@@ -774,25 +737,19 @@ class MainActivity : ComponentActivity() {
                     }
 
                     val navigationItems = remember(
-                        podcastsEnabled,
                         downloadsEnabled,
-                        cloudMusicEnabled,
                         listeningHistoryEnabled,
                         findMusicTabEnabled,
                         libraryTabEnabled,
-                        podcastsTabEnabled,
                         downloadsTabEnabled,
-                        cloudMusicTabEnabled,
                         listeningHistoryTabEnabled,
                         navigationTabOrder,
                     ) {
                         val available = buildList {
                             add(Index.Home)
                             if (findMusicTabEnabled) add(Index.FindMusic)
-                            if (podcastsEnabled && podcastsTabEnabled) add(Index.Podcasts)
                             if (libraryTabEnabled) add(Index.Library)
                             if (downloadsEnabled && downloadsTabEnabled) add(Index.Downloads)
-                            if (cloudMusicEnabled && cloudMusicTabEnabled) add(Index.Cloud)
                             if (listeningHistoryEnabled && listeningHistoryTabEnabled) add(Index.History)
                             add(Index.Settings)
                         }
@@ -857,18 +814,6 @@ class MainActivity : ComponentActivity() {
                         collapsedBound = collapsedBound,
                         expandedBound = maxHeight,
                     )
-                    LaunchedEffect(openSongRecognition, playerBottomSheetState) {
-                        if (openSongRecognition) {
-                            if (!playerBottomSheetState.isCollapsed && !playerBottomSheetState.isDismissed) {
-                                playerBottomSheetState.collapseSoft()
-                            }
-                            recognitionSession.selectSource(RecognitionSource.Playback)
-                            Screen.SongRecognition.navigate(navController) {
-                                recognitionProviderId?.let { addQuery("providerId", Uri.encode(it)) }
-                            }
-                            openSongRecognition = false
-                        }
-                    }
                     LaunchedEffect(playerBottomSheetState, focusManager, keyboardController) {
                         snapshotFlow { playerBottomSheetState.isContentVisible }.collect { visible ->
                             if (visible) {
@@ -1087,31 +1032,14 @@ class MainActivity : ComponentActivity() {
                         when (action) {
                             MusicWidgets.ACTION_OPEN_PLAYER,
                             MusicWidgets.ACTION_OPEN_LYRICS,
-                            MusicWidgets.ACTION_OPEN_COMMENTS,
                             -> {
                                 val connection = playerConnection ?: return@LaunchedEffect
                                 if (!playerVisibilitySynchronized) return@LaunchedEffect
                                 connection.service.awaitPlaybackRestore()
-                                val item = connection.player.currentMediaItem
-                                if (item != null) {
-                                    if (action == MusicWidgets.ACTION_OPEN_COMMENTS) {
-                                        val track = item.metadata
-                                        val ref = track?.trackRef
-                                        val provider = ref?.let { sourceRouter.registry.provider(it.providerId) }
-                                        if ((mediaId == null || mediaId == item.mediaId) && ref != null &&
-                                            MoreAction.COMMENT.availableFor(track, provider)
-                                        ) {
-                                            playerBottomSheetState.collapseSoft()
-                                            Screen.Comment.navigate(navController) {
-                                                addPath(Uri.encode(ref.trackId))
-                                                addQuery("providerId", Uri.encode(ref.providerId))
-                                            }
-                                        }
-                                    } else {
-                                        selectionToolbar.content.value = null
-                                        playerLyricsRequest.value = action == MusicWidgets.ACTION_OPEN_LYRICS
-                                        if (!playerBottomSheetState.isExpanded) playerBottomSheetState.expandSoft()
-                                    }
+                                if (connection.player.currentMediaItem != null) {
+                                    selectionToolbar.content.value = null
+                                    playerLyricsRequest.value = action == MusicWidgets.ACTION_OPEN_LYRICS
+                                    if (!playerBottomSheetState.isExpanded) playerBottomSheetState.expandSoft()
                                 }
                             }
                             else -> {
@@ -1123,7 +1051,6 @@ class MainActivity : ComponentActivity() {
                                     MusicWidgets.ACTION_OPEN_FAVORITES -> Screen.LibraryCategory.navigate(navController) {
                                         addPath(LibraryPage.Songs.name)
                                     }
-                                    MusicWidgets.ACTION_OPEN_STATS -> Screen.ListeningStats.navigate(navController)
                                     MusicWidgets.ACTION_OPEN_SEARCH -> {
                                         openSearchTab(true)
                                     }
@@ -1154,9 +1081,7 @@ class MainActivity : ComponentActivity() {
                     }
                     val selectedNavigationItem = if (navController.selectedTab == Screen.Search.route) Index.Search
                         else navigationItems.firstOrNull { it.route == navController.selectedTab } ?: Index.Home
-                    val sidebarLibraryPages = remember(podcastsEnabled) {
-                        LibraryPage.entries.filter { it != LibraryPage.Podcasts || podcastsEnabled }
-                    }
+                    val sidebarLibraryPages = remember { LibraryPage.entries }
                     val selectedLibraryPage = sidebarLibraryPages.firstOrNull {
                         currentRoute == "${Screen.LibraryCategory.route}/${it.name}"
                     }
@@ -1774,54 +1699,6 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        LaunchedEffect(recognizeClipboardLinks) {
-                            if (recognizeClipboardLinks && !clipboardInspected) {
-                                clipboardInspected = true
-                                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                val text = clipboard.primaryClip
-                                    ?.takeIf { it.itemCount > 0 }
-                                    ?.getItemAt(0)
-                                    ?.coerceToText(this@MainActivity)
-                                    ?.toString()
-                                clipboardLink = text?.let { sourceLinks.resolve(it) }
-                            }
-                        }
-                        ClipboardLinkPrompt(
-                            link = clipboardLink,
-                            onDismiss = { clipboardLink = null },
-                            onOpen = { detectedLink ->
-                                clipboardLink = null
-                                lifecycleScope.launch {
-                                    try {
-                                        if (!sourceLinks.isCurrent(detectedLink)) throw com.ljyh.mei.source.api.SourceException(com.ljyh.mei.source.api.SourceErrorCode.MISSING_PROVIDER)
-                                        when (val target = detectedLink.target) {
-                                            is com.ljyh.mei.source.api.SourceLinkTarget.Content -> {
-                                                if (target.ref is com.ljyh.mei.source.api.TrackRef) {
-                                                    val track = sourceRouter.getTrack(target.ref) ?: error(getString(R.string.clipboard_song_not_found))
-                                                    if (!sourceLinks.isCurrent(detectedLink)) return@launch
-                                                    val media = track.toMediaMetadata().toMediaItem()
-                                                    playerConnection?.playQueue(ListQueue(
-                                                        id = "clipboard-${media.mediaId}", title = track.title,
-                                                        items = listOf(media.mediaId to media),
-                                                    ))
-                                                } else com.ljyh.mei.ui.screen.source.navigateSourceContent(navController, target.ref)
-                                            }
-                                            is com.ljyh.mei.source.api.SourceLinkTarget.Feature -> {
-                                                if (target.route == Screen.ListenTogether.route) {
-                                                    navController.currentBackStackEntry?.savedStateHandle?.set(
-                                                        "listen_invitation", target.parameters.get("invitationText")?.asString.orEmpty())
-                                                    Screen.ListenTogether.navigate(navController) { addQuery("providerId", Uri.encode(detectedLink.providerId)) }
-                                                }
-                                            }
-                                        }
-                                    } catch (cancelled: CancellationException) { throw cancelled }
-                                    catch (_: Exception) {
-                                        Toast.makeText(this@MainActivity, getString(R.string.clipboard_open_failed, ""), Toast.LENGTH_LONG).show()
-                                    }
-                                }
-                            },
-                        )
-                        com.ljyh.mei.ui.screen.source.SourcePlatformEffectHost(sourceEffects)
                         TrackAlternateVersionSheet(
                             alternateVersionPicker,
                             sourceFeatures,
@@ -1882,7 +1759,6 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         readFloatingLyricsIntent(intent)
-        readRecognitionIntent(intent)
         readWidgetDestination(intent)
         applyFloatingLyricsRequest()
     }
@@ -1895,21 +1771,13 @@ class MainActivity : ComponentActivity() {
             MusicWidgets.ACTION_OPEN_HISTORY,
             MusicWidgets.ACTION_OPEN_DAILY,
             MusicWidgets.ACTION_OPEN_FAVORITES,
-            MusicWidgets.ACTION_OPEN_STATS,
             MusicWidgets.ACTION_OPEN_SEARCH,
             MusicWidgets.ACTION_OPEN_CHARTS,
             MusicWidgets.ACTION_OPEN_LIBRARY,
             MusicWidgets.ACTION_OPEN_PLAYLISTS,
-            MusicWidgets.ACTION_OPEN_COMMENTS,
             MusicWidgets.ACTION_OPEN_CONTENT,
             -> widgetDestination = action to intent.getStringExtra(MusicWidgets.EXTRA_MEDIA_ID)
         }
-    }
-
-    private fun readRecognitionIntent(intent: Intent) {
-        if (intent.action != ACTION_OPEN_SONG_RECOGNITION) return
-        recognitionProviderId = intent.getStringExtra(EXTRA_RECOGNITION_PROVIDER)
-        openSongRecognition = true
     }
 
     override fun onPostResume() {

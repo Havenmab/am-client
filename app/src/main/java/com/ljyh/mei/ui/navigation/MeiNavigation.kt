@@ -161,9 +161,8 @@ class MeiNavigator(
 internal fun allowsBottomNavigation(route: String?): Boolean {
     val path = route?.substringBefore('?')
     return when (path?.substringBefore('/')) {
-        Screen.Search.route, Screen.SearchResult.route, Screen.Comment.route,
-        Screen.PrivateConversation.route -> false
-        else -> path != Screen.NeteaseWebLogin.route
+        Screen.Search.route, Screen.SearchResult.route -> false
+        else -> true
     }
 }
 

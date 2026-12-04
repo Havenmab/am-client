@@ -23,7 +23,6 @@ import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.size.Precision
 import coil3.toBitmap
-import com.ljyh.mei.MainActivity
 import com.ljyh.mei.R
 import com.ljyh.mei.playback.PrivateFmMode
 import com.ljyh.mei.source.shared.OnlineComment
@@ -61,7 +60,6 @@ internal class MusicWidgetRenderer(
         val covers: Map<String, Bitmap?> = emptyMap(),
         val heroArtwork: String? = null,
         val heroSize: Int = ArtworkRequest.THUMBNAIL_PIXELS,
-        val listening: WidgetListeningCalendar? = null,
         val comment: OnlineComment? = null,
         val selection: UniversalWidgetSelection? = null,
         val skin: Int = 0,
@@ -206,7 +204,6 @@ internal class MusicWidgetRenderer(
             WidgetFamily.NCM_RECENT -> recent(frame)
             WidgetFamily.CLOSE_FRIENDS, WidgetFamily.CLOSE_FRIENDS_LARGE ->
                 views(R.layout.widget_ncm_close_friends)
-            WidgetFamily.LISTENING -> widgetListeningCalendarViews(context, frame.listening)
             WidgetFamily.COMMENT, WidgetFamily.COMMENT_LARGE -> comment(frame)
             WidgetFamily.SHORTCUTS, WidgetFamily.SHORTCUTS_WIDE, WidgetFamily.SHORTCUTS_LARGE,
             WidgetFamily.UNIVERSAL, WidgetFamily.UNIVERSAL_WIDE -> configurable(id, frame)
@@ -488,7 +485,6 @@ internal class MusicWidgetRenderer(
                 UniversalWidgetSelection.PLAYLIST_DISCOVERY, UniversalWidgetSelection.RECOMMENDATIONS ->
                     R.drawable.widget_ncm_feature_playlists
                 UniversalWidgetSelection.RECENT -> R.drawable.widget_ncm_recent_background
-                UniversalWidgetSelection.RECOGNITION -> R.drawable.widget_ncm_feature_background
             }
             setInt(R.id.widget_root, "setBackgroundResource", surface)
             val pending = when (selection) {
@@ -498,7 +494,6 @@ internal class MusicWidgetRenderer(
                 UniversalWidgetSelection.FAVORITES -> MusicWidgets.open(context, MusicWidgets.ACTION_OPEN_FAVORITES)
                 UniversalWidgetSelection.RECENT -> MusicWidgets.open(context, MusicWidgets.ACTION_OPEN_HISTORY)
                 UniversalWidgetSelection.DAILY -> MusicWidgets.open(context, MusicWidgets.ACTION_OPEN_DAILY)
-                UniversalWidgetSelection.RECOGNITION -> MusicWidgets.open(context, MainActivity.ACTION_OPEN_SONG_RECOGNITION)
             }
             setTextViewText(R.id.widget_title, text(selection.label))
             setTextViewText(R.id.widget_subtitle, track?.title.orEmpty())

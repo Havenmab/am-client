@@ -104,7 +104,6 @@ import io.github.neoruaa.glasmio.ui.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import com.ljyh.mei.ui.screen.account.observedAccountRevision
 import kotlinx.coroutines.launch
 
 internal fun navigateSourceContent(nav: MeiNavigator, ref: ContentRef) {
@@ -280,8 +279,6 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
     val toggleCollection: () -> Unit = {
         when {
             saved != null -> viewModel.setSaved(ref, saved != true)
-            savedError == SourceErrorCode.AUTH_REQUIRED || savedError == SourceErrorCode.AUTH_EXPIRED ->
-                Screen.SourceAccount.navigate(nav) { addPath(Uri.encode(ref.providerId)) }
             else -> savedAttempt++
         }
     }
@@ -463,15 +460,6 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                     enabled = !busy, onClick = { navigateSourcePlaylistEditor(nav, ref.providerId, ref) }))
             }
             if (state.detail?.ref == ref) {
-                if ((playlist?.supportsComments == true || album?.supportsComments == true) &&
-                    "comments" in (provider as? SourceFeatureCapability)?.features?.get("social").orEmpty()) {
-                    add(GlasmioCascadingMenuItem(stringResource(R.string.comment_title), "bubble.left.and.bubble.right",
-                        onClick = { Screen.Comment.navigate(nav) {
-                            addPath(Uri.encode(ref.contentId))
-                            addQuery("providerId", Uri.encode(ref.providerId))
-                            addQuery("contentType", ref.type.wireName)
-                        } }))
-                }
                 val cover = state.artworkUrl
                 if (cover.isNotBlank()) add(GlasmioCascadingMenuItem(
                     title = stringResource(R.string.detail_save_cover),
@@ -866,8 +854,6 @@ private fun SourceArtistFeaturedAlbum(
             ) {
                 when {
                     saved != null -> viewModel.setSaved(album.ref, saved != true)
-                    error == SourceErrorCode.AUTH_REQUIRED || error == SourceErrorCode.AUTH_EXPIRED ->
-                        Screen.SourceAccount.navigate(nav) { addPath(Uri.encode(album.ref.providerId)) }
                     else -> attempt++
                 }
             }, contentAlignment = Alignment.Center) {

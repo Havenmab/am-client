@@ -131,6 +131,5 @@ enum class SearchType(val systemName: String, val type: Int, @get:StringRes val 
     Artist("person", 100, R.string.search_type_artist),
     Album("square.on.square", 10, R.string.search_type_album),
     Playlist("music.note.list", 1000, R.string.search_type_playlist),
-    Podcast("dot.radiowaves.left.and.right", 1009, R.string.search_type_podcast),
     History("clock", -1, R.string.search_type_history)
 }

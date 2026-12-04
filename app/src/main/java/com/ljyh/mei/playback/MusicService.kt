@@ -276,8 +276,6 @@ class MusicService : MediaLibraryService(),
     @Inject
     lateinit var widgetPlaylistTracks: PlaylistSongCrossRefRepository
     @Inject
-    lateinit var listenTogetherStore: ListenTogetherStore
-    @Inject
     lateinit var automaticCacheController: AutomaticCacheController
     @Inject
     lateinit var sourceRouter: SourceRouter
@@ -435,18 +433,13 @@ class MusicService : MediaLibraryService(),
 
         queueManager = PlaybackQueueManager(
             player, queueFeatures, scope, sourceRouter = sourceRouter,
-            serverShuffleAllowed = { listenTogetherStore.state.value.room == null },
+            serverShuffleAllowed = { true },
         )
         scope.launch {
             context.dataStore.data
                 .map { it[CloudShuffleEnabledKey] ?: true }
                 .distinctUntilChanged()
                 .collect { queueManager.setCloudShuffleEnabled(it) }
-        }
-        scope.launch {
-            listenTogetherStore.state.collect { state ->
-                if (state.room != null) queueManager.cancelServerShuffle()
-            }
         }
         playbackPersistence = PlaybackPersistence(this)
         autoMixController = AutoMixController(
@@ -464,7 +457,6 @@ class MusicService : MediaLibraryService(),
         audioPlayer = AudioPlayer(player) {
             autoMixController.isTransitioning || audioOutputMode == AudioOutputMode.UsbBitPerfect
         }
-        listenTogetherStore.attachPlayer(player)
         val singletonImageLoader = SingletonImageLoader.get(this)
         mediaSession = MediaLibrarySession.Builder(this, ExternalMediaPlayer(player), LibrarySessionCallback())
             .setSessionExtras(Bundle().apply {
@@ -1758,7 +1750,6 @@ class MusicService : MediaLibraryService(),
         autoMixController.release()
         if (::audioPlayer.isInitialized) audioPlayer.release()
         equalizerConfigurationState.release()
-        listenTogetherStore.detachPlayer(player)
 
         closeAudioEffectSession()
         player.release()

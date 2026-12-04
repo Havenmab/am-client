@@ -15,8 +15,6 @@ enum class MoreAction(
     // --- 歌曲操作 ---
     ADD_TO_PLAYLIST("add", R.string.more_action_add_playlist, "text.badge.plus", 8, 2),
 
-    SHARE("share", R.string.more_action_share, "square.and.arrow.up", 5, 3),
-
     DOWNLOAD("download", R.string.more_action_download, "arrow.down.circle", 6, 4),
 
     DELETE("delete", R.string.more_action_delete, "trash", 1, 9),
@@ -31,12 +29,7 @@ enum class MoreAction(
     BOTTOM_ACTION("bottom_action", R.string.more_action_bottom_actions, "switch.2", 4, 4),
 
     // --- 信息 ---
-    SONG_INFO("song_info", R.string.more_action_song_info, "info.circle", 4, 1),
-
-    SONG_WIKI("song_wiki", R.string.song_wiki, "book.pages", 5, 1),
-
-    // --- 评论 ---
-    COMMENT("comment", R.string.more_action_comments, "bubble.left.and.bubble.right", 7, 1);
+    SONG_INFO("song_info", R.string.more_action_song_info, "info.circle", 4, 1);
 
     companion object {
         // 简单工厂方法
@@ -55,14 +48,10 @@ enum class SortOrder {
 internal fun MoreAction.availableFor(metadata: MediaMetadata?, provider: MusicProvider? = null): Boolean {
     val online = metadata != null && !metadata.isLocal && !metadata.isPodcast
     val owner = provider?.takeIf { it.id == metadata?.trackRef?.providerId && it.status == SourceStatus.READY }
-    val features = (owner as? SourceFeatureCapability)?.features.orEmpty()
     return when (this) {
         MoreAction.ADD_TO_PLAYLIST -> online && SourceCapability.PLAYLIST_EDIT in owner?.capabilities.orEmpty() &&
             PlaylistEditAction.ADD_TRACKS in (owner as? PlaylistEditCapability)?.playlistEditActions.orEmpty()
         MoreAction.DOWNLOAD -> metadata != null && !metadata.isLocal
-        MoreAction.SHARE -> online
-        MoreAction.SONG_WIKI -> online && "songWiki" in features["social"].orEmpty()
-        MoreAction.COMMENT -> online && "comments" in features["social"].orEmpty()
         else -> true
     }
 }

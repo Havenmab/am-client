@@ -16,16 +16,10 @@ import com.ljyh.mei.source.api.AccountRevisionCapability
 import com.ljyh.mei.source.api.AccountCapability
 import com.ljyh.mei.source.api.SourceCapability
 import com.ljyh.mei.source.api.SourceStatus
-import com.ljyh.mei.ui.screen.cloud.CloudMusicViewModel
 import com.ljyh.mei.ui.screen.history.HistoryViewModel
 import com.ljyh.mei.ui.screen.history.HistoryUiState
-import com.ljyh.mei.ui.screen.podcast.PodcastViewModel
-import com.ljyh.mei.ui.screen.podcast.PodcastTab
-import com.ljyh.mei.ui.screen.main.library.component.LibraryCollectionHeading
 import com.ljyh.mei.ui.screen.main.library.component.LibraryCollectionRefresh
 import com.ljyh.mei.ui.screen.main.library.component.EmptyState
-import com.ljyh.mei.ui.screen.main.library.component.libraryPodcastItems
-import com.ljyh.mei.ui.screen.main.library.component.libraryCloudItems
 import com.ljyh.mei.ui.screen.main.library.component.libraryHistoryItems
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.DisposableEffect
@@ -39,8 +33,6 @@ import com.ljyh.mei.ui.local.LocalPlayerConnection
 import com.ljyh.mei.ui.screen.NavigationBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import com.ljyh.mei.ui.screen.account.accountDestinations
-import com.ljyh.mei.ui.screen.account.observedAccountRevision
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.structuralEqualityPolicy
 import kotlinx.coroutines.launch
@@ -105,15 +97,12 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import coil3.compose.AsyncImage
 import com.ljyh.mei.R
-import com.ljyh.mei.ui.component.AccountNameWithMembership
 import com.ljyh.mei.source.script.ScriptMusicProvider
 import com.ljyh.mei.source.script.supportsSourceQrLogin
 import com.ljyh.mei.constants.LibraryStyle
 import com.ljyh.mei.constants.LibraryStyleKey
 import com.ljyh.mei.constants.LibraryDefaultPageKey
 import com.ljyh.mei.constants.DownloadsEnabledKey
-import com.ljyh.mei.constants.PodcastsEnabledKey
-import com.ljyh.mei.constants.CloudMusicEnabledKey
 import com.ljyh.mei.source.api.FeatureContribution
 import com.ljyh.mei.constants.ListeningHistoryEnabledKey
 import com.ljyh.mei.constants.LandscapeSearchTopAdjustment
@@ -158,7 +147,6 @@ import com.ljyh.mei.source.api.SourceFeedSection
 import com.ljyh.mei.source.api.SourceItem
 import com.ljyh.mei.source.api.Track
 import com.ljyh.mei.source.api.type
-import com.ljyh.mei.ui.component.globalProfileHeaderAction
 import com.ljyh.mei.ui.component.home.CardExtInfo
 import com.ljyh.mei.ui.component.home.PlaylistCard
 import com.ljyh.mei.ui.component.home.RecommendCard
@@ -307,7 +295,6 @@ fun SourceFeedScreen(
                         categories.map { it.id to it.title },
                         { categoryId = it.takeIf(String::isNotEmpty) },
                     ) else null,
-                    if (isNavigationTab) globalProfileHeaderAction() else null,
                 )
             },
         ) { padding ->
@@ -687,21 +674,16 @@ fun SourceLibraryScreen(
     val available = (provider as? LibraryCapability)?.collections.orEmpty()
     val corePages = sourceLibraryPages(available, preferences?.get(DownloadsEnabledKey) != false)
     val featureRoutes = (provider as? FeatureContribution)?.featureRoutes.orEmpty()
-    val hasPodcasts = Screen.Podcasts.route in featureRoutes && preferences?.get(PodcastsEnabledKey) != false
-    val hasCloud = Screen.CloudMusic.route in featureRoutes && preferences?.get(CloudMusicEnabledKey) != false
     val hasHistory = preferences?.get(ListeningHistoryEnabledKey) != false
     val sourceFeatures = (provider as? SourceFeatureCapability)?.features.orEmpty()
     val hasRadio = "personalRadio" in sourceFeatures["discovery"].orEmpty()
-    val hasListeningRank = Screen.AccountListeningRank in accountDestinations(selectedId, featureRoutes, sourceFeatures)
     val player = LocalPlayerConnection.current
-    val overviewPages = remember(corePages, style, hasPodcasts, hasCloud, hasHistory) {
-        LibraryPage.entries.filter { it in corePages ||
-            it == LibraryPage.Albums && style == LibraryStyle.Default && hasPodcasts ||
-            it == LibraryPage.Podcasts && hasPodcasts || it == LibraryPage.Cloud && hasCloud || it == LibraryPage.History && hasHistory }
+    val overviewPages = remember(corePages, hasHistory) {
+        LibraryPage.entries.filter { it in corePages || it == LibraryPage.History && hasHistory }
     }
-    val pages = remember(overviewPages) { overviewPages.filter { it != LibraryPage.Podcasts } }
+    val pages = remember(overviewPages) { overviewPages }
     val savedDefault = LibraryPage.entries.firstOrNull { it.name == preferences?.get(LibraryDefaultPageKey) }
-    val defaultPage = if (style == LibraryStyle.Default && savedDefault == LibraryPage.Podcasts) LibraryPage.Albums else savedDefault
+    val defaultPage = savedDefault
     val initialPage = category ?: when (initialCollection) {
         LibraryCollection.CREATED_PLAYLISTS, LibraryCollection.SAVED_PLAYLISTS -> LibraryPage.Playlists
         LibraryCollection.SAVED_ALBUMS -> LibraryPage.Albums
@@ -750,7 +732,7 @@ fun SourceLibraryScreen(
     }
     SourceBrowseScrollRequests(listState)
     val categoryOverview = style == LibraryStyle.AppleMusic && category == null && initialCollection == null && !showArtists
-    val hasCoreCollection = collection in available && page !in setOf(LibraryPage.Cloud, LibraryPage.History, LibraryPage.Downloads)
+    val hasCoreCollection = collection in available && page !in setOf(LibraryPage.History, LibraryPage.Downloads)
     val libraryRequest = remember(collection) { SourceContentRequest.Library(collection) }
     val createdLibraryRequest = remember { SourceContentRequest.Library(LibraryCollection.CREATED_PLAYLISTS) }
     LaunchedEffect(collection, page, selectedId, categoryOverview, hasCoreCollection, resolvedCreatedViewModel) {
@@ -774,8 +756,7 @@ fun SourceLibraryScreen(
             horizontalContentPadding = 6.dp, largeTitleHorizontalPadding = 14.dp,
             verticalArrangement = Arrangement.spacedBy(0.dp), backgroundColor = if (colors.isDark) colors.groupedBackground else Color.White,
             onNavigateBack = if (isNavigationTab) null else ({ nav.navigateUp() }), actions = { listOfNotNull(
-                sourceOptionsHeaderAction("source-library-provider", "music.note.list", stringResource(R.string.source_choose), selectedId, choices.map { it.id to it.displayName }, viewModel::selectProvider),
-                if (isNavigationTab) globalProfileHeaderAction() else null) }) {
+                sourceOptionsHeaderAction("source-library-provider", "music.note.list", stringResource(R.string.source_choose), selectedId, choices.map { it.id to it.displayName }, viewModel::selectProvider)) }) {
             overviewPages.forEachIndexed { index, pageItem -> item("source-library-category:${pageItem.name}") {
                 GlasmioListRow(title = stringResource(pageItem.titleRes), leading = { SfIcon(pageItem.symbol, null, tint = colors.accent) },
                     showTopSeparator = index > 0, onClick = { Screen.LibraryCategory.navigate(nav) { addPath(pageItem.name) } })
@@ -805,8 +786,7 @@ fun SourceLibraryScreen(
             onNavigateBack = if (showArtists) ({ showArtists = false }) else if (isNavigationTab) null else ({ nav.navigateUp() }),
             actions = { listOfNotNull(
                 sourceOptionsHeaderAction("source-library-provider", "music.note.list", stringResource(R.string.source_choose), selectedId,
-                    choices.map { it.id to it.displayName }, viewModel::selectProvider),
-                if (isNavigationTab) globalProfileHeaderAction() else null) }) {
+                    choices.map { it.id to it.displayName }, viewModel::selectProvider)) }) {
             if (category == null) item("signed-out-downloads") {
                 GlasmioGroupedList {
                     GlasmioListRow(title = stringResource(R.string.app_tab_library_downloads),
@@ -818,9 +798,7 @@ fun SourceLibraryScreen(
             item("source-library-sign-in") {
                 Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
                     GlasmioCard(modifier = Modifier.padding(24.dp), onClick = {
-                        if (provider is AccountCapability && provider.status == SourceStatus.READY && SourceCapability.ACCOUNT in provider.capabilities) {
-                            Screen.SourceAccount.navigate(nav) { addPath(Uri.encode(selectedId)) }
-                        } else openSourceConfiguration(viewModel.pluginId(selectedId), nav)
+                        openSourceConfiguration(viewModel.pluginId(selectedId), nav)
                     }) {
                         Column(Modifier.padding(horizontal = 28.dp, vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             SfIcon("person.crop.circle", null, size = 42.dp)
@@ -834,19 +812,6 @@ fun SourceLibraryScreen(
     }
     val featureOwner = "$selectedId:${System.identityHashCode(provider)}:${provider?.version.orEmpty()}:${accountRevision.orEmpty()}"
     val online = remember(context) { dagger.hilt.android.EntryPointAccessors.fromApplication(context, SourceLibraryOnlineEntryPoint::class.java) }
-    val mergePodcasts = style == LibraryStyle.Default && category == null && page == LibraryPage.Albums && hasPodcasts && !showArtists
-    val podcastViewModel: PodcastViewModel? = if (mergePodcasts) sourceLibraryFeatureViewModel("library-podcasts:$featureOwner") {
-        PodcastViewModel(online.repository().screen("library-podcasts", selectedId), initialTab = PodcastTab.Subscriptions)
-    } else null
-    val podcastState = podcastViewModel?.state?.collectAsState()?.value
-    LaunchedEffect(podcastViewModel) {
-        podcastViewModel?.selectTab(PodcastTab.Subscriptions)
-        podcastViewModel?.ensureSubscriptionsLoaded()
-    }
-    val cloudViewModel: CloudMusicViewModel? = if (page == LibraryPage.Cloud && !showArtists) sourceLibraryFeatureViewModel("library-cloud:$featureOwner") {
-        CloudMusicViewModel(online.repository().screen("library-cloud", selectedId))
-    } else null
-    val cloudState = cloudViewModel?.state?.collectAsState()?.value
     val historyViewModel: HistoryViewModel? = if (page == LibraryPage.History && !showArtists) sourceLibraryFeatureViewModel("library-history:$featureOwner") {
         HistoryViewModel(online.history(), online.repository().screen("library-history", selectedId))
     } else null
@@ -896,10 +861,6 @@ fun SourceLibraryScreen(
             return false
         }
         return when (page) {
-            LibraryPage.Cloud -> cloudViewModel?.let {
-                it.refresh()
-                it.state.value.isLoading
-            } == true
             LibraryPage.History -> historyViewModel?.let {
                 it.refresh()
                 it.state.value.isRefreshing
@@ -908,13 +869,7 @@ fun SourceLibraryScreen(
                 val coreRefreshing = hasCoreCollection && refreshCollection(viewModel, libraryRequest)
                 val createdRefreshing = needsCreated && resolvedCreatedViewModel != null &&
                     refreshCollection(resolvedCreatedViewModel, createdLibraryRequest)
-                val podcastsRefreshing = podcastViewModel?.let {
-                    it.selectTab(PodcastTab.Subscriptions)
-                    it.refresh()
-                    val podcastStatus = it.state.value
-                    podcastStatus.isSubscriptionsLoading || podcastStatus.isCreatedPodcastsLoading
-                } == true
-                coreRefreshing || createdRefreshing || podcastsRefreshing
+                coreRefreshing || createdRefreshing
             }
         }
     }
@@ -931,16 +886,12 @@ fun SourceLibraryScreen(
     val scrollEdgeState = rememberGlasmioHeaderScrollEdgeState(listState)
     val collapseProvider = remember(collapseState) { { collapseState.value } }
     val scrollEdgeProvider = remember(scrollEdgeState) { { scrollEdgeState.value } }
-    val collectionLoading = combined.loading || ownState.refreshing || extra?.refreshing == true || podcastState?.isSubscriptionsLoading == true ||
-        podcastState?.isLoadingMoreSubscriptions == true || podcastState?.isCreatedPodcastsLoading == true ||
-        podcastState?.isLoadingMoreCreatedPodcasts == true || cloudState?.isLoading == true ||
-        cloudState?.isLoadingMore == true || historyState.isRefreshing
+    val collectionLoading = combined.loading || ownState.refreshing || extra?.refreshing == true || historyState.isRefreshing
     var pullRefreshing by remember(page, collection, featureOwner) { mutableStateOf(false) }
     LaunchedEffect(pullRefreshing, collectionLoading) {
         if (!collectionLoading) pullRefreshing = false
     }
     val emptyText = if (query.text.isNotBlank()) stringResource(R.string.no_search_results) else libraryCollectionEmpty(collection, playlistFilter)
-    val rankAccount = ownState.account ?: extra?.account
     val shareContent = if (
         LocalLibrarySharePresenter.current != null && !landscape &&
         page == LibraryPage.Songs && !showArtists && hasCoreCollection
@@ -974,15 +925,13 @@ fun SourceLibraryScreen(
             sourceOptionsHeaderAction("source-library-provider", "music.note.list", stringResource(R.string.source_choose), selectedId, choices.map { it.id to it.displayName }, viewModel::selectProvider),
             if (LibraryCollection.FOLLOWED_ARTISTS in available && !showArtists) sourceOptionsHeaderAction("source-library-more", "line.3.horizontal.decrease", "媒体库分类", "", listOf("artists" to "关注歌手"), { showArtists = true }) else null,
             if (page == LibraryPage.Playlists && PlaylistEditAction.CREATE in (provider as? PlaylistEditCapability)?.playlistEditActions.orEmpty()) meiloxHeaderAction("source-library-create", "新建歌单", { navigateSourcePlaylistEditor(nav, selectedId) }) { SfIcon("plus", null) } else null,
-            if (page == LibraryPage.Cloud && cloudViewModel != null && cloudState?.canUpload == true) meiloxHeaderAction("source-library-upload", stringResource(R.string.cloud_upload),
-                { cloudViewModel.upload() }, enabled = cloudState?.isUploading != true) { SfIcon("arrow.up.circle.fill", null) } else null,
             if (page == LibraryPage.History && historyState.canClearLocalHistory && historyViewModel != null)
                 meiloxHeaderAction("source-library-clear-history", stringResource(R.string.clear_history), historyViewModel::clearHistory) { SfIcon("trash", null) } else null,
-            if (isNavigationTab) globalProfileHeaderAction(shareContent) else null) }) { contentPadding ->
+        ) }) { contentPadding ->
         Box(Modifier.fillMaxSize()) {
             val columns = (rememberDeviceInfo().screenWidthDp.dp / 180.dp).toInt().coerceAtLeast(2)
             LibraryCollectionRefresh(
-                enabled = hasCoreCollection || mergePodcasts || cloudViewModel != null || historyViewModel != null,
+                enabled = hasCoreCollection || historyViewModel != null,
                 isRefreshing = pullRefreshing && collectionLoading,
                 topPadding = contentPadding.calculateTopPadding(),
                 onRefresh = {
@@ -1014,19 +963,6 @@ fun SourceLibraryScreen(
                     if (page == LibraryPage.Playlists && !showArtists) item("source-library-filter") { GlasmioSegmentedControl(
                         items = listOf("all" to stringResource(R.string.library_filter_all), "created" to stringResource(R.string.library_filter_created), "saved" to stringResource(R.string.library_filter_subscribed)),
                         selected = playlistFilter, onSelected = { playlistFilter = it }, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) }
-                    if (page == LibraryPage.Playlists && !showArtists && query.text.isBlank() && hasListeningRank && rankAccount != null) {
-                        item("source-library-playlist-rank") {
-                            GlasmioGroupedList(Modifier.padding(bottom = 12.dp)) {
-                                GlasmioListRow(title = stringResource(R.string.account_listening_rank), systemName = "chart.bar.xaxis",
-                                    showTopSeparator = false, onClick = {
-                                        Screen.AccountListeningRank.navigate(nav) {
-                                            addPath(Uri.encode(rankAccount.ref.accountId.value))
-                                            addQuery("providerId", Uri.encode(selectedId))
-                                        }
-                                    })
-                            }
-                        }
-                    }
                     if (page == LibraryPage.Songs && !showArtists && filtered.isNotEmpty()) item("source-library-play-all") {
                         LibraryShareIndication(shareContent) {
                             GlasmioGroupedList(Modifier.padding(bottom = 12.dp)) {
@@ -1037,9 +973,7 @@ fun SourceLibraryScreen(
                             }
                         }
                     }
-                    if (page == LibraryPage.Cloud && !showArtists) {
-                        cloudState?.let { libraryCloudItems(it, player, query.text.trim(), ownerKey = cloudViewModel) { cloudViewModel?.loadMore() } }
-                    } else if (page == LibraryPage.History && !showArtists) {
+                    if (page == LibraryPage.History && !showArtists) {
                         libraryHistoryItems(historyState, player, query.text.trim())
                     } else {
                     if (page in setOf(LibraryPage.Playlists, LibraryPage.Songs) && !showArtists && filtered.isNotEmpty()) item("source-library-top-divider") {
@@ -1047,9 +981,6 @@ fun SourceLibraryScreen(
                             thickness = 0.5.dp, color = songListDividerColor())
                     }
                     if (page == LibraryPage.Albums || showArtists) {
-                        if (mergePodcasts && hasCoreCollection) item("source-library-albums-heading") {
-                            Box(Modifier.padding(bottom = 12.dp)) { LibraryCollectionHeading(stringResource(R.string.library_page_albums)) }
-                        }
                         items(filtered.chunked(columns), key = { row -> "source-library-grid:${row.first().ref}" }) { row ->
                             Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                 row.forEach { item -> LibraryGridItem(title = item.title, subtitle = when (item) {
@@ -1114,10 +1045,6 @@ fun SourceLibraryScreen(
                             emptySymbol = if (showArtists) SfSymbol.PersonFilled else page.symbol,
                             trackSkeleton = page == LibraryPage.Songs && !showArtists,
                             onRetry = { refresh() }, onLoadMore = ::more, onConfigure = { openSourceConfiguration(viewModel.pluginId(), nav) })
-                        if (mergePodcasts && podcastViewModel != null && podcastState != null) {
-                            item("source-library-podcasts-heading") { Box(Modifier.padding(bottom = 12.dp)) { LibraryCollectionHeading(stringResource(R.string.library_page_podcasts)) } }
-                            libraryPodcastItems(nav, podcastState, podcastViewModel, query.text.trim(), columns, rowSpacing = 12.dp)
-                        }
                     }
 
                 }
@@ -1155,102 +1082,6 @@ private inline fun <reified T : ViewModel> sourceLibraryFeatureViewModel(key: St
         }
     }
     return androidx.lifecycle.viewmodel.compose.viewModel(key = key, factory = factory)
-}
-
-@Composable
-fun SourceAccountScreen(
-    providerId: String,
-    viewModel: SourceContentViewModel = hiltViewModel(),
-) {
-    val profileViewModel: SourceProfileViewModel = hiltViewModel(LocalActivity.current as ComponentActivity)
-    val state by viewModel.state.collectAsState()
-    val providers by viewModel.providers.collectAsState()
-    val installed by viewModel.installedPlugins.collectAsState()
-    val busy by viewModel.busy.collectAsState()
-    val message by viewModel.message.collectAsState()
-    val provider = providers.firstOrNull { it.id == providerId }
-    val pluginId = installed.firstOrNull { it.manifest.providerId == providerId }?.manifest?.id
-    val nav = LocalNavController.current
-    val bottom = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
-    val account = state.account.takeIf { state.providerId == providerId }
-    LaunchedEffect(providerId) { viewModel.open(SourceContentRequest.Account(providerId)) }
-    LaunchedEffect(providerId, state.providerId, state.loading, state.error, account) {
-        if (state.providerId == providerId && !state.loading && state.error == null &&
-            profileViewModel.state.value.providerId == providerId) profileViewModel.refresh(force = false)
-    }
-
-    MeiloXPinnedListPage(
-        title = provider?.displayName ?: "音源账号",
-        bottomPadding = bottom,
-        onNavigateBack = { nav.navigateUp() },
-        actions = { listOf(meiloxHeaderAction("source-account-refresh", "刷新", viewModel::refresh) { SfIcon("arrow.clockwise", null, size = 22.dp) }) },
-    ) {
-        item("source-account-profile") {
-            GlasmioGroupedList {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    val avatar = account?.avatarUrl
-                    if (avatar.isNullOrBlank()) {
-                        SfIcon("person.crop.circle.fill", null, size = 40.dp, tint = LocalGlassColors.current.secondaryContent)
-                    } else {
-                        AsyncImage(avatar, null, modifier = Modifier.size(40.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-                    }
-                    val name = account?.displayName ?: when {
-                        state.loading || state.providerId != providerId -> "正在加载"
-                        state.error != null && state.error != SourceErrorCode.AUTH_REQUIRED && state.error != SourceErrorCode.AUTH_EXPIRED ->
-                            provider?.displayName ?: "音源账号"
-                        else -> "未登录"
-                    }
-                    AccountNameWithMembership(name, account?.membership)
-                }
-            }
-        }
-        if (state.providerId == providerId && state.loading) item("source-account-loading") { SourceBrowseLoading() }
-        if (state.providerId == providerId) state.error?.let { error ->
-            item("source-account-error") {
-                GlasmioGroupedList {
-                    GlasmioListRow(title = sourceBrowseErrorText(error), trailing = { Text("重试") },
-                        showDisclosure = false, showTopSeparator = false, onClick = viewModel::refresh)
-                }
-            }
-        }
-        item("source-account-settings") {
-            GlasmioGroupedList {
-                GlasmioListRow(title = "配置音源", systemName = "slider.horizontal.3", showTopSeparator = false,
-                    onClick = { openSourceConfiguration(pluginId, nav) })
-                val loginActions = (provider as? SourceFeatureCapability)?.features?.get("login").orEmpty()
-                val wechat = "wechatWebLogin" in loginActions
-                if ("appQrLogin" in loginActions) {
-                    GlasmioListRow(title = stringResource(R.string.source_login_qr), systemName = "qrcode", enabled = !busy,
-                        onClick = { viewModel.login(providerId, "appQrLogin") })
-                } else if (supportsSourceQrLogin(loginActions)) {
-                    SourceQrLoginRow(provider as? ScriptMusicProvider, viewModel.features, !busy, onAuthenticated = viewModel::refresh)
-                }
-                if ("webLogin" in loginActions) {
-                    GlasmioListRow(title = if (wechat) stringResource(R.string.source_login_qq) else "网页登录",
-                        systemName = "globe", enabled = !busy,
-                        onClick = { viewModel.login(providerId, "webLogin") })
-                }
-                if (wechat) {
-                    GlasmioListRow(title = stringResource(R.string.source_login_wechat),
-                        systemName = "qrcode", enabled = !busy,
-                        onClick = { viewModel.login(providerId, "wechatWebLogin") })
-                }
-                if (account != null && pluginId != null) GlasmioListRow(title = "退出登录", systemName = "rectangle.portrait.and.arrow.right",
-                    enabled = !busy, showDisclosure = false, onClick = { viewModel.signOut(providerId) })
-            }
-        }
-    }
-    GlasmioAlertDialog(
-        visible = message != null,
-        onDismissRequest = viewModel::dismissMessage,
-        title = "音源账号",
-        message = message?.let(::sourceBrowseErrorText).orEmpty(),
-        buttons = listOf(GlasmioAlertButtonSpec("好", onClick = viewModel::dismissMessage)),
-    )
 }
 
 private fun LazyListScope.sourceBrowseStatus(

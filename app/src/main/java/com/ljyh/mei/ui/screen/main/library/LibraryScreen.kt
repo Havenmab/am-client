@@ -8,16 +8,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.ljyh.mei.R
-import com.ljyh.mei.constants.LibraryStyle
 import com.ljyh.mei.source.api.LibraryCollection
-import com.ljyh.mei.ui.component.globalProfileHeaderAction
 import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.navigation.ContentFeature
 import com.ljyh.mei.ui.navigation.LibraryPage
 import com.ljyh.mei.ui.navigation.MeiloXLoadingPage
 import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
-import com.ljyh.mei.ui.screen.Screen
 import com.ljyh.mei.ui.screen.search.SourceSearchViewModel
 import com.ljyh.mei.ui.screen.search.sourcePickerHeaderAction
 import com.ljyh.mei.ui.screen.source.SourceLibraryScreen
@@ -26,14 +23,10 @@ import io.github.neoruaa.glasmio.ui.GlasmioListRow
 
 internal fun resolveLibraryDefaultPage(
     value: String,
-    style: LibraryStyle,
     enabledFeatures: Set<ContentFeature>,
 ): LibraryPage? {
     val page = LibraryPage.entries.firstOrNull { it.name == value } ?: return null
-    if (page.requiredFeature != null && page.requiredFeature !in enabledFeatures) return null
-    return if (style == LibraryStyle.Default && page == LibraryPage.Podcasts) {
-        LibraryPage.Albums
-    } else page
+    return page.takeIf { it.requiredFeature == null || it.requiredFeature in enabledFeatures }
 }
 
 @Composable
@@ -61,8 +54,6 @@ fun LibraryScreen(
             }, category = category)
         }
         category == LibraryPage.History -> com.ljyh.mei.ui.screen.history.HistoryScreen(isNavigationTab = isNavigationTab)
-        category == LibraryPage.Podcasts && sourceViewModel.supportsFeatureRoute(providerId, Screen.Podcasts.route) -> com.ljyh.mei.ui.screen.podcast.PodcastScreen(isNavigationTab = isNavigationTab)
-        category == LibraryPage.Cloud && sourceViewModel.supportsFeatureRoute(providerId, Screen.CloudMusic.route) -> com.ljyh.mei.ui.screen.cloud.CloudMusicScreen(isNavigationTab = isNavigationTab)
         else -> MeiloXPinnedListPage(
             title = stringResource(category?.titleRes ?: R.string.app_tab_library),
             bottomPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding(),
@@ -72,7 +63,6 @@ fun LibraryScreen(
                     sourceViewModel.useBrowsePreference()
                     sourceViewModel.selectProvider(id)
                 },
-                if (isNavigationTab) globalProfileHeaderAction() else null,
             ) },
         ) {
             item("source-library-unsupported") { GlasmioGroupedList {

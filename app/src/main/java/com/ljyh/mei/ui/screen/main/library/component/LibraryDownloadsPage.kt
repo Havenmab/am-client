@@ -81,14 +81,12 @@ import com.ljyh.mei.data.model.toMediaItem
 import com.ljyh.mei.data.model.toMediaMetadata
 import com.ljyh.mei.di.AppDatabase
 import com.ljyh.mei.playback.queue.ListQueue
-import com.ljyh.mei.ui.component.globalProfileHeaderAction
 import com.ljyh.mei.ui.component.player.PlayerViewModel
 import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.local.LocalPlayerConnection
 import com.ljyh.mei.ui.navigation.LibraryPage
 import com.ljyh.mei.ui.screen.local.LocalLibraryViewModel
-import com.ljyh.mei.ui.screen.social.NeteaseShareSheet
 import com.ljyh.mei.ui.screen.source.SourcePlaylistPickerSheet
 import com.ljyh.mei.source.api.TrackRef
 import com.ljyh.mei.source.api.TrackRefCodec
@@ -136,7 +134,6 @@ internal fun LibraryDownloadsPage(
     var info by remember { mutableStateOf<Song?>(null) }
     var deleteEntry by remember { mutableStateOf<DownloadLibraryEntry?>(null) }
     var permissionDenied by rememberSaveable { mutableStateOf(false) }
-    var share by remember { mutableStateOf<MediaMetadata?>(null) }
     var playlistTrack by remember { mutableStateOf<TrackRef?>(null) }
     var pendingSystemDelete by remember { mutableStateOf<Song?>(null) }
     val playerViewModel: PlayerViewModel = hiltViewModel()
@@ -194,7 +191,6 @@ internal fun LibraryDownloadsPage(
                     onClick = { sortOpen = true },
                     menuAnchor = sortAnchor,
                 ) { SfIcon("arrow.up.arrow.down", null, size = 18.dp) },
-                if (isNavigationTab) globalProfileHeaderAction() else null,
             )
         },
     ) {
@@ -333,7 +329,6 @@ internal fun LibraryDownloadsPage(
             onDelete = { deleteEntry = entry },
             onMatch = song?.let { { viewModel.openMatch(it) } },
             onInfo = song?.let { { info = it } },
-            onShare = metadata?.let { { share = it } },
             onAddToPlaylist = metadata?.takeIf { playerViewModel.isActionAvailable(MoreAction.ADD_TO_PLAYLIST, it) }?.let { track -> {
                 playlistTrack = track.trackRef
             } },
@@ -342,7 +337,6 @@ internal fun LibraryDownloadsPage(
             onRetry = retryMetadata?.let { { playerViewModel.downloadSong(it, context, retryQuality) } },
         )
     }
-    share?.let { NeteaseShareSheet(it, onDismiss = { share = null }) }
     playlistTrack?.let { SourcePlaylistPickerSheet(it, onDismiss = { playlistTrack = null }) }
     info?.let { song -> LocalFileInfo(song) { info = null } }
     LocalMatchSheet(viewModel)

@@ -15,9 +15,7 @@ import com.ljyh.mei.ui.component.item.TrackMenuAnchorState
 import com.ljyh.mei.ui.component.player.PlayerViewModel
 import com.ljyh.mei.ui.component.playlist.TrackActionMenu
 import com.ljyh.mei.ui.local.LocalNavController
-import com.ljyh.mei.ui.screen.social.NeteaseShareSheet
 import io.github.neoruaa.glasmio.glass.GlasmioMenuAnchorState
-import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
 import io.github.neoruaa.glasmio.ui.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
@@ -67,7 +65,6 @@ internal fun SourceTrackActions(
 ) {
     val context = LocalContext.current
     val playerViewModel: PlayerViewModel = hiltViewModel()
-    var share by remember { mutableStateOf<MediaMetadata?>(null) }
     var playlistTrack by remember { mutableStateOf<TrackRef?>(null) }
     selection?.let { selected ->
         val metadata = selected.first.toMediaMetadata()
@@ -76,20 +73,7 @@ internal fun SourceTrackActions(
                 anchorBounds = selected.second, playerViewModel = playerViewModel, playlist = playlist,
                 menuAnchorState = menuAnchorState?.sourceFor(selected.second),
                 onAddToPlaylist = { playlistTrack = metadata.trackRef },
-                onShare = { onDismiss(); share = metadata },
                 onDownloadTrack = { quality -> playerViewModel.downloadSong(metadata, context, quality) })
-        }
-    }
-    share?.let { metadata ->
-        val presenter = LocalLibrarySharePresenter.current
-        val backdrop = LocalBlurBackdrop.current
-        val presenterBackdrop = if (presenter != null && presenter.backdrop === backdrop && canDetachShareBackdrop != null) {
-            rememberLibraryShareBackdrop(backdrop) {
-                presenter.isIdle() && canDetachShareBackdrop()
-            }
-        } else backdrop
-        CompositionLocalProvider(LocalBlurBackdrop provides presenterBackdrop) {
-            NeteaseShareSheet(metadata, onDismiss = { share = null })
         }
     }
     playlistTrack?.let { SourcePlaylistPickerSheet(it, onDismiss = { playlistTrack = null }) }
@@ -105,7 +89,6 @@ internal fun SourceTrackActions(
     anchorBounds: Rect? = null,
     playerViewModel: PlayerViewModel,
     onAddToPlaylist: () -> Unit,
-    onShare: (() -> Unit)? = null,
     onDownloadTrack: ((MusicQuality) -> Unit)? = null,
     playlist: SourcePlaylist? = null,
     menuAnchorState: GlasmioMenuAnchorState? = null,
@@ -176,7 +159,6 @@ internal fun SourceTrackActions(
             menuAnchorState = menuAnchorState,
             onDismiss = onDismiss,
             onAddToPlaylist = onAddToPlaylist.takeIf { canAdd },
-            onShare = onShare?.takeUnless { metadata.isLocal || metadata.isPodcast },
             onDownloadTrack = onDownloadTrack,
             isCreator = canRemove,
             deleteEnabled = !busy,
