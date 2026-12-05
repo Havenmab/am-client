@@ -263,10 +263,13 @@ class AppleMusicLibraryApi @Inject constructor(
      * A recommendation that cannot be read is skipped rather than failing the page, so one malformed entry
      * cannot blank the whole home screen.
      *
+     * The leading artwork shelf is published as the featured HERO shelf, which is the big card the home
+     * page opens with; every later shelf keeps the layout its own contents imply. A song list is never
+     * featured, because it has no cover a big card could carry.
      */
     private fun recommendationSections(response: JsonObject): List<SourceFeedSection> {
         val usedIds = mutableSetOf<String>()
-        return response.children("data").mapIndexedNotNull { index, recommendation ->
+        val sections = response.children("data").mapIndexedNotNull { index, recommendation ->
             val title = recommendation.child("attributes").text("title") ?: return@mapIndexedNotNull null
             val items = mapper.items(recommendation.relationship("contents"))
                 .distinctBy { it.ref }
@@ -279,6 +282,15 @@ class AppleMusicLibraryApi @Inject constructor(
                 title = title,
                 layout = layoutFor(items),
                 items = items,
+            )
+        }
+        val featured = sections.firstOrNull()?.takeIf {
+            it.layout == SourceFeedLayout.ALBUMS || it.layout == SourceFeedLayout.PLAYLISTS
+        } ?: return sections
+        return sections.map { section ->
+            if (section.id != featured.id) section else section.copy(
+                layout = SourceFeedLayout.HERO,
+                items = section.items.take(FEATURED_SECTION_ITEMS),
             )
         }
     }
@@ -477,6 +489,8 @@ class AppleMusicLibraryApi @Inject constructor(
         const val MAX_SECTION_ITEMS = 30
         /** The host renders one tile per genre, so a drifting payload cannot grow the grid without bound. */
         const val MAX_CATEGORIES = 60
+        /** The featured shelf is an eager row of heavy cards; ten of them are already a long swipe. */
+        const val FEATURED_SECTION_ITEMS = 10
         const val HOME_PREFIX = "home"
         const val DISCOVER_PREFIX = "discover"
         const val HEX_DIGITS = "0123456789abcdef"
