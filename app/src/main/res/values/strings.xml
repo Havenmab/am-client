@@ -1275,6 +1275,11 @@
     <string name="source_empty_discover">Nothing to discover yet</string>
     <string name="source_empty_radio">No radio stations yet</string>
     <string name="source_station_unavailable">Radio playback isn’t available yet</string>
+    <string name="source_station_kind">Radio Station</string>
+    <string name="source_feed_more_like">More Like</string>
+    <string name="source_feed_row_more">More</string>
+    <string name="source_shelf_title">All</string>
+    <string name="source_shelf_empty">Nothing in this shelf yet</string>
     <string name="source_feed_all_genres">All</string>
     <string name="apple_music_account">Apple Music</string>
     <string name="apple_music_account_status">Sign-in status</string>

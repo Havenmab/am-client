@@ -32,6 +32,7 @@ sealed class Screen(val route:String) {
     data object SourcePlaylistCreate:Screen("source/playlist/create")
     data object SourcePlaylistEdit:Screen("source/playlist/edit")
     data object SourcePlaylistPicker:Screen("source/playlist/picker")
+    data object SourceShelf:Screen("source/shelf")
     data object DownloadManage:Screen("download_manage")
     data object LocalMusic:Screen("local_music")
     data object LocalSongList:Screen("local_songs")

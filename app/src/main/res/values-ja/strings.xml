@@ -1271,4 +1271,11 @@
     <string name="source_feed_categories">カテゴリー</string>
     <string name="source_empty_home">おすすめはまだありません</string>
     <string name="source_empty_discover">表示できるコンテンツはまだありません</string>
+    <string name="source_empty_radio">ラジオ局はまだありません</string>
+    <string name="source_station_unavailable">ラジオの再生にはまだ対応していません</string>
+    <string name="source_station_kind">ラジオステーション</string>
+    <string name="source_feed_more_like">似ている作品</string>
+    <string name="source_feed_row_more">その他</string>
+    <string name="source_shelf_title">すべて</string>
+    <string name="source_shelf_empty">この欄にはまだコンテンツがありません</string>
 </resources>

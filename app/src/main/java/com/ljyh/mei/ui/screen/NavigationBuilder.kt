@@ -5,6 +5,7 @@ import com.ljyh.mei.ui.screen.source.SourceArtistCatalogScreen
 import com.ljyh.mei.ui.screen.source.SourceContentScreen
 import com.ljyh.mei.ui.screen.source.SourcePlaylistEditorScreen
 import com.ljyh.mei.ui.screen.source.SourcePlaylistPickerScreen
+import com.ljyh.mei.ui.screen.source.SourceShelfScreen
 
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
@@ -155,6 +156,23 @@ fun NavGraphBuilder.navigationBuilder(
     composable("${Screen.SourcePlaylistEdit.route}/{providerId}/{playlistId}", arguments = listOf(
         navArgument("providerId") { type = NavType.StringType }, navArgument("playlistId") { type = NavType.StringType },
     )) { SourcePlaylistEditorScreen(it.arguments?.getString("providerId").orEmpty(), it.arguments?.getString("playlistId")) }
+    composable(
+        route = "${Screen.SourceShelf.route}/{providerId}/{kind}/{sectionId}?categoryId={categoryId}",
+        arguments = listOf(
+            navArgument("providerId") { type = NavType.StringType },
+            navArgument("kind") { type = NavType.StringType },
+            navArgument("sectionId") { type = NavType.StringType },
+            navArgument("categoryId") { type = NavType.StringType; defaultValue = "" },
+        ),
+    ) { entry ->
+        val kind = FeedKind.entries.firstOrNull { it.name == entry.arguments?.getString("kind") }
+        if (kind == null) MissingSourceContentPage() else SourceShelfScreen(
+            providerId = entry.arguments?.getString("providerId").orEmpty(),
+            kind = kind,
+            categoryId = entry.arguments?.getString("categoryId").orEmpty().takeIf(String::isNotBlank),
+            sectionId = entry.arguments?.getString("sectionId").orEmpty(),
+        )
+    }
     composable("${Screen.SourcePlaylistPicker.route}/{track}", arguments = listOf(navArgument("track") { type = NavType.StringType })) {
         val ref = TrackRefCodec.decode(it.arguments?.getString("track").orEmpty())
         if (ref != null) SourcePlaylistPickerScreen(ref) else MissingSourceContentPage()
@@ -367,6 +385,18 @@ fun navigationEntry(
         path.startsWith("${Screen.SourcePlaylistEdit.route}/") -> {
             val parts = path.substringAfter("${Screen.SourcePlaylistEdit.route}/").split('/')
             if (parts.size == 2) SourcePlaylistEditorScreen(android.net.Uri.decode(parts[0]), android.net.Uri.decode(parts[1])) else MissingSourceContentPage()
+        }
+        path.startsWith("${Screen.SourceShelf.route}/") -> {
+            val parts = path.substringAfter("${Screen.SourceShelf.route}/").split('/')
+            val kind = parts.getOrNull(1)?.let { name -> FeedKind.entries.firstOrNull { it.name == name } }
+            val categoryId = route.substringAfter("categoryId=", "").substringBefore('&')
+                .takeIf(String::isNotBlank)?.let { android.net.Uri.decode(it) }
+            if (parts.size == 3 && kind != null) SourceShelfScreen(
+                providerId = android.net.Uri.decode(parts[0]),
+                kind = kind,
+                categoryId = categoryId,
+                sectionId = android.net.Uri.decode(parts[2]),
+            ) else MissingSourceContentPage()
         }
         path.startsWith("${Screen.SourcePlaylistPicker.route}/") -> {
             val ref = TrackRefCodec.decode(android.net.Uri.decode(path.substringAfter("${Screen.SourcePlaylistPicker.route}/")))
