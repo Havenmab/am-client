@@ -47,9 +47,6 @@ import com.ljyh.mei.constants.MeshSubdivisionKey
 import com.ljyh.mei.constants.NormalLyricTextWeightKey
 import com.ljyh.mei.constants.NormalLyricTextSizeKey
 import com.ljyh.mei.constants.OriginalCoverKey
-import com.ljyh.mei.constants.LibraryStyle
-import com.ljyh.mei.constants.LibraryStyleKey
-import com.ljyh.mei.constants.LibraryDefaultPageKey
 import com.ljyh.mei.constants.HorizontalSafeAreaEnabledKey
 import com.ljyh.mei.constants.BottomFloatingContentExtraSpacingKey
 import com.ljyh.mei.constants.DefaultBottomFloatingContentExtraSpacing
@@ -58,8 +55,6 @@ import com.ljyh.mei.constants.GlassHdrEffectsKey
 import com.ljyh.mei.constants.LiquidGlassEnabledKey
 import com.ljyh.mei.constants.ReduceTransparencyKey
 import com.ljyh.mei.constants.PredictiveBackAnimationEnabledKey
-import com.ljyh.mei.constants.DownloadsEnabledKey
-import com.ljyh.mei.constants.ListeningHistoryEnabledKey
 import com.ljyh.mei.constants.PlayerKeepScreenOnKey
 import com.ljyh.mei.constants.PlaylistCoverStyle
 import com.ljyh.mei.constants.PlaylistCoverStyleKey
@@ -77,8 +72,6 @@ import io.github.neoruaa.glasmio.ui.GlasmioPopUpButton
 import io.github.neoruaa.glasmio.core.IosTypography
 import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
-import com.ljyh.mei.ui.navigation.ContentFeature
-import com.ljyh.mei.ui.navigation.LibraryPage
 import com.ljyh.mei.utils.rememberEnumPreference
 import com.ljyh.mei.utils.rememberPreference
 import io.github.neoruaa.glasmio.glass.render.isRuntimeShaderSupported
@@ -100,8 +93,6 @@ fun AppearanceSettings(
     var showColorPicker by remember { mutableStateOf(false) }
     val (playlistStyle, setPlaylistStyle) = rememberEnumPreference(PlaylistCoverStyleKey, PlaylistCoverStyle.Combination)
     val (playlistHeader, setPlaylistHeader) = rememberPreference(PlaylistTrackTableHeaderKey, false)
-    val (libraryStyle, setLibraryStyle) = rememberEnumPreference(LibraryStyleKey, LibraryStyle.Default)
-    val (libraryDefaultPage, setLibraryDefaultPage) = rememberPreference(LibraryDefaultPageKey, "")
     val (horizontalSafeAreaEnabled, setHorizontalSafeAreaEnabled) =
         rememberPreference(HorizontalSafeAreaEnabledKey, true)
     val (bottomFloatingExtraSpacing, setBottomFloatingExtraSpacing) =
@@ -112,19 +103,6 @@ fun AppearanceSettings(
     val (reduceTransparency, setReduceTransparency) = rememberPreference(ReduceTransparencyKey, false)
     val (predictiveBackAnimation, setPredictiveBackAnimation) =
         rememberPreference(PredictiveBackAnimationEnabledKey, true)
-    val downloadsEnabled by rememberPreference(DownloadsEnabledKey, true)
-    val historyEnabled by rememberPreference(ListeningHistoryEnabledKey, true)
-    val libraryDefaultPages = LibraryPage.entries.filter { page ->
-        when (page.requiredFeature) {
-            ContentFeature.Downloads -> downloadsEnabled
-            ContentFeature.ListeningHistory -> historyEnabled
-            null -> true
-        }
-    }.map(LibraryPage::name)
-    val displayedLibraryDefaultPage = when {
-        libraryDefaultPage in libraryDefaultPages -> libraryDefaultPage
-        else -> ""
-    }
     val (keepScreenOn, setKeepScreenOn) = rememberPreference(PlayerKeepScreenOnKey, false)
     val (originalCover, setOriginalCover) = rememberPreference(OriginalCoverKey, false)
     val (progressStyle, setProgressStyle) = rememberEnumPreference(ProgressBarStyleKey, ProgressBarStyle.LINEAR)
@@ -217,26 +195,6 @@ fun AppearanceSettings(
                     "arrow.uturn.backward.circle",
                     predictiveBackAnimation,
                     setPredictiveBackAnimation,
-                )
-            }
-        }
-        item {
-            SettingsGroup(stringResource(R.string.app_tab_library)) {
-                AppearanceChoice(
-                    R.string.appearance_library_style, "music.note.list", libraryStyle, LibraryStyle.entries,
-                    { if (it == LibraryStyle.AppleMusic) "Apple Music" else stringResource(R.string.appearance_accent_default) },
-                    setLibraryStyle,
-                )
-                AppearanceChoice(
-                    R.string.appearance_library_default_page,
-                    "music.note.list",
-                    displayedLibraryDefaultPage,
-                    listOf("") + libraryDefaultPages,
-                    { value ->
-                        LibraryPage.entries.firstOrNull { it.name == value }?.let { stringResource(it.titleRes) }
-                            ?: stringResource(R.string.appearance_accent_default)
-                    },
-                    setLibraryDefaultPage,
                 )
             }
         }
