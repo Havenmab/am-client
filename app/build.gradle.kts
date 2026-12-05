@@ -237,6 +237,7 @@ dependencies {
     implementation(libs.coil.core)
     implementation(libs.coil.gif)
     implementation(libs.coil.network.okhttp)
+    implementation(libs.gson)
     implementation(libs.kotlinx.coroutines.guava)
     ksp(libs.androidx.room.compiler)
 
