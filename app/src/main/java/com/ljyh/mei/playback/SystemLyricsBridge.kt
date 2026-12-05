@@ -11,10 +11,9 @@ import com.ljyh.mei.constants.SystemLyricsEnabledKey
 import com.ljyh.mei.constants.BluetoothLyricsEnabledKey
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.data.model.metadata
-import com.ljyh.mei.ui.model.LyricData
 import com.ljyh.mei.utils.dataStore
 import com.ljyh.mei.utils.lyric.LyricManager
-import com.ljyh.mei.utils.lyric.lyricStorageKey
+import io.github.zennmn.lyrickt.LyricSong
 import io.github.proify.lyricon.provider.LyriconFactory
 import io.github.proify.lyricon.provider.LyriconProvider
 import io.github.proify.lyricon.provider.service.addConnectionListener
@@ -47,7 +46,7 @@ internal class SystemLyricsBridge(
     private var displayTranslation = true
     private var displayRoma = true
     private var metadata: MediaMetadata? = null
-    private var publishedLyrics: LyricData? = null
+    private var publishedLyrics: LyricSong? = null
     private var generation = 0L
 
     init {
@@ -93,7 +92,7 @@ internal class SystemLyricsBridge(
                 }
         }
         scope.launch {
-            lyricManager.lyricData.collect {
+            lyricManager.state.collect {
                 if (enabled) publishLyrics()
                 if (bluetoothLyricsEnabled) syncBluetoothLyrics()
             }
@@ -164,11 +163,10 @@ internal class SystemLyricsBridge(
             return
         }
         if (player.currentMediaItem?.mediaId != current.id.toString()) return
-        if (lyricManager.songId != current.id.toString()) return
-        val data = lyricManager.lyricData.value
-        if (!force && publishedLyrics === data) return
-        publishedLyrics = data
-        val song = current.toSystemLyricSong(data)
+        val lyrics = lyricManager.state.value.song
+        if (!force && publishedLyrics === lyrics) return
+        publishedLyrics = lyrics
+        val song = current.toSystemLyricSong(lyrics)
         superLyricPublisher.setSong(song, current.album.title, displayTranslation, displayRoma)
         colorOsPublisher.setLyrics(
             current.id.toString(),
@@ -194,8 +192,7 @@ internal class SystemLyricsBridge(
             colorOsPublisher.setExternalLyrics(null, null)
             return
         }
-        val data = lyricManager.lyricData.value.takeIf { lyricManager.songId == current.lyricStorageKey() }
-        val lines = current.toSystemLyricSong(data).lyrics.orEmpty()
+        val lines = current.toSystemLyricSong(lyricManager.state.value.song).lyrics.orEmpty()
         bluetoothLyricsJob = scope.launch {
             while (isActive && player.currentMediaItem?.mediaId == item.mediaId) {
                 val position = player.currentPosition.coerceAtLeast(0L)

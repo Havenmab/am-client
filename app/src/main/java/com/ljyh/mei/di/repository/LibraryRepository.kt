@@ -172,13 +172,6 @@ class ColorRepository @Inject constructor(private val colorDao: ColorDao) {
     }
 }
 
-class QQSongRepository @Inject constructor(private val qqSongDao: com.ljyh.mei.di.dao.QQSongDao) {
-    fun getQQSong(id: String): Flow<com.ljyh.mei.data.model.room.QQSong?> = qqSongDao.getSong(id)
-    suspend fun insertSong(song: com.ljyh.mei.data.model.room.QQSong) = qqSongDao.insertSong(song)
-    suspend fun deleteSongById(id: String) = qqSongDao.deleteSongById(id)
-    suspend fun deleteAll() = qqSongDao.deleteAll()
-}
-
 class LikeRepository @Inject constructor(private val likeDao: LikeDao) {
     suspend fun getLike(id: String): Like? = likeDao.getLike(id)
     suspend fun getAllLike(): List<Like> = likeDao.getALlLike()
@@ -227,9 +220,9 @@ class AlbumsRepository @Inject constructor(private val dao: AlbumsDao) {
 }
 
 class CachedLyricRepository @Inject constructor(private val dao: CachedLyricDao) {
-    fun get(songId: String): Flow<CachedLyric?> = dao.get(songId)
+    suspend fun get(trackId: String, sourceId: String): CachedLyric? = dao.get(trackId, sourceId)
     suspend fun insert(lyric: CachedLyric) = dao.insert(lyric)
-    suspend fun delete(songId: String) = dao.delete(songId)
+    suspend fun delete(trackId: String, sourceId: String) = dao.delete(trackId, sourceId)
     suspend fun deleteOld(before: Long) = dao.deleteOld(before)
     suspend fun deleteAll() = dao.deleteAll()
 }

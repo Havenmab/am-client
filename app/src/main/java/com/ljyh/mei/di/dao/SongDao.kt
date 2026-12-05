@@ -6,7 +6,6 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import androidx.room.Upsert
-import com.ljyh.mei.data.model.room.QQSong
 import com.ljyh.mei.data.model.room.Song
 import com.ljyh.mei.data.model.room.SourceType
 import kotlinx.coroutines.flow.Flow
@@ -111,19 +110,4 @@ interface SongDao {
 
     @Query("DELETE FROM song WHERE id = :id")
     suspend fun deleteById(id: String)
-}
-
-@Dao
-interface QQSongDao {
-    @Query("SELECT * FROM qqSong where id=:id")
-    fun getSong(id: String): Flow<QQSong?>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertSong(qqSong: QQSong)
-
-    @Query("DELETE FROM qqSong WHERE id = :id")
-    suspend fun deleteSongById(id: String)
-
-    @Query("DELETE FROM qqSong")
-    suspend fun deleteAll()
 }

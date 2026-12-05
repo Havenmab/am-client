@@ -47,7 +47,7 @@ internal class FlymeStatusBarLyricsPublisher(
                 }
         }
         scope.launch {
-            lyricManager.lyricData.collect {
+            lyricManager.state.collect {
                 if (enabled) syncLyrics()
             }
         }
@@ -84,10 +84,8 @@ internal class FlymeStatusBarLyricsPublisher(
     }
 
     private fun syncLyrics() {
-        song = metadata?.takeIf {
-            player.currentMediaItem?.mediaId == it.id.toString() &&
-                lyricManager.songId == it.id.toString()
-        }?.toSystemLyricSong(lyricManager.lyricData.value)
+        song = metadata?.takeIf { player.currentMediaItem?.mediaId == it.id.toString() }
+            ?.toSystemLyricSong(lyricManager.state.value.song)
         restartUpdates()
     }
 

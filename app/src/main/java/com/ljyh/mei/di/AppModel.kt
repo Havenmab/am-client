@@ -10,8 +10,9 @@ import com.ljyh.mei.di.repository.HistoryRepository
 import com.ljyh.mei.di.repository.LikeRepository
 import com.ljyh.mei.di.repository.LocalPlaylistRepository
 import com.ljyh.mei.di.repository.PlaylistSongCrossRefRepository
-import com.ljyh.mei.di.repository.QQSongRepository
 import com.ljyh.mei.di.repository.SongRepository
+import com.ljyh.mei.source.lyrics.LyricTextCache
+import com.ljyh.mei.source.lyrics.RoomLyricTextCache
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -40,10 +41,6 @@ object AppModule {
         SongRepository(db.songDao())
 
     @Provides
-    fun provideQQSongDao(db: AppDatabase): QQSongRepository =
-        QQSongRepository(db.qqSongDao())
-
-    @Provides
     fun providePlaylistDao(db: AppDatabase): LocalPlaylistRepository =
         LocalPlaylistRepository(db.playlistDao())
 
@@ -66,6 +63,10 @@ object AppModule {
     @Provides
     fun provideCachedLyricDao(db: AppDatabase): CachedLyricRepository =
         CachedLyricRepository(db.cachedLyricDao())
+
+    @Provides @Singleton
+    fun provideLyricTextCache(db: AppDatabase): LyricTextCache =
+        RoomLyricTextCache(db.cachedLyricDao())
 
     @Provides @Singleton
     fun provideGson(): Gson = Gson()

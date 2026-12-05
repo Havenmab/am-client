@@ -22,13 +22,10 @@ import com.hchen.superlyricapi.model.Line
 import com.hchen.superlyricapi.model.Lyric
 import com.hchen.superlyricapi.model.Word
 import com.ljyh.mei.data.model.MediaMetadata as SongMetadata
-import com.ljyh.mei.ui.model.LyricData
-import com.ljyh.mei.ui.model.LyricSource
-import com.mocharealm.accompanist.lyrics.core.model.SyncedLyrics
-import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeAlignment
-import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeLine
-import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeSyllable
-import com.mocharealm.accompanist.lyrics.core.model.synced.SyncedLine
+import io.github.zennmn.lyrickt.LyricLine
+import io.github.zennmn.lyrickt.LyricSong
+import io.github.zennmn.lyrickt.LyricToken
+import io.github.zennmn.lyrickt.LyricVoice
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -87,12 +84,12 @@ class SystemLyricsBridgeTest {
             duration = 12_000,
             album = SongMetadata.Album(id = 1, title = "Example album"),
         )
-        val lines = LyricData(
-            source = LyricSource.NetEaseCloudMusic,
-            lyricLine = SyncedLyrics(lines = listOf(
-                SyncedLine("First\nline", "First translation", 1_000, 2_000),
-                SyncedLine("Second line", null, 2_000, 3_000),
-            )),
+        val lines = LyricSong(
+            timing = "Line",
+            lines = listOf(
+                LyricLine(begin = 1_000L, end = 2_000L, main = LyricVoice(text = "First\nline", translation = "First translation")),
+                LyricLine(begin = 2_000L, end = 3_000L, main = LyricVoice(text = "Second line")),
+            ),
         )
         val linePayload = JSONObject(requireNotNull(metadata.toSystemLyricSong(lines)
             .toColorOsLyricInfo(context.packageName, 7)))
@@ -103,41 +100,45 @@ class SystemLyricsBridgeTest {
         assertEquals("48", linePayload.getString("songId"))
         assertEquals(7L, linePayload.getLong("sessionGeneration"))
 
-        val karaoke = LyricData(
-            isVerbatim = true,
-            source = LyricSource.NetEaseCloudMusic,
-            lyricLine = SyncedLyrics(lines = listOf(
-                KaraokeLine.MainKaraokeLine(
-                    syllables = listOf(KaraokeSyllable("Hello ", 1_000, 1_400), KaraokeSyllable("world", 1_400, 2_000)),
-                    translation = "Translation",
-                    phonetic = "Pronunciation",
-                    alignment = KaraokeAlignment.Start,
-                    start = 1_000,
-                    end = 2_000,
+        val karaoke = LyricSong(
+            timing = "Word",
+            lines = listOf(
+                LyricLine(
+                    begin = 1_000L,
+                    end = 2_000L,
+                    main = LyricVoice(
+                        text = "Hello world",
+                        tokens = listOf(LyricToken(1_000L, 1_400L, "Hello "), LyricToken(1_400L, 2_000L, "world")),
+                        translation = "Translation",
+                        pronunciation = "Pronunciation",
+                    ),
                 ),
-            )),
+            ),
         )
         val karaokeSong = metadata.toSystemLyricSong(karaoke)
         val karaokePayload = JSONObject(requireNotNull(karaokeSong.toColorOsLyricInfo(context.packageName, 8)))
         assertEquals("[00:01.000]Hello world\n", karaokePayload.getString("lyric"))
         assertEquals("[00:01.000]<00:01.000>Hello <00:01.400>world<00:02.000>\n", karaokePayload.getString("rawLyric"))
         assertEquals("[00:01.000]Translation\n", karaokePayload.getString("translationLyric"))
-        val pronunciationOnly = metadata.toSystemLyricSong(karaoke.copy(lyricLine = SyncedLyrics(lines = listOf(
-            (karaoke.lyricLine!!.lines.single() as KaraokeLine.MainKaraokeLine).copy(translation = null),
-        ))))
+        val pronunciationOnly = metadata.toSystemLyricSong(
+            karaoke.copy(lines = karaoke.lines.map { it.copy(main = it.main.copy(translation = "")) }),
+        )
         assertFalse(JSONObject(requireNotNull(pronunciationOnly.toColorOsLyricInfo(context.packageName, 8)))
             .has("translationLyric"))
 
-        listOf(null, lines.copy(source = LyricSource.Loading), lines.copy(isPureMusic = true)).forEach { data ->
+        listOf(null, LyricSong()).forEach { data ->
             val empty = JSONObject(requireNotNull(metadata.toSystemLyricSong(data)
                 .toColorOsLyricInfo(context.packageName, 9)))
             assertTrue(empty.getBoolean("noLyric"))
             assertEquals("", empty.getString("lyric"))
             assertFalse(empty.has("translationLyric"))
         }
-        assertNull(metadata.toSystemLyricSong(lines.copy(lyricLine = SyncedLyrics(lines = listOf(
-            SyncedLine("x".repeat(128 * 1024), null, 0, 1_000),
-        )))).toColorOsLyricInfo(context.packageName, 10))
+        assertNull(metadata.toSystemLyricSong(
+            LyricSong(
+                timing = "Line",
+                lines = listOf(LyricLine(begin = 0L, end = 1_000L, main = LyricVoice(text = "x".repeat(128 * 1024)))),
+            ),
+        ).toColorOsLyricInfo(context.packageName, 10))
     }
 
     @Test

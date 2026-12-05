@@ -115,7 +115,6 @@ import com.ljyh.mei.playback.queue.Queue
 import com.ljyh.mei.utils.CoilBitmapLoader
 import com.ljyh.mei.utils.dataStore
 import com.ljyh.mei.utils.get
-import com.ljyh.mei.utils.lyric.lyricStorageKey
 import com.ljyh.mei.utils.toEnum
 import com.ljyh.mei.widget.MusicWidgets
 import com.ljyh.mei.widget.WidgetLyrics
@@ -208,7 +207,7 @@ class MusicService : MediaLibraryService(),
     private var widgetLyricsJob: Job? = null
     private var widgetProgressJob: Job? = null
     private var widgetQueueCommandJob: Job? = null
-    private var widgetLyricTrack: Pair<String, String>? = null
+    private var widgetLyricTrack: String? = null
     private val widgetLyricClock = MutableStateFlow(0L)
     private lateinit var playbackPersistence: PlaybackPersistence
     private var isRestoringPlayback = true
@@ -680,27 +679,23 @@ class MusicService : MediaLibraryService(),
     private fun syncWidgetLyrics() {
         val item = player.currentMediaItem
         val track = item?.metadata
-        val key = if (item != null && track != null && MusicWidgets.hasLyricsWidgets(this)) {
-            item.mediaId to track.lyricStorageKey()
-        } else null
+        val key = if (item != null && track != null && MusicWidgets.hasLyricsWidgets(this)) item.mediaId else null
         if (key != widgetLyricTrack) {
             widgetLyricsJob?.cancel()
             widgetLyricsJob = null
             widgetLyricTrack = key
             if (key != null && track != null) {
-                val (mediaId, lyricKey) = key
                 lyricManager.loadLyrics(track)
-                val lines = lyricManager.lyricData.map { data ->
-                    if (lyricManager.songId == lyricKey) track.toSystemLyricSong(data).lyrics.orEmpty()
-                    else emptyList()
+                val lines = lyricManager.state.map { state ->
+                    track.toSystemLyricSong(state.song).lyrics.orEmpty()
                 }
                 widgetLyricsJob = scope.launch {
                     combine(lines, widgetLyricClock) { currentLines, _ -> currentLines }.collectLatest { currentLines ->
-                        while (player.currentMediaItem?.mediaId == mediaId && lyricManager.songId == lyricKey) {
+                        while (player.currentMediaItem?.mediaId == key) {
                             val position = player.currentPosition.coerceAtLeast(0L)
                             val line = currentLines.indexOfLast { it.begin <= position }
                             MusicWidgets.publishLyrics(
-                                this@MusicService, mediaId,
+                                this@MusicService, key,
                                 WidgetLyrics(
                                     currentLines.getOrNull(line - 1)?.text?.take(300),
                                     currentLines.getOrNull(line)?.text?.take(300),

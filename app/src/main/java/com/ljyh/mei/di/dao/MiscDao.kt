@@ -177,14 +177,14 @@ interface AlbumsDao {
 
 @Dao
 interface CachedLyricDao {
-    @Query("SELECT * FROM cached_lyric WHERE songId = :songId")
-    fun get(songId: String): Flow<CachedLyric?>
+    @Query("SELECT * FROM cached_lyric WHERE trackId = :trackId AND sourceId = :sourceId")
+    suspend fun get(trackId: String, sourceId: String): CachedLyric?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(lyric: CachedLyric)
 
-    @Query("DELETE FROM cached_lyric WHERE songId = :songId")
-    suspend fun delete(songId: String)
+    @Query("DELETE FROM cached_lyric WHERE trackId = :trackId AND sourceId = :sourceId")
+    suspend fun delete(trackId: String, sourceId: String)
 
     @Query("DELETE FROM cached_lyric WHERE updatedAt < :before")
     suspend fun deleteOld(before: Long)

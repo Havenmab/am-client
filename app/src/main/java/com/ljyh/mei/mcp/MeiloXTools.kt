@@ -126,12 +126,14 @@ internal class MeiloXTools @Inject constructor(
             checkPermission()
             val item = service.player.currentMediaItem ?: return@use null
             val manager = lyrics.get()
-            val data = manager.lyricData.value.takeIf { manager.songId == item.mediaId }
+            // The manager publishes its loading state synchronously, so a foreign track never keeps its lyrics.
+            item.metadata?.let { manager.loadLyrics(it) }
+            val song = manager.state.value.song
             val position = service.player.currentPosition
-            Triple(item, data, position)
+            Triple(item, song, position)
         } ?: return JsonObject()
-        val (item, data, position) = snapshot
-        val lines = item.metadata?.toSystemLyricSong(data)?.lyrics.orEmpty()
+        val (item, song, position) = snapshot
+        val lines = item.metadata?.toSystemLyricSong(song)?.lyrics.orEmpty()
         val slice = lines.asSequence().drop(page.offset).take(page.limit).map { line ->
             jsonObject {
                 addProperty("startMs", line.begin)
