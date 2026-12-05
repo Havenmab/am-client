@@ -171,6 +171,9 @@ private fun AppleMusicLoginPage(failure: Boolean, onClose: () -> Unit, onToken: 
 private fun loginWebView(context: Context): WebView = WebView(context).apply {
     settings.javaScriptEnabled = true
     settings.domStorageEnabled = true
+    // Apple serves its full web player only to browsers it recognises, and the same UA is used against
+    // amp-api, so the page and the API agree on who is asking.
+    settings.userAgentString = APPLE_MUSIC_USER_AGENT
     settings.allowFileAccess = false
     settings.allowContentAccess = false
     settings.setSupportMultipleWindows(false)
