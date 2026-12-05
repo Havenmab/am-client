@@ -308,6 +308,8 @@ class AppleMusicLibraryApi @Inject constructor(
         "limit" to page.limit.toString(),
         // The seed of a "more like ..." shelf arrives inline, saving one catalog round trip per shelf.
         "include[personal-recommendation]" to PRIMARY_CONTENT,
+        // Only this endpoint localizes its titles; the editorial pills come from the storefront editors.
+        "l" to feedLanguage(),
     )
 
     /** This endpoint accepts only the +HH:MM form here; minutes or a zone name are rejected. */
