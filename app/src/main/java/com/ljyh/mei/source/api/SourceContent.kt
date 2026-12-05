@@ -83,7 +83,7 @@ sealed interface SourceItem {
     }
 }
 
-enum class FeedKind(val operation: String) { HOME("feed.home"), DISCOVER("feed.discover") }
+enum class FeedKind(val operation: String) { HOME("feed.home"), DISCOVER("feed.discover"), RADIO("feed.radio") }
 enum class SourceFeedLayout { HERO, PLAYLISTS, TRACKS, ALBUMS, ARTISTS, GRID }
 data class SourceCategory(val id: String, val title: String)
 /** Source-owned card actions use shared navigation and playback, never platform resource codes. */

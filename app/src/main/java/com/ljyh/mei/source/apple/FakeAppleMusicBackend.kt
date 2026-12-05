@@ -166,6 +166,7 @@ class FakeAppleMusicBackend @Inject constructor() : AppleMusicBackend {
         return when (kind) {
             FeedKind.HOME -> SourceFeedPage(listOf(homeRecent(), homeReleases()))
             FeedKind.DISCOVER -> SourceFeedPage(listOf(discoverMixes(), discoverArtists()))
+            FeedKind.RADIO -> SourceFeedPage(listOf(radioStations(), radioHighlights()))
         }
     }
 
@@ -340,6 +341,38 @@ class FakeAppleMusicBackend @Inject constructor() : AppleMusicBackend {
                 title = artist.name,
                 artworkUrl = artist.artworkUrl,
                 target = SourceFeedTarget.Content(artist.ref),
+            )
+        },
+    )
+
+    private fun radioStations() = SourceFeedSection(
+        id = "fake-radio-stations",
+        title = "Stations",
+        layout = SourceFeedLayout.PLAYLISTS,
+        items = playlists.map { SourceItem.PlaylistItem(it) },
+        cards = playlists.map { playlist ->
+            SourceFeedCard(
+                id = "fake-radio-station-" + playlist.ref.playlistId,
+                title = playlist.title,
+                artworkUrl = playlist.artworkUrl,
+                subtitle = playlist.subtitle.orEmpty(),
+                target = SourceFeedTarget.Content(playlist.ref),
+            )
+        },
+    )
+
+    private fun radioHighlights() = SourceFeedSection(
+        id = "fake-radio-highlights",
+        title = "Live Radio Picks",
+        layout = SourceFeedLayout.ALBUMS,
+        items = albums.map { SourceItem.AlbumItem(it) },
+        cards = albums.map { album ->
+            SourceFeedCard(
+                id = "fake-radio-highlight-" + album.ref.albumId,
+                title = album.title,
+                artworkUrl = album.artworkUrl,
+                subtitle = album.artists.joinToString { it.name },
+                target = SourceFeedTarget.Content(album.ref),
             )
         },
     )
