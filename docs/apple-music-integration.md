@@ -2,7 +2,20 @@
 
 状态：M0 铺路、M1 接缝骨架、以及**真实接入**（网页登录 + amp-api 读取）已落地（2026-12-05，
 分支 `feat/apple-m0-m1`）。真实播放（整首）仍等 CDM 解密路径；当前只能播 30 秒未加密预览。
-CI：run `47488821160` 绿（含 Hilt 装配、web 包、登录路由与 developer token 修复）。
+CI：run `47495678353` 绿（顶栏、资料库根页面、新发现瓷砖、主页卡片）；上一轮 `47493986943` 是封面修复。
+
+### 页面布局（2026-12-05 落地，对齐原版 Apple Music）
+
+| 页面 | 现状 | 数据与未验证项 |
+|---|---|---|
+| 顶栏 | 竖屏一行：标签胶囊（主页 / 新发现 / 广播 / 资料库 + 搜索）+ 账户图标贴右上角；标题行在其下 | — |
+| 主页 | 首个封面货架作为首屏大卡（卡内标题 + 卡片下方标题/艺人）；分节标题带箭头；货架为方形封面 + 标题 + 副标题；不再有问候语 | `/v1/me/recommendations` 的第一个 ALBUMS/PLAYLISTS 分节改 HERO，取前 10 条 |
+| 新发现 | 顶部曲风瓷砖网格（手机 2 列、平板最多 6 列，渐变底色按曲风 id 固定），第一块"全部"；点曲风后榜单带 `genre` 参数 | `/v1/catalog/{sf}/genres` 的返回形状、`charts` 的 `genre` 参数都未实测：读不到就不显示瓷砖，参数被拒退回不过滤的榜单 |
+| 资料库 | 根页面 = 分类行（播放列表 / 艺人 / 专辑 / 歌曲 / 已下载 / 最近播放）+ "最近添加"网格 | "最近添加"用 `/v1/me/library/albums` 第一页，是否按添加时间排序未验证；`/v1/me/library/recently-added` 仍未接 |
+| 广播 | 空页 | 没有"列出所有电台"的端点；拼装需要 `/v1/me/recommendations` 里电台/节目资源的真实 `type` 与字段名 |
+| 封面 | `artworkUrl()` 之前多读了一层 `attributes`，所有图片为空；已修并加回归测试 `AppleMusicMapperTest` | 库歌单仍无 `attributes.artwork`，显示占位图 |
+
+设置变化：原"资料库样式""资料库默认页面"两个设置在根页面改版后失效，已从外观设置里删除。
 ### 官方 App 那几个页面能不能用 amp-api 取到（2026-12-05 实测）
 
 | 页面 | 结论 | 证据 |
@@ -11,7 +24,7 @@ CI：run `47488821160` 绿（含 Hilt 装配、web 包、登录路由与 develop
 | 资料库：「最近添加」 | ✅ 存在，未接 | `/v1/me/library/recently-added`（无 user token 时 403，说明端点存在）|
 | 资料库：已下载 / 电视和影片 | ❌ | 前者是本地的，后者属 music-videos，未接 |
 | 广播（Apple Music Radio / Radio Episodes / Takeover） | ❌ 无法列表 | `/v1/catalog/{sf}/stations?ids=` 只能按 id 查（200 但空）；`stations`/`radio`/`rooms`/`browse` 全 400，没有「列出所有电台」的目录端点 |
-| 新发现（Replay / Hits / Concerts / Spatial / DJ Mixes / 曲风网格） | ⚠️ 只能是拼装 | 那页是编辑运营的导航网格，各 tile 对应网页路由；API 只给 `/v1/catalog/{sf}/genres`（200，33 个曲风，无封面）与 charts。要还原只能「自建入口 + 曲风网格 + charts」 |
+| 新发现（Replay / Hits / Concerts / Spatial / DJ Mixes / 曲风网格） | ⚠️ 拼装（已落地：曲风网格 + charts） | 那页是编辑运营的导航网格，各 tile 对应网页路由；API 只给 `/v1/catalog/{sf}/genres`（200，33 个曲风，无封面）与 charts。要还原只能「自建入口 + 曲风网格 + charts」 |
 | 首页推荐 / 为你打造 | ✅ 已实现 | `/v1/me/recommendations`；失败降级到公开 charts |
 
 性能（2026-12-05 用户反馈「慢」）：首页原本按 `next` 连续拉最多 10 页才渲染（ViewModel 的 HOME 循环），
