@@ -1,16 +1,12 @@
 package com.ljyh.mei.data.model.room
 
 import androidx.room.Entity
-import androidx.room.PrimaryKey
 
-@Entity(tableName = "cached_lyric")
+/** 一个来源返回的原始 TTML，按曲目和来源分区。 */
+@Entity(tableName = "cached_lyric", primaryKeys = ["trackId", "sourceId"])
 data class CachedLyric(
-    @PrimaryKey val songId: String,
-    val content: String,
-    val translation: String?,
-    val isVerbatim: Boolean,
-    val isPureMusic: Boolean,
-    val sourceName: String,
-    val parserType: String,
-    val updatedAt: Long
+    val trackId: String,
+    val sourceId: String,
+    val ttml: String,
+    val updatedAt: Long,
 )

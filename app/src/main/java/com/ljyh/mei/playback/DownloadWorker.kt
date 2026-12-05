@@ -38,7 +38,9 @@ import com.ljyh.mei.utils.detectAudioFileFormat
 import com.ljyh.mei.utils.deleteDownloadedArtwork
 import com.ljyh.mei.utils.localAudioPublicationMutex
 import com.ljyh.mei.utils.saveDownloadedArtwork
-import com.ljyh.mei.utils.lyric.LyricPreloader
+import com.ljyh.mei.source.lyrics.LyricRepository
+import com.ljyh.mei.utils.lyric.toLrcTag
+import com.ljyh.mei.utils.lyric.toLyricQuery
 import com.ljyh.mei.utils.SongMate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.supervisorScope
@@ -73,7 +75,7 @@ import java.util.concurrent.TimeUnit
 internal interface DownloadSourceEntryPoint {
     fun mediaUriProvider(): MediaUriProvider
     fun sourceRouter(): com.ljyh.mei.source.core.SourceRouter
-    fun lyricPreloader(): LyricPreloader
+    fun lyricRepository(): LyricRepository
 }
 
 class DownloadWorker(
@@ -316,10 +318,11 @@ class DownloadWorker(
         val ref = task.originTrackRef?.let(TrackRefCodec::decode) ?: TrackRefCodec.decode(songId)
             ?: return null
         return try {
+            val metadata = Track(ref, task.songTitle,
+                task.songArtist.split('/').map(String::trim).filter(String::isNotBlank).map { SourceArtist(it) },
+                SourceAlbum(task.songAlbum), durationMs = durationMs, artworkUrl = task.songCover).toMediaMetadata()
             EntryPointAccessors.fromApplication(applicationContext, DownloadSourceEntryPoint::class.java)
-                .lyricPreloader().downloadLyrics(Track(ref, task.songTitle,
-                    task.songArtist.split('/').map(String::trim).filter(String::isNotBlank).map { SourceArtist(it) },
-                    SourceAlbum(task.songAlbum), durationMs = durationMs, artworkUrl = task.songCover).toMediaMetadata())
+                .lyricRepository().load(metadata.toLyricQuery())?.song?.toLrcTag()
         } catch (cancelled: CancellationException) { throw cancelled
         } catch (_: Exception) { null }
     }

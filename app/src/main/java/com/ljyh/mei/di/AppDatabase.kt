@@ -18,7 +18,6 @@ import com.ljyh.mei.data.model.room.PlaybackHistory
 import com.ljyh.mei.data.model.room.PlaybackCount
 import com.ljyh.mei.data.model.room.Playlist
 import com.ljyh.mei.data.model.room.PlaylistSongCrossRef
-import com.ljyh.mei.data.model.room.QQSong
 import com.ljyh.mei.data.model.room.Song
 import com.ljyh.mei.data.model.room.SourceTrackSearchIndex
 import com.ljyh.mei.di.dao.AlbumsDao
@@ -29,24 +28,22 @@ import com.ljyh.mei.di.dao.HistoryDao
 import com.ljyh.mei.di.dao.LikeDao
 import com.ljyh.mei.di.dao.PlaylistDao
 import com.ljyh.mei.di.dao.PlaylistSongCrossRefDao
-import com.ljyh.mei.di.dao.QQSongDao
 import com.ljyh.mei.di.dao.SongDao
 
 @Database(
     entities = [
-        CacheColor::class, Song::class, Like::class, QQSong::class, Playlist::class,
+        CacheColor::class, Song::class, Like::class, Playlist::class,
         PlaybackHistory::class, AlbumEntity::class, ArtistEntity::class, AlbumArtistCrossRef::class,
         CachedLyric::class, DownloadTask::class, PlaylistSongCrossRef::class, PlaybackCount::class,
         SourceTrackSearchIndex::class,
     ],
-    version = 20
+    version = 21
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun colorDao(): ColorDao
     abstract fun songDao(): SongDao
     abstract fun likeDao(): LikeDao
-    abstract fun qqSongDao(): QQSongDao
     abstract fun playlistDao(): PlaylistDao
     abstract fun historyDao(): HistoryDao
     abstract fun AlbumsDao(): AlbumsDao
@@ -233,12 +230,30 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** QQ 歌词表和旧的多格式歌词缓存都不再使用；缓存改成按 trackId + sourceId 存原始 TTML。 */
+        val MIGRATION_20_21 = object : Migration(20, 21) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS qqSong")
+                db.execSQL("DROP TABLE IF EXISTS cached_lyric")
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS cached_lyric (
+                        trackId TEXT NOT NULL,
+                        sourceId TEXT NOT NULL,
+                        ttml TEXT NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        PRIMARY KEY(trackId, sourceId)
+                    )
+                """.trimIndent())
+            }
+        }
+
         internal fun openDatabase(context: Context, name: String): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, name)
                 .addMigrations(
                     MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12,
                     MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16,
                     MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20,
+                    MIGRATION_20_21,
                 ).build()
 
         fun getDatabase(context: Context): AppDatabase = INSTANCE ?: synchronized(this) {

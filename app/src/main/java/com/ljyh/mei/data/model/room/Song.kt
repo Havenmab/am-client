@@ -32,14 +32,3 @@ data class Song(
     val providerTrackId: String = TrackRefCodec.decode(id, sourceType == SourceType.LOCAL, isPodcast = true)
         ?.trackId ?: id,
 )
-
-
-@Entity(tableName = "qqSong")
-data class QQSong(
-    @PrimaryKey val id: String,
-    val qid: String,
-    val title: String,
-    val artist: String,
-    val album: String,
-    val duration: Long,
-)
