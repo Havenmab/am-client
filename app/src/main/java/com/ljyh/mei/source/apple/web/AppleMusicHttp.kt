@@ -80,8 +80,40 @@ class AppleMusicHttp @Inject constructor(
     suspend fun delete(path: String, body: JsonObject = JsonObject()): JsonObject =
         send(path, emptyMap(), METHOD_DELETE, body)
 
-    /** The account's storefront, for example "us"; the fallback keeps catalog reads working signed out. */
-    suspend fun storefront(): String =
+    /**
+     * The storefront catalog and editorial reads are keyed by, for example "tr".
+     *
+     * Apple keys everything to the storefront of the signed-in account, not to the region the device
+     * happens to be configured for, so the account answers first and the device value is only a fallback
+     * that keeps reads working when signed out or offline.
+     */
+    suspend fun storefront(): String {
+        accountStorefront?.let { return it }
+        val resolved = accountStorefront()
+        if (resolved != null) accountStorefront = resolved
+        return resolved ?: deviceStorefront()
+    }
+
+    /**
+     * A failed lookup is deliberately not cached: the device value would otherwise stick for the whole
+     * session, and Apple would keep serving the wrong catalog after a moment of bad connectivity.
+     */
+    private suspend fun accountStorefront(): String? {
+        // A signed-out account has no storefront endpoint at all, so it is not worth a request.
+        if (credentials.mediaUserToken() == null) return null
+        return try {
+            val id = get(STOREFRONT_PATH, mapOf("platform" to STOREFRONT_PLATFORM))
+                .children("data").firstOrNull().text("id")
+            id?.takeIf { STOREFRONT_SHAPE.matches(it) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: SourceException) {
+            Timber.tag(TAG).d("account storefront unavailable (%s)", error.code.name)
+            null
+        }
+    }
+
+    private suspend fun deviceStorefront(): String =
         credentials.storefront()?.takeIf { STOREFRONT_SHAPE.matches(it) } ?: FALLBACK_STOREFRONT
 
     suspend fun accountSummary(): AppleMusicAccountSummary {
@@ -253,8 +285,14 @@ class AppleMusicHttp @Inject constructor(
 
     private data class RawResponse(val code: Int, val text: String)
 
+    /** The first account storefront the session resolved; null until the account answers. */
+    @Volatile
+    private var accountStorefront: String? = null
+
     private companion object {
         const val TAG = "AppleMusic"
+        const val STOREFRONT_PATH = "/v1/me/storefront"
+        const val STOREFRONT_PLATFORM = "web"
     }
 }
 
