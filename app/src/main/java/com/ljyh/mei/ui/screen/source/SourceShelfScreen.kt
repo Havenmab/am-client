@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -82,6 +84,9 @@ internal fun SourceShelfScreen(
         state.sections.firstOrNull { it.id == sectionId }
     }
     val gridState = rememberLazyGridState()
+    val listState = rememberLazyListState()
+    // Episode shelves read as a list in the original too, so they keep their row shape when expanded.
+    val showsRows = section?.layout == SourceFeedLayout.ROWS
     val emptyText = stringResource(R.string.source_shelf_empty)
     val openShelf: (String) -> Unit = remember(nav, providerId, kind, categoryId) {
         { id -> navigateSourceShelf(nav, providerId, kind, categoryId, id) }
@@ -91,7 +96,7 @@ internal fun SourceShelfScreen(
     }
     MeiloXPinnedPage(
         title = section?.title?.takeIf(String::isNotBlank) ?: stringResource(R.string.source_shelf_title),
-        scrollBarState = gridState,
+        scrollBarState = if (showsRows) listState else gridState,
         onNavigateBack = { nav.navigateUp() },
         bottomPadding = bottom,
         backgroundColor = if (glassColors.isDark) glassColors.groupedBackground else Color.White,
@@ -105,7 +110,23 @@ internal fun SourceShelfScreen(
                 val wide = section.layout == SourceFeedLayout.WIDE ||
                     section.layout == SourceFeedLayout.EDITORIAL ||
                     section.layout == SourceFeedLayout.FEATURE
-                LazyVerticalGrid(
+                if (showsRows) LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        top = padding.calculateTopPadding() + 8.dp,
+                        bottom = padding.calculateBottomPadding() + HomeSectionSpacing,
+                    ),
+                ) {
+                    item {
+                        SourceFeedRowList(
+                            cards = cards,
+                            columns = sourceRowColumns(device.isTablet, device.isLandscape),
+                            onOpen = openCard,
+                            onMore = openCard,
+                        )
+                    }
+                } else LazyVerticalGrid(
                     columns = GridCells.Fixed(sourceShelfColumns(device.isTablet)),
                     state = gridState,
                     modifier = Modifier.fillMaxSize(),
