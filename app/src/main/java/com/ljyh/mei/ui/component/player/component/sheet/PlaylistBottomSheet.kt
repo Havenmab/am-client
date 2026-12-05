@@ -57,9 +57,7 @@ import com.ljyh.mei.data.model.toMediaItem
 import com.ljyh.mei.data.model.toMediaMetadata
 import com.ljyh.mei.playback.playbackOrderIndices
 import com.ljyh.mei.playback.queueEntryId
-import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.source.api.Track
-import com.ljyh.mei.source.api.TrackRef
 import com.ljyh.mei.source.api.TrackRefCodec
 import com.ljyh.mei.ui.component.item.AlternateVersionSubtitle
 import com.ljyh.mei.ui.component.item.trackAlternateVersionAction
@@ -202,12 +200,12 @@ fun PlaylistContent(
                 contentPadding = contentPadding,
             ) {
                 itemsIndexed(queueEntries, key = { _, entry -> entry.key }) { index, entry ->
-                    ReorderableItem(reorderableLazyListState, key = entry.key) {
-                        val mediaItem = entry.mediaItem
-                        val display = mediaItem.mediaMetadata
-                        val fallbackRef = TrackRefCodec.decode(mediaItem.mediaId)
-                            ?: TrackRef(ProviderIds.NETEASE, mediaItem.mediaId.ifEmpty { "0" })
-                        val metadata = mediaItem.metadata ?: MediaMetadata(
+                    val mediaItem = entry.mediaItem
+                    val display = mediaItem.mediaMetadata
+                    // A queue entry whose media id carries no source identity has no provider that could
+                    // speak for it, so the item is skipped instead of being attributed to one.
+                    val metadata = mediaItem.metadata ?: TrackRefCodec.decode(mediaItem.mediaId)?.let { fallbackRef ->
+                        MediaMetadata(
                             id = mediaItem.mediaId.toLongOrNull() ?: 0L,
                             title = display.title?.toString().orEmpty(),
                             coverUrl = display.artworkUri?.toString().orEmpty(),
@@ -225,6 +223,8 @@ fun PlaylistContent(
                             trackRef = fallbackRef,
                             hasAlternateVersion = mediaItem.hasAlternateVersion,
                         )
+                    } ?: return@itemsIndexed
+                    ReorderableItem(reorderableLazyListState, key = entry.key) {
                         val shape = when {
                             queueEntries.size == 1 -> ContinuousRoundedRectangle(26.dp)
                             index == 0 -> ContinuousRoundedRectangle(topStart = 26.dp, topEnd = 26.dp)

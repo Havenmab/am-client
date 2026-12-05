@@ -136,7 +136,7 @@ import com.ljyh.mei.source.api.LibraryCapability
 import com.ljyh.mei.source.api.LibraryCollection
 import com.ljyh.mei.source.api.PlaylistEditAction
 import com.ljyh.mei.source.api.PlaylistEditCapability
-import com.ljyh.mei.source.api.ProviderIds
+import com.ljyh.mei.source.api.CatalogIndexCapability
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.SourceFeedLayout
 import com.ljyh.mei.source.api.SourceFeedSection
@@ -792,8 +792,10 @@ fun SourceLibraryScreen(
     val historyState = historyViewModel?.state?.collectAsState()?.value ?: HistoryUiState()
     val ownState = if (!hasCoreCollection) SourceContentState(providerId = selectedId)
         else state.takeIf { it.providerId == selectedId } ?: SourceContentState(providerId = selectedId, loading = true)
-    val canLocateLikedTrack = selectedId == ProviderIds.NETEASE && hasCoreCollection &&
-        page == LibraryPage.Songs && !showArtists
+    // Locating needs the provider to enumerate the whole collection; a provider without that index
+    // cannot answer the question, so the control stays hidden instead of failing on tap.
+    val canLocateLikedTrack = hasCoreCollection && page == LibraryPage.Songs && !showArtists &&
+        provider?.status == SourceStatus.READY && provider is CatalogIndexCapability
     val extra = createdState?.takeIf { needsCreated && it.providerId == selectedId }
     val displayed = remember(page, showArtists, playlistFilter, collection, ownState.items, extra?.items) {
         if (page == LibraryPage.Playlists && !showArtists) when (playlistFilter) {

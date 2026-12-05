@@ -267,6 +267,9 @@ class PlaybackPersistence(
         val resolvedArtists = artists
             .filter { it.name.isNotBlank() }
             .ifEmpty { listOf(PlaybackArtistSnapshot(name = UNKNOWN_ARTIST)) }
+        // Legacy snapshots stored bare numeric ids, which both decoders still map back to their original
+        // provider. Only a row that carries no identity at all reaches the last fallback, and it still has
+        // to restore as an item so the saved index, position and shuffle order stay aligned.
         val ref = trackRef?.let { TrackRefCodec.decode(it) }
             ?: TrackRefCodec.decode(mediaId, isLocal, isPodcast)
             ?: TrackRef(ProviderIds.NETEASE, mediaId.ifEmpty { "0" })

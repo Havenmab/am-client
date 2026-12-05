@@ -21,7 +21,6 @@ import coil3.compose.AsyncImage
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.ljyh.mei.R
 import com.ljyh.mei.data.model.MediaMetadata
-import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.source.api.TrackRefCodec
 import com.ljyh.mei.ui.local.LocalPlayerConnection
 import com.ljyh.mei.ui.local.LocalNavController
@@ -48,7 +47,9 @@ fun SongInfoSheet(
     val resolution = connection?.currentPlaybackResolution?.collectAsState()?.value
         ?.takeIf { it.originTrackRef == metadata.trackRef }
     val alternatePicker = LocalTrackAlternateVersionPicker.current
-    val playbackFailed = metadata.trackRef.providerId != ProviderIds.NETEASE && connection?.error?.collectAsState()?.value != null &&
+    // Only an online track can fail at the source level. A local file that cannot be opened is not
+    // a provider failure, so it must not offer alternate-version recovery.
+    val playbackFailed = !metadata.isLocal && connection?.error?.collectAsState()?.value != null &&
         connection?.mediaMetadata?.collectAsState()?.value?.trackRef == metadata.trackRef
     val nav = LocalNavController.current
     val scope = rememberCoroutineScope()

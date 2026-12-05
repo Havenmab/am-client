@@ -412,7 +412,9 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
         val displayedMetadata = remember(displayed) { displayed.map { it.value.toMediaMetadata() } }
         val favoriteIds = rememberFavoriteTrackIds(displayedMetadata)
         val listState = rememberLazyListState()
-        val canLocateTrack = ref is PlaylistRef && ref.providerId == ProviderIds.NETEASE &&
+        // Same rule as the library list: only a provider that can enumerate the full track index
+        // may claim the "locate current track" control.
+        val canLocateTrack = ref is PlaylistRef && provider is CatalogIndexCapability &&
             state.detail?.ref == ref && !searchActive && query.isBlank() && !selection.active
         val detailRequest = remember(ref) { SourceContentRequest.Detail(ref) }
         val bottomPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()

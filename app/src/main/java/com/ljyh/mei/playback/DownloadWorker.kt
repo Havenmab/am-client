@@ -363,7 +363,9 @@ class DownloadWorker(
             fileSize = fileSize,
             folderPath = relativePath,
             addedAt = existing?.addedAt ?: System.currentTimeMillis(),
-            providerId = origin?.providerId ?: existing?.providerId ?: ProviderIds.NETEASE,
+            // An unrecognised storage key inherits the provenance recorded on its own task rather
+            // than asserting a catalog provider this file may never have come from.
+            providerId = origin?.providerId ?: existing?.providerId ?: task.actualAudioProviderId,
             providerTrackId = origin?.trackId ?: existing?.providerTrackId ?: songId,
         )
         if (existing == null) db.songDao().insertSong(downloaded)

@@ -39,7 +39,7 @@ import com.ljyh.mei.ui.screen.Screen
 @Composable
 fun ArtistInfoScreen(
     id: String,
-    providerId: String = ProviderIds.NETEASE,
+    providerId: String = ProviderIds.APPLE_MUSIC,
     viewModel: SourceContentViewModel = hiltViewModel(key = "artist-info:$providerId:$id"),
 ) {
     val navController = LocalNavController.current

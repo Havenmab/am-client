@@ -122,6 +122,12 @@ object DownloadManager {
             }
             val tasks = eligible.map { info ->
                 val published = db.downloadDao().getBySongId(info.songId)
+                val origin = info.originTrackRef ?: TrackRefCodec.decode(info.songId, isPodcast = true)
+                // Until the worker publishes a resolution the only known provenance is this song's own
+                // origin track; the instance id equals the provider id for every provider so far. A song
+                // id that carries no identity keeps the legacy netease marker, which fails closed later.
+                val audioProviderId = published?.actualAudioProviderId ?: origin?.providerId ?: ProviderIds.NETEASE
+                val audioInstanceId = published?.actualProviderInstanceId ?: origin?.providerId ?: ProviderIds.NETEASE
                 DownloadTask(
                     songId = info.songId,
                     url = info.url.orEmpty(),
@@ -134,11 +140,11 @@ object DownloadManager {
                     songAlbum = info.songAlbum,
                     songCover = info.songCover,
                     quality = info.quality,
-                    originTrackRef = (info.originTrackRef ?: TrackRefCodec.decode(info.songId, isPodcast = true))?.let(TrackRefCodec::encode),
+                    originTrackRef = origin?.let(TrackRefCodec::encode),
                     // Only a successfully published replacement can change the provenance of the file on disk.
                     resolvedTrackRef = published?.resolvedTrackRef,
-                    actualAudioProviderId = published?.actualAudioProviderId ?: ProviderIds.NETEASE,
-                    actualProviderInstanceId = published?.actualProviderInstanceId ?: ProviderIds.NETEASE,
+                    actualAudioProviderId = audioProviderId,
+                    actualProviderInstanceId = audioInstanceId,
                     actualQuality = published?.actualQuality,
                     requestId = requests.getValue(info.songId).toString(),
                 )
