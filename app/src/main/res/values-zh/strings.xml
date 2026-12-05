@@ -459,6 +459,7 @@
     <string name="app_tab_library_cloud">云盘</string>
     <string name="app_tab_library_history">最近播放</string>
     <string name="app_tab_search">搜索</string>
+    <string name="app_tab_radio">广播</string>
     <string name="library_page_songs">歌曲</string>
     <string name="library_page_playlists">歌单</string>
     <string name="library_page_podcasts">播客</string>
@@ -1267,6 +1268,7 @@
     <string name="source_feed_categories">内容分类</string>
     <string name="source_empty_home">暂无推荐内容</string>
     <string name="source_empty_discover">暂无发现内容</string>
+    <string name="source_empty_radio">暂无广播内容</string>
     <string name="apple_music_account">Apple Music</string>
     <string name="apple_music_account_status">登录状态</string>
     <string name="apple_music_account_signed_in">已登录</string>

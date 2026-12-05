@@ -194,7 +194,13 @@ fun SourceFeedScreen(
     viewModel: SourceContentViewModel = hiltViewModel(key = "source-feed:${kind.name}:${providerId.orEmpty()}"),
 ) {
     val glassColors = LocalGlassColors.current
-    val emptyFeedText = stringResource(if (kind == FeedKind.HOME) R.string.source_empty_home else R.string.source_empty_discover)
+    val emptyFeedText = stringResource(
+        when (kind) {
+            FeedKind.HOME -> R.string.source_empty_home
+            FeedKind.DISCOVER -> R.string.source_empty_discover
+            FeedKind.RADIO -> R.string.source_empty_radio
+        },
+    )
     val context = LocalContext.current
     val player = LocalPlayerConnection.current
     val scope = rememberCoroutineScope()

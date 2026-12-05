@@ -39,6 +39,8 @@ import io.github.neoruaa.glasmio.icons.SfSymbol
 import io.github.neoruaa.glasmio.scaffold.*
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 import io.github.neoruaa.glasmio.ui.GlasmioToolbarDefaults
+import com.ljyh.mei.ui.component.accountHeaderAction
+import com.ljyh.mei.ui.screen.Screen
 import com.ljyh.mei.ui.screen.playlist.component.LocalPlaylistLocateHost
 import com.ljyh.mei.ui.screen.playlist.component.LocalPlaylistLocateOwner
 
@@ -69,6 +71,14 @@ private fun pageBottomPadding(): Dp {
     val insets = if (LocalMeiRoute.current != null) LocalPlayerAwareWindowInsets.current
         else WindowInsets.navigationBars
     return insets.asPaddingValues().calculateBottomPadding()
+}
+
+/** Room the phone-width top tab bar takes below the page title row. */
+@Composable
+private fun topNavigationBarReservation(): Dp {
+    val isLandscape = rememberDeviceInfo().isLandscape
+    val route = LocalMeiRoute.current ?: return 0.dp
+    return if (!isLandscape && allowsBottomNavigation(route.route)) MeiloXTopNavigationBarInset else 0.dp
 }
 
 /** Detach full-screen dialog pages from the underlying route's navigation header and sidebar state. */
@@ -238,7 +248,13 @@ fun MeiloXPinnedPage(
     }.orEmpty()
     val isLandscape = rememberDeviceInfo().isLandscape
     val hidesHeading = header != null && isLandscape && !LocalGlasmioSidebarExpanded.current
-    val trailingActions = actions()
+    // Primary tab roots own the shared account entry; detail pages keep only their own actions.
+    val route = LocalMeiRoute.current
+    val accountAction = if (route != null && route.isTabRoot && route.route != Screen.Search.route) {
+        accountHeaderAction()
+    } else null
+    val ownActions = actions()
+    val trailingActions = if (accountAction == null) ownActions else ownActions + accountAction
     val locatorHost = LocalPlaylistLocateHost.current
     val locatorRegistration = if (isLandscape) {
         locatorHost?.registrationFor(LocalPlaylistLocateOwner.current)
@@ -316,7 +332,8 @@ fun MeiloXPinnedPage(
     }
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val padding = PaddingValues(
-        start = IosPageHorizontalPadding, top = status + 72.dp + LocalMeiloXSearchTopPadding.current,
+        start = IosPageHorizontalPadding,
+        top = status + MeiloXPageTopInset + LocalMeiloXSearchTopPadding.current + topNavigationBarReservation(),
         end = IosPageHorizontalPadding, bottom = bottomPadding + 24.dp,
     )
     val contentPadding = remember(padding, actionSearch) {

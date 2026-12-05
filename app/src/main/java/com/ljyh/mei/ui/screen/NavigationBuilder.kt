@@ -34,6 +34,7 @@ import com.ljyh.mei.ui.screen.search.SearchResultScreen
 import com.ljyh.mei.ui.screen.setting.AppearanceSettings
 import com.ljyh.mei.ui.screen.artist.ArtistInfoScreen
 import com.ljyh.mei.ui.screen.main.findmusic.FindMusicScreen
+import com.ljyh.mei.ui.screen.main.radio.RadioScreen
 import com.ljyh.mei.ui.screen.setting.ContentsSetting
 import com.ljyh.mei.ui.screen.setting.DownloadManageScreen
 import com.ljyh.mei.ui.screen.setting.DownloadSetting
@@ -321,6 +322,10 @@ fun navigationEntry(
             }?.let { LibraryScreen(category = it) }
         }
         path == Screen.FindMusic.route -> FindMusicScreen(isNavigationTab = isNavigationTab, providerId = sourceFeatureRouteProvider(route))
+        path == Screen.Radio.route -> RadioScreen(
+            isNavigationTab = isNavigationTab,
+            providerId = sourceFeatureRouteProvider(route),
+        )
         path.startsWith("${Screen.PlaylistCategory.route}/") -> {
             val arguments = path.substringAfter("${Screen.PlaylistCategory.route}/")
                 .split('/', limit = 2)

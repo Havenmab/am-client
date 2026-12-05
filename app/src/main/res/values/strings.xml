@@ -459,6 +459,7 @@
     <string name="app_tab_library_cloud">Cloud Music</string>
     <string name="app_tab_library_history">Listening History</string>
     <string name="app_tab_search">Search</string>
+    <string name="app_tab_radio">Radio</string>
     <string name="library_page_songs">Songs</string>
     <string name="library_page_playlists">Playlists</string>
     <string name="library_page_podcasts">Podcasts</string>
@@ -1272,6 +1273,7 @@
     <string name="source_feed_categories">Categories</string>
     <string name="source_empty_home">No recommendations yet</string>
     <string name="source_empty_discover">Nothing to discover yet</string>
+    <string name="source_empty_radio">No radio stations yet</string>
     <string name="apple_music_account">Apple Music</string>
     <string name="apple_music_account_status">Sign-in status</string>
     <string name="apple_music_account_signed_in">Signed in</string>
