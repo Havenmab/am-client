@@ -22,9 +22,6 @@ lifecycleRuntimeKtx = "2.11.1"
 activityCompose = "1.13.0"
 composeBom = "2026.12.00"
 loggingInterceptor = "5.5.1"
-# lyrics-ui 2.0.0 uses the lyrics-core 0.5.1 model ABI.
-lyricsCoreVersion = { strictly = "0.5.1" }
-lyricsUiVersion = "2.0.0"
 material3Android = "1.5.0"
 activityKtx = "1.13.0"
 materialKolor = "5.0.1"
@@ -36,7 +33,6 @@ navigationCompose = "2.10.2"
 pagingRuntime = "3.5.3"
 palette = "1.1.0"
 provider = "0.1.85"
-retrofit = "3.0.0"
 hilt = "2.61"
 ksp = "2.3.12"
 hiltNavigationCompose = "1.4.0"
@@ -75,7 +71,6 @@ coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version
 coil-gif = { module = "io.coil-kt.coil3:coil-gif", version.ref = "coil" }
 compose-colorful-sliders = { module = "com.github.SmartToolFactory:Compose-Colorful-Sliders", version.ref = "composeColorfulSliders" }
 compose-shimmer = { module = "com.valentinilk.shimmer:compose-shimmer", version.ref = "composeShimmer" }
-converter-gson = { module = "com.squareup.retrofit2:converter-gson", version.ref = "retrofit" }
 jaudiotagger = { group = "net.jthink", name = "jaudiotagger", version.ref = "jaudiotagger" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }
@@ -111,7 +106,6 @@ kmpalette-extensions-network = { module = "com.kmpalette:extensions-network", ve
 miuix-navigation3-ui-android = { module = "top.yukonga.miuix.kmp:miuix-navigation3-ui-android", version.ref = "miuixNavigation3UiAndroid" }
 miuix-ui-android = { module = "top.yukonga.miuix.kmp:miuix-ui-android", version.ref = "miuixNavigation3UiAndroid" }
 provider = { module = "io.github.proify.lyricon:provider", version.ref = "provider" }
-retrofit = { group = "com.squareup.retrofit2", name = "retrofit", version.ref = "retrofit" }
 
 media3 = { group = "androidx.media3", name = "media3-exoplayer", version.ref = "media3" }
 media3-okhttp = { group = "androidx.media3", name = "media3-datasource-okhttp", version.ref = "media3" }

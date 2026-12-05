@@ -237,9 +237,7 @@ dependencies {
     implementation(libs.coil.core)
     implementation(libs.coil.gif)
     implementation(libs.coil.network.okhttp)
-    implementation(libs.converter.gson)
     implementation(libs.kotlinx.coroutines.guava)
-    implementation(libs.retrofit)
     ksp(libs.androidx.room.compiler)
 
     implementation(libs.androidx.room.runtime)
@@ -279,8 +277,6 @@ dependencies {
 
     // 歌词组件
     implementation(project(":lyrics"))
-    implementation(libs.lyrics.core)
-    implementation(libs.lyrics.ui)
     implementation(libs.provider)
     implementation(libs.superlyricapi)
     implementation(libs.zoomable)

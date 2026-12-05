@@ -34,8 +34,8 @@ import com.ljyh.mei.constants.LyricRomanizationEnabledKey
 import com.ljyh.mei.constants.LyricTranslationEnabledKey
 import com.ljyh.mei.constants.FloatingLyricsFontScaleKey
 import com.ljyh.mei.ui.component.MeiloXSwitch
-import com.ljyh.mei.ui.component.player.component.LyricDistanceBlurEnabledKey
-import com.ljyh.mei.ui.component.player.component.LyricLightweightModeKey
+import com.ljyh.mei.constants.LyricDistanceBlurEnabledKey
+import com.ljyh.mei.constants.LyricLightweightModeKey
 import io.github.neoruaa.glasmio.ui.GlasmioSlider
 import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
 import io.github.neoruaa.glasmio.icons.SfIcon

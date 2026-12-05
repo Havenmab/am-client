@@ -24,17 +24,12 @@ val UserNicknameKey = stringPreferencesKey("userNickname")
 val UserAvatarUrlKey = stringPreferencesKey("userAvatarUrl")
 val UserPhotoKey = stringPreferencesKey("userPhoto")
 val ShowLyricsKey = booleanPreferencesKey("showLyrics")
-val LyricVisualStyleKey = stringPreferencesKey("lyrics.visualStyle")
 val LyricTranslationEnabledKey = booleanPreferencesKey("lyrics.translationEnabled")
 val LyricRomanizationEnabledKey = booleanPreferencesKey("lyrics.romanizationEnabled")
-val LyricGlowEnabledKey = booleanPreferencesKey("lyrics.glowEnabled")
-val LyricLiftEnabledKey = booleanPreferencesKey("lyrics.liftEnabled")
-val LyricLongToneEnabledKey = booleanPreferencesKey("lyrics.longToneEnabled")
-val LyricAutoFollowEnabledKey = booleanPreferencesKey("lyrics.autoFollowEnabled")
+val LyricDistanceBlurEnabledKey = booleanPreferencesKey("lyrics.distanceBlurEnabled")
+val LyricLightweightModeKey = booleanPreferencesKey("lyrics.lightweightMode")
 val SystemLyricsEnabledKey = booleanPreferencesKey("lyrics.systemEnabled")
 val BluetoothLyricsEnabledKey = booleanPreferencesKey("lyrics.bluetoothEnabled")
-val FloatingLyricsTranslationKey = booleanPreferencesKey("floatingLyrics.showsTranslation")
-val FloatingLyricsNextLineKey = booleanPreferencesKey("floatingLyrics.showsNextLine")
 val FloatingLyricsFontScaleKey = floatPreferencesKey("floatingLyrics.fontScale")
 
 
@@ -169,9 +164,6 @@ enum class LyricTextAlignment {
     Center,
     Right
 }
-
-enum class LyricVisualStyle { AppleMusic, EVA, TextPV, Skyline }
-
 
 enum class MusicQuality(val text: String, val explanation: String, val labelRes: Int) {
     STANDARD("standard", "标准", R.string.track_quality_standard),

@@ -34,6 +34,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.AccompanimentLyricTextSizeKey
+import com.ljyh.mei.constants.LyricDistanceBlurEnabledKey
+import com.ljyh.mei.constants.LyricLightweightModeKey
 import com.ljyh.mei.constants.LyricRomanizationEnabledKey
 import com.ljyh.mei.constants.LyricTextSize
 import com.ljyh.mei.constants.LyricTranslationEnabledKey
