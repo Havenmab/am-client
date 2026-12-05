@@ -1,7 +1,9 @@
 # Apple Music 接入方案
 
-状态：M0 铺路与 M1 接缝骨架已落地（2026-12-05，分支 `feat/apple-m0-m1`，CI run `47470287218` 绿，
-产物 `am-client-debug-feat-apple-m0-m1-2026-12-05-1104.apk`）。M2 起的宿主侧仍待做。
+状态：M0 铺路与 M1 接缝骨架已落地（2026-12-05，分支 `feat/apple-m0-m1`）。CI 全绿：
+run `47470287218`（5 个功能提交）、run `47471306137`（定位按钮修复）。
+产物 `am-client-debug-feat-apple-m0-m1-2026-12-05-1114.apk`（假后端，仅用于 M1 验收）。
+M2 起的宿主侧仍待做。
 
 范围：阶段 3，为 am-client 接入 Apple Music 在线音源。本地音乐、播放器、歌词视图和 UI 沿用现有实现。
 
