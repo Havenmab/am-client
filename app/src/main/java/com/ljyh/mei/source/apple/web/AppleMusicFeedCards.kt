@@ -31,7 +31,10 @@ internal object AppleMusicFeedCards {
         resource.child("attributes").child("playParams").text("catalogId")?.takeIf { ID_SHAPE.matches(it) }
             ?: resource.child("meta").strings("catalogIds").firstOrNull { ID_SHAPE.matches(it) }
 
-    /** A live station logo tile: the name is carried for accessibility, every layout hides it or not. */
+    /**
+     * A station card: the cover, the name, and the one line the payload prints under it (the provider, or a
+     * short description). The logo tiles read only the artwork; the name and the line are for the grid.
+     */
     internal fun station(resource: JsonObject): SourceFeedCard? {
         val id = contentId(resource) ?: return null
         val attributes = resource.child("attributes")
@@ -40,11 +43,12 @@ internal object AppleMusicFeedCards {
             id = id,
             title = name,
             artworkUrl = attributes.artworkUrl(SQUARE_ARTWORK_EDGE),
+            subtitle = attributes.child("editorialNotes").text("short").orEmpty(),
             target = SourceFeedTarget.Station(id),
         )
     }
 
-    /** A radio episode: its own title on top, the show it belongs to underneath. */
+    /** A radio episode: its own title on top, the show it belongs to underneath, the blurb as a third line. */
     internal fun episode(resource: JsonObject): SourceFeedCard? {
         val id = contentId(resource) ?: return null
         val attributes = resource.child("attributes")
@@ -55,6 +59,7 @@ internal object AppleMusicFeedCards {
             title = title,
             artworkUrl = attributes.artworkUrl(SQUARE_ARTWORK_EDGE),
             subtitle = notes.text("standard") ?: notes.text("tagline") ?: notes.text("short").orEmpty(),
+            detail = notes.text("short"),
             target = SourceFeedTarget.Station(id),
         )
     }
