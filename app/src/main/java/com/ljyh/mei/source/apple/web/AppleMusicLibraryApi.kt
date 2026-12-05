@@ -85,7 +85,9 @@ class AppleMusicLibraryApi @Inject constructor(
      */
     suspend fun account(): SourceAccount? {
         val signedIn = session.current as? AppleMusicSessionState.SignedIn ?: return null
-        val attributes = accountAttributes()
+        // The account row only decorates the UI; a payload this endpoint does not serve must not turn a
+        // whole page into an error, so only authentication failures are allowed to escape.
+        val attributes = accountAttributes() ?: return null
         val username = attributes.text("username")
         val firstName = attributes.text("firstName")
         val lastName = attributes.text("lastName")
@@ -109,15 +111,20 @@ class AppleMusicLibraryApi @Inject constructor(
 
     /**
      * Some accounts answer /v1/me/account with 404, so the profile endpoint identifies them instead of
-     * losing the whole account row; any other failure still propagates.
+     * losing the whole account row. Authentication failures still propagate; anything else means the row
+     * stays empty, because decoration must never fail the page around it.
      */
     private suspend fun accountAttributes(): JsonObject? = try {
         accountResource(ACCOUNT_PATH, mapOf("meta" to SUBSCRIPTION_META))
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (error: SourceException) {
-        if (error.code != SourceErrorCode.NOT_FOUND) throw error
-        accountResource(PROFILE_PATH, emptyMap())
+        if (error.code == SourceErrorCode.AUTH_REQUIRED || error.code == SourceErrorCode.AUTH_EXPIRED) throw error
+        runCatching { accountResource(PROFILE_PATH, emptyMap()) }.getOrElse { cancelled ->
+            if (cancelled is CancellationException) throw cancelled
+            Timber.tag(TAG).d("account profile unavailable (%s)", degradeReason(cancelled as? Exception))
+            null
+        }
     }
 
     private suspend fun accountResource(path: String, params: Map<String, String>): JsonObject? =
@@ -173,7 +180,9 @@ class AppleMusicLibraryApi @Inject constructor(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (error: SourceException) {
-        if (error.code == SourceErrorCode.AUTH_REQUIRED || error.code == SourceErrorCode.AUTH_EXPIRED) throw error
+        // Only a missing session is worth surfacing: charts are public, so an expired one would otherwise
+        // look identical to a broken home page.
+        if (error.code == SourceErrorCode.AUTH_REQUIRED) throw error
         degradeToCharts(page, error)
     } catch (error: Exception) {
         degradeToCharts(page, error)

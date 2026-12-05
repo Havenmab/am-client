@@ -111,20 +111,29 @@ class AppleMusicDeveloperToken @Inject constructor(
 
     private suspend fun download(): String {
         val page = fetchText(APPLE_MUSIC_ORIGIN + "/", HTML_BYTE_LIMIT)
+        // A token inlined into the document is the cheapest win; the bundles are only needed otherwise.
+        firstToken(page)?.let { return it }
         val script = scriptUrl(page) ?: throw SourceException(
-            SourceErrorCode.INVALID_RESPONSE,
+            SourceErrorCode.UNAVAILABLE,
             "Apple Music page exposed no script bundle",
         )
         val javascript = fetchText(script, SCRIPT_BYTE_LIMIT)
-        return JWT.findAll(javascript)
-            .mapNotNull { it.groupValues[1].trim().takeIf { candidate -> TOKEN_SHAPE.matches(candidate) } }
-            .firstOrNull()
-            ?: throw SourceException(SourceErrorCode.INVALID_RESPONSE, "Apple Music script exposed no token")
+        return firstToken(javascript) ?: throw SourceException(
+            SourceErrorCode.UNAVAILABLE,
+            "Apple Music script exposed no developer token",
+        )
     }
 
-    /** The page names one bundle; the legacy entry point is preferred because it carries the token. */
+    private fun firstToken(source: String): String? = JWT.find(source)?.value
+        ?.takeIf { candidate -> candidate.length >= MIN_TOKEN_LENGTH && TOKEN_SHAPE.matches(candidate) }
+
+    /**
+     * The page names one entry bundle. Apple has already renamed it once (`index-legacy~hash.js` became
+     * `index~hash.js`), so the whole `index*` family is matched instead of one spelling; a name change
+     * used to break every request with an "invalid response" the user could not act on.
+     */
     private fun scriptUrl(page: String): String? {
-        val path = LEGACY_SCRIPT.find(page)?.value ?: ANY_SCRIPT.find(page)?.value ?: return null
+        val path = SCRIPT_PATHS.firstNotNullOfOrNull { it.find(page)?.value } ?: return null
         return when {
             path.startsWith("https://") -> path
             path.startsWith("/") -> APPLE_MUSIC_ORIGIN + path
@@ -262,7 +271,10 @@ private const val FALLBACK_TTL_MS = 30L * 60L * 1000L
 private const val MAX_TTL_MS = 30L * 24L * 60L * 60L * 1000L
 private const val HTML_BYTE_LIMIT = 8L * 1024L * 1024L
 private const val SCRIPT_BYTE_LIMIT = 16L * 1024L * 1024L
-private val LEGACY_SCRIPT = Regex("/assets/index-legacy[~-][^/\"]+\\.js")
-private val ANY_SCRIPT = Regex("assets/index-[^\"/]+\\.js")
-private val JWT = Regex("(?=eyJh)(.*?)(?=\")", RegexOption.DOT_MATCHES_ALL)
+private val SCRIPT_PATHS = listOf(
+    Regex("/assets/index-legacy[^/\"]*\\.js"),
+    Regex("/assets/index[^/\"]*\\.js"),
+)
+private val JWT = Regex("eyJ[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{20,}")
 private val TOKEN_SHAPE = Regex("eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")
+private const val MIN_TOKEN_LENGTH = 100
