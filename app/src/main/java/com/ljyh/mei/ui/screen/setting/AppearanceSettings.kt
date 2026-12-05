@@ -50,7 +50,6 @@ import com.ljyh.mei.constants.OriginalCoverKey
 import com.ljyh.mei.constants.LibraryStyle
 import com.ljyh.mei.constants.LibraryStyleKey
 import com.ljyh.mei.constants.LibraryDefaultPageKey
-import com.ljyh.mei.constants.KeepBottomBarExpandedKey
 import com.ljyh.mei.constants.HorizontalSafeAreaEnabledKey
 import com.ljyh.mei.constants.BottomFloatingContentExtraSpacingKey
 import com.ljyh.mei.constants.DefaultBottomFloatingContentExtraSpacing
@@ -103,7 +102,6 @@ fun AppearanceSettings(
     val (playlistHeader, setPlaylistHeader) = rememberPreference(PlaylistTrackTableHeaderKey, false)
     val (libraryStyle, setLibraryStyle) = rememberEnumPreference(LibraryStyleKey, LibraryStyle.Default)
     val (libraryDefaultPage, setLibraryDefaultPage) = rememberPreference(LibraryDefaultPageKey, "")
-    val (keepBottomBarExpanded, setKeepBottomBarExpanded) = rememberPreference(KeepBottomBarExpandedKey, false)
     val (horizontalSafeAreaEnabled, setHorizontalSafeAreaEnabled) =
         rememberPreference(HorizontalSafeAreaEnabledKey, true)
     val (bottomFloatingExtraSpacing, setBottomFloatingExtraSpacing) =
@@ -185,13 +183,6 @@ fun AppearanceSettings(
                     "arrow.left.and.right",
                     horizontalSafeAreaEnabled,
                     setHorizontalSafeAreaEnabled,
-                )
-                AppearanceToggle(
-                    R.string.appearance_fixed_bottom_bar,
-                    R.string.appearance_fixed_bottom_bar_description,
-                    "rectangle.split.3x1.fill",
-                    keepBottomBarExpanded,
-                    setKeepBottomBarExpanded,
                 )
                 AppearanceBottomFloatingSpacing(bottomFloatingExtraSpacing, setBottomFloatingExtraSpacing)
                 AppearanceToggle(

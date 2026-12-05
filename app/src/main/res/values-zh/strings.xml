@@ -960,8 +960,6 @@
     <!-- values-zh/appearance_options.xml -->
     <string name="appearance_interface">界面</string>
     <string name="appearance_horizontal_safe_area">左右安全区</string>
-    <string name="appearance_fixed_bottom_bar">固定底部标签栏</string>
-    <string name="appearance_fixed_bottom_bar_description">滚动页面时，底部标签栏保持展开。</string>
     <string name="appearance_liquid_glass">液态玻璃</string>
     <string name="appearance_liquid_glass_description">使用光线折射和流动玻璃效果，关闭后显示普通毛玻璃。</string>
     <string name="appearance_glass_hdr_effects">液态玻璃 HDR 效果（实验性）</string>
