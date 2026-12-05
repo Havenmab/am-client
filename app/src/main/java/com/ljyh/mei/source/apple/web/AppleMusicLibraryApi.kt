@@ -84,21 +84,53 @@ class AppleMusicLibraryApi @Inject constructor(
     }
 
     /**
-     * Discover is the storefront's genre tiles over its charts.
+     * Discover is the editorial strip over the storefront curated shelves.
      *
      * The genre list rides along with the shelves instead of being its own request the host has to make
      * first, and it is published on the first page only: a page cursor never adds genres, and a genre
      * filter does not change them.
      *
-     * Genres are an enrichment, never a requirement — an unreadable list leaves the page exactly what it
-     * was before (charts only), because a discover tab that still shows charts beats an error page.
+     * The curated shelves are best effort: a storefront that publishes no browse grouping, or a read that
+     * fails, keeps the genre tiles over charts, because a generic discover tab beats an error page. A genre
+     * selection keeps that surface too, since it is the only part with a per-genre variant.
      */
     private suspend fun discoverFeed(categoryId: String?, page: PageRequest): SourceFeedPage = coroutineScope {
         // Both requests are independent, so the grids cost one round trip instead of two. The genre list
         // never throws (it degrades to empty), so only the charts can fail here and cancel it.
         val categories = if (page.offset == 0) async { discoverCategories() } else null
-        val charts = chartFeed(DISCOVER_CHART_TYPES, DISCOVER_PREFIX, page, genreId = categoryId)
-        charts.copy(categories = categories?.await().orEmpty())
+        val curated = if (page.offset == 0 && categoryId == null) async { discoverSections() } else null
+        val sections = curated?.await().orEmpty()
+        val result = if (sections.isEmpty()) {
+            chartFeed(DISCOVER_CHART_TYPES, DISCOVER_PREFIX, page, genreId = categoryId)
+        } else {
+            SourceFeedPage(sections)
+        }
+        result.copy(categories = categories?.await().orEmpty())
+    }
+
+    /**
+     * The curated half of the discover page: the editorial strip, then the shelves of the music grouping.
+     * A read that fails is logged once and leaves an empty list, which routes the caller to the charts.
+     */
+    private suspend fun discoverSections(): List<SourceFeedSection> = coroutineScope {
+        val tiles = async { bestEffort<List<SourceFeedCard>>(emptyList()) { editorial.browseEditorialCards() } }
+        val shelves = async { bestEffort<List<SourceFeedSection>>(emptyList()) { editorial.musicShelves() } }
+        listOfNotNull(editorialSection(tiles.await())) + shelves.await()
+    }
+
+    /** The editorial strip prints no header of its own: the badge on each card is its only title. */
+    private fun editorialSection(cards: List<SourceFeedCard>): SourceFeedSection? =
+        cards.takeIf { it.isNotEmpty() }?.let {
+            SourceFeedSection(DISCOVER_EDITORIAL_ID, "", SourceFeedLayout.EDITORIAL, emptyList(), cards = it)
+        }
+
+    private suspend fun <T> bestEffort(fallback: T, block: suspend () -> T): T = try {
+        block()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Timber.tag(TAG).d("discover editorial unavailable (%s)", degradeReason(error))
+        fallback
     }
 
     /**
@@ -670,6 +702,8 @@ class AppleMusicLibraryApi @Inject constructor(
         const val SECONDS_PER_MINUTE = 60
         const val HOME_PREFIX = "home"
         const val DISCOVER_PREFIX = "discover"
+        /** The editorial strip is addressed by a fixed id: it has no payload id of its own. */
+        const val DISCOVER_EDITORIAL_ID = "discover-editorial"
         const val HEX_DIGITS = "0123456789abcdef"
         const val MAX_ID_LENGTH = 128
         val LIBRARY_INCLUDE = mapOf("include" to "catalog")

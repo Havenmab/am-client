@@ -24,7 +24,10 @@ import timber.log.Timber
  * Ids keep the grouping's own element ids so a shelf stays addressable across refreshes.
  */
 @Singleton
-class AppleMusicEditorialApi @Inject constructor(private val http: AppleMusicHttp) {
+class AppleMusicEditorialApi @Inject constructor(
+    private val http: AppleMusicHttp,
+    private val mapper: AppleMusicMapper,
+) {
     /**
      * One page of the radio tab, in payload order.
      *
@@ -38,6 +41,136 @@ class AppleMusicEditorialApi @Inject constructor(private val http: AppleMusicHtt
         }
         Timber.tag(TAG).d("radio feed: %d shelves", sections.size)
         return SourceFeedPage(sections)
+    }
+
+    /**
+     * The editorial strip that opens the discover page: wide tiles with a badge and one overlaid line.
+     *
+     * A storefront without a browse grouping answers an empty list, which is how Apple ships the page in
+     * the stores it has not curated; the caller then keeps its chart fallback.
+     */
+    suspend fun browseEditorialCards(): List<SourceFeedCard> {
+        val node = groupingChildren(BROWSE_NAME, NO_TAB_ORDER).firstOrNull() ?: return emptyList()
+        return node.relationship("children").mapNotNull(::editorialCard)
+    }
+
+    /**
+     * The shelves of the storefront music grouping, in payload order.
+     *
+     * These are the rows the original discover page draws under the editorial strip: song lists, square
+     * shelves, station episodes and one strip of category doorways. Nothing is caught here.
+     */
+    suspend fun musicShelves(): List<SourceFeedSection> {
+        val usedIds = mutableSetOf<String>()
+        return groupingChildren(MUSIC_NAME, NO_TAB_ORDER).mapNotNull { node -> musicShelf(node, usedIds) }
+    }
+
+    /**
+     * One editorial tile.
+     *
+     * A tile either wraps a playlist or links to a store page; the badge is the label above the title and
+     * the playlist publishes one short line that the original page prints over the artwork.
+     */
+    private fun editorialCard(tile: JsonObject): SourceFeedCard? {
+        val tileId = tile.text("id") ?: return null
+        val attributes = tile.child("attributes")
+        val content = tile.relationship("contents").firstOrNull()
+        // 317 tiles carry no artwork of their own, so the wrapped playlist supplies the image.
+        val artwork = attributes.child("artwork") ?: content?.child("attributes")?.child("artwork")
+        if (content != null) {
+            val card = AppleMusicFeedCards.recommendation(
+                resource = content,
+                artwork = artwork,
+                reason = attributes.text("designBadge") ?: attributes.text("designTag"),
+                tagline = content.child("attributes").child("editorialNotes").text("short"),
+            ) ?: return null
+            return card.copy(id = tileId)
+        }
+        val url = AppleMusicFeedCards.httpsUrl(attributes.child("link").text("url")) ?: return null
+        return SourceFeedCard(
+            id = tileId,
+            title = attributes.text("designTag") ?: attributes.child("link").text("label") ?: return null,
+            artworkUrl = AppleMusicFeedCards.templateUrl(artwork),
+            subtitle = attributes.child("link").text("label").orEmpty(),
+            target = SourceFeedTarget.ExternalUrl(url),
+            eyebrow = attributes.text("designBadge"),
+        )
+    }
+
+    private fun musicShelf(node: JsonObject, usedIds: MutableSet<String>): SourceFeedSection? {
+        val attributes = node.child("attributes")
+        val title = attributes.text("name") ?: attributes.text("title").orEmpty()
+        val nodeId = node.text("id") ?: return null
+        val id = uniqueId(DISCOVER_SECTION_PREFIX + nodeId, usedIds)
+        val section = when (attributes.text("editorialElementKind")) {
+            ELEMENT_TILES -> musicTileSection(id, title, node)
+            ELEMENT_CATEGORY_TILES -> categoryTilesSection(id, title, node)
+            ELEMENT_SONGS -> songSection(id, title, node)
+            ELEMENT_LINKS -> linksSection(id, title, node)
+            ELEMENT_SHELF -> shelfSection(id, title, node)
+            else -> null
+        }
+        if (section == null) {
+            Timber.tag(TAG).d("music shelf %s skipped: shape not understood", nodeId)
+        }
+        return section
+    }
+
+    /** The playlist tile strip: square covers whose badge is the only label the payload prints. */
+    private fun musicTileSection(id: String, title: String, node: JsonObject): SourceFeedSection? {
+        val cards = node.relationship("children").mapNotNull { tile ->
+            val content = tile.relationship("contents").firstOrNull() ?: return@mapNotNull null
+            AppleMusicFeedCards.recommendation(
+                resource = content,
+                reason = tile.child("attributes").text("designBadge"),
+            )
+        }
+        if (cards.isEmpty()) return null
+        return SourceFeedSection(id, title, SourceFeedLayout.GRID, emptyList(), cards = cards)
+    }
+
+    /**
+     * The seasonal category strip.
+     *
+     * These elements are doorways rather than resources, and their ids are literals ("1".."8"), so the
+     * card is assembled from the element itself and its id is prefixed to stay unique on the page.
+     */
+    private fun categoryTilesSection(id: String, title: String, node: JsonObject): SourceFeedSection? {
+        val cards = node.relationship("children").mapNotNull { tile ->
+            val attributes = tile.child("attributes")
+            val tileId = tile.text("id") ?: return@mapNotNull null
+            val content = tile.relationship("contents").firstOrNull()
+            val contentAttributes = content?.child("attributes")
+            val contentType = content?.text("type")
+            val link = AppleMusicFeedCards.httpsUrl(attributes.child("link").text("url"))
+            val contentTarget = when {
+                contentType == TYPE_CURATORS -> content?.let(AppleMusicFeedCards::curator)?.target
+                contentType == TYPE_STATIONS -> content?.let(AppleMusicFeedCards::contentId)
+                    ?.let(SourceFeedTarget::Station)
+                else -> null
+            }
+            // A doorway with both a resource and a store page still prefers the resource the host can open.
+            val target = contentTarget ?: link?.let(SourceFeedTarget::ExternalUrl) ?: return@mapNotNull null
+            val name = attributes.text("designTag") ?: contentAttributes?.text("name") ?: return@mapNotNull null
+            SourceFeedCard(
+                id = CATEGORY_CARD_PREFIX + tileId,
+                title = name,
+                artworkUrl = AppleMusicFeedCards.templateUrl(
+                    attributes.child("artwork") ?: contentAttributes?.child("artwork"),
+                ),
+                subtitle = contentAttributes?.text("showHostName").orEmpty(),
+                target = target,
+            )
+        }
+        if (cards.isEmpty()) return null
+        return SourceFeedSection(id, title, SourceFeedLayout.GRID, emptyList(), cards = cards)
+    }
+
+    /** A song shelf stays a typed row list: cards would hide the artist line the rows already print. */
+    private fun songSection(id: String, title: String, node: JsonObject): SourceFeedSection? {
+        val items = mapper.items(node.relationship("contents")).distinctBy { it.ref }.take(MAX_SHELF_ITEMS)
+        if (items.isEmpty()) return null
+        return SourceFeedSection(id, title, SourceFeedLayout.TRACKS, items)
     }
 
     /**
@@ -187,9 +320,19 @@ class AppleMusicEditorialApi @Inject constructor(private val http: AppleMusicHtt
                 layout = SourceFeedLayout.GRID
                 cards = contents.mapNotNull(AppleMusicFeedCards::curator)
             }
+            TYPE_PLAYLISTS -> {
+                layout = SourceFeedLayout.GRID
+                cards = contents.mapNotNull { resource -> AppleMusicFeedCards.recommendation(resource) }
+            }
             else -> {
-                Timber.tag(TAG).d("radio shelf %s skipped: contents of %s", id, type)
-                return null
+                // A shelf that mixes albums and playlists has no single card shape, so each card is built
+                // from its own resource; the grid is the only layout that holds every one of them.
+                if (type != null) {
+                    Timber.tag(TAG).d("shelf %s skipped: contents of %s", id, type)
+                    return null
+                }
+                layout = SourceFeedLayout.GRID
+                cards = contents.mapNotNull { resource -> AppleMusicFeedCards.recommendation(resource) }
             }
         }
         if (cards.isEmpty()) return null
@@ -238,19 +381,31 @@ class AppleMusicEditorialApi @Inject constructor(private val http: AppleMusicHtt
         const val TAG = "AppleMusic"
         const val GROUPINGS_PATH = "/v1/editorial/%s/groupings"
         const val RADIO_NAME = "radio"
+        const val BROWSE_NAME = "browse"
+        const val MUSIC_NAME = "music"
         const val RADIO_SECTION_PREFIX = "radio-"
+        const val DISCOVER_SECTION_PREFIX = "discover-"
+        /** The category strip keys its elements "1".."8", so the card ids need their own prefix. */
+        const val CATEGORY_CARD_PREFIX = "category-"
         const val ELEMENT_TILES = "316"
         const val ELEMENT_ON_AIR = "488"
         const val ELEMENT_SHELF = "326"
+        const val ELEMENT_SONGS = "327"
+        const val ELEMENT_CATEGORY_TILES = "385"
         const val ELEMENT_LINKS = "391"
         const val TYPE_STATIONS = "stations"
         const val TYPE_MUSIC_VIDEOS = "music-videos"
         const val TYPE_ALBUMS = "albums"
         const val TYPE_CURATORS = "apple-curators"
+        const val TYPE_PLAYLISTS = "playlists"
         const val SESSIONS_SHELF = "Apple Music Sessions"
         /** The glyph is a 136x88 mark drawn at roughly 40dp; twice that is already sharp. */
         const val GLYPH_EDGE = 240
         val RADIO_TAB_ORDER = listOf("subscriber", "nonsubscriber", "optout", "legacy")
+        /** The browse and music groupings publish one untokened tab, so any tab is the right one. */
+        val NO_TAB_ORDER = emptyList<String>()
+        /** No shelf prints more than a row's worth of cards; the payloads ship exactly twenty. */
+        const val MAX_SHELF_ITEMS = 30
         val CLOCK: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
         /** Exactly what the web player sends; without `platform` the endpoint answers 400. */

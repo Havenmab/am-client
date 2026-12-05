@@ -105,6 +105,7 @@ internal object AppleMusicFeedCards {
         artwork: JsonObject? = null,
         reason: String? = null,
         detail: String? = null,
+        tagline: String? = null,
     ): SourceFeedCard? {
         val id = contentId(resource) ?: return null
         val attributes = resource.child("attributes")
@@ -118,6 +119,7 @@ internal object AppleMusicFeedCards {
                 target = SourceFeedTarget.Station(id),
                 detail = detail,
                 eyebrow = reason,
+                tagline = tagline,
             )
             TYPE_ALBUMS, TYPE_LIBRARY_ALBUMS -> SourceFeedCard(
                 id = id,
@@ -127,6 +129,7 @@ internal object AppleMusicFeedCards {
                 target = SourceFeedTarget.Content(AlbumRef(ProviderIds.APPLE_MUSIC, id)),
                 detail = detail,
                 eyebrow = reason,
+                tagline = tagline,
             )
             TYPE_PLAYLISTS, TYPE_LIBRARY_PLAYLISTS -> SourceFeedCard(
                 id = id,
@@ -136,6 +139,7 @@ internal object AppleMusicFeedCards {
                 target = SourceFeedTarget.Content(PlaylistRef(ProviderIds.APPLE_MUSIC, id)),
                 detail = detail,
                 eyebrow = reason,
+                tagline = tagline,
             )
             // An editorial item is a marketing card: it has no playable resource, only a web page.
             TYPE_EDITORIAL_ITEMS -> SourceFeedCard(
@@ -146,6 +150,7 @@ internal object AppleMusicFeedCards {
                     ?: return null,
                 detail = detail ?: notes.text("short"),
                 eyebrow = reason ?: notes.text("tagline"),
+                tagline = tagline,
             )
             else -> null
         }
