@@ -6,6 +6,7 @@ import com.ljyh.mei.ui.component.item.rememberTrackMenuAnchorState
 import com.ljyh.mei.ui.component.item.trackPressViewport
 import com.ljyh.mei.ui.component.home.homeArtworkBorder
 import android.graphics.RenderEffect as AndroidRenderEffect
+import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -119,6 +120,7 @@ import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.ui.GlasmioSearchBar
 import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
 import kotlinx.coroutines.delay
+import timber.log.Timber
 import com.ljyh.mei.constants.HomeRowHorizontalPadding
 import com.ljyh.mei.constants.HomeSectionSpacing
 import com.ljyh.mei.constants.HomeSectionTitlePadding
@@ -236,6 +238,18 @@ fun SourceFeedScreen(
             }.build())
             // Personal and similar radio are gone with the source playback features.
             is SourceFeedTarget.Radio -> Unit
+            // Station playback needs the owner's DRM path, so the tap is acknowledged instead of failing silently.
+            is SourceFeedTarget.Station ->
+                Toast.makeText(context, R.string.source_station_unavailable, Toast.LENGTH_SHORT).show()
+            is SourceFeedTarget.ExternalUrl -> {
+                val uri = Uri.parse(target.url)
+                if (uri.scheme == "https") {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                        .onFailure { Timber.tag("SourceFeed").d("external link unavailable (%s)", it.javaClass.simpleName) }
+                }
+            }
+            // The see-all screen lands with the feed shelves; until then the chevron stays inert.
+            is SourceFeedTarget.Shelf -> Unit
             is SourceFeedTarget.Queue -> cardJob = scope.launch {
                 loadingCard = card.id
                 try {

@@ -190,6 +190,10 @@ class SourceHomeFeedCache internal constructor(
             val rows = (0 until chunks).map { chunk ->
                 val part = JsonObject().apply {
                     add("id", section.get("id")); add("title", section.get("title")); add("layout", section.get("layout"))
+                    // Section-level fields ride along so every chunk rebuilds the same shelf header.
+                    section.get("seeAll")?.let { add("seeAll", it) }
+                    section.get("titleArtworkUrl")?.let { add("titleArtworkUrl", it) }
+                    section.get("titleReferencesItem")?.let { add("titleReferencesItem", it) }
                     add("items", JsonArray().apply { items.drop(chunk * 100).take(100).forEach(::add) })
                     add("cards", JsonArray().apply { cards.drop(chunk * cardChunk).take(cardChunk).forEach(::add) })
                 }
@@ -245,6 +249,9 @@ class SourceHomeFeedCache internal constructor(
                 budget.text(parameters)
                 obj("kind" to "queue", "feature" to value.feature, "action" to value.action, "parameters" to value.parameters.deepCopy())
             }
+            is SourceFeedTarget.Station -> obj("kind" to "station", "stationId" to value.stationId)
+            is SourceFeedTarget.ExternalUrl -> obj("kind" to "externalUrl", "url" to value.url)
+            is SourceFeedTarget.Shelf -> obj("kind" to "shelf", "sectionId" to value.sectionId)
         }
         fun item(value: SourceItem): JsonObject {
             require(value.ref.providerId == providerId)
@@ -270,10 +277,13 @@ class SourceHomeFeedCache internal constructor(
         return obj("sections" to array(page.sections) { section ->
             require(section.items.size <= 1000 && section.cards.size <= if (section.layout == SourceFeedLayout.HERO) 300 else 1000)
             obj("id" to section.id, "title" to section.title, "layout" to section.layout.name,
+                "seeAll" to section.seeAll?.let(::target), "titleArtworkUrl" to section.titleArtworkUrl,
+                "titleReferencesItem" to section.titleReferencesItem.takeIf { it },
                 "items" to array(section.items, ::item), "cards" to array(section.cards) { card ->
                     obj("id" to card.id, "title" to card.title, "artworkUrl" to card.artworkUrl,
                         "subtitle" to card.subtitle, "iconUrl" to card.iconUrl, "target" to target(card.target),
-                        "coverCaptions" to strings(card.coverCaptions), "detail" to card.detail, "titleMaxLines" to card.titleMaxLines)
+                        "coverCaptions" to strings(card.coverCaptions), "detail" to card.detail, "titleMaxLines" to card.titleMaxLines,
+                        "eyebrow" to card.eyebrow, "tagline" to card.tagline)
                 })
         }, "categories" to array(page.categories) { obj("id" to it.id, "title" to it.title) })
     }

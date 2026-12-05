@@ -125,7 +125,11 @@ internal class SourceContentParser(
                 optionalArray(section, "cards", if (layout == SourceFeedLayout.HERO) 30 else 100)
                     .map { card(it.asJsonObject, layout, expected) }.also { cards ->
                         if (cards.isNotEmpty() && layout == SourceFeedLayout.TRACKS || cards.map { it.id }.distinct().size != cards.size) invalid()
-                    })
+                    },
+                seeAll = section.get("seeAll")?.takeIf { it.isJsonObject }?.asJsonObject?.let(::targetOf),
+                // The title thumbnail stays a remote URL: it is decoration, not a cover the cache mirrors.
+                titleArtworkUrl = optionalText(section, "titleArtworkUrl", 8192).orEmpty(),
+                titleReferencesItem = optionalBoolean(section, "titleReferencesItem") ?: false)
         }
         if (sections.map { it.id }.distinct().size != sections.size) invalid()
         val categories = optionalArray(value, "categories", 100).map { element ->
@@ -140,54 +144,66 @@ internal class SourceContentParser(
     }
 
     private suspend fun card(value: JsonObject, layout: SourceFeedLayout, expected: ContentType?): SourceFeedCard {
-        val raw = value.get("target")?.takeIf { it.isJsonObject }?.asJsonObject ?: invalid()
-        val target = when (text(raw, "kind", 30)) {
-            "content" -> {
-                val ref = raw.get("contentRef")?.takeIf { it.isJsonObject }?.asJsonObject ?: invalid()
-                if (ref.has("providerId") && text(ref, "providerId", 2048) != providerId) invalid()
-                val type = ContentType.entries.firstOrNull { it.wireName == text(ref, "type", 30) } ?: invalid()
-                val key = text(ref, "contentId", 2048)
-                SourceFeedTarget.Content(when (type) {
-                    ContentType.TRACK -> TrackRef(providerId, key)
-                    ContentType.ALBUM -> AlbumRef(providerId, key)
-                    ContentType.ARTIST -> ArtistRef(providerId, key)
-                    ContentType.PLAYLIST -> PlaylistRef(providerId, key)
-                })
-            }
-            "route" -> {
-                val route = text(raw, "route", 200).also { if (it !in featureRoutes) invalid() }
-                val fields = parameters(raw)
-                if (fields.size() > 10) invalid()
-                SourceFeedTarget.Route(route, fields.entrySet().associate { (key, entry) ->
-                    if (!key.matches(Regex("[A-Za-z][A-Za-z0-9_]{0,39}")) || key == "providerId") invalid()
-                    key to string(entry, 2048, allowEmpty = true)
-                })
-            }
-            "radio" -> {
-                if ("personalRadio" !in features["discovery"].orEmpty()) invalid()
-                val seeds = optionalArray(raw, "seedIds", 100).map { string(it, 2048) }
-                if (seeds.distinct().size != seeds.size) invalid()
-                val similar = optionalBoolean(raw, "similar") ?: false
-                if (similar && seeds.isEmpty()) invalid()
-                SourceFeedTarget.Radio(seeds, similar)
-            }
-            "queue" -> {
-                val feature = text(raw, "feature", 80)
-                val action = text(raw, "action", 80)
-                if (action !in features[feature].orEmpty()) invalid()
-                SourceFeedTarget.Queue(feature, action, parameters(raw))
-            }
-            else -> invalid()
-        }
-        if (layout != SourceFeedLayout.HERO) {
+        val target = targetOf(value.get("target")?.takeIf { it.isJsonObject }?.asJsonObject ?: invalid())
+        // Only the typed item shelves are restricted to a content target; the other layouts carry whatever
+        // destination the source published (a station, an outside page).
+        if (expected != null) {
             val ref = (target as? SourceFeedTarget.Content)?.ref ?: invalid()
-            if (expected != null && ref.type != expected) invalid()
+            if (ref.type != expected) invalid()
         }
         val titleMaxLines = (optionalLong(value, "titleMaxLines") ?: 2L).also { if (it !in 1L..2L) invalid() }.toInt()
         return SourceFeedCard(text(value, "id", 2048), text(value, "title", 1000, allowEmpty = layout != SourceFeedLayout.HERO), artwork(value),
             optionalText(value, "subtitle", 1000).orEmpty(), artwork(value, "iconUrl"), target,
             optionalArray(value, "coverCaptions", 10).map { string(it, 1000, allowEmpty = true) },
-            optionalText(value, "detail", 1000), titleMaxLines)
+            optionalText(value, "detail", 1000), titleMaxLines,
+            optionalText(value, "eyebrow", 1000), optionalText(value, "tagline", 1000))
+    }
+
+    private fun targetOf(raw: JsonObject): SourceFeedTarget = when (text(raw, "kind", 30)) {
+        "content" -> {
+            val ref = raw.get("contentRef")?.takeIf { it.isJsonObject }?.asJsonObject ?: invalid()
+            if (ref.has("providerId") && text(ref, "providerId", 2048) != providerId) invalid()
+            val type = ContentType.entries.firstOrNull { it.wireName == text(ref, "type", 30) } ?: invalid()
+            val key = text(ref, "contentId", 2048)
+            SourceFeedTarget.Content(when (type) {
+                ContentType.TRACK -> TrackRef(providerId, key)
+                ContentType.ALBUM -> AlbumRef(providerId, key)
+                ContentType.ARTIST -> ArtistRef(providerId, key)
+                ContentType.PLAYLIST -> PlaylistRef(providerId, key)
+            })
+        }
+        "route" -> {
+            val route = text(raw, "route", 200).also { if (it !in featureRoutes) invalid() }
+            val fields = parameters(raw)
+            if (fields.size() > 10) invalid()
+            SourceFeedTarget.Route(route, fields.entrySet().associate { (key, entry) ->
+                if (!key.matches(Regex("[A-Za-z][A-Za-z0-9_]{0,39}")) || key == "providerId") invalid()
+                key to string(entry, 2048, allowEmpty = true)
+            })
+        }
+        "radio" -> {
+            if ("personalRadio" !in features["discovery"].orEmpty()) invalid()
+            val seeds = optionalArray(raw, "seedIds", 100).map { string(it, 2048) }
+            if (seeds.distinct().size != seeds.size) invalid()
+            val similar = optionalBoolean(raw, "similar") ?: false
+            if (similar && seeds.isEmpty()) invalid()
+            SourceFeedTarget.Radio(seeds, similar)
+        }
+        "queue" -> {
+            val feature = text(raw, "feature", 80)
+            val action = text(raw, "action", 80)
+            if (action !in features[feature].orEmpty()) invalid()
+            SourceFeedTarget.Queue(feature, action, parameters(raw))
+        }
+        "station" -> SourceFeedTarget.Station(text(raw, "stationId", 2048))
+        "externalUrl" -> {
+            val url = text(raw, "url", 8192)
+            val uri = try { java.net.URI(url) } catch (_: java.net.URISyntaxException) { invalid() }
+            if (uri.scheme != "https" || uri.host.isNullOrEmpty()) invalid()
+            SourceFeedTarget.ExternalUrl(url)
+        }
+        "shelf" -> SourceFeedTarget.Shelf(text(raw, "sectionId", 2048))
+        else -> invalid()
     }
 
     private fun parameters(value: JsonObject): JsonObject = value.get("parameters")?.takeUnless { it.isJsonNull }?.let {

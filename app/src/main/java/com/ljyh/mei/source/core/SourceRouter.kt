@@ -93,17 +93,26 @@ class SourceRouter @Inject constructor(
         if (kind !in provider.feedKinds) unsupported()
         return provider.getFeed(kind, categoryId, page).also { feed ->
             if (feed.sections.map { it.id }.distinct().size != feed.sections.size) invalid()
+            val sectionIds = feed.sections.mapTo(mutableSetOf()) { it.id }
             feed.sections.forEach { section ->
                 validateItems(providerId, section.items)
                 if (section.cards.map { it.id }.distinct().size != section.cards.size) invalid()
-                section.cards.forEach { card ->
-                    when (val target = card.target) {
+                (section.cards.map { it.target } + listOfNotNull(section.seeAll)).forEach { target ->
+                    when (target) {
                         is SourceFeedTarget.Content -> if (target.ref.providerId != providerId) invalid()
                         is SourceFeedTarget.Route -> if (target.route !in (owner as? FeatureContribution)?.featureRoutes.orEmpty() ||
                             "providerId" in target.parameters) invalid()
                         is SourceFeedTarget.Radio -> if ("personalRadio" !in (owner as? SourceFeatureCapability)?.features?.get("discovery").orEmpty() ||
                             target.similar && target.seedIds.isEmpty()) invalid()
                         is SourceFeedTarget.Queue -> if (target.action !in (owner as? SourceFeatureCapability)?.features?.get(target.feature).orEmpty()) invalid()
+                        is SourceFeedTarget.Station -> if (target.stationId.isBlank() || target.stationId.length > 2048) invalid()
+                        is SourceFeedTarget.ExternalUrl -> {
+                            val uri = try { java.net.URI(target.url) } catch (_: java.net.URISyntaxException) { invalid() }
+                            if (uri.scheme != "https" || uri.host.isNullOrEmpty()) invalid()
+                        }
+                        // A shelf may only point at a section this very page published, or the see-all
+                        // screen would have nothing to show.
+                        is SourceFeedTarget.Shelf -> if (target.sectionId !in sectionIds) invalid()
                     }
                 }
             }

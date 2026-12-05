@@ -84,7 +84,21 @@ sealed interface SourceItem {
 }
 
 enum class FeedKind(val operation: String) { HOME("feed.home"), DISCOVER("feed.discover"), RADIO("feed.radio") }
-enum class SourceFeedLayout { HERO, PLAYLISTS, TRACKS, ALBUMS, ARTISTS, GRID }
+enum class SourceFeedLayout {
+    HERO, PLAYLISTS, TRACKS, ALBUMS, ARTISTS, GRID,
+    /** Square logo tiles without captions, for live station logos. */
+    TILES,
+    /** Row list: thumbnail, title, subtitle and an overflow affordance. */
+    ROWS,
+    /** 16:9 cards with the caption under the artwork. */
+    WIDE,
+    /** One large wide card per item: logo, schedule line, name and description. */
+    FEATURE,
+    /** Eyebrow, title and subtitle above a 16:9 card carrying one overlaid line. */
+    EDITORIAL,
+    /** Text-only link list. */
+    LINKS,
+}
 data class SourceCategory(val id: String, val title: String)
 /** Source-owned card actions use shared navigation and playback, never platform resource codes. */
 sealed interface SourceFeedTarget {
@@ -92,6 +106,12 @@ sealed interface SourceFeedTarget {
     data class Route(val route: String, val parameters: Map<String, String> = emptyMap()) : SourceFeedTarget
     data class Radio(val seedIds: List<String>, val similar: Boolean = false) : SourceFeedTarget
     data class Queue(val feature: String, val action: String, val parameters: com.google.gson.JsonObject) : SourceFeedTarget
+    /** A radio station or episode. The host has no station playback, so a tap only acknowledges it. */
+    data class Station(val stationId: String) : SourceFeedTarget
+    /** A page outside the app, always https, opened in the browser. */
+    data class ExternalUrl(val url: String) : SourceFeedTarget
+    /** The full view of a shelf the same feed published, addressed by its section id. */
+    data class Shelf(val sectionId: String) : SourceFeedTarget
 }
 data class SourceFeedCard(
     val id: String,
@@ -103,10 +123,20 @@ data class SourceFeedCard(
     val coverCaptions: List<String> = emptyList(),
     val detail: String? = null,
     val titleMaxLines: Int = 2,
+    /** Small label above the title: a design badge, or the schedule line of a live station. */
+    val eyebrow: String? = null,
+    /** One line overlaid on the artwork. */
+    val tagline: String? = null,
 )
 data class SourceFeedSection(
     val id: String, val title: String, val layout: SourceFeedLayout, val items: List<SourceItem>,
     val cards: List<SourceFeedCard> = emptyList(),
+    /** Where the title's chevron leads; null hides the chevron. */
+    val seeAll: SourceFeedTarget? = null,
+    /** Artwork of the item the title refers to, for a shelf introduced by a link row. */
+    val titleArtworkUrl: String = "",
+    /** True when the title names another item ("more like …"), so the host labels the row itself. */
+    val titleReferencesItem: Boolean = false,
 )
 data class SourceFeedPage(
     val sections: List<SourceFeedSection>,
