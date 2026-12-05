@@ -147,6 +147,7 @@ import io.github.neoruaa.glasmio.scaffold.rememberGlasmioAdaptiveNavigationState
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationOperation
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationPhase
 import com.ljyh.mei.ui.navigation.MeiloXPageHeaders
+import com.ljyh.mei.ui.navigation.LocalTopNavigationBarVisible
 import com.ljyh.mei.ui.navigation.MeiloXPageTopInset
 import com.ljyh.mei.ui.navigation.MeiloXTopNavigationBar
 import com.ljyh.mei.ui.navigation.MeiloXVerticalScrollBar
@@ -730,8 +731,11 @@ class MainActivity : ComponentActivity() {
                     val currentNavigationItems = rememberUpdatedState(navigationItems)
                     val shouldAllowNavigationBar = allowsBottomNavigation(currentRoute)
                     // Phone-width tabs sit below the page title row; regular-width tabs share it.
+                    // Pages keep their top reservation in step through LocalTopNavigationBarVisible.
                     val showsTopNavigationBar = shouldAllowNavigationBar &&
                         selectionToolbar.content.value == null
+                    val topNavigationBarVisible = navigationPreferences != null && showsTopNavigationBar &&
+                        playerVisibilitySynchronized && !isLandscape
                     // The mini player no longer folds into a bottom bar, so it never compacts.
                     val shouldCompactMiniPlayer = false
 
@@ -986,6 +990,7 @@ class MainActivity : ComponentActivity() {
                         return@BoxWithConstraints
                     }
                     CompositionLocalProvider(
+                        LocalTopNavigationBarVisible provides topNavigationBarVisible,
                         com.ljyh.mei.ui.local.LocalSelectionToolbar provides selectionToolbar,
                         LocalDatabase provides database,
                         LocalNavController provides navController,
@@ -1498,8 +1503,7 @@ class MainActivity : ComponentActivity() {
                         // Phone-width primary tabs sit directly below the page title row, so the
                         // title keeps its action slot and the bar keeps search at its trailing edge.
                         AnimatedVisibility(
-                            visible = navigationPreferences != null && showsTopNavigationBar &&
-                                playerVisibilitySynchronized && !isLandscape,
+                            visible = topNavigationBarVisible,
                             enter = fadeIn(),
                             exit = fadeOut(),
                             modifier = Modifier

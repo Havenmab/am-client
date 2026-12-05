@@ -3,6 +3,7 @@ package com.ljyh.mei.ui.navigation
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -17,6 +18,13 @@ import io.github.neoruaa.glasmio.ui.NavigationBarSurfaceHeight
 
 /** Distance from the safe-area top to the first row of page content below the title row. */
 internal val MeiloXPageTopInset = 72.dp
+
+/**
+ * True while the phone-width top tab bar is on screen. Pages reserve its height only then, so a
+ * hidden bar (search destination, selection toolbar, regular width) leaves no blank strip above
+ * the content.
+ */
+internal val LocalTopNavigationBarVisible = compositionLocalOf { false }
 
 /**
  * Space the top tab bar occupies below the page title row. Portrait pages add it to their top

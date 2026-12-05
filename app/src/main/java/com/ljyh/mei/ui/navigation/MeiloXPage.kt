@@ -73,13 +73,10 @@ private fun pageBottomPadding(): Dp {
     return insets.asPaddingValues().calculateBottomPadding()
 }
 
-/** Room the phone-width top tab bar takes below the page title row. */
+/** Room the phone-width top tab bar takes below the page title row, only while it is shown. */
 @Composable
-private fun topNavigationBarReservation(): Dp {
-    val isLandscape = rememberDeviceInfo().isLandscape
-    val route = LocalMeiRoute.current ?: return 0.dp
-    return if (!isLandscape && allowsBottomNavigation(route.route)) MeiloXTopNavigationBarInset else 0.dp
-}
+private fun topNavigationBarReservation(): Dp =
+    if (LocalTopNavigationBarVisible.current) MeiloXTopNavigationBarInset else 0.dp
 
 /** Detach full-screen dialog pages from the underlying route's navigation header and sidebar state. */
 @Composable
