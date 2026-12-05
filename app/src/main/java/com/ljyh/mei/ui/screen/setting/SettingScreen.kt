@@ -69,6 +69,9 @@ fun SettingScreen(
                 SettingsEntry(stringResource(R.string.lyrics_settings), "quote.bubble") { Screen.LyricsSettings.navigate(navController) }
                 SettingsEntry(stringResource(R.string.settings_downloads), "arrow.down.circle") { Screen.DownloadSettings.navigate(navController) }
                 SettingsEntry(stringResource(R.string.storage_management), "internaldrive.fill") { Screen.StorageManagement.navigate(navController) }
+                SettingsEntry(stringResource(R.string.apple_music_account), "person.crop.circle") {
+                    Screen.AppleMusicAccount.navigate(navController)
+                }
             }
         }
         item { SettingsSectionTitle(stringResource(R.string.settings_information)) }

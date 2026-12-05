@@ -38,6 +38,7 @@ import com.ljyh.mei.ui.screen.setting.ContentsSetting
 import com.ljyh.mei.ui.screen.setting.DownloadManageScreen
 import com.ljyh.mei.ui.screen.setting.DownloadSetting
 import com.ljyh.mei.ui.screen.setting.StorageManagementScreen
+import com.ljyh.mei.ui.screen.setting.AppleMusicAccountScreen
 import com.ljyh.mei.ui.screen.setting.GeneralSettings
 import com.ljyh.mei.ui.screen.setting.LocalMcpSettings
 import com.ljyh.mei.ui.screen.setting.PlaySetting
@@ -127,6 +128,9 @@ fun NavGraphBuilder.navigationBuilder(
 
     composable(Screen.StorageManagement.route) {
         StorageManagementScreen()
+    }
+    composable(Screen.AppleMusicAccount.route) {
+        AppleMusicAccountScreen()
     }
     composable("${Screen.SourceContent.route}/{providerId}/{kind}/{contentId}", arguments = listOf(
         navArgument("providerId") { type = NavType.StringType }, navArgument("kind") { type = NavType.StringType },
@@ -238,7 +242,7 @@ fun NavGraphBuilder.navigationBuilder(
             }
         )
     ) {
-        SourceContentScreen(PlaylistRef(ProviderIds.NETEASE, it.arguments!!.getLong("id").toString()))
+        SourceContentScreen(PlaylistRef(onlineProviderId(it.arguments), it.arguments!!.getLong("id").toString()))
     }
 
 
@@ -250,7 +254,7 @@ fun NavGraphBuilder.navigationBuilder(
             }
         )
     ) {
-        SourceContentScreen(AlbumRef(ProviderIds.NETEASE, it.arguments!!.getLong("id").toString()))
+        SourceContentScreen(AlbumRef(onlineProviderId(it.arguments), it.arguments!!.getLong("id").toString()))
     }
 
     composable(
@@ -261,30 +265,36 @@ fun NavGraphBuilder.navigationBuilder(
             }
         )
     ) {
-        SourceContentScreen(ArtistRef(ProviderIds.NETEASE, it.arguments!!.getString("id")!!))
+        SourceContentScreen(ArtistRef(onlineProviderId(it.arguments), it.arguments!!.getString("id")!!))
     }
 
     composable(
         route = "${Screen.ArtistInfo.route}/{id}?providerId={providerId}",
         arguments = listOf(navArgument("id") { type = NavType.StringType },
-            navArgument("providerId") { type = NavType.StringType; defaultValue = ProviderIds.NETEASE }),
+            navArgument("providerId") { type = NavType.StringType; defaultValue = DEFAULT_ONLINE_PROVIDER }),
     ) {
         ArtistInfoScreen(id = it.arguments!!.getString("id")!!,
-            providerId = it.arguments?.getString("providerId") ?: ProviderIds.NETEASE)
+            providerId = it.arguments?.getString("providerId") ?: DEFAULT_ONLINE_PROVIDER)
     }
 
     composable(
         route = "${Screen.ArtistSongs.route}/{id}",
         arguments = listOf(navArgument("id") { type = NavType.StringType }),
     ) {
-        SourceArtistCatalogScreen(ArtistRef(ProviderIds.NETEASE, it.arguments!!.getString("id")!!), albums = false)
+        SourceArtistCatalogScreen(
+            ArtistRef(onlineProviderId(it.arguments), it.arguments!!.getString("id")!!),
+            albums = false,
+        )
     }
 
     composable(
         route = "${Screen.ArtistAlbums.route}/{id}",
         arguments = listOf(navArgument("id") { type = NavType.StringType }),
     ) {
-        SourceArtistCatalogScreen(ArtistRef(ProviderIds.NETEASE, it.arguments!!.getString("id")!!), albums = true)
+        SourceArtistCatalogScreen(
+            ArtistRef(onlineProviderId(it.arguments), it.arguments!!.getString("id")!!),
+            albums = true,
+        )
     }
 
     sourceScoped(Screen.History) {
@@ -334,6 +344,7 @@ fun navigationEntry(
         path == Screen.EqualizerSettings.route -> EqualizerSettings()
         path == Screen.DownloadSettings.route -> DownloadSetting(scrollBehavior)
         path == Screen.StorageManagement.route -> StorageManagementScreen()
+        path == Screen.AppleMusicAccount.route -> AppleMusicAccountScreen()
         path.startsWith("${Screen.SourceContent.route}/") -> {
             val parts = path.substringAfter("${Screen.SourceContent.route}/").split('/')
             val ref = if (parts.size == 3) sourceContentRef(android.net.Uri.decode(parts[0]), parts[1], android.net.Uri.decode(parts[2])) else null
@@ -407,25 +418,31 @@ fun navigationEntry(
         }
         path.startsWith("${Screen.PlayList.route}/") -> {
             path.substringAfter("${Screen.PlayList.route}/").toLongOrNull()
-                ?.let { SourceContentScreen(PlaylistRef(ProviderIds.NETEASE, it.toString())) }
+                ?.let { SourceContentScreen(PlaylistRef(onlineProviderId(route), it.toString())) }
         }
         path.startsWith("${Screen.Album.route}/") -> {
             path.substringAfter("${Screen.Album.route}/").toLongOrNull()
-                ?.let { SourceContentScreen(AlbumRef(ProviderIds.NETEASE, it.toString())) }
+                ?.let { SourceContentScreen(AlbumRef(onlineProviderId(route), it.toString())) }
         }
         path.startsWith("${Screen.ArtistInfo.route}/") -> {
             ArtistInfoScreen(id = URLDecoder.decode(path.substringAfter("${Screen.ArtistInfo.route}/"), "UTF-8"),
-                providerId = sourceFeatureRouteProvider(route) ?: ProviderIds.NETEASE)
+                providerId = onlineProviderId(route))
         }
         path.startsWith("${Screen.ArtistSongs.route}/") -> {
-            SourceArtistCatalogScreen(ArtistRef(ProviderIds.NETEASE, path.substringAfter("${Screen.ArtistSongs.route}/")), albums = false)
+            SourceArtistCatalogScreen(
+                ArtistRef(onlineProviderId(route), path.substringAfter("${Screen.ArtistSongs.route}/")),
+                albums = false,
+            )
         }
         path.startsWith("${Screen.ArtistAlbums.route}/") -> {
-            SourceArtistCatalogScreen(ArtistRef(ProviderIds.NETEASE, path.substringAfter("${Screen.ArtistAlbums.route}/")), albums = true)
+            SourceArtistCatalogScreen(
+                ArtistRef(onlineProviderId(route), path.substringAfter("${Screen.ArtistAlbums.route}/")),
+                albums = true,
+            )
         }
         path.startsWith("${Screen.Artist.route}/") -> {
             path.substringAfter("${Screen.Artist.route}/")
-                .let { SourceContentScreen(ArtistRef(ProviderIds.NETEASE, it)) }
+                .let { SourceContentScreen(ArtistRef(onlineProviderId(route), it)) }
         }
         else -> error("Unknown Mei navigation path: $path")
     }
@@ -444,6 +461,14 @@ internal fun sourceContentRef(providerId: String, kind: String, id: String): Con
 private fun sourceFeatureRouteProvider(route: String): String? = runCatching {
     android.net.Uri.parse("meilox://feature/$route").getQueryParameter("providerId")?.takeIf(String::isNotBlank)
 }.getOrNull()
+
+// Legacy playlists, albums and artists keep their numeric-id routes; Apple Music is the only online catalog.
+private const val DEFAULT_ONLINE_PROVIDER = ProviderIds.APPLE_MUSIC
+
+private fun onlineProviderId(arguments: android.os.Bundle?): String =
+    arguments?.getString("providerId")?.takeIf(String::isNotBlank) ?: DEFAULT_ONLINE_PROVIDER
+
+private fun onlineProviderId(route: String): String = sourceFeatureRouteProvider(route) ?: DEFAULT_ONLINE_PROVIDER
 
 @Composable
 private fun MissingSourceContentPage() {

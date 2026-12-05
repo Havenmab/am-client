@@ -24,6 +24,7 @@ sealed class Screen(val route:String) {
     data object EqualizerSettings:Screen("setting/equalizer")
     data object DownloadSettings:Screen("setting/download")
     data object StorageManagement:Screen("setting/storage")
+    data object AppleMusicAccount:Screen("setting/apple-music")
     data object SourceContent:Screen("source/content")
     data object SourceArtistSongs:Screen("source/artist/songs")
     data object SourceArtistAlbums:Screen("source/artist/albums")

@@ -1,7 +1,6 @@
 package com.ljyh.mei.source.core
 
 import com.ljyh.mei.source.api.*
-import com.ljyh.mei.source.local.LocalProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -9,9 +8,21 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/**
+ * The host view of every registered [MusicProvider].
+ *
+ * The Hilt entry point receives the full provider set, registers it in the constructor and completes
+ * initialization there, because the previous "startup pending" production path had no caller for
+ * [completeInitialization] and left every [awaitInitialized] waiter suspended forever.
+ */
 @Singleton
-class ProviderRegistry(providers: List<MusicProvider>, startupPending: Boolean = false) {
-    @Inject constructor(local: LocalProvider) : this(listOf(local), startupPending = true)
+class ProviderRegistry(
+    providers: List<MusicProvider>,
+    // Host UI tests build a registry whose providers arrive later; only the Hilt path is production.
+    startupPending: Boolean = false,
+) {
+    @Inject
+    constructor(providers: Set<@JvmSuppressWildcards MusicProvider>) : this(providers.toList())
 
     private val mutableInitialized = MutableStateFlow(!startupPending)
     internal val initialized: StateFlow<Boolean> = mutableInitialized
@@ -23,7 +34,10 @@ class ProviderRegistry(providers: List<MusicProvider>, startupPending: Boolean =
     private val mutableRevision = MutableStateFlow(0L)
     val providers: StateFlow<List<MusicProvider>> = mutableProviders
     val revision: StateFlow<Long> = mutableRevision
-    init { providers.forEach { register(it) } }
+    init {
+        providers.forEach { register(it) }
+        if (!startupPending) completeInitialization()
+    }
 
     @Synchronized fun register(provider: MusicProvider) {
         require(provider.id.isNotBlank() && provider.instanceId.value.isNotBlank())

@@ -1267,4 +1267,14 @@
     <string name="source_feed_categories">内容分类</string>
     <string name="source_empty_home">暂无推荐内容</string>
     <string name="source_empty_discover">暂无发现内容</string>
+    <string name="apple_music_account">Apple Music</string>
+    <string name="apple_music_account_status">登录状态</string>
+    <string name="apple_music_account_signed_in">已登录</string>
+    <string name="apple_music_account_signed_out">未登录</string>
+    <string name="apple_music_account_profile">账号</string>
+    <string name="apple_music_account_profile_pending">接入后端后显示账号信息</string>
+    <string name="apple_music_account_profile_unavailable">登录后显示账号信息</string>
+    <string name="apple_music_account_sign_in">登录 Apple Music</string>
+    <string name="apple_music_account_sign_out">退出登录</string>
+    <string name="apple_music_account_error">登录状态更新失败，请重试</string>
 </resources>

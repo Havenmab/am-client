@@ -1272,4 +1272,14 @@
     <string name="source_feed_categories">Categories</string>
     <string name="source_empty_home">No recommendations yet</string>
     <string name="source_empty_discover">Nothing to discover yet</string>
+    <string name="apple_music_account">Apple Music</string>
+    <string name="apple_music_account_status">Sign-in status</string>
+    <string name="apple_music_account_signed_in">Signed in</string>
+    <string name="apple_music_account_signed_out">Not signed in</string>
+    <string name="apple_music_account_profile">Account</string>
+    <string name="apple_music_account_profile_pending">Account details appear once the backend is connected.</string>
+    <string name="apple_music_account_profile_unavailable">Sign in to load account details.</string>
+    <string name="apple_music_account_sign_in">Sign in to Apple Music</string>
+    <string name="apple_music_account_sign_out">Sign out</string>
+    <string name="apple_music_account_error">Couldn’t change the sign-in state. Try again.</string>
 </resources>
