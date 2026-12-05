@@ -23,7 +23,10 @@ M2 起的宿主侧仍待做。
 
 约束：
 
-- 代理不写也不调试凭据提取、私有接口抓取、DRM 规避与解密相关代码（见 `agent-notes/HANDOFF.md` §4）。
+- **2026-12-05 变更**：用户要求把「网页登录与凭据获取」「目录、资料库的实际请求与私有接口 JSON 解析」也交给宿主侧实现，
+  因为假后端只是脚手架、不能算接入。据此 `source/apple/web/` 里的登录页、token 获取与 amp-api 读取由代理编写，
+  播放解析（音频资产、换密钥、CENC 解密）仍留在项目负责人一侧。除此之外本节其余约束不变。
+- 代理不写也不调试 DRM 规避与解密相关代码（见 `agent-notes/HANDOFF.md` §4）。
 - 代理写的代码不含私有接口形状，不引入第三方音乐服务的私有 SDK（见 `docs/CODE_STYLE.md` §11）。
 - 不走官方 SDK。Apple Music API 要求 Apple Developer Program 会员，每个请求带签名的 developer token；Android 上 Music User Token 没有自动管理；MusicKit for Android 以专有 `.aar` 形式分发，需要 Apple 开发者账号下载，与"不引入私有 SDK"冲突。
 
@@ -44,6 +47,16 @@ M2 起的宿主侧仍待做。
 - 装配：`di/SourceModule.kt` 用 `@IntoSet` 把 `LocalProvider`/`AppleMusicProvider` 交给 `ProviderRegistry`，
   并绑定 `AppleMusicBackend`/`AppleMusicSession`；M1 阶段 `AppleMusicBackend` 指向 `FakeAppleMusicBackend`。
 - 登录入口：设置 →「Apple Music」（`Screen.AppleMusicAccount`，`AppleMusicAccountScreen`）。
+- 真实接入（2026-12-05 第二波，`source/apple/web/`）：
+  - `AppleMusicLoginActivity` + `WebAppleMusicSession`：应用内 WebView 登录 music.apple.com，从 cookie 取
+    `media-user-token`；会话只暴露 `SignedIn(revision)`，revision 是 token 的 SHA-256 前 16 个 hex。
+  - `AppleMusicDeveloperToken`：抓 music.apple.com 首页引用的 `assets/index-legacy*.js`，从里面正则取 JWT，
+    按 JWT 的 `exp` 缓存，401 时刷新重试一次。
+  - `AppleMusicCredentials`：DataStore 明文存 token/storefront/昵称（app 私有目录）。
+  - `AppleMusicHttp`：amp-api 客户端（OkHttp、publicAddressDns、host 白名单、8MiB 上限、错误码映射）。
+  - `AppleMusicCatalogApi` / `AppleMusicLibraryApi` / `AppleMusicMapper` / `AppleMusicJson`
+    / `WebAppleMusicBackend`：目录、资料库、首页/发现、账号、预览播放。
+  - 换实现/回滚：`di/SourceModule.kt` 里 `provideAppleMusicBackend` 指向 `WebAppleMusicBackend`（假后端仍在，单测用）。
 
 ### 3.2 阻塞点
 
@@ -155,7 +168,12 @@ interface AppleMusicSession {
   只读内存就绪表，没有就抛 `UNAVAILABLE`；长耗时落在 `preparePlayback`（单飞、可取消、带进度）。
   这样 §7.1 的 12 秒超时不需要为 Apple 放宽。
 - 换实现时只改一处：`di/SourceModule.kt` 里 `provideAppleMusicBackend` 的实现类型
-  （M1 是 `FakeAppleMusicBackend`）。接缝以上不动。
+  （M1 是 `FakeAppleMusicBackend`，现在是 `WebAppleMusicBackend`）。接缝以上不动。
+- **播放当前只到预览**：`AppleMusicLibraryApi.prepare` 取 `attributes.previews[0].url`（未加密 30 秒 m4a），
+  返回 `quality = standard`、`CachePolicy.ALLOW`。整首播放要等 CDM 解密路径（§7.1/§7.2），
+  在那之前 `availableQualities` 只报 `standard`。因为预览只是一次 HTTPS 往返，
+  `AppleMusicProvider.resolve` 在就绪表为空时会内联取一次（仍受 resolver 的 12 秒超时约束）；
+  真正的整首 `prepare` 必须留在 `preparePlayback` 里，不许挪进解析路径。
 
 ## 6. 里程碑
 

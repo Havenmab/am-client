@@ -77,6 +77,9 @@
 - 项目许可证 AGPL-3.0-only。新增依赖的许可证必须与 AGPL-3.0 兼容（AGPL、GPL、LGPL、Apache、MIT、BSD、CC0），并更新 `THIRD_PARTY_NOTICES`。
 - 引入新 Gradle 依赖前先在任务里说明理由，由负责人确认。
 - 不引入第三方音乐服务的私有 SDK、私有库，也不写抓取其私有接口的代码。
+- 例外（2026-12-05，用户明确要求并授权）：Apple Music 的网页登录与 amp-api 读取集中在
+  `app/src/main/java/com/ljyh/mei/source/apple/web/`，由代理实现；换密钥与解密仍不由代理编写。
+  该目录之外，本条第 2 句照旧。
 - `lyrics/` 是上游 vendored 代码：不改 `lyrics/src`；确需改动时记到 `lyrics/UPSTREAM.md`。
 
 ## 12. 测试
