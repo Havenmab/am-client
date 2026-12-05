@@ -340,6 +340,9 @@ internal fun openSourceFeedTarget(
             }
         }
         is SourceFeedTarget.Shelf -> openShelf(target.sectionId)
+        // Playing a queue needs the feed page's player and view model, so that page handles it before
+        // it gets here; the branch only keeps this when exhaustive.
+        is SourceFeedTarget.Queue -> Unit
     }
 }
 
