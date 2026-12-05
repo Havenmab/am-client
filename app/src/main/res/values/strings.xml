@@ -1282,4 +1282,8 @@
     <string name="apple_music_account_sign_in">Sign in to Apple Music</string>
     <string name="apple_music_account_sign_out">Sign out</string>
     <string name="apple_music_account_error">Couldn’t change the sign-in state. Try again.</string>
+    <string name="apple_music_login_title">Apple Music sign-in</string>
+    <string name="apple_music_login_hint">Sign in with your Apple ID in the page below. This app keeps only the resulting session token, on this device.</string>
+    <string name="apple_music_login_close">Close</string>
+    <string name="apple_music_login_error">Couldn’t store the Apple Music session. Sign in again.</string>
 </resources>

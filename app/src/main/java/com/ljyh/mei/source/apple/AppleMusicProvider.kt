@@ -68,10 +68,14 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
     override val id = ProviderIds.APPLE_MUSIC
     override val displayName = DISPLAY_NAME
     override val isBuiltIn = false
+    /**
+     * Likes and saved collections stay out until the web endpoints for them are verified: advertising
+     * them would put controls in the UI that can only answer UNSUPPORTED (M5 owns those writes).
+     */
     override val capabilities = setOf(
         SourceCapability.SEARCH, SourceCapability.TRACK, SourceCapability.ALBUM, SourceCapability.ARTIST,
         SourceCapability.PLAYLIST, SourceCapability.FEED, SourceCapability.LIBRARY, SourceCapability.ACCOUNT,
-        SourceCapability.LIKE, SourceCapability.COLLECTIONS, SourceCapability.PLAYBACK,
+        SourceCapability.PLAYBACK,
     )
 
     /** The registry resolves by status, so a signed-out source must advertise a configuration gap. */
@@ -91,8 +95,11 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
     )
     override val collectionTypes: Set<ContentType> = setOf(ContentType.ALBUM, ContentType.PLAYLIST)
 
-    /** The seam has no saved-state read in M1, so claiming reads would make the UI guess. */
+    /** No verified saved-state read yet, so claiming one would make the UI guess. */
     override val canReadCollections = false
+
+    /** Same reason as [canReadCollections]: a like is never reported as known before M5. */
+    override val canReadLikes = false
 
     override val accountRevision: Flow<String?> = backend.session.state.map { state ->
         (state as? AppleMusicSessionState.SignedIn)?.revision
@@ -178,7 +185,12 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
     override suspend fun resolve(ref: TrackRef, requestedQuality: String): AudioResource {
         syncSession()
         requireOwnRef(ref)
-        return readyAny(ref, requestedQuality) ?: throw SourceException(SourceErrorCode.UNAVAILABLE)
+        readyAny(ref, requestedQuality)?.let { return it }
+        // The web seam prepares one preview asset in a single HTTPS round trip, and the resolver already
+        // bounds this path with its attempt timeout, so paying for it here keeps start-up working before
+        // the M4 prefetch task exists. A full-track prepare must NOT move onto this path: it stays on
+        // preparePlayback, outside the timeout.
+        return call { backend.prepare(ref, requestedQuality) { } }
     }
 
     override suspend fun preparePlayback(

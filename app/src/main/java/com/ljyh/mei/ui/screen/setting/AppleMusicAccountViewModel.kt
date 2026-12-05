@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -44,6 +45,17 @@ class AppleMusicAccountViewModel @Inject constructor(
                 error = error,
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), currentState())
+
+    /**
+     * The web sign-in finishes on another activity, so signIn returns before the session flips. Every
+     * screen keys off ProviderRegistry.revision, therefore the registry is republished from the
+     * session itself rather than from this call.
+     */
+    init {
+        viewModelScope.launch {
+            session.state.drop(1).collect { registry.refresh() }
+        }
+    }
 
     fun signIn(host: ComponentActivity) = changeSession { session.signIn(host) }
 

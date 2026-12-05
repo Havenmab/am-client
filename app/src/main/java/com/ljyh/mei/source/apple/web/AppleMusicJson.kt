@@ -1,0 +1,89 @@
+package com.ljyh.mei.source.apple.web
+
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+
+/**
+ * Tolerant readers for amp-api payloads.
+ *
+ * The web API is undocumented and its shapes drift between surfaces, so every read here degrades to
+ * null/empty instead of throwing: a missing field must not turn a whole page into an error.
+ */
+
+internal fun JsonElement?.objectOrNull(): JsonObject? = this?.takeIf { it.isJsonObject }?.asJsonObject
+
+internal fun JsonElement?.arrayOrNull(): JsonArray? = this?.takeIf { it.isJsonArray }?.asJsonArray
+
+internal fun JsonObject?.child(name: String): JsonObject? = this?.get(name).objectOrNull()
+
+internal fun JsonObject?.children(name: String): List<JsonObject> =
+    this?.get(name).arrayOrNull()?.mapNotNull { it.objectOrNull() }.orEmpty()
+
+internal fun JsonObject?.text(name: String): String? =
+    this?.get(name)?.takeIf { it.isJsonPrimitive }?.asString?.takeIf(String::isNotEmpty)
+
+internal fun JsonObject?.wholeNumber(name: String): Long? =
+    this?.get(name)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong
+
+internal fun JsonObject?.integerNumber(name: String): Int? = wholeNumber(name)?.toInt()
+
+internal fun JsonObject?.flag(name: String): Boolean? =
+    this?.get(name)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean
+
+/** Walks a dotted path, for example "attributes.artwork.url". */
+internal fun JsonObject?.path(vararg names: String): String? {
+    var cursor: JsonObject? = this
+    for (name in names.dropLast(1)) {
+        cursor = cursor.child(name)
+    }
+    return cursor.text(names.last())
+}
+
+internal fun JsonObject?.relationship(name: String): List<JsonObject> =
+    child("relationships")?.child(name)?.children("data").orEmpty()
+
+internal fun JsonObject?.relationshipTotal(name: String): Int? =
+    child("relationships")?.child(name)?.child("meta")?.integerNumber("total")
+
+/**
+ * amp-api artwork URLs are templates such as "…/{w}x{h}bb.jpg". The server rejects an unresolved
+ * template, so every URL handed to the host is filled in here.
+ */
+internal fun artworkTemplate(url: String?, edgePx: Int = DEFAULT_ARTWORK_EDGE): String {
+    val template = url?.takeIf(String::isNotBlank) ?: return ""
+    val edge = edgePx.coerceIn(MIN_ARTWORK_EDGE, MAX_ARTWORK_EDGE).toString()
+    return template.replace("{w}", edge).replace("{h}", edge).replace("{f}", "jpg")
+}
+
+internal fun JsonObject?.artworkUrl(edgePx: Int = DEFAULT_ARTWORK_EDGE): String =
+    artworkTemplate(path("attributes", "artwork", "url"), edgePx)
+
+/** Release dates arrive as "2001", "2001-05" or a full timestamp depending on the resource. */
+internal fun releaseDateEpochMs(value: String?): Long? {
+    val text = value?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    return runCatching { java.time.OffsetDateTime.parse(text).toInstant().toEpochMilli() }
+        .recoverCatching { java.time.LocalDateTime.parse(text).toInstant(java.time.ZoneOffset.UTC).toEpochMilli() }
+        .recoverCatching {
+            when (text.length) {
+                4 -> java.time.LocalDate.of(text.toInt(), 1, 1)
+                7 -> java.time.LocalDate.parse(text + "-01")
+                else -> java.time.LocalDate.parse(text)
+            }.atStartOfDay().toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+        }
+        .getOrNull()
+}
+
+/**
+ * Apple joins several artists with ", ". Only that separator is split on purpose: "&" is part of many
+ * single artist names (Simon & Garfunkel) and a wrong split corrupts matching and artwork lookups.
+ */
+internal fun splitArtistNames(artistName: String?): List<String> =
+    artistName?.split(", ")
+        ?.map(String::trim)
+        ?.filter(String::isNotBlank)
+        .orEmpty()
+
+private const val DEFAULT_ARTWORK_EDGE = 600
+private const val MIN_ARTWORK_EDGE = 64
+private const val MAX_ARTWORK_EDGE = 3000

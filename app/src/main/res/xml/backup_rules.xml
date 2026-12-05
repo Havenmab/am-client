@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
     <exclude domain="file" path="datastore/local_mcp.preferences_pb" />
+    <exclude domain="file" path="datastore/apple_music_account.preferences_pb" />
+    <exclude domain="file" path="datastore/apple_music_developer_token.preferences_pb" />
     <exclude domain="sharedpref" path="music_widgets.xml" />
 </full-backup-content>

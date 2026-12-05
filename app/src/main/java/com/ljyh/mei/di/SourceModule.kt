@@ -4,7 +4,7 @@ import com.ljyh.mei.source.api.MusicProvider
 import com.ljyh.mei.source.apple.AppleMusicBackend
 import com.ljyh.mei.source.apple.AppleMusicProvider
 import com.ljyh.mei.source.apple.AppleMusicSession
-import com.ljyh.mei.source.apple.FakeAppleMusicBackend
+import com.ljyh.mei.source.apple.web.WebAppleMusicBackend
 import com.ljyh.mei.source.local.LocalProvider
 import dagger.Module
 import dagger.Provides
@@ -28,10 +28,10 @@ object SourceModule {
     @IntoSet
     fun provideAppleMusicProvider(provider: AppleMusicProvider): MusicProvider = provider
 
-    /** M1 placeholder binding: only this line changes once the real backend lands. */
+    /** Phase 3 binding: the real web backend. [com.ljyh.mei.source.apple.FakeAppleMusicBackend] stays for tests. */
     @Provides
     @Singleton
-    fun provideAppleMusicBackend(backend: FakeAppleMusicBackend): AppleMusicBackend = backend
+    fun provideAppleMusicBackend(backend: WebAppleMusicBackend): AppleMusicBackend = backend
 
     /** The session seam is owned by the backend, so it must be derived from the same instance. */
     @Provides

@@ -2,10 +2,14 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="datastore/local_mcp.preferences_pb" />
+        <exclude domain="file" path="datastore/apple_music_account.preferences_pb" />
+        <exclude domain="file" path="datastore/apple_music_developer_token.preferences_pb" />
         <exclude domain="sharedpref" path="music_widgets.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="datastore/local_mcp.preferences_pb" />
+        <exclude domain="file" path="datastore/apple_music_account.preferences_pb" />
+        <exclude domain="file" path="datastore/apple_music_developer_token.preferences_pb" />
         <exclude domain="sharedpref" path="music_widgets.xml" />
     </device-transfer>
 </data-extraction-rules>
