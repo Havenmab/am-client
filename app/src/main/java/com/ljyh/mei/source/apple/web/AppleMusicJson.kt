@@ -84,6 +84,8 @@ internal fun splitArtistNames(artistName: String?): List<String> =
         ?.filter(String::isNotBlank)
         .orEmpty()
 
-private const val DEFAULT_ARTWORK_EDGE = 600
+// Cards render around 140-160dp, so 300px is already oversampled on a 2x display; the 600px variant was
+// four times the bytes over a CDN that is measurably slow from some networks.
+private const val DEFAULT_ARTWORK_EDGE = 300
 private const val MIN_ARTWORK_EDGE = 64
 private const val MAX_ARTWORK_EDGE = 3000

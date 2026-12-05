@@ -205,8 +205,10 @@ class AppleMusicLibraryApi @Inject constructor(
                 RECOMMENDATIONS_PATH,
                 mapOf("offset" to page.offset.toString(), "limit" to page.limit.toString()),
             )
-        val next = response.text("next")
-        return SourceFeedPage(recommendationSections(response), hasMore = next != null, nextCursor = next)
+        // Home is a curated single page: the host eagerly walks every page the feed advertises (up to ten
+        // requests) before it shows anything, which is what made the first screen feel slow. One page of
+        // thirty recommendations is the whole surface, so no cursor is advertised at all.
+        return SourceFeedPage(recommendationSections(response))
     }
 
     /**

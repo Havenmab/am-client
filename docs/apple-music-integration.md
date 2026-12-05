@@ -3,6 +3,20 @@
 状态：M0 铺路、M1 接缝骨架、以及**真实接入**（网页登录 + amp-api 读取）已落地（2026-12-05，
 分支 `feat/apple-m0-m1`）。真实播放（整首）仍等 CDM 解密路径；当前只能播 30 秒未加密预览。
 CI：run `47488821160` 绿（含 Hilt 装配、web 包、登录路由与 developer token 修复）。
+### 官方 App 那几个页面能不能用 amp-api 取到（2026-12-05 实测）
+
+| 页面 | 结论 | 证据 |
+|---|---|---|
+| 资料库：播放列表 / 艺人 / 专辑 / 歌曲 | ✅ 已实现 | `/v1/me/library/{playlists,artists,albums,songs}`，需 media-user-token |
+| 资料库：「最近添加」 | ✅ 存在，未接 | `/v1/me/library/recently-added`（无 user token 时 403，说明端点存在）|
+| 资料库：已下载 / 电视和影片 | ❌ | 前者是本地的，后者属 music-videos，未接 |
+| 广播（Apple Music Radio / Radio Episodes / Takeover） | ❌ 无法列表 | `/v1/catalog/{sf}/stations?ids=` 只能按 id 查（200 但空）；`stations`/`radio`/`rooms`/`browse` 全 400，没有「列出所有电台」的目录端点 |
+| 新发现（Replay / Hits / Concerts / Spatial / DJ Mixes / 曲风网格） | ⚠️ 只能是拼装 | 那页是编辑运营的导航网格，各 tile 对应网页路由；API 只给 `/v1/catalog/{sf}/genres`（200，33 个曲风，无封面）与 charts。要还原只能「自建入口 + 曲风网格 + charts」 |
+| 首页推荐 / 为你打造 | ✅ 已实现 | `/v1/me/recommendations`；失败降级到公开 charts |
+
+性能（2026-12-05 用户反馈「慢」）：首页原本按 `next` 连续拉最多 10 页才渲染（ViewModel 的 HOME 循环），
+现在推荐页只出一页、不宣告 cursor；封面从 600px 降到 300px（卡片实际只有 140–160dp，600px 是 4 倍流量）。
+库歌单（如 Favourite Songs）Apple 不给 `attributes.artwork`，宿主就会显示占位图，这不是加载失败。
 developer token（2026-12-05 实测，改名前会全线失败）：
 页面里只引用一个 entry bundle，Apple 已把它从 `/assets/index-legacy~HASH.js` 改成 `/assets/index~HASH.js`。
 正则必须按 index 家族匹配（`/assets/index[^/"]*\.js`），token 直接按 JWT 形状
