@@ -62,14 +62,16 @@ class AppleMusicLibraryApi @Inject constructor(
     }
 
     /**
-     * Home and discover feeds.
+     * Home and discover feeds; radio has no source yet.
      *
-     * [categoryId] is ignored on purpose: the web surface exposes no per-category variant of these two
+     * [categoryId] is ignored on purpose: the web surface exposes no per-category variant of these
      * feeds, and the host currently has no category selector to pass one from.
      */
     suspend fun feed(kind: FeedKind, categoryId: String?, page: PageRequest): SourceFeedPage = when (kind) {
         FeedKind.HOME -> homeFeed(page)
         FeedKind.DISCOVER -> chartFeed(DISCOVER_CHART_TYPES, DISCOVER_PREFIX, page)
+        // No station surface is verified yet, so the host renders its own empty state for radio.
+        FeedKind.RADIO -> SourceFeedPage(emptyList())
     }
 
     /**
