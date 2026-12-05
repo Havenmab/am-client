@@ -6,8 +6,6 @@ import com.ljyh.mei.ui.component.item.rememberTrackMenuAnchorState
 import com.ljyh.mei.ui.component.item.trackPressViewport
 import com.ljyh.mei.ui.component.home.homeArtworkBorder
 import android.graphics.RenderEffect as AndroidRenderEffect
-import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
@@ -30,7 +28,6 @@ import com.ljyh.mei.playback.queue.ListQueue
 import com.ljyh.mei.source.api.SourceFeedCard
 import com.ljyh.mei.source.api.SourceFeedTarget
 import com.ljyh.mei.ui.local.LocalPlayerConnection
-import com.ljyh.mei.ui.screen.NavigationBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -120,10 +117,8 @@ import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.ui.GlasmioSearchBar
 import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
 import kotlinx.coroutines.delay
-import timber.log.Timber
 import com.ljyh.mei.constants.HomeRowHorizontalPadding
 import com.ljyh.mei.constants.HomeSectionSpacing
-import com.ljyh.mei.constants.HomeSectionTitlePadding
 import com.ljyh.mei.constants.HomeSongNextPagePeek
 import com.ljyh.mei.constants.PortraitRecommendCardHeight
 import com.ljyh.mei.constants.PortraitRecommendCardWidth
@@ -225,40 +220,41 @@ fun SourceFeedScreen(
     DisposableEffect(selectedId, state.providerVersion, state.accountRevision, categoryId) {
         onDispose { actionGeneration++; cardJob?.cancel(); cardJob = null; loadingCard = null }
     }
+    fun openTarget(target: SourceFeedTarget) {
+        openSourceFeedTarget(target, selectedId, context, nav) { sectionId ->
+            navigateSourceShelf(nav, selectedId, kind, categoryId, sectionId)
+        }
+    }
     fun openCard(card: SourceFeedCard) {
         if (state.providerId != selectedId || loadingCard == card.id) return
         val generation = ++actionGeneration
         cardJob?.cancel()
         loadingCard = null
-        when (val target = card.target) {
-            is SourceFeedTarget.Content -> navigateSourceContent(nav, target.ref)
-            is SourceFeedTarget.Route -> nav.navigate(NavigationBuilder(target.route).apply {
-                addQuery("providerId", Uri.encode(selectedId))
-                target.parameters.forEach { (key, value) -> addQuery(key, Uri.encode(value)) }
-            }.build())
-            // Personal and similar radio are gone with the source playback features.
-            is SourceFeedTarget.Radio -> Unit
-            // Station playback needs the owner's DRM path, so the tap is acknowledged instead of failing silently.
-            is SourceFeedTarget.Station ->
-                Toast.makeText(context, R.string.source_station_unavailable, Toast.LENGTH_SHORT).show()
-            is SourceFeedTarget.ExternalUrl -> {
-                val uri = Uri.parse(target.url)
-                if (uri.scheme == "https") {
-                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
-                        .onFailure { Timber.tag("SourceFeed").d("external link unavailable (%s)", it.javaClass.simpleName) }
+        val target = card.target
+        // Every target but the queue is shared with the shelf page, so a card behaves the same there.
+        if (target !is SourceFeedTarget.Queue) {
+            openTarget(target)
+        } else cardJob = scope.launch {
+            loadingCard = card.id
+            try {
+                val (tracks, episode) = viewModel.feedQueue(card)
+                val items = tracks.map { track ->
+                    track.toMediaMetadata().copy(isPodcast = episode).toMediaItem().let { it.mediaId to it }
                 }
-            }
-            // The see-all screen lands with the feed shelves; until then the chevron stays inert.
-            is SourceFeedTarget.Shelf -> Unit
-            is SourceFeedTarget.Queue -> cardJob = scope.launch {
-                loadingCard = card.id
-                try {
-                    val (tracks, episode) = viewModel.feedQueue(card)
-                    val items = tracks.map { track -> track.toMediaMetadata().copy(isPodcast = episode).toMediaItem().let { it.mediaId to it } }
-                    player?.playQueue(ListQueue(id = "source-home:$selectedId:${card.id}", title = card.title, items = items, startIndex = 0))
-                } catch (cancelled: CancellationException) { throw cancelled
-                } catch (_: Exception) { Toast.makeText(context, R.string.load_failed, Toast.LENGTH_SHORT).show()
-                } finally { if (generation == actionGeneration) loadingCard = null }
+                player?.playQueue(
+                    ListQueue(
+                        id = "source-home:$selectedId:${card.id}",
+                        title = card.title,
+                        items = items,
+                        startIndex = 0,
+                    ),
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Toast.makeText(context, R.string.load_failed, Toast.LENGTH_SHORT).show()
+            } finally {
+                if (generation == actionGeneration) loadingCard = null
             }
         }
     }
@@ -271,6 +267,8 @@ fun SourceFeedScreen(
     // Local function references can compare equal even when their captured source or player changes.
     val currentOpenCard = rememberUpdatedState<(SourceFeedCard) -> Unit> { card -> openCard(card) }
     val onActionCard = remember { { card: SourceFeedCard -> currentOpenCard.value(card) } }
+    val currentOpenTarget = rememberUpdatedState<(SourceFeedTarget) -> Unit> { target -> openTarget(target) }
+    val onSeeAllTarget = remember { { target: SourceFeedTarget -> currentOpenTarget.value(target) } }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val feedMaxWidth = maxWidth
         val device = rememberDeviceInfo()
@@ -328,6 +326,24 @@ fun SourceFeedScreen(
                             modifier = Modifier.meiloxLargeTitleMotion(collapseState).then(titlePlacement),
                         )
                     }
+                    // Browse leads with its editorial tiles, then the genre grid, then the rest.
+                    if (kind == FeedKind.DISCOVER && state.providerId == selectedId) {
+                        state.sections.filter { it.layout == SourceFeedLayout.EDITORIAL }.forEach { section ->
+                            item(key = "source-discover-editorial:${section.id}") {
+                                SourceFeedSectionContent(
+                                    section,
+                                    onOpen = onOpenContent,
+                                    onPlay = play,
+                                    onMore = onMoreTrack,
+                                    onAction = onActionCard,
+                                    onSeeAll = onSeeAllTarget,
+                                    loadingCard = loadingCard,
+                                    menuAnchorState = trackMenuAnchor,
+                                    availableWidth = feedMaxWidth,
+                                )
+                            }
+                        }
+                    }
                     if (kind == FeedKind.DISCOVER && categories.isNotEmpty()) item("source-feed-categories") {
                         sourceDiscoverCategoryGrid(
                             categories = categories,
@@ -338,8 +354,10 @@ fun SourceFeedScreen(
                     }
                     if (state.providerId == selectedId) {
                         if (kind == FeedKind.DISCOVER) {
-                            sourceDiscoverItems(state.sections, discoverColumns, !device.isTablet, { navigateSourceContent(nav, it) }, play,
-                                { track, anchor -> selection.value = track to anchor }, onActionCard, loadingCard, trackMenuAnchor)
+                            val sections = state.sections.filter { it.layout != SourceFeedLayout.EDITORIAL }
+                            sourceDiscoverItems(sections, discoverColumns, !device.isTablet, { navigateSourceContent(nav, it) }, play,
+                                { track, anchor -> selection.value = track to anchor }, onActionCard, onSeeAllTarget,
+                                loadingCard, trackMenuAnchor)
                         } else state.sections.forEach { section ->
                             item(key = "source-feed:${state.providerId}:${section.id}") {
                                 SourceFeedSectionContent(
@@ -348,6 +366,7 @@ fun SourceFeedScreen(
                                     onPlay = play,
                                     onMore = onMoreTrack,
                                     onAction = onActionCard,
+                                    onSeeAll = onSeeAllTarget,
                                     loadingCard = loadingCard,
                                     homeTrackRows = kind == FeedKind.HOME,
                                     menuAnchorState = trackMenuAnchor,
@@ -377,6 +396,7 @@ internal fun SourceFeedSectionContent(
     onPlay: (List<Track>, Int) -> Unit,
     onMore: (Track, Rect) -> Unit,
     onAction: (SourceFeedCard) -> Unit = {},
+    onSeeAll: (SourceFeedTarget) -> Unit = {},
     loadingCard: String? = null,
     homeTrackRows: Boolean = false,
     menuAnchorState: TrackMenuAnchorState? = null,
@@ -387,23 +407,7 @@ internal fun SourceFeedSectionContent(
     val spacing = homeCardSpacing(landscape)
     val tracks = remember(section.items) { section.items.filterIsInstance<SourceItem.TrackItem>().map { it.track } }
     Column(Modifier.fillMaxWidth()) {
-        if (section.title.isNotBlank()) Row(
-            modifier = Modifier.fillMaxWidth()
-                .padding(horizontal = HomeRowHorizontalPadding, vertical = HomeSectionTitlePadding),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                section.title,
-                modifier = Modifier.weight(1f, fill = false),
-                color = MaterialTheme.colorScheme.onBackground,
-                fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.width(6.dp))
-            SfIcon("chevron.forward", null, size = 14.dp, tint = LocalGlassColors.current.tertiaryContent)
-        }
+        SourceFeedSectionHeader(section, onSeeAll)
         if (section.layout == SourceFeedLayout.HERO && section.cards.isNotEmpty()) {
             val cardKeys = remember(section.cards) { section.cards.map { it.id } }
             HomeRecommendationRow(cardKeys) { index ->
@@ -416,18 +420,31 @@ internal fun SourceFeedSectionContent(
                     track?.hasAlternateVersion == true,
                 )
                 val cardClick = remember(onAction, card) { { onAction(card) } }
-                SourceFeedHeroCard(
-                    cover = card.artworkUrl,
-                    title = card.title,
-                    subtitle = card.subtitle,
-                    iconUrl = card.iconUrl,
-                    cardWidth = if (landscape) RecommendCardWidth else PortraitRecommendCardWidth,
-                    cardHeight = if (landscape) RecommendCardHeight else PortraitRecommendCardHeight,
-                    loading = loadingCard == card.id,
-                    showAlternateVersion = alternateVersion != null,
-                    onAlternateVersionClick = alternateVersion?.onBadgeClick,
-                    onClick = alternateVersion?.onRowClick ?: cardClick,
-                )
+                val heroWidth = if (landscape) RecommendCardWidth else PortraitRecommendCardWidth
+                val heroHeight = if (landscape) RecommendCardHeight else PortraitRecommendCardHeight
+                // The recommendation shelves write their badge, title and description onto the artwork.
+                if (!card.eyebrow.isNullOrBlank() || !card.detail.isNullOrBlank()) {
+                    SourceFeedNoteCard(
+                        card = card,
+                        cardWidth = heroWidth,
+                        cardHeight = heroHeight,
+                        loading = loadingCard == card.id,
+                        onClick = cardClick,
+                    )
+                } else {
+                    SourceFeedHeroCard(
+                        cover = card.artworkUrl,
+                        title = card.title,
+                        subtitle = card.subtitle,
+                        iconUrl = card.iconUrl,
+                        cardWidth = heroWidth,
+                        cardHeight = heroHeight,
+                        loading = loadingCard == card.id,
+                        showAlternateVersion = alternateVersion != null,
+                        onAlternateVersionClick = alternateVersion?.onBadgeClick,
+                        onClick = alternateVersion?.onRowClick ?: cardClick,
+                    )
+                }
             }
         } else if (section.layout == SourceFeedLayout.HERO) {
             val itemKeys = remember(section.items) {
@@ -503,6 +520,23 @@ internal fun SourceFeedSectionContent(
                     )
                 }
             }
+        } else if (section.layout == SourceFeedLayout.TILES && section.cards.isNotEmpty()) {
+            SourceFeedTileRow(section.cards, availableWidth, device.isTablet, onAction)
+        } else if (section.layout == SourceFeedLayout.FEATURE && section.cards.isNotEmpty()) {
+            SourceFeedFeatureRow(section.cards, availableWidth, onAction)
+        } else if (section.layout == SourceFeedLayout.WIDE && section.cards.isNotEmpty()) {
+            SourceFeedWideRow(section.cards, device.isTablet, onAction)
+        } else if (section.layout == SourceFeedLayout.EDITORIAL && section.cards.isNotEmpty()) {
+            SourceFeedEditorialRow(section.cards, availableWidth, device.isTablet, onAction)
+        } else if (section.layout == SourceFeedLayout.ROWS && section.cards.isNotEmpty()) {
+            SourceFeedRowList(
+                cards = section.cards,
+                columns = sourceRowColumns(device.isTablet, landscape),
+                onOpen = onAction,
+                onMore = onAction,
+            )
+        } else if (section.layout == SourceFeedLayout.LINKS && section.cards.isNotEmpty()) {
+            SourceFeedLinkList(section.cards, onAction)
         } else {
             val rowState = rememberLazyListState()
             val cardSize = if (device.isTablet) HomeShelfCardWidthTablet else HomeShelfCardWidth
@@ -522,10 +556,16 @@ internal fun SourceFeedSectionContent(
                         track?.hasAlternateVersion == true,
                     )
                     val onCardClick = remember(onAction, card) { { onAction(card) } }
-                    PlaylistCard(id = card.id, title = card.title, coverImg = card.artworkUrl,
+                    val stationKind = stringResource(R.string.source_station_kind)
+                    val secondaryTitle = card.subtitle.takeIf(String::isNotBlank)
+                        ?: stationKind.takeIf { card.target is SourceFeedTarget.Station }
+                    if (card.target is SourceFeedTarget.Station && card.artworkUrl.isBlank()) {
+                        // A live station without artwork keeps its identity in a stable gradient tile.
+                        SourceFeedStationCard(card, secondaryTitle, cardSize, onCardClick)
+                    } else PlaylistCard(id = card.id, title = card.title, coverImg = card.artworkUrl,
                         subTitle = card.coverCaptions.takeIf { it.isNotEmpty() }, extInfo = card.detail,
                         imageSize = false, cardSize = cardSize,
-                        titleMaxLines = 1, secondaryTitle = card.subtitle.takeIf(String::isNotBlank),
+                        titleMaxLines = 1, secondaryTitle = secondaryTitle,
                         showAlternateVersion = alternateVersion != null,
                         onAlternateVersionClick = alternateVersion?.onBadgeClick,
                         onClick = alternateVersion?.onRowClick ?: onCardClick)
@@ -624,17 +664,19 @@ private fun SourceFeedHeroCard(
 private fun LazyListScope.sourceDiscoverItems(
     sections: List<SourceFeedSection>, columns: Int, featured: Boolean,
     onOpen: (ContentRef) -> Unit, onPlay: (List<Track>, Int) -> Unit, onMore: (Track, Rect) -> Unit,
-    onAction: (SourceFeedCard) -> Unit, loadingCard: String?,
+    onAction: (SourceFeedCard) -> Unit, onSeeAll: (SourceFeedTarget) -> Unit, loadingCard: String?,
     menuAnchorState: TrackMenuAnchorState,
 ) {
     sections.forEachIndexed { sectionIndex, section ->
         if (section.cards.isNotEmpty()) {
             item("source-discover-cards:${section.id}") {
-                SourceFeedSectionContent(section, onOpen, onPlay, onMore, onAction, loadingCard, menuAnchorState = menuAnchorState)
+                SourceFeedSectionContent(section, onOpen, onPlay, onMore, onAction, onSeeAll, loadingCard,
+                    menuAnchorState = menuAnchorState)
             }
         } else if (section.layout == SourceFeedLayout.TRACKS) {
             item("source-discover-tracks:${section.id}") {
-                SourceFeedSectionContent(section, onOpen, onPlay, onMore, menuAnchorState = menuAnchorState)
+                SourceFeedSectionContent(section, onOpen, onPlay, onMore, onAction, onSeeAll,
+                    menuAnchorState = menuAnchorState)
             }
         } else {
             val hero = section.items.firstOrNull()?.takeIf { featured && sectionIndex == 0 && it is SourceItem.PlaylistItem }
@@ -1333,7 +1375,7 @@ private fun libraryCollectionEmpty(collection: LibraryCollection, playlistFilter
     LibraryCollection.FOLLOWED_ARTISTS -> "暂无关注歌手"
 }
 
-private fun sourceBrowseErrorText(code: SourceErrorCode): String = when (code) {
+internal fun sourceBrowseErrorText(code: SourceErrorCode): String = when (code) {
     SourceErrorCode.AUTH_REQUIRED -> "请先登录此音源"
     SourceErrorCode.AUTH_EXPIRED -> "登录已失效，请更新音源配置"
     SourceErrorCode.MISSING_PROVIDER -> "此音源已移除或停用"

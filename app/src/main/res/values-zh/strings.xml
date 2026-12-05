@@ -1270,6 +1270,11 @@
     <string name="source_empty_discover">暂无发现内容</string>
     <string name="source_empty_radio">暂无广播内容</string>
     <string name="source_station_unavailable">暂不支持播放电台</string>
+    <string name="source_station_kind">广播电台</string>
+    <string name="source_feed_more_like">更多相似作品</string>
+    <string name="source_feed_row_more">更多</string>
+    <string name="source_shelf_title">全部</string>
+    <string name="source_shelf_empty">这个栏目暂时没有内容</string>
     <string name="source_feed_all_genres">全部</string>
     <string name="apple_music_account">Apple Music</string>
     <string name="apple_music_account_status">登录状态</string>
