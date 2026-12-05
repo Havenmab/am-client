@@ -520,6 +520,8 @@ fun LibraryMobileLayout(
 
                         LibraryPage.Downloads -> Unit
 
+                        LibraryPage.Artists -> Unit
+
                         LibraryPage.History -> libraryHistoryItems(historyState, playerConnection, query)
                     }
 

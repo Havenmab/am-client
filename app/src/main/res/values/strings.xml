@@ -466,6 +466,8 @@
     <string name="library_page_downloads">Downloads</string>
     <string name="library_page_cloud">Cloud</string>
     <string name="library_page_history">History</string>
+    <string name="library_page_artists">Artists</string>
+    <string name="library_recently_added">Recently Added</string>
     <string name="player_play">Play</string>
     <string name="player_pause">Pause</string>
     <string name="player_buffering">Buffering</string>

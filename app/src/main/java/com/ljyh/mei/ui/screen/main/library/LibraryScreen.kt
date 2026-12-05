@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.ljyh.mei.R
+import com.ljyh.mei.source.api.LibraryCapability
 import com.ljyh.mei.source.api.LibraryCollection
 import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
@@ -35,14 +36,25 @@ fun LibraryScreen(
     sourceViewModel: SourceSearchViewModel = hiltViewModel(key = "source-browse-choice"),
 ) {
     val providerId by sourceViewModel.browseProviderId.collectAsState()
+    val providers by sourceViewModel.providers.collectAsState()
+    // The artists page reads LibraryCollection.FOLLOWED_ARTISTS, which the router rejects unless the
+    // current source declares it; without the collection the page would have nothing to show.
+    val artistsSupported = (providers.firstOrNull { it.id == providerId } as? LibraryCapability)
+        ?.collections?.contains(LibraryCollection.FOLLOWED_ARTISTS) == true
     val nav = LocalNavController.current
     when {
         providerId.isBlank() -> MeiloXLoadingPage(
             title = stringResource(category?.titleRes ?: R.string.app_tab_library),
             onNavigateBack = if (isNavigationTab) null else ({ nav.navigateUp() }),
         )
+        category == null -> LibraryRootPage(isNavigationTab = isNavigationTab)
         category == LibraryPage.Downloads -> SourceLibraryScreen(isNavigationTab = isNavigationTab, category = category)
-        category == null || category == LibraryPage.Songs || category == LibraryPage.Playlists || category == LibraryPage.Albums -> {
+        category == LibraryPage.Artists && artistsSupported -> SourceLibraryScreen(
+            isNavigationTab = isNavigationTab,
+            initialCollection = LibraryCollection.FOLLOWED_ARTISTS,
+            category = category,
+        )
+        category == LibraryPage.Songs || category == LibraryPage.Playlists || category == LibraryPage.Albums -> {
             SourceLibraryScreen(isNavigationTab = isNavigationTab, initialCollection = when (category) {
                 LibraryPage.Songs -> LibraryCollection.LIKED_TRACKS
                 LibraryPage.Playlists -> LibraryCollection.SAVED_PLAYLISTS

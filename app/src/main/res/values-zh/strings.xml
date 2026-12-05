@@ -466,6 +466,8 @@
     <string name="library_page_downloads">下载</string>
     <string name="library_page_cloud">云盘</string>
     <string name="library_page_history">历史</string>
+    <string name="library_page_artists">艺人</string>
+    <string name="library_recently_added">最近添加</string>
     <string name="player_play">播放</string>
     <string name="player_pause">暂停</string>
     <string name="player_buffering">正在缓冲</string>
