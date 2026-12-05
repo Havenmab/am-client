@@ -262,7 +262,9 @@ fun SourceFeedScreen(
         val device = rememberDeviceInfo()
         val discoverColumns = if (device.isTablet) ((maxWidth - 20.dp) / 176.dp).toInt().coerceAtLeast(1) else 2
         val refreshing = state.providerId == selectedId && state.refreshing
-        val showHomeShimmer = kind == FeedKind.HOME && (state.providerId != selectedId || state.loading && state.sections.isEmpty())
+        // Radio shares the home skeleton: the shimmer only needs padding, never HOME feed data.
+        val showsFeedShimmer = (kind == FeedKind.HOME || kind == FeedKind.RADIO) &&
+            (state.providerId != selectedId || state.loading && state.sections.isEmpty())
         val showsLargeTitle = !device.isLandscape
         val collapseState = rememberMeiloXTitleCollapseState(listState, showsLargeTitle)
         val scrollEdgeState = rememberGlasmioHeaderScrollEdgeState(listState)
@@ -271,7 +273,7 @@ fun SourceFeedScreen(
         registerMeiloXNavigationViewport(listState)
         MeiloXPinnedPage(
             title = title,
-            scrollBarState = if (showHomeShimmer) null else listState,
+            scrollBarState = if (showsFeedShimmer) null else listState,
             onNavigateBack = if (isNavigationTab) null else ({ nav.navigateUp() }),
             bottomPadding = bottom,
             collapseProgressProvider = collapseProvider,
@@ -293,7 +295,7 @@ fun SourceFeedScreen(
                 indicatorPadding = glasmioHorizontalContentPadding(PaddingValues(top = padding.calculateTopPadding())),
                 onRefresh = { viewModel.refreshOnPull(feedRequest, selectedId) },
             ) {
-                if (showHomeShimmer) {
+                if (showsFeedShimmer) {
                     HomeShimmer(PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + HomeSectionSpacing))
                 } else LazyColumn(
                     state = listState,
