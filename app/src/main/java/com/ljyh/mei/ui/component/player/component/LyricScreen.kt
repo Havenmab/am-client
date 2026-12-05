@@ -165,14 +165,16 @@ fun LyricScreen(
         }
     }
 
+    val currentTapContainer by rememberUpdatedState(controlsTapContainer)
+    val currentControlsHeightPx by rememberUpdatedState(controlsHeightPx)
     val controlsGesture = if (active && onToggleControls != null) {
         Modifier.pointerInput(controlsVisible, onToggleControls) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                val container = controlsTapContainer().takeIf { it.isAttached } ?: return@awaitEachGesture
+                val container = currentTapContainer().takeIf { it.isAttached } ?: return@awaitEachGesture
                 val host = hostCoordinates?.takeIf { it.isAttached } ?: return@awaitEachGesture
                 val downY = container.localPositionOf(host, down.position).y
-                val tapAreaTop = (container.size.height - controlsHeightPx).coerceAtLeast(0f)
+                val tapAreaTop = (container.size.height - currentControlsHeightPx).coerceAtLeast(0f)
                 val inControlsArea = downY >= tapAreaTop
                 var lastY = down.position.y
                 var scrolled = false
