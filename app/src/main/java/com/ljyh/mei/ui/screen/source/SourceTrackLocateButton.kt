@@ -9,7 +9,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import com.ljyh.mei.data.model.supportsNeteaseSongActions
 import com.ljyh.mei.source.api.TrackRef
 import com.ljyh.mei.ui.local.LocalPlayerConnection
 import com.ljyh.mei.ui.screen.playlist.component.PlaylistLocateButton
@@ -27,8 +26,10 @@ internal fun SourceTrackLocateButton(
 ) {
     val playerConnection = LocalPlayerConnection.current ?: return
     val metadata = playerConnection.mediaMetadata.collectAsStateWithLifecycle()
+    // Every catalog track carries a locatable identity. Gating on one provider name would hide the
+    // control for all the others, and a local file is not something a catalog page can locate.
     val track by remember(metadata) {
-        derivedStateOf { metadata.value?.takeIf { it.supportsNeteaseSongActions }?.trackRef }
+        derivedStateOf { metadata.value?.takeIf { !it.isLocal && !it.isPodcast }?.trackRef }
     }
     val revision by viewModel.contentRevision.collectAsState()
     val loadedTrackIds = remember(state.items) {
