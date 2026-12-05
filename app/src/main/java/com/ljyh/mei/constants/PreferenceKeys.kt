@@ -95,7 +95,6 @@ val MeshSubdivisionKey = intPreferencesKey("meshSubdivision")
 
 val LibraryStyleKey = stringPreferencesKey("libraryStyle")
 val LibraryDefaultPageKey = stringPreferencesKey("libraryDefaultPage")
-val KeepBottomBarExpandedKey = booleanPreferencesKey("appearance.keepBottomBarExpanded")
 val HorizontalSafeAreaEnabledKey = booleanPreferencesKey("appearance.horizontalSafeAreaEnabled")
 val BottomFloatingContentExtraSpacingKey = intPreferencesKey("appearance.bottomFloatingContentExtraSpacing")
 const val DefaultBottomFloatingContentExtraSpacing = 8

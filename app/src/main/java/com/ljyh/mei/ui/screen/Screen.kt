@@ -11,6 +11,7 @@ sealed class Screen(val route:String) {
     data object Library:Screen("library")
     data object LibraryCategory:Screen("library_category")
     data object FindMusic: Screen("find_music")
+    data object Radio: Screen("radio")
     data object PlaylistCategory: Screen("playlist_category")
     data object SearchResult:Screen("search_result")
     data object PlayList:Screen("playlist")
@@ -65,16 +66,16 @@ enum class Index(
 ) {
     Home(Screen.Home.route, R.string.app_tab_home, SfSymbol.HouseFilled),
     FindMusic(Screen.FindMusic.route, R.string.app_tab_explore, SfSymbol.SafariFilled),
+    Radio(Screen.Radio.route, R.string.app_tab_radio, SfSymbol.RadioWaves),
     Library(Screen.Library.route, R.string.app_tab_library, SfSymbol.MusicNoteSquareStackFilled),
     Downloads(Screen.DownloadManage.route, R.string.app_tab_library_downloads, SfSymbol.DownloadFilled, ContentFeature.Downloads),
     History(Screen.History.route, R.string.app_tab_library_history, SfSymbol.ClockFilled, ContentFeature.ListeningHistory),
-    Settings(Screen.Setting.route, R.string.settings, SfSymbol.Settings),
     Search(Screen.Search.route, R.string.app_tab_search, SfSymbol.Search),
 
     ;
 
     companion object {
-        val DefaultOrder = listOf(Home, FindMusic, Library, Settings)
+        val DefaultOrder = listOf(Home, FindMusic, Radio, Library)
     }
 }
 

@@ -39,6 +39,8 @@ import io.github.neoruaa.glasmio.icons.SfSymbol
 import io.github.neoruaa.glasmio.scaffold.*
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 import io.github.neoruaa.glasmio.ui.GlasmioToolbarDefaults
+import com.ljyh.mei.ui.component.accountHeaderAction
+import com.ljyh.mei.ui.screen.Screen
 import com.ljyh.mei.ui.screen.playlist.component.LocalPlaylistLocateHost
 import com.ljyh.mei.ui.screen.playlist.component.LocalPlaylistLocateOwner
 
@@ -238,7 +240,16 @@ fun MeiloXPinnedPage(
     }.orEmpty()
     val isLandscape = rememberDeviceInfo().isLandscape
     val hidesHeading = header != null && isLandscape && !LocalGlasmioSidebarExpanded.current
-    val trailingActions = actions()
+    // The phone top row owns the account entry while it is on screen. The title row keeps it for
+    // regular width, the search destination and selection mode so exactly one icon is reachable.
+    val route = LocalMeiRoute.current
+    val accountAction = if (!LocalTopNavigationBarVisible.current && route != null &&
+        route.isTabRoot && route.route != Screen.Search.route
+    ) {
+        accountHeaderAction()
+    } else null
+    val ownActions = actions()
+    val trailingActions = if (accountAction == null) ownActions else ownActions + accountAction
     val locatorHost = LocalPlaylistLocateHost.current
     val locatorRegistration = if (isLandscape) {
         locatorHost?.registrationFor(LocalPlaylistLocateOwner.current)
@@ -316,7 +327,8 @@ fun MeiloXPinnedPage(
     }
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val padding = PaddingValues(
-        start = IosPageHorizontalPadding, top = status + 72.dp + LocalMeiloXSearchTopPadding.current,
+        start = IosPageHorizontalPadding,
+        top = status + MeiloXPageTopInset + LocalMeiloXSearchTopPadding.current,
         end = IosPageHorizontalPadding, bottom = bottomPadding + 24.dp,
     )
     val contentPadding = remember(padding, actionSearch) {

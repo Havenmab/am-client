@@ -450,8 +450,8 @@
     <string name="app_tab_recommended">推薦</string>
     <string name="app_tab_music">音樂</string>
     <string name="app_tab_podcasts">播客</string>
-    <string name="app_tab_explore">發現</string>
-    <string name="app_tab_library">媒體庫</string>
+    <string name="app_tab_explore">新發現</string>
+    <string name="app_tab_library">資料庫</string>
     <string name="app_tab_library_songs">收藏歌曲</string>
     <string name="app_tab_library_playlists">收藏歌單</string>
     <string name="app_tab_library_podcasts">訂閱播客</string>
@@ -459,6 +459,7 @@
     <string name="app_tab_library_cloud">雲端音樂</string>
     <string name="app_tab_library_history">最近播放</string>
     <string name="app_tab_search">搜尋</string>
+    <string name="app_tab_radio">廣播</string>
     <string name="library_page_songs">歌曲</string>
     <string name="library_page_playlists">歌單</string>
     <string name="library_page_podcasts">播客</string>
@@ -959,8 +960,6 @@
     <!-- values-zh-rTW/appearance_options.xml -->
     <string name="appearance_interface">介面</string>
     <string name="appearance_horizontal_safe_area">左右安全區</string>
-    <string name="appearance_fixed_bottom_bar">固定底部分頁列</string>
-    <string name="appearance_fixed_bottom_bar_description">捲動頁面時，底部分頁列保持展開。</string>
     <string name="appearance_liquid_glass">液態玻璃</string>
     <string name="appearance_liquid_glass_description">使用光線折射和流動玻璃效果，關閉後顯示一般毛玻璃。</string>
     <string name="appearance_glass_hdr_effects">液態玻璃 HDR 效果（實驗性）</string>

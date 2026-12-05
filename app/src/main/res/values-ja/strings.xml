@@ -454,6 +454,7 @@
   <string name="app_tab_library_cloud">クラウドの音楽</string>
   <string name="app_tab_library_history">再生履歴</string>
   <string name="app_tab_search">検索</string>
+  <string name="app_tab_radio">ラジオ</string>
   <string name="library_page_songs">曲</string>
   <string name="library_page_playlists">プレイリスト</string>
   <string name="library_page_podcasts">ポッドキャスト</string>
@@ -954,8 +955,6 @@
   <!-- values/appearance_options.xml -->
   <string name="appearance_interface">インターフェース</string>
   <string name="appearance_horizontal_safe_area">左右のセーフエリア</string>
-  <string name="appearance_fixed_bottom_bar">タブバーを展開したままにする</string>
-  <string name="appearance_fixed_bottom_bar_description">スクロール中も下部タブを展開したままにします。</string>
   <string name="appearance_liquid_glass">Liquid Glass</string>
   <string name="appearance_liquid_glass_description">光の屈折と流体ガラスの効果を使用します。オフにするとすりガラスになります。</string>
   <string name="appearance_glass_hdr_effects">Liquid Glass HDR エフェクト (実験的)</string>

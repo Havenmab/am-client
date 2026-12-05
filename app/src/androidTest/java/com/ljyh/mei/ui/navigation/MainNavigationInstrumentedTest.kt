@@ -71,7 +71,6 @@ import com.ljyh.mei.constants.AllowConcurrentPlaybackKey
 import com.ljyh.mei.constants.DownloadsEnabledKey
 import com.ljyh.mei.constants.DownloadsTabEnabledKey
 import com.ljyh.mei.constants.FindMusicTabEnabledKey
-import com.ljyh.mei.constants.KeepBottomBarExpandedKey
 import com.ljyh.mei.constants.LastSelectedTabKey
 import com.ljyh.mei.constants.LibraryDefaultPageKey
 import com.ljyh.mei.constants.LibraryStyle
@@ -149,8 +148,9 @@ class MainNavigationInstrumentedTest {
 
     @Test
     fun centerSwipesCancelAndPopOnlyPushedPages() = withNavigationPreferences {
-        openTab(Index.Settings)
-        clickListItem(Index.Settings.route, R.string.general_settings)
+        openTab(Index.Home)
+        openSettings()
+        clickListItem(Screen.Setting.route, R.string.general_settings)
         compose.waitForIdle()
         val page = compose.onNodeWithTag("MeiloXPage:${Screen.GeneralSettings.route}", useUnmergedTree = true)
         val rtl = compose.activity.resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
@@ -180,13 +180,21 @@ class MainNavigationInstrumentedTest {
         page.performTouchInput {
             swipe(Offset(width * startFraction, height * .26f), Offset(width * endFraction, height * .26f), 600)
         }
-        assertDestinationChrome(Index.Settings, topLevel = true)
+        assertDestinationChrome(Screen.Setting.route, topLevel = false)
         val settingsRow = compose.onNode(hasText(text(R.string.general_settings)) and hasClickAction())
         settingsRow.performTouchInput {
             swipe(Offset(width * startFraction, center.y), Offset(width * endFraction, center.y), 600)
         }
-        assertDestinationChrome(Index.Settings, topLevel = true)
-        settingsRow.performClick()
+        // Settings is a pushed page, so the same gesture pops it back to the tab root.
+        assertDestinationChrome(Index.Home, topLevel = true)
+        val homePage = compose.onNodeWithTag("MeiloXPage:${Index.Home.route}", useUnmergedTree = true)
+        homePage.performTouchInput {
+            swipe(Offset(width * startFraction, center.y), Offset(width * endFraction, center.y), 600)
+        }
+        // A tab root still ignores the centre swipe.
+        assertDestinationChrome(Index.Home, topLevel = true)
+        openSettings()
+        clickListItem(Screen.Setting.route, R.string.general_settings)
         page.assertIsDisplayed()
     }
 
@@ -244,37 +252,25 @@ class MainNavigationInstrumentedTest {
     }
 
     @Test
-    fun reverseScrollingRevealsNavigationBeforeThePageReachesItsTop() = withNavigationPreferences {
-        openTab(Index.Settings)
-        setPreference(KeepBottomBarExpandedKey, false)
+    fun scrollingKeepsThePrimaryTabsVisible() = withNavigationPreferences {
+        openSettings()
         compose.waitForIdle()
-        val pageTag = "MeiloXPage:${Index.Settings.route}"
+        // The tabs live in the top row now, so scrolling never hides and re-reveals them.
+        val pageTag = "MeiloXPage:${Screen.Setting.route}"
         val list = compose.onNode(hasScrollToNodeAction() and hasAnyAncestor(hasTestTag(pageTag)))
         val homeTab = navigationTab(Index.Home)
-        val landscape = hasDescription(R.string.show_sidebar)
         list.performTouchInput { swipeUp(durationMillis = 700L) }
-        if (landscape) {
-            compose.onNode(homeTab).assertIsDisplayed()
-        } else {
-            compose.waitUntil(10_000) { !exists(homeTab) }
-        }
         val range = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
-        assertTrue("The reverse gesture starts inside the page", range.value() > 0f)
-        list.performTouchInput {
-            swipe(start = center.copy(y = height * .35f), end = center.copy(y = height * .6f), durationMillis = 700L)
-        }
-        compose.waitUntil(10_000) {
-            compose.onAllNodes(homeTab).fetchSemanticsNodes().isNotEmpty()
-        }
-        assertTrue("Navigation must return before a top-boundary refresh", range.value() > 0f)
+        assertTrue("The gesture starts inside the page", range.value() > 0f)
+        compose.onNode(homeTab).assertIsDisplayed()
     }
 
 
     @Test
     fun concurrentPlaybackSettingPersistsAcrossRecreation() = withNavigationPreferences {
         setPreference(AllowConcurrentPlaybackKey, false)
-        openTab(Index.Settings)
-        clickListItem(Index.Settings.route, R.string.settings_playback)
+        openSettings()
+        clickListItem(Screen.Setting.route, R.string.settings_playback)
         clickListItem(Screen.PlaySettings.route, R.string.allow_concurrent_playback)
         compose.waitUntil(5_000) {
             runBlocking(Dispatchers.IO) {
@@ -298,7 +294,7 @@ class MainNavigationInstrumentedTest {
 
     @Test
     fun primaryDestinationsRemainTopLevelAfterRecreation() = withNavigationPreferences {
-        (listOf(Index.Home, Index.Settings) + optionalTabs.keys).forEach { destination ->
+        (listOf(Index.Home, Index.Radio) + optionalTabs.keys).forEach { destination ->
             openTab(Index.Home)
             showOnlyOptionalTab(destination)
             openTab(destination)
@@ -330,8 +326,9 @@ class MainNavigationInstrumentedTest {
 
     @Test
     fun closingSearchRootRestoresThePreviousTabsDetailAfterRecreation() = withNavigationPreferences {
-        openTab(Index.Settings)
-        clickListItem(Index.Settings.route, R.string.general_settings)
+        openTab(Index.Home)
+        openSettings()
+        clickListItem(Screen.Setting.route, R.string.general_settings)
         val detail = compose.onNodeWithTag("MeiloXPage:${Screen.GeneralSettings.route}", useUnmergedTree = true)
         detail.assertIsDisplayed()
 
@@ -347,26 +344,27 @@ class MainNavigationInstrumentedTest {
 
     @Test
     fun tappingTabsRestoresTheirDetailStacksAndReselectionReturnsToRoot() = withNavigationPreferences {
-        openTab(Index.Settings)
-        clickListItem(Index.Settings.route, R.string.general_settings)
+        openTab(Index.Home)
+        openSettings()
+        clickListItem(Screen.Setting.route, R.string.general_settings)
         val detail = compose.onNodeWithTag("MeiloXPage:${Screen.GeneralSettings.route}", useUnmergedTree = true)
         detail.assertIsDisplayed()
-        openTab(Index.Home)
-        assertDestinationChrome(Index.Home, topLevel = true)
+        openTab(Index.Radio)
+        assertDestinationChrome(Index.Radio, topLevel = true)
 
         compose.activityRule.scenario.recreate()
-        openTab(Index.Settings)
+        openTab(Index.Home)
         detail.assertIsDisplayed()
         compose.onNodeWithContentDescription(text(R.string.app_tab_search)).assertIsDisplayed()
 
-        openTab(Index.Settings)
-        assertDestinationChrome(Index.Settings, topLevel = true)
+        openTab(Index.Home)
+        assertDestinationChrome(Index.Home, topLevel = true)
         detail.assertDoesNotExist()
     }
 
     @Test
     fun settingsTitlesFollowTheirPagesWhileBackButtonRemainsShared() = withNavigationPreferences {
-        openTab(Index.Settings)
+        openSettings()
         val settingsPage = "MeiloXPage:${Screen.Setting.route}"
         val appearancePage = "MeiloXPage:${Screen.AppearanceSettings.route}"
         val settingsTitle = "MeiloXPageTitle:${Screen.Setting.route}"
@@ -425,19 +423,25 @@ class MainNavigationInstrumentedTest {
         compose.onNodeWithContentDescription(text(R.string.navigation_back)).performClick()
         compose.waitUntil(10_000) { exists(hasTestTag(settingsTitle), unmerged = true) }
         if (hasSidebar) compose.onNodeWithContentDescription(text(R.string.hide_sidebar)).performClick()
-        assertDestinationChrome(Index.Settings, topLevel = true)
+        // Settings is a pushed page now, so the shared back button stays on screen.
+        assertDestinationChrome(Screen.Setting.route, topLevel = false)
+        compose.waitForIdle()
+        compose.onAllNodesWithContentDescription(text(R.string.navigation_back)).assertCountEquals(1)
+        // One more back leaves the pushed settings page for the tab root, where the shared back
+        // button disappears again.
+        compose.onNodeWithContentDescription(text(R.string.navigation_back)).performClick()
+        assertDestinationChrome(Index.Home, topLevel = true)
         compose.onAllNodesWithContentDescription(text(R.string.navigation_back)).assertCountEquals(0)
     }
 
     private fun withNavigationPreferences(block: () -> Unit) {
         val dataStore = compose.activity.dataStore
         val original = runBlocking(Dispatchers.IO) { dataStore.data.first() }
-        val booleanKeys = optionalTabs.values + contentKeys + KeepBottomBarExpandedKey + AllowConcurrentPlaybackKey
+        val booleanKeys = optionalTabs.values + contentKeys + AllowConcurrentPlaybackKey
         try {
             runBlocking(Dispatchers.IO) {
                 dataStore.edit { preferences ->
                     contentKeys.forEach { preferences[it] = true }
-                    preferences[KeepBottomBarExpandedKey] = true
                     preferences[LibraryStyleKey] = LibraryStyle.Default.name
                     preferences[LibraryDefaultPageKey] = ""
                 }
@@ -476,6 +480,14 @@ class MainNavigationInstrumentedTest {
         compose.waitForIdle()
     }
 
+    /** Settings is no longer a tab: the account icon in the tab's title bar pushes it. */
+    private fun openSettings() {
+        val account = hasContentDescription(text(R.string.settings_account)) and hasClickAction()
+        compose.waitUntil(timeoutMillis = 10_000) { exists(account) }
+        compose.onNode(account).performClick()
+        compose.waitForIdle()
+    }
+
     private fun clickListItem(route: String, resource: Int) {
         val list = hasScrollToNodeAction() and hasAnyAncestor(page(route)) and
             SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
@@ -504,8 +516,11 @@ class MainNavigationInstrumentedTest {
         compose.onAllNodes(matcher, useUnmergedTree = unmerged)
             .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
 
-    private fun assertDestinationChrome(destination: Index, topLevel: Boolean) {
-        val entry = page(destination.route)
+    private fun assertDestinationChrome(destination: Index, topLevel: Boolean) =
+        assertDestinationChrome(destination.route, topLevel)
+
+    private fun assertDestinationChrome(route: String, topLevel: Boolean) {
+        val entry = page(route)
         val back = hasContentDescription(text(R.string.navigation_back)) and hasClickAction()
         val search = hasContentDescription(text(R.string.app_tab_search)) and hasClickAction()
         compose.waitUntil(timeoutMillis = 10_000) {

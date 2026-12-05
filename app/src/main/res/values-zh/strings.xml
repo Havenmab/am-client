@@ -450,8 +450,8 @@
     <string name="app_tab_recommended">推荐</string>
     <string name="app_tab_music">音乐</string>
     <string name="app_tab_podcasts">播客</string>
-    <string name="app_tab_explore">发现</string>
-    <string name="app_tab_library">媒体库</string>
+    <string name="app_tab_explore">新发现</string>
+    <string name="app_tab_library">资料库</string>
     <string name="app_tab_library_songs">收藏歌曲</string>
     <string name="app_tab_library_playlists">收藏歌单</string>
     <string name="app_tab_library_podcasts">订阅播客</string>
@@ -459,6 +459,7 @@
     <string name="app_tab_library_cloud">云盘</string>
     <string name="app_tab_library_history">最近播放</string>
     <string name="app_tab_search">搜索</string>
+    <string name="app_tab_radio">广播</string>
     <string name="library_page_songs">歌曲</string>
     <string name="library_page_playlists">歌单</string>
     <string name="library_page_podcasts">播客</string>
@@ -516,7 +517,7 @@
     <string name="search_category_work">工作</string>
     <string name="search_category_relax">放松</string>
     <string name="search_category_night">夜晚</string>
-    <string name="settings_account">账号</string>
+    <string name="settings_account">账户</string>
     <string name="netease_login">登录网易云音乐</string>
     <string name="netease_login_detected">登录成功</string>
     <string name="netease_login_waiting">请在网页中完成登录</string>
@@ -959,8 +960,6 @@
     <!-- values-zh/appearance_options.xml -->
     <string name="appearance_interface">界面</string>
     <string name="appearance_horizontal_safe_area">左右安全区</string>
-    <string name="appearance_fixed_bottom_bar">固定底部标签栏</string>
-    <string name="appearance_fixed_bottom_bar_description">滚动页面时，底部标签栏保持展开。</string>
     <string name="appearance_liquid_glass">液态玻璃</string>
     <string name="appearance_liquid_glass_description">使用光线折射和流动玻璃效果，关闭后显示普通毛玻璃。</string>
     <string name="appearance_glass_hdr_effects">液态玻璃 HDR 效果（实验性）</string>
@@ -1267,6 +1266,7 @@
     <string name="source_feed_categories">内容分类</string>
     <string name="source_empty_home">暂无推荐内容</string>
     <string name="source_empty_discover">暂无发现内容</string>
+    <string name="source_empty_radio">暂无广播内容</string>
     <string name="apple_music_account">Apple Music</string>
     <string name="apple_music_account_status">登录状态</string>
     <string name="apple_music_account_signed_in">已登录</string>
