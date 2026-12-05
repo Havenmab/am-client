@@ -1,0 +1,221 @@
+# Apple Music 接入方案
+
+状态：M0 铺路与 M1 接缝骨架已落地（2026-12-05，分支 `feat/apple-m0-m1`，CI run `47470287218` 绿，
+产物 `am-client-debug-feat-apple-m0-m1-2026-12-05-1104.apk`）。M2 起的宿主侧仍待做。
+
+范围：阶段 3，为 am-client 接入 Apple Music 在线音源。本地音乐、播放器、歌词视图和 UI 沿用现有实现。
+
+## 1. 目标
+
+- 在线内容来自 Apple Music：目录搜索、专辑、艺人、歌单、资料库、首页与发现推荐。
+- 播放使用本机落地的音频文件，由现有 Media3 播放器播放。
+- 本地音乐继续可用。
+- 不引入第三方音乐服务的私有 SDK。
+
+## 2. 分工边界
+
+| 归属 | 内容 |
+|---|---|
+| 项目负责人 | 网页登录与凭据获取；目录、资料库的实际请求与私有接口 JSON 解析；播放解析（获取音频资产、换密钥、解密并落地为沙箱文件）；Apple Music 官方歌词源 |
+| 宿主侧（代理） | provider 骨架与注册、路由、分页、错误码映射、资源校验、缓存策略、资料库镜像与同步、播放挂钩、队列与进度持久化、UI 解耦、测试 |
+
+约束：
+
+- 代理不写也不调试凭据提取、私有接口抓取、DRM 规避与解密相关代码（见 `agent-notes/HANDOFF.md` §4）。
+- 代理写的代码不含私有接口形状，不引入第三方音乐服务的私有 SDK（见 `docs/CODE_STYLE.md` §11）。
+- 不走官方 SDK。Apple Music API 要求 Apple Developer Program 会员，每个请求带签名的 developer token；Android 上 Music User Token 没有自动管理；MusicKit for Android 以专有 `.aar` 形式分发，需要 Apple 开发者账号下载，与"不引入私有 SDK"冲突。
+
+## 3. 现状
+
+### 3.1 已就位
+
+- 身份与默认值：`ProviderIds.APPLE_MUSIC = "applemusic"`（`source/api/SourceIdentity.kt`）；`SourcePreferences` 的默认浏览、搜索音源已指向它。
+- 音源中立的能力接口（`source/api/`）：`MusicProvider` 加 `CatalogCapability`、`TypedSearchCapability`、`AlbumCapability`、`ArtistCapability`、`PlaylistCapability`、`FeedCapability`、`LibraryCapability`、`AccountCapability`、`LikeCapability`、`CollectionCapability`、`QualityCapability`、`PlaybackCapability`、`ResourceValidationCapability`、`AccountRevisionCapability` 等。
+- 路由与解析：`SourceRouter`、`PlaybackResolver`、`MediaUriProvider` 都按 `providerId` 路由。
+- 页面：首页与发现已走 `SourceFeedScreen(FeedKind.HOME / DISCOVER)`；搜索、目录、详情页面（`ui/screen/source/`、`ui/screen/search/`）消费 `SourceItem` 与 `SourceFeedPage`。
+- 艺人头像：`AppleArtistArtworkClient`（iTunes Search API 与艺人页）、`AppleArtistMatcher`、`AppleArtistLogoResolver`。
+- 歌词：`LyricSource` 按 `priority` 选取；`AmllTtmlDbSource` 已实现，官方源由项目负责人以 priority 0 注册。
+- 播放：Media3 `MediaLibraryService`（`MusicService`）、队列（`PlaybackQueueManager`）、持久化（`PlaybackPersistence`）、缓存（`CacheManager`）。
+- 接缝与骨架（M1，2026-12-05）：`source/apple/AppleMusicSession.kt`、`AppleMusicSessionState.kt`、
+  `AppleMusicBackend.kt`、`AppleMusicProvider.kt`、`FakeAppleMusicSession.kt`、`FakeAppleMusicBackend.kt`；
+  宿主侧窄能力 `source/api/SourcePlaybackPreparation.kt`（`PreparedPlaybackCapability`）。
+- 装配：`di/SourceModule.kt` 用 `@IntoSet` 把 `LocalProvider`/`AppleMusicProvider` 交给 `ProviderRegistry`，
+  并绑定 `AppleMusicBackend`/`AppleMusicSession`；M1 阶段 `AppleMusicBackend` 指向 `FakeAppleMusicBackend`。
+- 登录入口：设置 →「Apple Music」（`Screen.AppleMusicAccount`，`AppleMusicAccountScreen`）。
+
+### 3.2 阻塞点
+
+状态（2026-12-05）：1、2、4 已解决；3、7 属 M4；5、6、8 见各自条目。
+
+1. 注册表初始化未完成。`ProviderRegistry` 的生产构造器是 `startupPending = true`，`completeInitialization()` 在主代码里没有调用者；全工程 16 处 `awaitInitialized()` 会一直挂起，在线路径全部受影响。
+   → 已解决：生产路径改为注入 `Set<MusicProvider>`（Hilt `@IntoSet`），构造时注册完全部 provider 后完成
+   初始化；`startupPending` 只留给宿主 UI 单测（`HomeRepositoryTest` 用它验证「注册完成前保持 loading」）。
+2. 没有 applemusic provider。`ProviderRegistry` 只注入 `LocalProvider`，UI 要 `applemusic` 时得到 `MISSING_PROVIDER`。
+   → 已解决：`AppleMusicProvider` 经 `di/SourceModule.kt` 注册，`status` 由 session 推导
+   （已登录 `READY`，未登录 `NEEDS_CONFIGURATION`，由 `requireProvider` 映射成 `AUTH_REQUIRED`）。
+3. 播放解析有 12 秒超时。`PlaybackResolver` 把整次解析包在 `withTimeout(attemptTimeoutMs)` 里，默认 12 秒。
+   → 未改，按 §7.1 分段：`preparePlayback`（`PreparedPlaybackCapability`）在超时之外跑，`resolve` 只读
+   就绪表。选曲时启动、进度、取消、预取是 M4 的接线活。
+4. 本地文件要过资源校验。非内置 provider 默认只放行 `https`，需实现 `ResourceValidationCapability` 才能返回 `file://` 等其他 scheme。
+   → 已解决：`AppleMusicProvider.acceptsResource` 只放行就绪表里存在、且 `backend.accepts(resource)` 认可的 URI。
+5. 网易硬编码。`NavigationBuilder` 13 处，以及 `PlaybackPersistence`、`DownloadWorker`、`MediaMetadata` 等仍写死 `ProviderIds.NETEASE`；`MediaMetadata` 以 `Long id` 为身份，Apple 曲目会是 `0L`。
+   → 已清理：`NavigationBuilder`（providerId 从路由读，缺省唯一在线音源）、`SongInfoSheet` 的「播放失败」
+   误报、`PlaylistBottomSheet` 的兜底 ref、`SourceBrowseScreen`/`SourceContentScreen` 的定位门控、
+   `SourceTrackLocateButton` 的取曲门控、`ArtistInfoScreen` 默认值、`Download`/`DownloadWorker` 的溯源兜底。
+   刻意保留：`TrackRefCodec` 与 `PlaybackPersistence` 对旧快照裸数字键的兼容解码（删了历史队列解不出来）。
+   仍残留：`MediaMetadata.supportsNeteaseSongActions`（见 §3.2-8）。
+6. Adam ID 是纯数字，而 `TrackRefCodec.decode` 把裸数字当网易旧 id。
+   → 仍成立：Apple 的 ref 只经 `TrackRefCodec.encode` / `mediaId` / `storageKey` 传播，别处不要用裸 id
+   建键（`toSongEntity`、`setCustomCacheKey`）。M1 的 provider 与假后端都遵守。
+7. `playbackQualityFallbacks` 的档位链是网易档位。
+   → 未改（M4）。宿主档位名沿用 `standard`/`exhigh`/`lossless`/`hires`/`dolby`，Apple 档位在实现内映射。
+8. 死代码。`data/model` 根目录 16 个网易 wire 模型中 8 个零引用：`HomePage`、`Recommend`、`UserPlaylist`、`UserAccount`、`AlbumList`、`SimplePlaylist`、`PlaylistTrackOrder`、`SongAudioAvailability`（约 2650 行）。仍在使用的：`PlaylistDetail`、`AlbumDetail`、`SongUrl`、`Tracks`、`AlbumPhoto`。
+   → 更正（2026-12-05 实测）：真正零引用的只有 5 个——`HomePage`、`Recommend`、`UserPlaylist`、
+   `UserAccount`、`SimplePlaylist`。另外三个不能直接删：`AlbumList`
+   （`ui/model/Album.kt` 的 `UserAlbumList.toAlbum/toAlbumEntity` 仍在编译）、`PlaylistTrackOrder`
+   （`validatePlaylistTrackOrder` 被 `PlaylistContentTest` 引用）、`SongAudioAvailability`
+   （文件里的 `availableMusicQualities` 被 `MediaUriProviderQualityTest` 引用）。
+   删这批需要连同引用一起收，建议单独一提。
+   → 残留的网易硬编码：`data/model/MediaMetadata.kt` 的 `supportsNeteaseSongActions`（只被
+   `DetailTrackRow` 的高亮与 `MoreActionsTest` 使用，定位按钮已改为 provider 中立）。
+   改它必须同时改单测，而 CI 只跑 `assembleDebug`、不编译单测，所以留到能跑 `test` 的一提里做。
+
+## 4. 架构
+
+~~~
+UI（首页 / 发现 / 搜索 / 资料库 / 播放器，已是音源中立）
+        │  SourceRouter / PlaybackResolver / MediaUriProvider（按 providerId 路由）
+        ▼
+AppleMusicProvider（宿主侧：能力声明、状态、分页、错误映射、校验）
+        │  AppleMusicBackend / AppleMusicSession（接缝，项目负责人实现）
+        ▼
+项目负责人的实现 ──► 沙箱里的音频文件 ──► Media3 当本地文件播
+~~~
+
+## 5. 接缝接口
+
+宿主侧定义、项目负责人实现。位置：`app/src/main/java/com/ljyh/mei/source/apple/`（M1 已按此落地，
+与原稿的两处差异记在 §5.3）。
+
+### 5.1 AppleMusicBackend
+
+~~~kotlin
+interface AppleMusicBackend {
+    val session: AppleMusicSession
+
+    // 目录
+    suspend fun search(query: String, type: ContentType, page: PageRequest): SourcePage<SourceItem>
+    suspend fun track(ref: TrackRef): Track?
+    suspend fun tracks(refs: List<TrackRef>): List<Track>
+    suspend fun album(ref: AlbumRef): SourceAlbumInfo
+    suspend fun albumTracks(ref: AlbumRef, page: PageRequest): SourcePage<Track>
+    suspend fun artist(ref: ArtistRef): SourceArtistInfo
+    suspend fun artistTracks(ref: ArtistRef, page: PageRequest): SourcePage<Track>
+    suspend fun artistAlbums(ref: ArtistRef, page: PageRequest): SourcePage<SourceAlbumInfo>
+    suspend fun playlist(ref: PlaylistRef): SourcePlaylist
+    suspend fun playlistTracks(ref: PlaylistRef, page: PageRequest): SourcePage<Track>
+    suspend fun feed(kind: FeedKind, categoryId: String?, page: PageRequest): SourceFeedPage
+
+    // 资料库与账号
+    suspend fun library(collection: LibraryCollection, page: PageRequest): SourcePage<SourceItem>
+    suspend fun account(): SourceAccount?
+    suspend fun liked(refs: List<TrackRef>): Map<TrackRef, Boolean>
+    suspend fun setLiked(ref: TrackRef, liked: Boolean)
+    suspend fun setSaved(ref: ContentRef, saved: Boolean)
+
+    // 播放
+    suspend fun availableQualities(ref: TrackRef): List<String>
+    suspend fun prepare(ref: TrackRef, quality: String, onProgress: (Float) -> Unit): AudioResource
+    fun accepts(resource: AudioResource): Boolean
+}
+~~~
+
+### 5.2 AppleMusicSession
+
+~~~kotlin
+interface AppleMusicSession {
+    val state: StateFlow<SessionState>   // SignedOut / SignedIn(revision)
+    val current: SessionState           // provider.status 要同步读，不能只给 Flow
+    suspend fun signIn(host: ComponentActivity)
+    suspend fun signOut()
+}
+~~~
+
+### 5.3 约定
+
+- 返回宿主的中立模型（`Track`、`SourceAlbumInfo`、`SourcePage<T>` 等），不返回原始 JSON。私有接口的形状只存在于项目负责人的实现里。
+- 失败抛 `SourceException(code)`：`AUTH_REQUIRED`、`AUTH_EXPIRED`、`NOT_FOUND`、`UNAVAILABLE`、`NETWORK` 等。宿主据此显示文案并提示重新登录。
+- `AudioResource.quality` 用宿主档位名（`standard`、`exhigh`、`lossless`、`hires`、`dolby`），Apple 的档位在实现内部映射。
+- `prepare` 是长耗时操作（下载并落地整首），不受播放路径的 12 秒超时约束；`resolve` 只在文件就绪后快速返回。
+- 凭据不落日志、不进崩溃上报（`docs/CODE_STYLE.md` §9）。
+- 宿主另加一条窄能力 `source/api/SourcePlaybackPreparation.kt` 的 `PreparedPlaybackCapability`
+  （`preparePlayback(ref, quality, onProgress)` + `discardPrepared(ref)`）。`PlaybackCapability.resolve`
+  只读内存就绪表，没有就抛 `UNAVAILABLE`；长耗时落在 `preparePlayback`（单飞、可取消、带进度）。
+  这样 §7.1 的 12 秒超时不需要为 Apple 放宽。
+- 换实现时只改一处：`di/SourceModule.kt` 里 `provideAppleMusicBackend` 的实现类型
+  （M1 是 `FakeAppleMusicBackend`）。接缝以上不动。
+
+## 6. 里程碑
+
+| 里程碑 | 宿主侧（代理） | 项目负责人 | 验收 |
+|---|---|---|---|
+| M0 铺路 | 修 `ProviderRegistry` 初始化；删 8 个死模型；`MediaMetadata` 去掉网易 `Long id`；清掉 `NETEASE` 硬编码 | — | CI 绿，本地播放不受影响 |
+| M1 接缝与骨架 | 两个接口、`AppleMusicProvider`、Hilt 注册、设置页登录入口、内存版 `FakeAppleMusicBackend` | — | 假后端下搜索、专辑、艺人、歌单、资料库页面走通 |
+| M2 目录 | 搜索与详情透传、小缓存；艺人头像用 backend 给的 `artworkUrl`，`AppleArtistLogoResolver` 兜底 | 目录的 10 个方法 | 真机搜到歌，能打开专辑、艺人、歌单 |
+| M3 资料库镜像 | Room v22 新表、同步 Worker、`LibraryCapability` 读镜像、同步状态 UI | `library()` 分页 | 同步后飞行模式能看资料库 |
+| M4 播放 | `prepare` 单飞任务（进度、取消、预取下一首）；`PlaybackCapability` 与 `ResourceValidationCapability`；沙箱文件缓存（配额、LRU、登出清理）；队列与进度持久化 | `prepare`、`availableQualities` | 真机点播、后台播放、杀进程后续播 |
+| M5 首页与互动 | `FeedCapability` 接 `SourceHomeFeedCache`；喜欢、收藏写穿 | `feed()`、`liked` / `setLiked`、`setSaved` | 首页有内容，喜欢状态与网页一致 |
+| M6 收尾 | 下载入口、缓存配额设置、补测试、文档 | — | CI 绿，真机回归 |
+
+- **M0、M1 已完成**（2026-12-05，分支 `feat/apple-m0-m1`，CI 绿，产物见 §状态）。M1 验收走的是假后端：
+  搜索、专辑、艺人、歌单、资料库、首页/发现都能取到内容；真实播放要等 M4 与接缝实现。
+- M0、M1 不依赖项目负责人的代码。
+- M2 之后每一项的宿主侧都可以先对着假后端做完，与项目负责人的实现并行。
+- 每个里程碑在独立 worktree 和分支上进行；代理不 push、不跑 Gradle，由负责人合并并跑 `scripts/ci.sh build`。验收以 CI 绿和真机可观测结果为准。
+
+## 7. 宿主侧硬点
+
+### 7.1 播放解析的 12 秒超时
+
+`PlaybackResolver` 的 `attemptTimeoutMs` 默认 12 秒，整次解析（含 `originalResolver`）都在 `withTimeout` 里。下载并落地整首一定超时。处理方式：
+
+- 播放解析拆成两段。`prepare` 是长耗时任务，放在超时之外，宿主在选曲时启动，带进度、可取消；`resolve` 只在文件就绪后快速返回 `file://`。
+- `MusicService.createDataSourceFactory()` 的 `ResolvingDataSource` 里有 `runBlocking`，长耗时不能压在这条路径上。
+
+### 7.2 本地文件要过资源校验
+
+`PlaybackResolver.validateResource` 对非内置 provider 只放行 `https`，除非 provider 实现 `ResourceValidationCapability`。实现时只接受 backend 自己产出的 URI（`backend.accepts(resource)`），不要放行任意 `file://`。
+
+返回 `CachePolicy.NO_STORE` 时，`CacheManager` 的播放 DataSource 走直连、不进 SimpleCache，避免把落地文件再复制一份。
+
+### 7.3 Adam ID 与旧网易解码
+
+`TrackRefCodec.decode` 把裸数字当网易旧 id。Apple 的 ref 必须始终经 `TrackRefCodec.encode` / `mediaId` / `storageKey`，否则会串到网易分支。`MediaMetadata.id` 对 Apple 是 `0L`，凡按 `id` 建键的地方（`toSongEntity`、`setCustomCacheKey`）都要改成按 `trackRef`。
+
+### 7.4 音质档位
+
+`playbackQualityFallbacks` 的档位链是网易的，`isSupportedPlaybackQuality` 只认 `MusicQuality`。宿主侧把回退链改成按 provider 可配置。
+
+### 7.5 注册表初始化
+
+`ProviderRegistry` 改为注入 `Set<MusicProvider>`（Hilt `@IntoSet`），构造时注册完所有 provider 后调用 `completeInitialization()`。不做这一步，任何在线解析都会挂起。
+
+### 7.6 降级
+
+网页版接口或凭据机制变化时，provider 的 `status` 置为 `NEEDS_CONFIGURATION`，错误码用 `AUTH_EXPIRED` / `UNAVAILABLE`，UI 降级提示，不让 App 崩溃。
+
+## 8. 待定事项
+
+1. 项目负责人的实现放哪：**已定**——同一模块的 `source/apple/`，实现 `AppleMusicBackend`/
+   `AppleMusicSession`，不动 `settings.gradle.kts` 与工作流。
+2. 资料库镜像怎么存：曲目元数据复用 `song` 表（`providerId`、`providerTrackId` 已是中性字段，历史、喜欢、下载能直接用），集合关系和同步游标用新表（推荐）；还是全部用独立新表。**未定**（M3）。
+3. 开工顺序：**已定**——先做 M0、M1，已完成。
+
+## 9. 参考
+
+- `agent-notes/HANDOFF.md`：阶段 3 的决策、现状与踩坑记录
+- `docs/CODE_STYLE.md`：代码风格与协作标准
+- `docs/glasmio-integration.md`：同类接入文档
+- Apple Music API 文档：https://developer.apple.com/documentation/applemusicapi
+- Developer token：https://developer.apple.com/documentation/applemusicapi/generating-developer-tokens
+- Music User Token：https://developer.apple.com/documentation/applemusicapi/user-authentication-for-musickit.md
