@@ -114,7 +114,6 @@ import com.ljyh.mei.ui.screen.main.library.component.LibraryGridItem
 import com.ljyh.mei.ui.component.item.LandscapeMediaRow
 import com.ljyh.mei.utils.dataStore
 import com.ljyh.mei.utils.toEnum
-import com.ljyh.mei.utils.DateUtils.getGreeting
 import com.ljyh.mei.utils.TimeUtils.formatDuration
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.ui.GlasmioSearchBar
@@ -253,7 +252,6 @@ fun SourceFeedScreen(
     val feedRequest = remember(kind, categoryId, providerId) { SourceContentRequest.Feed(kind, categoryId, providerId) }
     LaunchedEffect(feedRequest) { viewModel.open(feedRequest) }
 
-    val greeting = remember { getGreeting() }
     val onOpenContent = remember(nav) { { ref: ContentRef -> navigateSourceContent(nav, ref) } }
     val onMoreTrack = remember(selection) { { track: Track, anchor: Rect -> selection.value = track to anchor } }
     // Local function references can compare equal even when their captured source or player changes.
@@ -328,13 +326,10 @@ fun SourceFeedScreen(
                         if (kind == FeedKind.DISCOVER) {
                             sourceDiscoverItems(state.sections, discoverColumns, !device.isTablet, { navigateSourceContent(nav, it) }, play,
                                 { track, anchor -> selection.value = track to anchor }, onActionCard, loadingCard, trackMenuAnchor)
-                        } else state.sections.forEachIndexed { index, section ->
+                        } else state.sections.forEach { section ->
                             item(key = "source-feed:${state.providerId}:${section.id}") {
-                                val resolvedSection = remember(section, index, greeting) {
-                                    if (index == 0 && section.layout == SourceFeedLayout.HERO) section.copy(title = greeting) else section
-                                }
                                 SourceFeedSectionContent(
-                                    resolvedSection,
+                                    section,
                                     onOpen = onOpenContent,
                                     onPlay = play,
                                     onMore = onMoreTrack,
@@ -378,15 +373,23 @@ internal fun SourceFeedSectionContent(
     val spacing = homeCardSpacing(landscape)
     val tracks = remember(section.items) { section.items.filterIsInstance<SourceItem.TrackItem>().map { it.track } }
     Column(Modifier.fillMaxWidth()) {
-        if (section.title.isNotBlank()) Text(
-            section.title,
-            modifier = Modifier.padding(horizontal = HomeRowHorizontalPadding, vertical = HomeSectionTitlePadding),
-            color = MaterialTheme.colorScheme.onBackground,
-            fontWeight = FontWeight.Bold,
-            fontSize = 20.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (section.title.isNotBlank()) Row(
+            modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = HomeRowHorizontalPadding, vertical = HomeSectionTitlePadding),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                section.title,
+                modifier = Modifier.weight(1f, fill = false),
+                color = MaterialTheme.colorScheme.onBackground,
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.width(6.dp))
+            SfIcon("chevron.forward", null, size = 14.dp, tint = LocalGlassColors.current.tertiaryContent)
+        }
         if (section.layout == SourceFeedLayout.HERO && section.cards.isNotEmpty()) {
             val cardKeys = remember(section.cards) { section.cards.map { it.id } }
             HomeRecommendationRow(cardKeys) { index ->
@@ -398,17 +401,19 @@ internal fun SourceFeedSectionContent(
                     card.title.ifBlank { track?.title.orEmpty() },
                     track?.hasAlternateVersion == true,
                 )
-                val cardExtInfo = remember(card.iconUrl, card.subtitle) {
-                    CardExtInfo(icon = card.iconUrl.takeIf(String::isNotEmpty), text = card.subtitle)
-                }
                 val cardClick = remember(onAction, card) { { onAction(card) } }
-                RecommendCard(cover = card.artworkUrl, title = card.title,
-                    extInfo = cardExtInfo,
+                SourceFeedHeroCard(
+                    cover = card.artworkUrl,
+                    title = card.title,
+                    subtitle = card.subtitle,
+                    iconUrl = card.iconUrl,
                     cardWidth = if (landscape) RecommendCardWidth else PortraitRecommendCardWidth,
                     cardHeight = if (landscape) RecommendCardHeight else PortraitRecommendCardHeight,
+                    loading = loadingCard == card.id,
                     showAlternateVersion = alternateVersion != null,
                     onAlternateVersionClick = alternateVersion?.onBadgeClick,
-                    isLoading = loadingCard == card.id, onClick = alternateVersion?.onRowClick ?: cardClick)
+                    onClick = alternateVersion?.onRowClick ?: cardClick,
+                )
             }
         } else if (section.layout == SourceFeedLayout.HERO) {
             val itemKeys = remember(section.items) {
@@ -426,17 +431,21 @@ internal fun SourceFeedSectionContent(
                         is SourceItem.ArtistItem -> ""
                     }
                 }
-                val extInfo = remember(subtitle) { CardExtInfo(text = subtitle) }
                 val onItemClick = remember(value, tracks, onPlay, onOpen) {
                     { if (value is SourceItem.TrackItem) onPlay(tracks, tracks.indexOf(value.track)) else onOpen(value.ref) }
                 }
-                RecommendCard(cover = value.artworkUrl, title = value.title, extInfo = extInfo,
-                    showPlay = value is SourceItem.TrackItem,
+                SourceFeedHeroCard(
+                    cover = value.artworkUrl,
+                    title = value.title,
+                    subtitle = subtitle,
+                    iconUrl = "",
                     cardWidth = if (landscape) RecommendCardWidth else PortraitRecommendCardWidth,
                     cardHeight = if (landscape) RecommendCardHeight else PortraitRecommendCardHeight,
+                    showPlay = value is SourceItem.TrackItem,
                     showAlternateVersion = alternateVersion != null,
                     onAlternateVersionClick = alternateVersion?.onBadgeClick,
-                    onClick = alternateVersion?.onRowClick ?: onItemClick)
+                    onClick = alternateVersion?.onRowClick ?: onItemClick,
+                )
             }
         } else if (section.layout == SourceFeedLayout.TRACKS && tracks.isNotEmpty()) {
             val favoriteIds = rememberFavoriteTrackIds(remember(tracks) { tracks.map { it.toMediaMetadata() } })
@@ -482,7 +491,7 @@ internal fun SourceFeedSectionContent(
             }
         } else {
             val rowState = rememberLazyListState()
-            val cardSize = homePlaylistCardSize(landscape)
+            val cardSize = if (device.isTablet) HomeShelfCardWidthTablet else HomeShelfCardWidth
             LazyRow(
                 state = rowState,
                 flingBehavior = rememberHomeRowFlingBehavior(rowState),
@@ -502,7 +511,7 @@ internal fun SourceFeedSectionContent(
                     PlaylistCard(id = card.id, title = card.title, coverImg = card.artworkUrl,
                         subTitle = card.coverCaptions.takeIf { it.isNotEmpty() }, extInfo = card.detail,
                         imageSize = false, cardSize = cardSize,
-                        titleMaxLines = card.titleMaxLines, secondaryTitle = card.subtitle.takeIf(String::isNotBlank),
+                        titleMaxLines = 1, secondaryTitle = card.subtitle.takeIf(String::isNotBlank),
                         showAlternateVersion = alternateVersion != null,
                         onAlternateVersionClick = alternateVersion?.onBadgeClick,
                         onClick = alternateVersion?.onRowClick ?: onCardClick)
@@ -537,6 +546,64 @@ internal fun SourceFeedSectionContent(
                 }
             }
         }
+    }
+}
+
+/** Shelf cards are one square cover per device class, matching the original home rows. */
+private val HomeShelfCardWidth = 150.dp
+private val HomeShelfCardWidthTablet = 176.dp
+
+/**
+ * The featured shelf card.
+ *
+ * The artwork carries its own white title pair inside a bottom scrim, and the caption below repeats title
+ * and creator the way the original home page does. The row that hosts these cards reserves whatever height
+ * the caption needs, so both lines stay readable at any font scale instead of being clipped by the card.
+ */
+@Composable
+private fun SourceFeedHeroCard(
+    cover: String,
+    title: String,
+    subtitle: String,
+    iconUrl: String,
+    cardWidth: Dp,
+    cardHeight: Dp,
+    loading: Boolean = false,
+    showPlay: Boolean = false,
+    showAlternateVersion: Boolean = false,
+    onAlternateVersionClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    val extInfo = remember(iconUrl, subtitle) {
+        CardExtInfo(icon = iconUrl.takeIf(String::isNotEmpty), text = subtitle)
+    }
+    Column(Modifier.width(cardWidth)) {
+        RecommendCard(
+            cover = cover, title = title, extInfo = extInfo, showPlay = showPlay, isLoading = loading,
+            cardWidth = cardWidth, cardHeight = cardHeight,
+            showAlternateVersion = showAlternateVersion,
+            onAlternateVersionClick = onAlternateVersionClick, onClick = onClick,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            title,
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.onSurface,
+            fontSize = 14.sp,
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            subtitle,
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 13.sp,
+            lineHeight = 17.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
