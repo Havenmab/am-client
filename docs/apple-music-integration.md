@@ -2,7 +2,12 @@
 
 状态：M0 铺路、M1 接缝骨架、以及**真实接入**（网页登录 + amp-api 读取）已落地（2026-12-05，
 分支 `feat/apple-m0-m1`）。真实播放（整首）仍等 CDM 解密路径；当前只能播 30 秒未加密预览。
-CI：run `47479964295` 绿（含 Hilt 装配、全部 web 包与登录路由修复）。
+CI：run `47488821160` 绿（含 Hilt 装配、web 包、登录路由与 developer token 修复）。
+developer token（2026-12-05 实测，改名前会全线失败）：
+页面里只引用一个 entry bundle，Apple 已把它从 `/assets/index-legacy~HASH.js` 改成 `/assets/index~HASH.js`。
+正则必须按 index 家族匹配（`/assets/index[^/"]*\.js`），token 直接按 JWT 形状
+（`eyJ…\.…\.…`）在那份 3.3MB 的 JS 里找；匹配不到时抛 `UNAVAILABLE` 而不是 `INVALID_RESPONSE`。
+用抓到的 token 实测：`/v1/catalog/cn/{search,songs,albums,albums/{id}/tracks,artists/{id}/songs,artists/{id}/albums,playlists,playlists/{id}/tracks,charts}` 全部 200，`attributes.previews[0].url` 指向 audio-ssl.itunes.apple.com（未加密）。
 
 登录路由（实测 2026-12-05，务必照抄）：
 `https://music.apple.com/login` → **302 → /{storefront} → /{storefront}/new**，落在门店首页、
