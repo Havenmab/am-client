@@ -15,15 +15,19 @@ import com.ljyh.mei.source.api.SourceAccountRef
 import com.ljyh.mei.source.api.SourceCategory
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.SourceException
+import com.ljyh.mei.source.api.SourceFeedCard
 import com.ljyh.mei.source.api.SourceFeedLayout
 import com.ljyh.mei.source.api.SourceFeedPage
 import com.ljyh.mei.source.api.SourceFeedSection
+import com.ljyh.mei.source.api.SourceFeedTarget
 import com.ljyh.mei.source.api.SourceItem
 import com.ljyh.mei.source.api.SourcePage
 import com.ljyh.mei.source.api.TrackRef
 import com.ljyh.mei.source.api.type
 import com.ljyh.mei.source.apple.AppleMusicSessionState
 import java.security.MessageDigest
+import java.time.OffsetDateTime
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -248,54 +252,216 @@ class AppleMusicLibraryApi @Inject constructor(
         else -> cause.javaClass.simpleName
     }
 
+    /**
+     * The home page is the listen-now variant of the recommendations feed.
+     *
+     * The bare request answers only thirteen summary groups; the listen-now view is the one the original
+     * app shows, and it adds the featured, replay, mood and concerts shelves. It insists on a UTC offset
+     * in +HH:MM form, so the device's own zone travels with every request.
+     */
     private suspend fun recommendationFeed(page: PageRequest): SourceFeedPage {
         val response = page.cursor?.let { cursor -> http.get(cursor) }
-            ?: http.get(
-                RECOMMENDATIONS_PATH,
-                mapOf("offset" to page.offset.toString(), "limit" to page.limit.toString()),
-            )
+            ?: http.get(RECOMMENDATIONS_PATH, recommendationParams(page))
         // Home is a curated single page: the host eagerly walks every page the feed advertises (up to ten
         // requests) before it shows anything, which is what made the first screen feel slow. One page of
         // thirty recommendations is the whole surface, so no cursor is advertised at all.
         return SourceFeedPage(recommendationSections(response))
     }
 
+    private fun recommendationParams(page: PageRequest): Map<String, String> = mapOf(
+        "platform" to PLATFORM_WEB,
+        "name" to LISTEN_NOW,
+        "timezone" to deviceUtcOffset(),
+        "offset" to page.offset.toString(),
+        "limit" to page.limit.toString(),
+        // The seed of a "more like ..." shelf arrives inline, saving one catalog round trip per shelf.
+        "include[personal-recommendation]" to PRIMARY_CONTENT,
+    )
+
+    /** This endpoint accepts only the +HH:MM form here; minutes or a zone name are rejected. */
+    private fun deviceUtcOffset(): String {
+        val totalSeconds = OffsetDateTime.now().offset.totalSeconds
+        val absolute = kotlin.math.abs(totalSeconds)
+        return String.format(
+            Locale.ROOT,
+            "%s%02d:%02d",
+            if (totalSeconds < 0) "-" else "+",
+            absolute / SECONDS_PER_HOUR,
+            absolute % SECONDS_PER_HOUR / SECONDS_PER_MINUTE,
+        )
+    }
+
     /**
-     * Each recommendation is one section: its own title plus whatever mixed resources its contents carry.
-     * A recommendation that cannot be read is skipped rather than failing the page, so one malformed entry
-     * cannot blank the whole home screen.
+     * Each recommendation is one shelf: its own title plus whatever shape its contents imply.
      *
-     * The leading artwork shelf is published as the featured HERO shelf, which is the big card the home
-     * page opens with; every later shelf keeps the layout its own contents imply. A song list is never
-     * featured, because it has no cover a big card could carry.
+     * A shelf is never identified by position: the group count and order change between refreshes, so the
+     * display kind and the resource kind decide the layout. A group that cannot be read is skipped, so one
+     * drifting entry cannot blank the whole home screen.
      */
-    private fun recommendationSections(response: JsonObject): List<SourceFeedSection> {
+    private suspend fun recommendationSections(response: JsonObject): List<SourceFeedSection> {
+        val groups = response.children("data")
+        val seeds = recommendationSeeds(groups)
         val usedIds = mutableSetOf<String>()
-        val sections = response.children("data").mapIndexedNotNull { index, recommendation ->
-            val title = recommendation.child("attributes").text("title") ?: return@mapIndexedNotNull null
-            val items = mapper.items(recommendation.relationship("contents"))
-                .distinctBy { it.ref }
-                .take(MAX_SECTION_ITEMS)
-            if (items.isEmpty()) return@mapIndexedNotNull null
+        return groups.mapIndexedNotNull { index, group ->
+            val title = group.child("attributes").child("title")
+            val printedTitle = title.text("stringForDisplay") ?: return@mapIndexedNotNull null
+            val contentIds = title.strings("contentIds")
+            val seed = contentIds.firstNotNullOfOrNull { id -> seeds[id] }
             // The payload id is stable across refreshes; the index is only a last-resort discriminator.
-            val baseId = "home-" + (recommendation.text("id") ?: "rec-$index")
-            SourceFeedSection(
+            val baseId = "home-" + (group.text("id") ?: "rec-$index")
+            homeSection(
                 id = uniqueId(baseId, usedIds),
-                title = title,
-                layout = layoutFor(items),
-                items = items,
-            )
-        }
-        val featured = sections.firstOrNull()?.takeIf {
-            it.layout == SourceFeedLayout.ALBUMS || it.layout == SourceFeedLayout.PLAYLISTS
-        } ?: return sections
-        return sections.map { section ->
-            if (section.id != featured.id) section else section.copy(
-                layout = SourceFeedLayout.HERO,
-                items = section.items.take(FEATURED_SECTION_ITEMS),
+                title = seed?.name ?: printedTitle,
+                seedArtwork = seed?.artworkUrl.orEmpty(),
+                titleReferencesItem = contentIds.isNotEmpty(),
+                group = group,
             )
         }
     }
+
+    private fun homeSection(
+        id: String,
+        title: String,
+        seedArtwork: String,
+        titleReferencesItem: Boolean,
+        group: JsonObject,
+    ): SourceFeedSection? {
+        val contents = group.relationship("contents")
+        if (contents.isEmpty()) return null
+        val attributes = group.child("attributes")
+        val section = when {
+            // The concerts shelf is a call to action, not a resource shelf, whatever its display kind says.
+            attributes.text("kind") == KIND_CONCERTS -> concertSection(id, title, contents)
+            attributes.child("display").text("kind") == DISPLAY_NOTES_HERO -> heroSection(id, title, contents)
+            contents.any { it.text("type") == TYPE_STATIONS } -> cardSection(id, title, contents)
+            else -> itemSection(id, title, contents)
+        } ?: return null
+        return section.copy(
+            // Only a hasSeeAll shelf prints the chevron; the list behind it is this same shelf for now.
+            seeAll = if (attributes.flag("hasSeeAll") == true) SourceFeedTarget.Shelf(id) else null,
+            titleArtworkUrl = seedArtwork,
+            titleReferencesItem = titleReferencesItem,
+        )
+    }
+
+    /** The featured shelves print one tall card per resource, with the payload own label and blurb. */
+    private fun heroSection(id: String, title: String, contents: List<JsonObject>): SourceFeedSection? {
+        val cards = contents.mapNotNull { resource ->
+            val meta = resource.child("meta")
+            AppleMusicFeedCards.recommendation(
+                resource = resource,
+                artwork = heroArtwork(resource),
+                reason = meta.child("reason").text("stringForDisplay"),
+                detail = meta.child("subtitle").text("stringForDisplay"),
+            )
+        }
+        if (cards.isEmpty()) return null
+        return SourceFeedSection(id, title, SourceFeedLayout.HERO, emptyList(), cards = cards)
+    }
+
+    /** Hero art is the tall editorial image; ordinary resources only carry their square cover. */
+    private fun heroArtwork(resource: JsonObject): JsonObject? {
+        val editorial = resource.child("attributes").child("editorialArtwork")
+        return editorial?.get("superHeroTall").objectOrNull()
+            ?: editorial?.get("superHeroWide").objectOrNull()
+            ?: resource.child("attributes").child("artwork")
+    }
+
+    /**
+     * A shelf holding stations cannot be a typed item shelf: AppleMusicMapper knows four resource kinds and
+     * a station is none of them, so the whole shelf is published as cards and nothing is dropped.
+     */
+    private fun cardSection(id: String, title: String, contents: List<JsonObject>): SourceFeedSection? {
+        val cards = contents.mapNotNull { resource -> AppleMusicFeedCards.recommendation(resource) }
+        if (cards.isEmpty()) return null
+        return SourceFeedSection(id, title, SourceFeedLayout.GRID, emptyList(), cards = cards)
+    }
+
+    /** The square shelves keep their item rows: cards would only rebuild what the mapper already knows. */
+    private fun itemSection(id: String, title: String, contents: List<JsonObject>): SourceFeedSection? {
+        val items = mapper.items(contents).distinctBy { it.ref }.take(MAX_SECTION_ITEMS)
+        if (items.isEmpty()) return null
+        return SourceFeedSection(id, title, layoutFor(items), items)
+    }
+
+    /**
+     * The concerts shelf is one "Find Concerts Nearby" card with no playable resource, so the card opens the
+     * concert page in the browser instead of pretending this source can play a concert.
+     */
+    private fun concertSection(id: String, title: String, contents: List<JsonObject>): SourceFeedSection? {
+        val cards = contents.mapNotNull { item ->
+            val attributes = item.child("attributes")
+            val notes = attributes.child("editorialNotes")
+            val artwork = attributes.child("editorialArtwork")
+            val cardId = AppleMusicFeedCards.contentId(item) ?: return@mapNotNull null
+            val url = AppleMusicFeedCards.httpsUrl(attributes.child("link").text("url")) ?: return@mapNotNull null
+            SourceFeedCard(
+                id = cardId,
+                title = notes.text("name") ?: attributes.text("name") ?: return@mapNotNull null,
+                artworkUrl = AppleMusicFeedCards.templateUrl(artwork?.get("subscriptionHero").objectOrNull()),
+                iconUrl = AppleMusicFeedCards.templateUrl(artwork?.get("brandLogo").objectOrNull()),
+                target = SourceFeedTarget.ExternalUrl(url),
+                detail = notes.text("short"),
+                eyebrow = notes.text("tagline"),
+            )
+        }
+        if (cards.isEmpty()) return null
+        return SourceFeedSection(id, title, SourceFeedLayout.FEATURE, emptyList(), cards = cards)
+    }
+
+    /**
+     * The item a shelf title refers to ("more like ..."), keyed by content id.
+     *
+     * The listen-now request inlines it as primary-content, so this normally costs no extra request; a
+     * storefront that does not inline it falls back to catalog lookups for the ids it could not answer.
+     */
+    private suspend fun recommendationSeeds(groups: List<JsonObject>): Map<String, FeedSeed> {
+        val seeds = mutableMapOf<String, FeedSeed>()
+        val unresolved = linkedSetOf<String>()
+        for (group in groups) {
+            val inline = group.relationship("primary-content")
+            for (id in group.child("attributes").child("title").strings("contentIds")) {
+                if (!isSafeCatalogId(id)) continue
+                val seed = inline.firstOrNull { it.text("id") == id }?.let(::seedOf)
+                if (seed != null) seeds[id] = seed else unresolved += id
+            }
+        }
+        if (unresolved.isNotEmpty()) seeds.putAll(catalogSeeds(unresolved))
+        return seeds
+    }
+
+    private fun seedOf(resource: JsonObject): FeedSeed? {
+        val attributes = resource.child("attributes")
+        return FeedSeed(attributes.text("name") ?: return null, attributes.artworkUrl())
+    }
+
+    /**
+     * Best effort for a payload that does not inline the seed: an id does not encode its resource type, so
+     * every candidate type is asked in turn and the loop stops once each id has an answer.
+     */
+    private suspend fun catalogSeeds(ids: Set<String>): Map<String, FeedSeed> {
+        val resolved = mutableMapOf<String, FeedSeed>()
+        val query = ids.joinToString(",")
+        for (type in SEED_TYPES) {
+            val response = try {
+                http.get(CATALOG_IDS_PATH.format(http.storefront(), type), mapOf("ids" to query))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Timber.tag(TAG).d("recommendation seed lookup %s failed (%s)", type, degradeReason(error))
+                continue
+            }
+            response.children("data").forEach { resource ->
+                val id = resource.text("id") ?: return@forEach
+                if (id in ids) seedOf(resource)?.let { resolved[id] = it }
+            }
+            if (resolved.keys.containsAll(ids)) break
+        }
+        return resolved
+    }
+
+    /** The name and cover of the item a shelf title refers to. */
+    private data class FeedSeed(val name: String, val artworkUrl: String)
 
     /**
      * Storefront charts, one section per requested resource type.
@@ -492,13 +658,24 @@ class AppleMusicLibraryApi @Inject constructor(
         /** The host renders one tile per genre, so a drifting payload cannot grow the grid without bound. */
         const val MAX_CATEGORIES = 60
         /** The featured shelf is an eager row of heavy cards; ten of them are already a long swipe. */
-        const val FEATURED_SECTION_ITEMS = 10
+        /** The listen-now view is the shelf set the original home page draws; the bare one loses nine. */
+        const val LISTEN_NOW = "listen-now"
+        const val PLATFORM_WEB = "web"
+        const val PRIMARY_CONTENT = "primary-content"
+        const val KIND_CONCERTS = "concerts-for-you"
+        const val DISPLAY_NOTES_HERO = "MusicNotesHeroShelf"
+        const val TYPE_STATIONS = "stations"
+        const val CATALOG_IDS_PATH = "/v1/catalog/%s/%s"
+        const val SECONDS_PER_HOUR = 3600
+        const val SECONDS_PER_MINUTE = 60
         const val HOME_PREFIX = "home"
         const val DISCOVER_PREFIX = "discover"
         const val HEX_DIGITS = "0123456789abcdef"
         const val MAX_ID_LENGTH = 128
         val LIBRARY_INCLUDE = mapOf("include" to "catalog")
         val PREVIEW_ASSET_SUFFIXES = listOf(".m4a", ".mp3", ".aac")
+        /** A seed id does not name its resource type, so these are tried in order of likelihood. */
+        val SEED_TYPES = listOf("albums", "playlists", "songs", "artists")
         val HOME_CHART_TYPES = listOf(ChartType.ALBUMS, ChartType.PLAYLISTS)
         val DISCOVER_CHART_TYPES = listOf(ChartType.ALBUMS, ChartType.PLAYLISTS, ChartType.SONGS)
     }

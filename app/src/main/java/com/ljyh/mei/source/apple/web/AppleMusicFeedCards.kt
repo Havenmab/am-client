@@ -2,6 +2,7 @@ package com.ljyh.mei.source.apple.web
 
 import com.google.gson.JsonObject
 import com.ljyh.mei.source.api.AlbumRef
+import com.ljyh.mei.source.api.PlaylistRef
 import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.source.api.SourceFeedCard
 import com.ljyh.mei.source.api.SourceFeedTarget
@@ -93,6 +94,63 @@ internal object AppleMusicFeedCards {
         )
     }
 
+    /**
+     * One home recommendation card, for any resource kind that feed publishes.
+     *
+     * [artwork] overrides the square cover for the hero shelves, which print a tall editorial image;
+     * [reason] and [detail] are the payload's own label and one-line description for the same card.
+     */
+    internal fun recommendation(
+        resource: JsonObject,
+        artwork: JsonObject? = null,
+        reason: String? = null,
+        detail: String? = null,
+    ): SourceFeedCard? {
+        val id = contentId(resource) ?: return null
+        val attributes = resource.child("attributes")
+        val notes = attributes.child("editorialNotes")
+        val cover = artwork?.let { templateUrl(it) } ?: attributes.artworkUrl(SQUARE_ARTWORK_EDGE)
+        return when (resource.text("type")) {
+            TYPE_STATIONS -> SourceFeedCard(
+                id = id,
+                title = attributes.text("name") ?: return null,
+                artworkUrl = cover,
+                target = SourceFeedTarget.Station(id),
+                detail = detail,
+                eyebrow = reason,
+            )
+            TYPE_ALBUMS, TYPE_LIBRARY_ALBUMS -> SourceFeedCard(
+                id = id,
+                title = attributes.text("name") ?: return null,
+                artworkUrl = cover,
+                subtitle = attributes.text("artistName").orEmpty(),
+                target = SourceFeedTarget.Content(AlbumRef(ProviderIds.APPLE_MUSIC, id)),
+                detail = detail,
+                eyebrow = reason,
+            )
+            TYPE_PLAYLISTS, TYPE_LIBRARY_PLAYLISTS -> SourceFeedCard(
+                id = id,
+                title = attributes.text("name") ?: return null,
+                artworkUrl = cover,
+                subtitle = attributes.text("curatorName").orEmpty(),
+                target = SourceFeedTarget.Content(PlaylistRef(ProviderIds.APPLE_MUSIC, id)),
+                detail = detail,
+                eyebrow = reason,
+            )
+            // An editorial item is a marketing card: it has no playable resource, only a web page.
+            TYPE_EDITORIAL_ITEMS -> SourceFeedCard(
+                id = id,
+                title = notes.text("name") ?: attributes.text("name") ?: return null,
+                artworkUrl = cover,
+                target = httpsUrl(attributes.child("link").text("url"))?.let(SourceFeedTarget::ExternalUrl)
+                    ?: return null,
+                detail = detail ?: notes.text("short"),
+                eyebrow = reason ?: notes.text("tagline"),
+            )
+            else -> null
+        }
+    }
+
     /** A text-only link row such as the genre list that closes the radio page. */
     internal fun link(id: String, label: String, url: String?): SourceFeedCard? {
         val page = httpsUrl(url) ?: return null
@@ -137,6 +195,12 @@ internal object AppleMusicFeedCards {
     }
 
     private const val HTTPS_SCHEME = "https"
+    private const val TYPE_STATIONS = "stations"
+    private const val TYPE_ALBUMS = "albums"
+    private const val TYPE_LIBRARY_ALBUMS = "library-albums"
+    private const val TYPE_PLAYLISTS = "playlists"
+    private const val TYPE_LIBRARY_PLAYLISTS = "library-playlists"
+    private const val TYPE_EDITORIAL_ITEMS = "editorial-items"
     private const val ID_SHAPE = "[A-Za-z0-9._-]{1,120}"
     /** Album and episode covers stay small: they are drawn at roughly 160dp on the densest display. */
     private const val SQUARE_ARTWORK_EDGE = 600

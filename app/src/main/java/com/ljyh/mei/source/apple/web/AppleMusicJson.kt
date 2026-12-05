@@ -23,6 +23,12 @@ internal fun JsonObject?.children(name: String): List<JsonObject> =
 internal fun JsonObject?.text(name: String): String? =
     this?.get(name)?.takeIf { it.isJsonPrimitive }?.asString?.takeIf(String::isNotEmpty)
 
+/** A string array, such as a title's `contentIds`; non-string entries are dropped, not fatal. */
+internal fun JsonObject?.strings(name: String): List<String> =
+    this?.get(name).arrayOrNull()?.mapNotNull { element ->
+        element.takeIf { it.isJsonPrimitive }?.asString
+    }.orEmpty()
+
 internal fun JsonObject?.wholeNumber(name: String): Long? =
     this?.get(name)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong
 
