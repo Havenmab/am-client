@@ -691,7 +691,6 @@ class AppleMusicLibraryApi @Inject constructor(
         const val MAX_SECTION_ITEMS = 30
         /** The host renders one tile per genre, so a drifting payload cannot grow the grid without bound. */
         const val MAX_CATEGORIES = 60
-        /** The featured shelf is an eager row of heavy cards; ten of them are already a long swipe. */
         /** The listen-now view is the shelf set the original home page draws; the bare one loses nine. */
         const val LISTEN_NOW = "listen-now"
         const val PLATFORM_WEB = "web"

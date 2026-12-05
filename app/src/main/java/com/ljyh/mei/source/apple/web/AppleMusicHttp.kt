@@ -286,6 +286,7 @@ class AppleMusicHttp @Inject constructor(
     private data class RawResponse(val code: Int, val text: String)
 
     /** The first account storefront the session resolved; null until the account answers. */
+    @Volatile
     private var accountStorefront: String? = null
 
     private companion object {

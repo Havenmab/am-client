@@ -18,8 +18,18 @@ import java.net.URISyntaxException
  * outright, which would fail the whole feed instead of one tile.
  */
 internal object AppleMusicFeedCards {
-    /** Station and content ids travel into host targets, so only the shape the mapper emits is accepted. */
-    internal fun contentId(resource: JsonObject): String? = resource.text("id")?.takeIf { ID_SHAPE.matches(it) }
+    /**
+     * Station and content ids travel into host targets, so only the shape the mapper emits is accepted.
+     *
+     * A library row is keyed by its own id ("l.…", "p.…") while the catalog endpoints need the Adam id, so
+     * the catalog identity the payload carries wins and the raw id is the fallback for catalog resources.
+     */
+    internal fun contentId(resource: JsonObject): String? =
+        catalogId(resource) ?: resource.text("id")?.takeIf { ID_SHAPE.matches(it) }
+
+    private fun catalogId(resource: JsonObject): String? =
+        resource.child("attributes").child("playParams").text("catalogId")?.takeIf { ID_SHAPE.matches(it) }
+            ?: resource.child("meta").strings("catalogIds").firstOrNull { ID_SHAPE.matches(it) }
 
     /** A live station logo tile: the name is carried for accessibility, every layout hides it or not. */
     internal fun station(resource: JsonObject): SourceFeedCard? {
@@ -108,10 +118,13 @@ internal object AppleMusicFeedCards {
         tagline: String? = null,
     ): SourceFeedCard? {
         val id = contentId(resource) ?: return null
+        val type = resource.text("type")
+        // A library row with no catalog identity has no page the host can open, so it is not published.
+        if (type in LIBRARY_TYPES && catalogId(resource) == null) return null
         val attributes = resource.child("attributes")
         val notes = attributes.child("editorialNotes")
         val cover = artwork?.let { templateUrl(it) } ?: attributes.artworkUrl(SQUARE_ARTWORK_EDGE)
-        return when (resource.text("type")) {
+        return when (type) {
             TYPE_STATIONS -> SourceFeedCard(
                 id = id,
                 title = attributes.text("name") ?: return null,
@@ -206,7 +219,8 @@ internal object AppleMusicFeedCards {
     private const val TYPE_PLAYLISTS = "playlists"
     private const val TYPE_LIBRARY_PLAYLISTS = "library-playlists"
     private const val TYPE_EDITORIAL_ITEMS = "editorial-items"
-    private const val ID_SHAPE = "[A-Za-z0-9._-]{1,120}"
+    private val ID_SHAPE = Regex("[A-Za-z0-9._-]{1,120}")
+    private val LIBRARY_TYPES = setOf("library-albums", "library-playlists")
     /** Album and episode covers stay small: they are drawn at roughly 160dp on the densest display. */
     private const val SQUARE_ARTWORK_EDGE = 600
     /** Wide cards and the feature card span the whole row, so they need a larger raster. */
