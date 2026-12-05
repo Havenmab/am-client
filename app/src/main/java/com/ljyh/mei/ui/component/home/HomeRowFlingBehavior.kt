@@ -13,7 +13,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -46,7 +46,8 @@ internal fun HomeRecommendationRow(keys: List<String>, content: @Composable (Int
     val contentPadding = glasmioHorizontalContentPadding(
         androidx.compose.foundation.layout.PaddingValues(horizontal = HomeRowHorizontalPadding),
     )
-    Row(Modifier.fillMaxWidth().swipeBackExcluded().height(height)
+    // The row is at least one card tall and grows for the caption a featured card adds below its artwork.
+    Row(Modifier.fillMaxWidth().swipeBackExcluded().heightIn(min = height)
         .glasmioHorizontalEdgeToEdge()
         .horizontalScroll(scrollState, flingBehavior = fling),
         verticalAlignment = Alignment.Top) {

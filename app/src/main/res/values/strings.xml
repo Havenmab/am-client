@@ -1274,6 +1274,7 @@
     <string name="source_empty_home">No recommendations yet</string>
     <string name="source_empty_discover">Nothing to discover yet</string>
     <string name="source_empty_radio">No radio stations yet</string>
+    <string name="source_feed_all_genres">All</string>
     <string name="apple_music_account">Apple Music</string>
     <string name="apple_music_account_status">Sign-in status</string>
     <string name="apple_music_account_signed_in">Signed in</string>

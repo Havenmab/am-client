@@ -12,6 +12,7 @@ import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.source.api.ProviderInstanceId
 import com.ljyh.mei.source.api.SourceAccount
 import com.ljyh.mei.source.api.SourceAccountRef
+import com.ljyh.mei.source.api.SourceCategory
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.SourceException
 import com.ljyh.mei.source.api.SourceFeedLayout
@@ -26,6 +27,8 @@ import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import timber.log.Timber
 
@@ -64,14 +67,58 @@ class AppleMusicLibraryApi @Inject constructor(
     /**
      * Home and discover feeds; radio has no source yet.
      *
-     * [categoryId] is ignored on purpose: the web surface exposes no per-category variant of these
-     * feeds, and the host currently has no category selector to pass one from.
+     * [categoryId] is a catalog genre id on [FeedKind.DISCOVER] and is ignored elsewhere: the web
+     * surface exposes no per-category variant of the home recommendations, and radio has no surface.
      */
     suspend fun feed(kind: FeedKind, categoryId: String?, page: PageRequest): SourceFeedPage = when (kind) {
         FeedKind.HOME -> homeFeed(page)
-        FeedKind.DISCOVER -> chartFeed(DISCOVER_CHART_TYPES, DISCOVER_PREFIX, page)
+        FeedKind.DISCOVER -> discoverFeed(categoryId, page)
         // No station surface is verified yet, so the host renders its own empty state for radio.
         FeedKind.RADIO -> SourceFeedPage(emptyList())
+    }
+
+    /**
+     * Discover is the storefront's genre tiles over its charts.
+     *
+     * The genre list rides along with the shelves instead of being its own request the host has to make
+     * first, and it is published on the first page only: a page cursor never adds genres, and a genre
+     * filter does not change them.
+     *
+     * Genres are an enrichment, never a requirement — an unreadable list leaves the page exactly what it
+     * was before (charts only), because a discover tab that still shows charts beats an error page.
+     */
+    private suspend fun discoverFeed(categoryId: String?, page: PageRequest): SourceFeedPage = coroutineScope {
+        // Both requests are independent, so the grids cost one round trip instead of two. The genre list
+        // never throws (it degrades to empty), so only the charts can fail here and cancel it.
+        val categories = if (page.offset == 0) async { discoverCategories() } else null
+        val charts = chartFeed(DISCOVER_CHART_TYPES, DISCOVER_PREFIX, page, genreId = categoryId)
+        charts.copy(categories = categories?.await().orEmpty())
+    }
+
+    /**
+     * The genre tiles of the discover tab, in payload order.
+     *
+     * A genre is only usable when the host can both key it and name it, so an entry missing either half
+     * is dropped instead of becoming a blank tile; a repeated id is collapsed for the same reason, since
+     * the host keys its tiles by id.
+     */
+    private suspend fun discoverCategories(): List<SourceCategory> {
+        val storefront = http.storefront()
+        val response = try {
+            http.get(GENRES_PATH.format(storefront))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Timber.tag(TAG).d("catalog genres unavailable (%s)", degradeReason(error))
+            return emptyList()
+        }
+        val genres = response.children("data").mapNotNull { genre ->
+            val id = genre.text("id")?.takeIf(::isSafeCatalogId) ?: return@mapNotNull null
+            // The genre name has been seen both nested under attributes and inlined; both are accepted.
+            val name = genre.child("attributes").text("name") ?: genre.text("name") ?: return@mapNotNull null
+            SourceCategory(id, name)
+        }
+        return genres.distinctBy { it.id }.take(MAX_CATEGORIES)
     }
 
     /**
@@ -215,10 +262,14 @@ class AppleMusicLibraryApi @Inject constructor(
      * Each recommendation is one section: its own title plus whatever mixed resources its contents carry.
      * A recommendation that cannot be read is skipped rather than failing the page, so one malformed entry
      * cannot blank the whole home screen.
+     *
+     * The leading artwork shelf is published as the featured HERO shelf, which is the big card the home
+     * page opens with; every later shelf keeps the layout its own contents imply. A song list is never
+     * featured, because it has no cover a big card could carry.
      */
     private fun recommendationSections(response: JsonObject): List<SourceFeedSection> {
         val usedIds = mutableSetOf<String>()
-        return response.children("data").mapIndexedNotNull { index, recommendation ->
+        val sections = response.children("data").mapIndexedNotNull { index, recommendation ->
             val title = recommendation.child("attributes").text("title") ?: return@mapIndexedNotNull null
             val items = mapper.items(recommendation.relationship("contents"))
                 .distinctBy { it.ref }
@@ -233,23 +284,52 @@ class AppleMusicLibraryApi @Inject constructor(
                 items = items,
             )
         }
+        val featured = sections.firstOrNull()?.takeIf {
+            it.layout == SourceFeedLayout.ALBUMS || it.layout == SourceFeedLayout.PLAYLISTS
+        } ?: return sections
+        return sections.map { section ->
+            if (section.id != featured.id) section else section.copy(
+                layout = SourceFeedLayout.HERO,
+                items = section.items.take(FEATURED_SECTION_ITEMS),
+            )
+        }
     }
 
     /**
      * Storefront charts, one section per requested resource type.
      *
      * Charts are a single fixed list per storefront, so a later offset returns nothing instead of repeating
-     * the same rows forever.
+     * the same rows forever. [genreId] narrows every section to one catalog genre.
      */
-    private suspend fun chartFeed(types: List<ChartType>, prefix: String, page: PageRequest): SourceFeedPage {
+    private suspend fun chartFeed(
+        types: List<ChartType>,
+        prefix: String,
+        page: PageRequest,
+        genreId: String? = null,
+    ): SourceFeedPage {
         if (page.offset > 0) return SourceFeedPage(emptyList())
         val storefront = http.storefront()
-        val response = http.get(
-            CHARTS_PATH.format(storefront),
-            mapOf("types" to types.joinToString(",") { it.wire }, "limit" to CHART_LIMIT),
-        )
+        val path = CHARTS_PATH.format(storefront)
+        val params = mapOf("types" to types.joinToString(",") { it.wire }, "limit" to CHART_LIMIT)
+        val genre = genreId?.takeIf(::isSafeCatalogId)
+        val response = if (genre == null) http.get(path, params) else chartsForGenre(path, params, genre)
         return SourceFeedPage(chartSections(response.child("results"), types, prefix))
     }
+
+    /**
+     * The genre filter is undocumented on this endpoint, so it is tried first and never trusted: a
+     * rejected parameter falls back to the bare charts request plus one log line, exactly the way
+     * [libraryPage] treats `include=catalog`. Losing the filter must not cost the whole page.
+     */
+    private suspend fun chartsForGenre(path: String, params: Map<String, String>, genreId: String): JsonObject =
+        try {
+            http.get(path, params + ("genre" to genreId))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: SourceException) {
+            Timber.tag(TAG).d("charts genre=%s rejected (%s), retrying bare", genreId, error.code.name)
+            http.get(path, params)
+        }
 
     private fun chartSections(results: JsonObject?, types: List<ChartType>, prefix: String): List<SourceFeedSection> {
         val usedIds = mutableSetOf<String>()
@@ -361,6 +441,13 @@ class AppleMusicLibraryApi @Inject constructor(
         return id
     }
 
+    /**
+     * A genre id ends up in a query value, so only the catalog id shape may travel: the check keeps a
+     * hostile or drifting payload from injecting a second parameter.
+     */
+    private fun isSafeCatalogId(value: String): Boolean =
+        value.isNotEmpty() && value.length <= MAX_ID_LENGTH && value.all { character -> isIdChar(character) }
+
     /** Covers numeric song ids and the prefixed library ids the mapper can hand back, nothing else. */
     private fun isIdChar(character: Char): Boolean =
         character in 'a'..'z' || character in 'A'..'Z' || character in '0'..'9' ||
@@ -392,6 +479,7 @@ class AppleMusicLibraryApi @Inject constructor(
         const val PROFILE_PATH = "/v1/me"
         const val CATALOG_SONG_PATH = "/v1/catalog/%s/songs/%s"
         const val CHARTS_PATH = "/v1/catalog/%s/charts"
+        const val GENRES_PATH = "/v1/catalog/%s/genres"
         const val SUBSCRIPTION_META = "subscription"
         const val CHART_LIMIT = "10"
         const val PREVIEW_QUALITY = "standard"
@@ -399,6 +487,10 @@ class AppleMusicLibraryApi @Inject constructor(
         const val HTTPS_SCHEME = "https"
         const val ACCOUNT_ID_LENGTH = 16
         const val MAX_SECTION_ITEMS = 30
+        /** The host renders one tile per genre, so a drifting payload cannot grow the grid without bound. */
+        const val MAX_CATEGORIES = 60
+        /** The featured shelf is an eager row of heavy cards; ten of them are already a long swipe. */
+        const val FEATURED_SECTION_ITEMS = 10
         const val HOME_PREFIX = "home"
         const val DISCOVER_PREFIX = "discover"
         const val HEX_DIGITS = "0123456789abcdef"

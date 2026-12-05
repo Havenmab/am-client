@@ -50,7 +50,7 @@ import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.icons.SfSymbol
 import com.ljyh.mei.utils.largeImage
 
-private val PlaylistCardShape = ContinuousRoundedRectangle(8.dp)
+private val PlaylistCardShape = ContinuousRoundedRectangle(6.dp)
 private val PlaylistCardTextShadow = Shadow(
     color = Color.Black.copy(alpha = 0.7f),
     offset = Offset(2f, 2f),
@@ -66,7 +66,7 @@ fun PlaylistCard(
     extInfo: String? = null,
     imageSize: Boolean = true,
     cardSize: Dp = PlaylistCardSize,
-    titleMaxLines: Int = 2,
+    titleMaxLines: Int = 1,
     secondaryTitle: String? = null,
     showAlternateVersion: Boolean = false,
     onAlternateVersionClick: (() -> Unit)? = null,
@@ -126,9 +126,9 @@ fun PlaylistCard(
             overflow = TextOverflow.Ellipsis,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = titleMaxLines,
-            fontSize = 13.sp, // 调整字体大小，更精致
+            fontSize = 13.sp,
             lineHeight = 18.sp,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.SemiBold,
             modifier = Modifier.fillMaxWidth()
         )
         if (showAlternateVersion || !secondaryTitle.isNullOrBlank()) {

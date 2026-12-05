@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyColumn
@@ -113,7 +114,6 @@ import com.ljyh.mei.ui.screen.main.library.component.LibraryGridItem
 import com.ljyh.mei.ui.component.item.LandscapeMediaRow
 import com.ljyh.mei.utils.dataStore
 import com.ljyh.mei.utils.toEnum
-import com.ljyh.mei.utils.DateUtils.getGreeting
 import com.ljyh.mei.utils.TimeUtils.formatDuration
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.ui.GlasmioSearchBar
@@ -137,6 +137,7 @@ import com.ljyh.mei.source.api.LibraryCollection
 import com.ljyh.mei.source.api.PlaylistEditAction
 import com.ljyh.mei.source.api.PlaylistEditCapability
 import com.ljyh.mei.source.api.CatalogIndexCapability
+import com.ljyh.mei.source.api.SourceCategory
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.SourceFeedLayout
 import com.ljyh.mei.source.api.SourceFeedSection
@@ -251,7 +252,6 @@ fun SourceFeedScreen(
     val feedRequest = remember(kind, categoryId, providerId) { SourceContentRequest.Feed(kind, categoryId, providerId) }
     LaunchedEffect(feedRequest) { viewModel.open(feedRequest) }
 
-    val greeting = remember { getGreeting() }
     val onOpenContent = remember(nav) { { ref: ContentRef -> navigateSourceContent(nav, ref) } }
     val onMoreTrack = remember(selection) { { track: Track, anchor: Rect -> selection.value = track to anchor } }
     // Local function references can compare equal even when their captured source or player changes.
@@ -260,7 +260,7 @@ fun SourceFeedScreen(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val feedMaxWidth = maxWidth
         val device = rememberDeviceInfo()
-        val discoverColumns = if (device.isTablet) ((maxWidth - 20.dp) / 176.dp).toInt().coerceAtLeast(1) else 2
+        val discoverColumns = if (device.isTablet) ((maxWidth - 20.dp) / 176.dp).toInt().coerceIn(2, 6) else 2
         val refreshing = state.providerId == selectedId && state.refreshing
         // Radio shares the home skeleton: the shimmer only needs padding, never HOME feed data.
         val showsFeedShimmer = (kind == FeedKind.HOME || kind == FeedKind.RADIO) &&
@@ -315,31 +315,21 @@ fun SourceFeedScreen(
                         )
                     }
                     if (kind == FeedKind.DISCOVER && categories.isNotEmpty()) item("source-feed-categories") {
-                        LazyRow(Modifier.fillMaxWidth().glasmioHorizontalEdgeToEdge().swipeBackExcluded(), contentPadding = glasmioHorizontalContentPadding(PaddingValues(horizontal = 16.dp)),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(categories, key = { it.id }) { category ->
-                                val selected = category.id == (categoryId ?: categories.first().id)
-                                Text(category.title, style = IosTypography.subheadline,
-                                    color = if (selected) Color.White else glassColors.content,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    modifier = Modifier.clip(ContinuousRoundedRectangle(50))
-                                        .background(if (selected) MaterialTheme.colorScheme.primary else glassColors.groupedBackground)
-                                        .clickable { categoryId = category.id.takeIf(String::isNotEmpty) }
-                                        .padding(horizontal = 15.dp, vertical = 7.dp))
-                            }
-                        }
+                        sourceDiscoverCategoryGrid(
+                            categories = categories,
+                            selectedId = categoryId.orEmpty(),
+                            columns = discoverColumns,
+                            onSelect = { categoryId = it.takeIf(String::isNotEmpty) },
+                        )
                     }
                     if (state.providerId == selectedId) {
                         if (kind == FeedKind.DISCOVER) {
                             sourceDiscoverItems(state.sections, discoverColumns, !device.isTablet, { navigateSourceContent(nav, it) }, play,
                                 { track, anchor -> selection.value = track to anchor }, onActionCard, loadingCard, trackMenuAnchor)
-                        } else state.sections.forEachIndexed { index, section ->
+                        } else state.sections.forEach { section ->
                             item(key = "source-feed:${state.providerId}:${section.id}") {
-                                val resolvedSection = remember(section, index, greeting) {
-                                    if (index == 0 && section.layout == SourceFeedLayout.HERO) section.copy(title = greeting) else section
-                                }
                                 SourceFeedSectionContent(
-                                    resolvedSection,
+                                    section,
                                     onOpen = onOpenContent,
                                     onPlay = play,
                                     onMore = onMoreTrack,
@@ -383,15 +373,23 @@ internal fun SourceFeedSectionContent(
     val spacing = homeCardSpacing(landscape)
     val tracks = remember(section.items) { section.items.filterIsInstance<SourceItem.TrackItem>().map { it.track } }
     Column(Modifier.fillMaxWidth()) {
-        if (section.title.isNotBlank()) Text(
-            section.title,
-            modifier = Modifier.padding(horizontal = HomeRowHorizontalPadding, vertical = HomeSectionTitlePadding),
-            color = MaterialTheme.colorScheme.onBackground,
-            fontWeight = FontWeight.Bold,
-            fontSize = 20.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (section.title.isNotBlank()) Row(
+            modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = HomeRowHorizontalPadding, vertical = HomeSectionTitlePadding),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                section.title,
+                modifier = Modifier.weight(1f, fill = false),
+                color = MaterialTheme.colorScheme.onBackground,
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.width(6.dp))
+            SfIcon("chevron.forward", null, size = 14.dp, tint = LocalGlassColors.current.tertiaryContent)
+        }
         if (section.layout == SourceFeedLayout.HERO && section.cards.isNotEmpty()) {
             val cardKeys = remember(section.cards) { section.cards.map { it.id } }
             HomeRecommendationRow(cardKeys) { index ->
@@ -403,17 +401,19 @@ internal fun SourceFeedSectionContent(
                     card.title.ifBlank { track?.title.orEmpty() },
                     track?.hasAlternateVersion == true,
                 )
-                val cardExtInfo = remember(card.iconUrl, card.subtitle) {
-                    CardExtInfo(icon = card.iconUrl.takeIf(String::isNotEmpty), text = card.subtitle)
-                }
                 val cardClick = remember(onAction, card) { { onAction(card) } }
-                RecommendCard(cover = card.artworkUrl, title = card.title,
-                    extInfo = cardExtInfo,
+                SourceFeedHeroCard(
+                    cover = card.artworkUrl,
+                    title = card.title,
+                    subtitle = card.subtitle,
+                    iconUrl = card.iconUrl,
                     cardWidth = if (landscape) RecommendCardWidth else PortraitRecommendCardWidth,
                     cardHeight = if (landscape) RecommendCardHeight else PortraitRecommendCardHeight,
+                    loading = loadingCard == card.id,
                     showAlternateVersion = alternateVersion != null,
                     onAlternateVersionClick = alternateVersion?.onBadgeClick,
-                    isLoading = loadingCard == card.id, onClick = alternateVersion?.onRowClick ?: cardClick)
+                    onClick = alternateVersion?.onRowClick ?: cardClick,
+                )
             }
         } else if (section.layout == SourceFeedLayout.HERO) {
             val itemKeys = remember(section.items) {
@@ -431,17 +431,21 @@ internal fun SourceFeedSectionContent(
                         is SourceItem.ArtistItem -> ""
                     }
                 }
-                val extInfo = remember(subtitle) { CardExtInfo(text = subtitle) }
                 val onItemClick = remember(value, tracks, onPlay, onOpen) {
                     { if (value is SourceItem.TrackItem) onPlay(tracks, tracks.indexOf(value.track)) else onOpen(value.ref) }
                 }
-                RecommendCard(cover = value.artworkUrl, title = value.title, extInfo = extInfo,
-                    showPlay = value is SourceItem.TrackItem,
+                SourceFeedHeroCard(
+                    cover = value.artworkUrl,
+                    title = value.title,
+                    subtitle = subtitle,
+                    iconUrl = "",
                     cardWidth = if (landscape) RecommendCardWidth else PortraitRecommendCardWidth,
                     cardHeight = if (landscape) RecommendCardHeight else PortraitRecommendCardHeight,
+                    showPlay = value is SourceItem.TrackItem,
                     showAlternateVersion = alternateVersion != null,
                     onAlternateVersionClick = alternateVersion?.onBadgeClick,
-                    onClick = alternateVersion?.onRowClick ?: onItemClick)
+                    onClick = alternateVersion?.onRowClick ?: onItemClick,
+                )
             }
         } else if (section.layout == SourceFeedLayout.TRACKS && tracks.isNotEmpty()) {
             val favoriteIds = rememberFavoriteTrackIds(remember(tracks) { tracks.map { it.toMediaMetadata() } })
@@ -487,7 +491,7 @@ internal fun SourceFeedSectionContent(
             }
         } else {
             val rowState = rememberLazyListState()
-            val cardSize = homePlaylistCardSize(landscape)
+            val cardSize = if (device.isTablet) HomeShelfCardWidthTablet else HomeShelfCardWidth
             LazyRow(
                 state = rowState,
                 flingBehavior = rememberHomeRowFlingBehavior(rowState),
@@ -507,7 +511,7 @@ internal fun SourceFeedSectionContent(
                     PlaylistCard(id = card.id, title = card.title, coverImg = card.artworkUrl,
                         subTitle = card.coverCaptions.takeIf { it.isNotEmpty() }, extInfo = card.detail,
                         imageSize = false, cardSize = cardSize,
-                        titleMaxLines = card.titleMaxLines, secondaryTitle = card.subtitle.takeIf(String::isNotBlank),
+                        titleMaxLines = 1, secondaryTitle = card.subtitle.takeIf(String::isNotBlank),
                         showAlternateVersion = alternateVersion != null,
                         onAlternateVersionClick = alternateVersion?.onBadgeClick,
                         onClick = alternateVersion?.onRowClick ?: onCardClick)
@@ -545,6 +549,64 @@ internal fun SourceFeedSectionContent(
     }
 }
 
+/** Shelf cards are one square cover per device class, matching the original home rows. */
+private val HomeShelfCardWidth = 150.dp
+private val HomeShelfCardWidthTablet = 176.dp
+
+/**
+ * The featured shelf card.
+ *
+ * The artwork carries its own white title pair inside a bottom scrim, and the caption below repeats title
+ * and creator the way the original home page does. The row that hosts these cards reserves whatever height
+ * the caption needs, so both lines stay readable at any font scale instead of being clipped by the card.
+ */
+@Composable
+private fun SourceFeedHeroCard(
+    cover: String,
+    title: String,
+    subtitle: String,
+    iconUrl: String,
+    cardWidth: Dp,
+    cardHeight: Dp,
+    loading: Boolean = false,
+    showPlay: Boolean = false,
+    showAlternateVersion: Boolean = false,
+    onAlternateVersionClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    val extInfo = remember(iconUrl, subtitle) {
+        CardExtInfo(icon = iconUrl.takeIf(String::isNotEmpty), text = subtitle)
+    }
+    Column(Modifier.width(cardWidth)) {
+        RecommendCard(
+            cover = cover, title = title, extInfo = extInfo, showPlay = showPlay, isLoading = loading,
+            cardWidth = cardWidth, cardHeight = cardHeight,
+            showAlternateVersion = showAlternateVersion,
+            onAlternateVersionClick = onAlternateVersionClick, onClick = onClick,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            title,
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.onSurface,
+            fontSize = 14.sp,
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            subtitle,
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 13.sp,
+            lineHeight = 17.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 private fun LazyListScope.sourceDiscoverItems(
     sections: List<SourceFeedSection>, columns: Int, featured: Boolean,
     onOpen: (ContentRef) -> Unit, onPlay: (List<Track>, Int) -> Unit, onMore: (Track, Rect) -> Unit,
@@ -577,6 +639,113 @@ private fun LazyListScope.sourceDiscoverItems(
             }
         }
     }
+}
+
+/** The empty id of the leading "All" tile: it is the page's unfiltered state. */
+private const val DISCOVER_ALL_CATEGORY_ID = ""
+
+/** About 1.5:1, like the original genre tiles. */
+private const val DiscoverCategoryTileAspect = 1.5f
+
+private val DiscoverCategoryTileCorner = 12.dp
+private val DiscoverCategoryTileSpacing = 10.dp
+private val DiscoverCategoryTileBorder = 2.dp
+
+/**
+ * Fixed dark pairs: white tile names stay readable and one genre keeps one colour across refreshes.
+ * These are the source's own brand-free surfaces, so nothing here is sampled from album artwork.
+ */
+private val DiscoverCategoryGradients = listOf(
+    Color(0xFF35355F) to Color(0xFF6E3F63),
+    Color(0xFF1B3446) to Color(0xFF2E6E7A),
+    Color(0xFF47202C) to Color(0xFF8A3B44),
+    Color(0xFF23331F) to Color(0xFF4E6B3F),
+    Color(0xFF3F2B14) to Color(0xFF8A5A2B),
+    Color(0xFF2B1E4A) to Color(0xFF4B3E8C),
+    Color(0xFF123340) to Color(0xFF2C6373),
+    Color(0xFF44204A) to Color(0xFF7A2E63),
+    Color(0xFF2F2F35) to Color(0xFF5A5A66),
+    Color(0xFF1E3A5F) to Color(0xFF3C6E9F),
+)
+
+/**
+ * The discover tab's genre tiles.
+ *
+ * A grid nested in the page would be a second scrolling layout, so the tiles are chunked into plain rows
+ * that share the page's own scroll.
+ */
+@Composable
+private fun sourceDiscoverCategoryGrid(
+    categories: List<SourceCategory>,
+    selectedId: String,
+    columns: Int,
+    onSelect: (String) -> Unit,
+) {
+    val allLabel = stringResource(R.string.source_feed_all_genres)
+    // "All" leads the grid and carries the empty id, so tapping it drops the genre filter again.
+    val tiles = remember(categories, allLabel) {
+        listOf(SourceCategory(DISCOVER_ALL_CATEGORY_ID, allLabel)) + categories
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DiscoverCategoryTileSpacing)) {
+        tiles.chunked(columns).forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(DiscoverCategoryTileSpacing),
+            ) {
+                row.forEach { category ->
+                    Box(Modifier.weight(1f)) {
+                        DiscoverCategoryTile(
+                            category = category,
+                            selected = category.id == selectedId,
+                            onClick = { onSelect(category.id) },
+                        )
+                    }
+                }
+                // A short last row keeps every tile as wide as a full row's.
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscoverCategoryTile(category: SourceCategory, selected: Boolean, onClick: () -> Unit) {
+    val brush = remember(category.id, category.title) { discoverCategoryBrush(category) }
+    val shape = remember { ContinuousRoundedRectangle(DiscoverCategoryTileCorner) }
+    val selectionBorder = if (selected) {
+        Modifier.border(DiscoverCategoryTileBorder, Color.White.copy(alpha = 0.9f), shape)
+    } else Modifier
+    Box(
+        modifier = Modifier.fillMaxWidth()
+            .aspectRatio(DiscoverCategoryTileAspect)
+            .clip(shape)
+            .background(brush)
+            .then(selectionBorder)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        contentAlignment = Alignment.BottomStart,
+    ) {
+        Text(
+            text = category.title,
+            color = Color.White,
+            style = IosTypography.headline,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * The same genre always gets the same pair of colours: the palette is picked by a hash of the id (the name
+ * for the "All" tile), so a refresh never reshuffles the grid.
+ */
+private fun discoverCategoryBrush(category: SourceCategory): Brush {
+    val seed = category.id.ifEmpty { category.title }
+        .fold(0) { hash, character -> hash * 31 + character.code }
+    val index = (seed and Int.MAX_VALUE) % DiscoverCategoryGradients.size
+    val (start, end) = DiscoverCategoryGradients[index]
+    return Brush.linearGradient(listOf(start, end))
 }
 
 @Composable
