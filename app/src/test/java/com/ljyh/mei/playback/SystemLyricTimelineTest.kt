@@ -4,17 +4,13 @@ import androidx.media3.common.C
 import com.hchen.superlyricapi.Publisher
 import com.hchen.superlyricapi.model.Lyric
 import com.ljyh.mei.data.model.MediaMetadata
-import com.ljyh.mei.ui.model.LyricData
-import com.ljyh.mei.ui.model.LyricSource
-import com.ljyh.mei.utils.lyric.YRCParser
-import com.mocharealm.accompanist.lyrics.core.model.SyncedLyrics
-import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeAlignment
-import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeLine
-import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeSyllable
-import com.mocharealm.accompanist.lyrics.core.model.synced.SyncedLine
 import io.github.proify.lyricon.lyric.model.LyricWord
 import io.github.proify.lyricon.lyric.model.RichLyricLine
 import io.github.proify.lyricon.lyric.model.Song
+import io.github.zennmn.lyrickt.LyricLine
+import io.github.zennmn.lyrickt.LyricSong
+import io.github.zennmn.lyrickt.LyricToken
+import io.github.zennmn.lyrickt.LyricVoice
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -22,21 +18,30 @@ import org.junit.Test
 
 class SystemLyricTimelineTest {
     @Test
-    fun expiredYrcCreditsDoNotOverlapTheTimedLyrics() {
-        val parsed = YRCParser.parse(
-            """
-                {"t":-1000,"c":[{"tx":"Writer: Example"}]}
-                {"t":-500,"c":[{"tx":"Composer: Example"}]}
-                [0,1000](0,400,0)First (400,600,0)line
-                [1000,1000](1000,1000,0)Second line
-            """.trimIndent(),
-            "[00:00.000]First translation\n[00:01.000]Second translation",
+    fun expiredNegativeCreditsDoNotOverlapTheTimedLyrics() {
+        val song = LyricSong(
+            timing = "Word",
+            lines = listOf(
+                LyricLine(begin = -1_000L, end = -1_000L, main = LyricVoice(text = "Writer: Example")),
+                LyricLine(begin = -500L, end = -500L, main = LyricVoice(text = "Composer: Example")),
+                LyricLine(
+                    begin = 0L,
+                    end = 1_000L,
+                    main = LyricVoice(
+                        text = "First line",
+                        tokens = listOf(LyricToken(0L, 400L, "First "), LyricToken(400L, 1_000L, "line")),
+                        translation = "First translation",
+                    ),
+                ),
+                LyricLine(
+                    begin = 1_000L,
+                    end = 2_000L,
+                    main = LyricVoice(text = "Second line", translation = "Second translation"),
+                ),
+            ),
         )
-        assertEquals(listOf(-1_000, -500, 0, 1_000), parsed.lines.map { it.start })
 
-        val lines = metadata().toSystemLyricSong(
-            LyricData(isVerbatim = true, source = LyricSource.NetEaseCloudMusic, lyricLine = parsed),
-        ).lyrics.orEmpty()
+        val lines = metadata().toSystemLyricSong(song).lyrics.orEmpty()
 
         assertEquals(listOf("First line", "Second line"), lines.map { it.text })
         assertEquals(listOf(0L, 1_000L), lines.map { it.begin })
@@ -51,27 +56,24 @@ class SystemLyricTimelineTest {
     }
 
     @Test
-    fun aKaraokeLineCrossingZeroKeepsItsRemainingInterval() {
-        val data = LyricData(
-            isVerbatim = true,
-            source = LyricSource.NetEaseCloudMusic,
-            lyricLine = SyncedLyrics(
-                lines = listOf(
-                    KaraokeLine.MainKaraokeLine(
-                        syllables = listOf(
-                            KaraokeSyllable("First ", -200, 100),
-                            KaraokeSyllable("line", 100, 600),
-                        ),
+    fun aWordCrossingZeroKeepsItsRemainingInterval() {
+        val song = LyricSong(
+            timing = "Word",
+            lines = listOf(
+                LyricLine(
+                    begin = -200L,
+                    end = 600L,
+                    main = LyricVoice(
+                        text = "First line",
+                        tokens = listOf(LyricToken(-200L, 100L, "First "), LyricToken(100L, 600L, "line")),
                         translation = "Translation",
-                        alignment = KaraokeAlignment.End,
-                        start = -200,
-                        end = 600,
                     ),
+                    duetRightAligned = true,
                 ),
             ),
         )
 
-        val line = metadata().toSystemLyricSong(data).lyrics.orEmpty().single()
+        val line = metadata().toSystemLyricSong(song).lyrics.orEmpty().single()
 
         assertEquals("First line", line.text)
         assertEquals(0L, line.begin)
@@ -86,44 +88,41 @@ class SystemLyricTimelineTest {
 
     @Test
     fun lineLyricsUseTheNextStartThenSongDurationForMissingEnds() {
-        val data = LyricData(
-            source = LyricSource.NetEaseCloudMusic,
-            lyricLine = SyncedLyrics(
-                lines = listOf(
-                    SyncedLine("Opening line", null, 0, 0),
-                    SyncedLine("First line", "Translation", 1_000, 1_000),
-                    SyncedLine("Second line", null, 2_000, 2_000),
-                ),
+        val song = LyricSong(
+            timing = "Line",
+            lines = listOf(
+                LyricLine(begin = 0L, end = 0L, main = LyricVoice(text = "Opening line")),
+                LyricLine(begin = 1_000L, end = 1_000L, main = LyricVoice(text = "First line", translation = "Translation")),
+                LyricLine(begin = 2_000L, end = 2_000L, main = LyricVoice(text = "Second line")),
             ),
         )
 
-        val song = metadata(duration = 5_000).toSystemLyricSong(data)
-        val lines = song.lyrics.orEmpty()
+        val shared = metadata(duration = 5_000).toSystemLyricSong(song)
+        val lines = shared.lyrics.orEmpty()
 
-        assertEquals(5_000L, song.duration)
+        assertEquals(5_000L, shared.duration)
         assertEquals(listOf(0L, 1_000L, 2_000L), lines.map { it.begin })
         assertEquals(listOf(1_000L, 2_000L, 5_000L), lines.map { it.end })
         assertEquals(listOf(1_000L, 1_000L, 3_000L), lines.map { it.duration })
         assertEquals("Translation", lines[1].translation)
         lines.forEach { assertNull(it.words) }
-        assertEquals(5_000L, metadata(duration = 0).toSystemLyricSong(data).lyrics.orEmpty().last().end)
+        assertEquals(5_000L, metadata(duration = 0).toSystemLyricSong(song).lyrics.orEmpty().last().end)
     }
 
     @Test
-    fun placeholdersAndPureMusicDoNotExportDisplayTextAsLyrics() {
-        val data = LyricData(
-            source = LyricSource.NetEaseCloudMusic,
-            lyricLine = SyncedLyrics(lines = listOf(SyncedLine("Display text", null, 0, 1_000))),
+    fun blankAndMissingLyricsDoNotExportDisplayTextAsLyrics() {
+        val song = LyricSong(
+            timing = "Line",
+            lines = listOf(
+                LyricLine(begin = 0L, end = 1_000L, main = LyricVoice(text = "Display text")),
+                LyricLine(begin = 1_000L, end = 2_000L, main = LyricVoice(text = "   ")),
+                LyricLine(begin = 2_000L, end = 3_000L, main = LyricVoice()),
+            ),
         )
 
-        val placeholders = listOf(
-            null,
-            data.copy(source = LyricSource.Empty),
-            data.copy(source = LyricSource.Loading),
-            data.copy(isPureMusic = true),
-        )
-
-        placeholders.forEach { assertTrue(metadata().toSystemLyricSong(it).lyrics.orEmpty().isEmpty()) }
+        assertEquals(listOf("Display text"), metadata().toSystemLyricSong(song).lyrics.orEmpty().map { it.text })
+        assertTrue(metadata().toSystemLyricSong(null).lyrics.orEmpty().isEmpty())
+        assertTrue(metadata().toSystemLyricSong(LyricSong()).lyrics.orEmpty().isEmpty())
     }
 
     @Test

@@ -1,56 +1,50 @@
 package com.ljyh.mei.playback
 
 import com.ljyh.mei.data.model.MediaMetadata
-import com.ljyh.mei.ui.model.LyricData
-import com.ljyh.mei.ui.model.LyricSource
-import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeAlignment
-import com.mocharealm.accompanist.lyrics.core.model.karaoke.KaraokeLine
-import com.mocharealm.accompanist.lyrics.core.model.synced.SyncedLine
 import io.github.proify.lyricon.lyric.model.LyricWord
 import io.github.proify.lyricon.lyric.model.RichLyricLine
 import io.github.proify.lyricon.lyric.model.Song
+import io.github.zennmn.lyrickt.LyricSong
+import io.github.zennmn.lyrickt.LyricVoice
 import org.json.JSONObject
 import java.util.Locale
 
-internal fun MediaMetadata.toSystemLyricSong(data: LyricData?): Song {
-    val lines = data?.takeUnless {
-        it.isPureMusic || it.source == LyricSource.Empty || it.source == LyricSource.Loading
-    }?.lyricLine?.lines.orEmpty().sortedBy { it.start }
+/** 把 LyricKt 的歌词模型摊平成共享服务要的行时间线。 */
+internal fun MediaMetadata.toSystemLyricSong(song: LyricSong?): Song {
+    val lines = song?.lines.orEmpty().sortedBy { it.begin }
     val richLines = lines.mapIndexedNotNull { index, line ->
         // Expired negative-time credits must not expand into song-long overlapping lines.
-        if (line.start < 0 && line.end <= 0) return@mapIndexedNotNull null
-        val karaoke = line as? KaraokeLine
-        val plain = line as? SyncedLine
-        val text = karaoke?.syllables?.joinToString("") { it.content } ?: plain?.content
-        if (text.isNullOrBlank()) return@mapIndexedNotNull null
-        val begin = line.start.toLong().coerceAtLeast(0L)
-        val end = line.end.toLong().takeIf { it > begin }
-            ?: lines.getOrNull(index + 1)?.start?.toLong()?.takeIf { it > begin }
+        if (line.begin < 0L && line.end <= 0L) return@mapIndexedNotNull null
+        val text = line.main.displayText()
+        if (text.isBlank()) return@mapIndexedNotNull null
+        val begin = line.begin.coerceAtLeast(0L)
+        val end = line.end.takeIf { it > begin }
+            ?: lines.getOrNull(index + 1)?.begin?.takeIf { it > begin }
             ?: duration.takeIf { it > begin }
             ?: (begin + 3_000L)
-        val words = karaoke?.syllables?.mapNotNull { syllable ->
-            if (syllable.content.isEmpty()) return@mapNotNull null
-            val wordBegin = syllable.start.toLong().coerceIn(begin, end - 1L)
-            val wordEnd = syllable.end.toLong().coerceIn(wordBegin + 1L, end)
+        val words = line.main.tokens.mapNotNull { token ->
+            if (token.text.isEmpty()) return@mapNotNull null
+            val wordBegin = token.begin.coerceIn(begin, end - 1L)
+            val wordEnd = token.end.coerceIn(wordBegin + 1L, end)
             LyricWord(
                 begin = wordBegin,
                 end = wordEnd,
                 duration = wordEnd - wordBegin,
-                text = syllable.content,
+                text = token.text,
             )
-        }?.sortedBy { it.begin }?.takeIf { it.isNotEmpty() }
+        }.sortedBy { it.begin }.takeIf { it.isNotEmpty() }
         RichLyricLine(
             begin = begin,
             end = end,
             duration = end - begin,
             text = text,
             words = words,
-            translation = karaoke?.translation ?: plain?.translation,
-            roma = karaoke?.phonetic ?: karaoke?.syllables?.mapNotNull { it.phonetic }
-                ?.takeIf { it.isNotEmpty() }?.joinToString(""),
-            isAlignedRight = karaoke?.alignment == KaraokeAlignment.End,
-            secondary = (karaoke as? KaraokeLine.MainKaraokeLine)?.accompanimentLines
-                ?.joinToString(" ") { background -> background.syllables.joinToString("") { it.content } },
+            translation = line.main.translation.takeIf { it.isNotBlank() },
+            roma = line.main.pronunciation.takeIf { it.isNotBlank() }
+                ?: line.main.tokens.mapNotNull { it.pronunciation.takeIf(String::isNotBlank) }
+                    .takeIf { it.isNotEmpty() }?.joinToString(""),
+            isAlignedRight = line.duetRightAligned == true,
+            secondary = line.background.displayText().takeIf { it.isNotBlank() },
         )
     }
     return Song(
@@ -61,6 +55,8 @@ internal fun MediaMetadata.toSystemLyricSong(data: LyricData?): Song {
         lyrics = richLines,
     )
 }
+
+private fun LyricVoice.displayText(): String = text.ifBlank { tokens.joinToString("") { it.text } }
 
 /** Player-owned ColorOS metadata contract; no Bridge broadcasts or extra media session. */
 internal fun Song.toColorOsLyricInfo(packageName: String, generation: Long): String? {
