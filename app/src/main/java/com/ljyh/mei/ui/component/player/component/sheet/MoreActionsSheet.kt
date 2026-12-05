@@ -45,7 +45,6 @@ import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.icons.SfSymbol
 import com.ljyh.mei.ui.local.LocalPlayerConnection
 import com.ljyh.mei.ui.model.MoreAction
-import com.ljyh.mei.ui.model.PlayerAction
 import com.ljyh.mei.ui.model.SortOrder
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.ui.model.availableFor
@@ -56,8 +55,6 @@ fun MoreActionsSheet(
     onDismissRequest: () -> Unit,
     onActionClick: (MoreAction) -> Unit,
     viewModel: PlayerViewModel,
-    onFindLyrics: (() -> Unit)? = null,
-    onFindLyricsLongClick: (() -> Unit)? = null,
     metadata: MediaMetadata? = viewModel.mediaMetadata,
 ) {
     val connection = LocalPlayerConnection.current
@@ -95,19 +92,6 @@ fun MoreActionsSheet(
                 },
             ) else GlasmioSheetTopToolbar(
                 title = stringResource(R.string.more_actions_title),
-                navigation = onFindLyrics?.let { findLyrics ->
-                    {
-                        GlasmioSheetToolbarButton(
-                            onClick = { dismissal.requestDismiss { findLyrics() } },
-                            onLongClick = onFindLyricsLongClick,
-                        ) {
-                            SfIcon(
-                                systemName = PlayerAction.LYRICS.systemName,
-                                contentDescription = stringResource(R.string.player_find_lyrics),
-                            )
-                        }
-                    }
-                },
                 actions = {
                     GlasmioMenu(
                         expanded = showSortOptions,

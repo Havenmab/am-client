@@ -7,7 +7,6 @@ import androidx.lifecycle.viewModelScope
 import com.ljyh.mei.BuildConfig
 import com.ljyh.mei.constants.BetaUpdatesEnabledKey
 import com.ljyh.mei.di.repository.CachedLyricRepository
-import com.ljyh.mei.di.repository.QQSongRepository
 import com.ljyh.mei.utils.VersionUpdateChecker
 import com.ljyh.mei.utils.VersionUpdateResult
 import com.ljyh.mei.utils.dataStore
@@ -25,7 +24,6 @@ import javax.inject.Inject
 class AboutViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val cachedLyricRepo: CachedLyricRepository,
-    private val qqSongRepo: QQSongRepository
 ) : ViewModel() {
 
     var lastResult: String = ""
@@ -87,17 +85,6 @@ class AboutViewModel @Inject constructor(
             try {
                 cachedLyricRepo.deleteAll()
                 lastResult = "AI歌词数据已清除"
-            } catch (e: Exception) {
-                lastResult = "清除失败: ${e.message}"
-            }
-        }
-    }
-
-    fun deleteAllQQSongs() {
-        viewModelScope.launch {
-            try {
-                qqSongRepo.deleteAll()
-                lastResult = "QQ音乐ID数据已清除"
             } catch (e: Exception) {
                 lastResult = "清除失败: ${e.message}"
             }

@@ -13,18 +13,13 @@ import com.ljyh.mei.constants.DownloadQualityKey
 import com.ljyh.mei.constants.MusicQuality
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.data.model.toSourceTrack
-import com.ljyh.mei.data.model.qq.u.SearchResult
 import com.ljyh.mei.data.model.room.Playlist
-import com.ljyh.mei.data.model.room.QQSong
 import com.ljyh.mei.data.network.Resource
 import com.ljyh.mei.di.repository.LocalPlaylistRepository
-import com.ljyh.mei.di.repository.QQSongRepository
 import com.ljyh.mei.playback.MediaUriProvider
 import com.ljyh.mei.source.api.*
 import com.ljyh.mei.source.core.SourceFeatureClient
 import com.ljyh.mei.source.core.SourceRouter
-import com.ljyh.mei.ui.model.LyricCandidate
-import com.ljyh.mei.ui.model.LyricData
 import com.ljyh.mei.ui.model.MoreAction
 import com.ljyh.mei.ui.model.SortOrder
 import com.ljyh.mei.ui.model.resolveMoreActionOrder
@@ -32,7 +27,6 @@ import com.ljyh.mei.ui.model.availableFor
 import com.ljyh.mei.utils.dataStore
 import com.ljyh.mei.utils.get
 import com.ljyh.mei.utils.lyric.LyricManager
-import com.ljyh.mei.utils.lyric.lyricStorageKey
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -41,17 +35,12 @@ import javax.inject.Inject
 
 @HiltViewModel
 class PlayerViewModel @Inject constructor(
-    private val qqSongRepository: QQSongRepository,
     private val localPlaylistRepository: LocalPlaylistRepository,
     val lyricManager: LyricManager,
     private val mediaUriProvider: MediaUriProvider,
     private val sourceRouter: SourceRouter,
     private val sourceFeatures: SourceFeatureClient,
 ) : ViewModel() {
-    val searchResult: StateFlow<Resource<SearchResult>> = lyricManager.qqSearchResult
-    val lyric: StateFlow<LyricData> = lyricManager.lyricData
-    val lyricCandidates: StateFlow<List<LyricCandidate>> = lyricManager.lyricCandidates
-    val lyricOffsetMs: StateFlow<Int> = lyricManager.lyricOffsetMs
     val sourceProviders = sourceRouter.registry.providers
     fun isActionAvailable(action: MoreAction, metadata: MediaMetadata?): Boolean =
         action.availableFor(metadata, metadata?.trackRef?.providerId?.let { sourceRouter.registry.provider(it) })
@@ -284,24 +273,6 @@ class PlayerViewModel @Inject constructor(
     }
 
 
-    private val _qqSong = MutableStateFlow<QQSong?>(null)
-    val qqSong: StateFlow<QQSong?> = _qqSong
-
-    fun searchQQSong(keyword: String) {
-        lyricManager.searchQQSong(keyword)
-    }
-
-    fun selectQQSong(
-        metadata: MediaMetadata,
-        song: SearchResult.Request.Data.Body.ItemSong,
-    ) {
-        lyricManager.selectQQSongForLyric(metadata, song)
-    }
-
-    fun selectLyricCandidate(metadata: MediaMetadata, candidate: LyricCandidate) {
-        lyricManager.selectLyricCandidate(metadata, candidate)
-    }
-
     fun adjustLyricOffset(metadata: MediaMetadata, deltaMs: Int) {
         lyricManager.adjustLyricOffset(metadata, deltaMs)
     }
@@ -309,30 +280,6 @@ class PlayerViewModel @Inject constructor(
     fun resetLyricOffset(metadata: MediaMetadata) {
         lyricManager.resetLyricOffset(metadata)
     }
-
-    fun resetLyricSource(metadata: MediaMetadata) {
-        lyricManager.resetLyricSource(metadata)
-    }
-
-    fun insertSong(song: QQSong) {
-        viewModelScope.launch {
-            qqSongRepository.insertSong(song)
-        }
-    }
-
-    fun deleteSongById(id: String) {
-        val metadata = mediaMetadata ?: return
-        if (metadata.lyricStorageKey() == id) lyricManager.resetLyricSource(metadata)
-    }
-
-    suspend fun getQQSongId(metadataId: Long): String? {
-        if (metadataId == 0L) return null
-        return qqSongRepository.getQQSong(metadataId.toString()).firstOrNull()?.qid
-    }
-
-    suspend fun getQQSongId(metadata: MediaMetadata): String? =
-        qqSongRepository.getQQSong(metadata.lyricStorageKey()).firstOrNull()?.qid
-
 
 
     private val mutableQueueCollectionInProgress = MutableStateFlow(false)

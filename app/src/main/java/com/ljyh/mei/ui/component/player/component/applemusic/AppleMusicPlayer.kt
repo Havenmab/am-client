@@ -192,7 +192,6 @@ fun AppleMusicPlayer(
     val isPlaying by stateContainer.isPlaying
     val playbackState by stateContainer.playbackState
     val isDragging by remember { derivedStateOf { stateContainer.isDragging } }
-    val lyricLine by remember { derivedStateOf { stateContainer.lyricLine } }
     val isLiked by stateContainer.isLiked
     val canLike by stateContainer.canLike
     val sheetLayers = LocalPlayerSheet.current
@@ -603,31 +602,12 @@ fun AppleMusicPlayer(
                             },
                             lyrics = { active ->
                                 LyricScreen(
-                                    lyricData = lyricLine,
-                                    active = active,
-                                    showSourceBadge = false,
-                                    topFadeHeight = 60.dp,
-                                    bottomFadeHeight = AppleMusicDimensions.lyricBottomFade,
-                                    rendererVerticalPadding = 0.dp,
-                                    synchronizeEntryWithParent = true,
-                                    lyricContentModifier = Modifier.graphicsLayer {
-                                        translationY = lyricEntryTranslationY()
-                                    },
-                                    controlsFadeRange = { viewportHeight ->
-                                        appleMusicLyricsControlsFadeRange(
-                                            viewportHeight, controlsFadeShift.value, lyricEntryTranslationY(),
-                                            controlsTop = (progressTrackTopInRoot?.minus(playerBoundsInRoot?.top ?: 0f)
-                                                ?: (maxHeightPx - measuredControlsHeight)) - lyricViewportTop,
-                                        )
-                                    },
                                     playerConnection = stateContainer.playerConnection,
+                                    active = active,
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .padding(top = with(density) { lyricViewportTop.toDp() })
-                                        // Both upstream lyric text renderers add 16.dp internally.
-                                        .padding(horizontal = AppleMusicDimensions.lyricTextInset - AppleMusicDimensions.lyricRendererInset),
-                                    onClick = {},
-                                    onLongClick = {},
+                                        .padding(horizontal = AppleMusicDimensions.lyricTextInset),
                                     controlsVisible = stateContainer.controlsVisible,
                                     onToggleControls = { stateContainer.controlsVisible = it },
                                     controlsTapContainer = { playerCoordinates },

@@ -47,7 +47,7 @@ private object SfProFontLoader : AndroidFont.TypefaceLoader {
     }
 
     @Synchronized
-    private fun getTextTypeface(context: Context): Typeface {
+    internal fun getTextTypeface(context: Context): Typeface {
         textTypeface?.let { return it }
 
         val regular = getRegularFont(context)
@@ -74,6 +74,10 @@ private object SfProFontLoader : AndroidFont.TypefaceLoader {
 
 internal fun sfProSymbolTypeface(context: Context): Typeface =
     SfProFontLoader.getSymbolTypeface(context)
+
+/** Native views (the lyric renderer) resolve the same variable font as Compose text. */
+internal fun sfProTextTypeface(context: Context, weight: Int): Typeface =
+    Typeface.create(SfProFontLoader.getTextTypeface(context), weight, false)
 
 val AppFontFamily = FontFamily(sfProWeights.map(::SfProFont))
 

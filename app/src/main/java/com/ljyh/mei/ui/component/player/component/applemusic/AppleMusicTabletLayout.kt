@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -86,7 +85,6 @@ fun AppleMusicTabletLayout(
     val mediaMetadata by stateContainer.mediaMetadata
     val isPlaying by stateContainer.isPlaying
     val playbackState by stateContainer.playbackState
-    val lyricLine by remember { derivedStateOf { stateContainer.lyricLine } }
     val isLiked by stateContainer.isLiked
     val canLike by stateContainer.canLike
 
@@ -333,26 +331,9 @@ fun AppleMusicTabletLayout(
                         modifier = Modifier.fillMaxSize(),
                         lyrics = { active ->
                             LyricScreen(
-                                lyricData = lyricLine,
-                                active = active,
-                                synchronizeEntryWithParent = true,
-                                showSourceBadge = false,
-                                topFadeHeight = AppleMusicDimensions.lyricTopFade,
-                                bottomFadeHeight = AppleMusicDimensions.lyricBottomFade,
-                                rendererVerticalPadding = 0.dp,
-                                lyricOffset = tabletMargin + paneWidth / 2,
-                                centerMainLyric = true,
-                                regularLyricsLayout = true,
                                 playerConnection = stateContainer.playerConnection,
-                                contentPadding = PaddingValues(
-                                    start = 0.dp,
-                                    end = tabletMargin - AppleMusicDimensions.lyricRendererInset,
-                                    top = 0.dp,
-                                    bottom = 0.dp,
-                                ),
+                                active = active,
                                 modifier = Modifier.fillMaxSize(),
-                                onClick = {},
-                                onLongClick = {},
                                 controlsVisible = stateContainer.controlsVisible,
                             )
                         },

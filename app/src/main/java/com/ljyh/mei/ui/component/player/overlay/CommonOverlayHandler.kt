@@ -2,13 +2,11 @@ package com.ljyh.mei.ui.component.player.overlay
 
 import com.ljyh.mei.ui.component.SystemShareSheet
 import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
-import android.widget.Toast
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -25,7 +23,6 @@ import com.ljyh.mei.ui.component.player.component.sheet.AlbumArtistBottomSheet
 import com.ljyh.mei.ui.component.player.component.sheet.MoreActionsSheet
 import com.ljyh.mei.ui.component.player.component.sheet.PlayerActionSettingsSheet
 import com.ljyh.mei.ui.component.player.component.sheet.PlaylistBottomSheet
-import com.ljyh.mei.ui.component.player.component.sheet.QQMusicSelectSheet
 import com.ljyh.mei.ui.component.player.component.sheet.SleepTimerSheet
 import com.ljyh.mei.ui.component.player.component.sheet.SongInfoSheet
 import com.ljyh.mei.ui.component.player.state.PlayerStateContainer
@@ -40,8 +37,6 @@ import com.ljyh.mei.ui.screen.source.SourceTrackActions
 import com.ljyh.mei.ui.screen.source.SourceTrackActionMessage
 import com.ljyh.mei.ui.screen.source.navigateSourceContent
 import com.ljyh.mei.ui.screen.source.sourceContentSupported
-import com.ljyh.mei.utils.lyric.lyricStorageKey
-import com.ljyh.mei.ui.model.LyricSource
 import com.ljyh.mei.ui.screen.Screen
 import com.ljyh.mei.R
 import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
@@ -138,24 +133,10 @@ fun CommonOverlayHandler(
             }
         }
 
-        is OverlayState.SongInfo -> {
-            val qqSongId by produceState<String?>(null, overlay.metadata.trackRef) {
-                value = stateContainer.playerViewModel.getQQSongId(overlay.metadata)
-            }
-            SongInfoSheet(
-                metadata = overlay.metadata,
-                qqSongId = qqSongId,
-                onDismissRequest = { overlayHandler.dismiss() }
-            )
-        }
-
-        is OverlayState.QQMusicSelection -> {
-            QQMusicSelectSheet(
-                viewmodel = playerViewModel,
-                mediaMetadata = overlay.mediaMetadata,
-                onDismiss = { overlayHandler.dismiss() }
-            )
-        }
+        is OverlayState.SongInfo -> SongInfoSheet(
+            metadata = overlay.metadata,
+            onDismissRequest = { overlayHandler.dismiss() }
+        )
 
         OverlayState.SleepTimer -> {
             SleepTimerSheet(
@@ -193,17 +174,6 @@ fun CommonOverlayHandler(
                 },
                 onActionClick = { action -> overlayHandler.handleMoreAction(action, actionMetadata) },
                 viewModel = playerViewModel,
-                onFindLyrics = if (actionMetadata != null) {
-                    {
-                        actionMetadata?.let { playerViewModel.searchQQSong(it.title); overlayHandler.showQQMusicSelection(it) }
-                    }
-                } else null,
-                onFindLyricsLongClick = if (stateContainer.lyricLine.source == LyricSource.QQMusic && actionMetadata != null) {
-                    {
-                        playerViewModel.deleteSongById(actionMetadata.lyricStorageKey())
-                        android.widget.Toast.makeText(context, "已删除QQ音乐歌词", android.widget.Toast.LENGTH_SHORT).show()
-                    }
-                } else null,
             )
         }
 
