@@ -450,8 +450,8 @@
     <string name="app_tab_recommended">推薦</string>
     <string name="app_tab_music">音樂</string>
     <string name="app_tab_podcasts">播客</string>
-    <string name="app_tab_explore">發現</string>
-    <string name="app_tab_library">媒體庫</string>
+    <string name="app_tab_explore">新發現</string>
+    <string name="app_tab_library">資料庫</string>
     <string name="app_tab_library_songs">收藏歌曲</string>
     <string name="app_tab_library_playlists">收藏歌單</string>
     <string name="app_tab_library_podcasts">訂閱播客</string>
@@ -459,6 +459,7 @@
     <string name="app_tab_library_cloud">雲端音樂</string>
     <string name="app_tab_library_history">最近播放</string>
     <string name="app_tab_search">搜尋</string>
+    <string name="app_tab_radio">廣播</string>
     <string name="library_page_songs">歌曲</string>
     <string name="library_page_playlists">歌單</string>
     <string name="library_page_podcasts">播客</string>
