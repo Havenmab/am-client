@@ -144,6 +144,10 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // 仅供测试：-Pmei.releaseDebugSigned 时用 debug 签名，便于安装对比；正式发布必须配置自己的签名。
+            if (providers.gradleProperty("mei.releaseDebugSigned").isPresent) {
+                signingConfig = signingConfigs.getByName("debug")
+            }
         }
     }
     compileOptions {
