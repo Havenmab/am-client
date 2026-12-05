@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="artist_latest_release">Latest Release</string>
-    <string name="player_find_lyrics">Find lyrics</string>
     <string name="artist_info_title">Artist information</string>
     <string name="artist_play_hot_songs">Play popular songs</string>
     <string name="artist_hot_songs">Popular songs</string>
@@ -48,7 +47,6 @@
     <string name="more_action_add_playlist">Add to playlist</string>
     <string name="more_action_share">Share</string>
     <string name="more_action_download">Download</string>
-    <string name="more_action_delete">Delete</string>
     <string name="more_action_view_playlist">View queue</string>
     <string name="more_action_sleep_timer">Sleep timer</string>
     <string name="sleep_timer_close">Close sleep timer</string>
@@ -117,8 +115,6 @@
     <string name="song_wiki_empty">No wiki information yet</string>
     <string name="song_wiki_empty_description">This song does not currently have any wiki content to display.</string>
     <string name="floating_lyrics_settings">Floating lyrics</string>
-    <string name="floating_lyrics_translation">Show translation</string>
-    <string name="floating_lyrics_next_line">Show next line</string>
     <string name="floating_lyrics_size">Lyrics size</string>
     <string name="floating_lyrics_usage">While a song is playing, open More Actions and tap Floating Lyrics. The PiP window includes previous, play/pause, and next controls.</string>
     <string name="pip_previous">Previous</string>
@@ -314,15 +310,11 @@
     <string name="about_melox_description">iOS reference implementation</string>
     <string name="about_glasmio_description">A high-quality iOS animation and UI library</string>
     <string name="about_amll_description">High-quality word-synced lyrics</string>
-    <string name="about_lyrics_ui_description">Expressive lyric rendering components</string>
     <string name="about_developer_debug">Developer Diagnostics</string>
     <string name="about_developer_enabled">Developer diagnostics enabled</string>
     <string name="about_delete_lyrics">Delete AI Lyric Data</string>
     <string name="about_delete_lyrics_description">Clear the cached_lyric table</string>
     <string name="about_lyrics_deleted">AI lyric cache cleared</string>
-    <string name="about_delete_qq_map">Delete QQ Music ID Data</string>
-    <string name="about_delete_qq_map_description">Clear the qqSong table</string>
-    <string name="about_qq_map_deleted">QQ Music ID mapping cleared</string>
     <string name="about_compose">Built with Jetpack Compose</string>
     <string name="recognition_quick">3 sec</string>
     <string name="recognition_balanced">6 sec</string>
@@ -488,20 +480,12 @@
     <string name="cloud_upload">Upload</string>
     <string name="cloud_upload_progress">Uploading · %1$d%%</string>
     <string name="lyrics_settings">Lyrics</string>
-    <string name="lyrics_visual_style">Visual Style</string>
-    <string name="lyrics_style_presentation">Presentation</string>
-    <string name="lyrics_style_apple">Apple</string>
-    <string name="lyrics_style_eva">EVA</string>
-    <string name="lyrics_style_textpv">TextPV</string>
-    <string name="lyrics_style_skyline">Skyline</string>
     <string name="lyrics_content">Content</string>
     <string name="lyrics_translation">Translation</string>
     <string name="lyrics_romanization">Romanization</string>
-    <string name="lyrics_animation">Animation</string>
-    <string name="lyrics_glow">Focused-line glow</string>
-    <string name="lyrics_lift">Focused-line lift</string>
-    <string name="lyrics_long_tone">Long-tone emphasis</string>
-    <string name="lyrics_auto_follow">Automatic lyric following</string>
+    <string name="lyrics_presentation">Presentation</string>
+    <string name="lyrics_distance_blur">Distance blur</string>
+    <string name="lyrics_lightweight_mode">Lightweight mode</string>
     <string name="search_type_song">Songs</string>
     <string name="search_type_artist">Artists</string>
     <string name="search_type_album">Albums</string>
@@ -692,7 +676,6 @@
     <string name="automatic_cache_threshold">Trigger Count</string>
     <string name="automatic_cache_count">%1$d×</string>
     <string name="automatic_cache_quality">Automatic Cache Quality</string>
-    <string name="lyric_copied">Lyric copied</string>
     <string name="lyric_copy_failed">Could not copy lyric</string>
     <string name="content_settings">Content Settings</string>
     <string name="content_modules">Content Modules</string>
@@ -871,21 +854,6 @@
     <string name="artist_all_albums_count">All %1$d albums</string>
     <string name="artist_all_albums">All Albums</string>
     <string name="artist_albums_empty">No albums available</string>
-    <string name="lyric_selection_title">Lyric sources</string>
-    <string name="lyric_selection_close">Close lyric sources</string>
-    <string name="lyric_selection_best_match">Best match</string>
-    <string name="lyric_selection_source_netease">NetEase Cloud Music</string>
-    <string name="lyric_selection_source_qq">QQ Music</string>
-    <string name="lyric_selection_source_am">Apple Music</string>
-    <string name="lyric_selection_source_other">Lyric source</string>
-    <string name="lyric_selection_empty">No lyric sources found</string>
-    <string name="lyric_selection_delay">Lyric delay</string>
-    <string name="lyric_selection_offset">%1$+.1f s</string>
-    <string name="lyric_selection_earlier">−0.5 s</string>
-    <string name="lyric_selection_later">+0.5 s</string>
-    <string name="lyric_selection_delay_hint">Negative is earlier, positive is later. Saved for this song.</string>
-    <string name="lyric_selection_reset_delay">Reset delay</string>
-    <string name="lyric_selection_reset_source">Default source</string>
     <string name="listening_stats_title">Listening Activity</string>
     <string name="listening_stats_total">Total listening time</string>
     <string name="listening_stats_entry">Listening Activity</string>
@@ -1084,10 +1052,6 @@
     <string name="local_library_pending">Waiting</string>
     <string name="local_library_downloaded">Downloaded</string>
     <!-- values/lyric_versions.xml -->
-    <string name="lyric_version_word">Word by word</string>
-    <string name="lyric_version_line">Line by line</string>
-    <string name="lyric_version_ttml">TTML</string>
-    <string name="lyric_version_selected">Selected lyric version</string>
     <!-- values/lyricon.xml -->
     <string-array name="lyricon_module_tags">
         <item>$syllable</item>

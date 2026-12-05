@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
   <string name="artist_latest_release">最新のリリース</string>
-  <string name="player_find_lyrics">歌詞を探す</string>
   <string name="artist_info_title">アーティスト情報</string>
   <string name="artist_play_hot_songs">人気の曲を再生</string>
   <string name="artist_hot_songs">人気の曲</string>
@@ -48,7 +47,6 @@
   <string name="more_action_add_playlist">プレイリストに追加</string>
   <string name="more_action_share">共有</string>
   <string name="more_action_download">ダウンロード</string>
-  <string name="more_action_delete">削除</string>
   <string name="more_action_view_playlist">キューを表示</string>
   <string name="more_action_sleep_timer">スリープタイマー</string>
   <string name="sleep_timer_close">スリープタイマーを閉じる</string>
@@ -117,8 +115,6 @@
   <string name="song_wiki_empty">Wiki 情報はまだありません</string>
   <string name="song_wiki_empty_description">この曲には現在表示できる Wiki コンテンツがありません。</string>
   <string name="floating_lyrics_settings">歌詞をフローティング表示</string>
-  <string name="floating_lyrics_translation">翻訳を表示</string>
-  <string name="floating_lyrics_next_line">次の行を表示</string>
   <string name="floating_lyrics_size">歌詞のサイズ</string>
   <string name="floating_lyrics_usage">曲の再生中に「その他のアクション」を開き、「歌詞をフローティング表示」をタップします。PiP ウィンドウには前へ、再生/一時停止、次へのコントロールが含まれます。</string>
   <string name="pip_previous">前へ</string>
@@ -309,15 +305,11 @@
   <string name="about_melox_description">iOS のリファレンス実装</string>
   <string name="about_glasmio_description">iOS のアニメーションとライブラリ</string>
   <string name="about_amll_description">単語と同期する高品質な歌詞表示</string>
-  <string name="about_lyrics_ui_description">表現力豊かな歌詞表示コンポーネント</string>
   <string name="about_developer_debug">開発者向け診断</string>
   <string name="about_developer_enabled">開発者向け診断機能が有効です。</string>
   <string name="about_delete_lyrics">AI 歌詞データを削除</string>
   <string name="about_delete_lyrics_description">cached_lyric テーブルを削除</string>
   <string name="about_lyrics_deleted">AI 歌詞のキャッシュを削除しました</string>
-  <string name="about_delete_qq_map">QQ Music ID データを削除</string>
-  <string name="about_delete_qq_map_description">qqSong テーブルを削除</string>
-  <string name="about_qq_map_deleted">QQ Music ID マッピングを削除しました</string>
   <string name="about_compose">Jetpack Compose でビルドしています</string>
   <string name="recognition_quick">3 秒</string>
   <string name="recognition_balanced">6 秒</string>
@@ -483,20 +475,12 @@
   <string name="cloud_upload">アップロード</string>
   <string name="cloud_upload_progress">アップロード中 · %1$d%%</string>
   <string name="lyrics_settings">歌詞</string>
-  <string name="lyrics_visual_style">視覚スタイル</string>
-  <string name="lyrics_style_presentation">プレゼンテーション</string>
-  <string name="lyrics_style_apple">Apple</string>
-  <string name="lyrics_style_eva">EVA</string>
-  <string name="lyrics_style_textpv">テキスト PV</string>
-  <string name="lyrics_style_skyline">スカイライン</string>
   <string name="lyrics_content">コンテンツ</string>
   <string name="lyrics_translation">翻訳</string>
   <string name="lyrics_romanization">ローマ字</string>
-  <string name="lyrics_animation">アニメーション</string>
-  <string name="lyrics_glow">フォーカス行のグロー</string>
-  <string name="lyrics_lift">フォーカス行のリフト</string>
-  <string name="lyrics_long_tone">長音の強調</string>
-  <string name="lyrics_auto_follow">歌詞の自動追従</string>
+  <string name="lyrics_presentation">表示</string>
+  <string name="lyrics_distance_blur">距離ブラー</string>
+  <string name="lyrics_lightweight_mode">軽量モード</string>
   <string name="search_type_song">曲</string>
   <string name="search_type_artist">アーティスト</string>
   <string name="search_type_album">アルバム</string>
@@ -687,7 +671,6 @@
   <string name="automatic_cache_threshold">トリガー回数</string>
   <string name="automatic_cache_count">%1$d×</string>
   <string name="automatic_cache_quality">自動キャッシュ品質</string>
-  <string name="lyric_copied">歌詞をコピーしました</string>
   <string name="lyric_copy_failed">歌詞をコピーできませんでした</string>
   <string name="content_settings">コンテンツの設定</string>
   <string name="content_modules">コンテンツモジュール</string>
@@ -866,21 +849,6 @@
   <string name="artist_all_albums_count">全 %1$d 個のアルバム</string>
   <string name="artist_all_albums">すべてのアルバム</string>
   <string name="artist_albums_empty">利用できるアルバムはありません</string>
-  <string name="lyric_selection_title">歌詞のソース</string>
-  <string name="lyric_selection_close">歌詞のソースを閉じる</string>
-  <string name="lyric_selection_best_match">ベストマッチ</string>
-  <string name="lyric_selection_source_netease">NetEase Cloud Music</string>
-  <string name="lyric_selection_source_qq">QQ Music</string>
-  <string name="lyric_selection_source_am">Apple Music</string>
-  <string name="lyric_selection_source_other">歌詞のソース</string>
-  <string name="lyric_selection_empty">歌詞のソースが見つかりません</string>
-  <string name="lyric_selection_delay">歌詞の遅延</string>
-  <string name="lyric_selection_offset">%1$+.1f s</string>
-  <string name="lyric_selection_earlier">−0.5 秒</string>
-  <string name="lyric_selection_later">+0.5 秒</string>
-  <string name="lyric_selection_delay_hint">マイナスは早め、プラスは遅めです。この曲に保存されます。</string>
-  <string name="lyric_selection_reset_delay">遅延をリセット</string>
-  <string name="lyric_selection_reset_source">デフォルトのソース</string>
   <string name="listening_stats_title">再生アクティビティ</string>
   <string name="listening_stats_total">総再生時間</string>
   <string name="listening_stats_entry">再生アクティビティ</string>
@@ -1079,10 +1047,6 @@
   <string name="local_library_pending">待機中</string>
   <string name="local_library_downloaded">ダウンロード済み</string>
   <!-- values/lyric_versions.xml -->
-  <string name="lyric_version_word">単語ごと</string>
-  <string name="lyric_version_line">行ごと</string>
-  <string name="lyric_version_ttml">TTML</string>
-  <string name="lyric_version_selected">選択中の歌詞のバージョン</string>
   <!-- values/lyricon.xml -->
   <string-array name="lyricon_module_tags">
     <item>$syllable</item>
