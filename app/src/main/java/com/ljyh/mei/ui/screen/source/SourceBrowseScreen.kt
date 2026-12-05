@@ -702,7 +702,7 @@ fun SourceLibraryScreen(
     val landscape = rememberDeviceInfo().isLandscape
     val colors = LocalGlassColors.current
     val tabPosition = remember { Animatable(pages.indexOf(page).coerceAtLeast(0).toFloat(), 0.001f) }
-    val title = if (showArtists) "关注歌手" else stringResource(if (category == null) R.string.app_tab_library else page.titleRes)
+    val title = stringResource(if (category == null) R.string.app_tab_library else page.titleRes)
     var query by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     var searchActive by rememberSaveable { mutableStateOf(false) }
     val selection = remember(selectedId, collection) { mutableStateOf<Pair<Track, Rect>?>(null) }
@@ -769,7 +769,7 @@ fun SourceLibraryScreen(
         }
     if (requiresSignIn) {
         MeiloXPinnedListPage(title = title, bottomPadding = bottom,
-            onNavigateBack = if (showArtists) ({ showArtists = false }) else if (isNavigationTab) null else ({ nav.navigateUp() }),
+            onNavigateBack = if (isNavigationTab) null else ({ nav.navigateUp() }),
             ) {
             if (category == null) item("signed-out-downloads") {
                 GlasmioGroupedList {
@@ -901,9 +901,8 @@ fun SourceLibraryScreen(
     MeiloXPinnedPage(title = title, bottomPadding = bottom, collapseProgressProvider = collapseProvider,
         scrollBarState = listState,
         topBarBlurProgressProvider = scrollEdgeProvider,
-        onNavigateBack = if (showArtists) ({ showArtists = false }) else if (isNavigationTab) null else ({ nav.navigateUp() }),
+        onNavigateBack = if (isNavigationTab) null else ({ nav.navigateUp() }),
         actions = { listOfNotNull(
-            if (LibraryCollection.FOLLOWED_ARTISTS in available && !showArtists) sourceOptionsHeaderAction("source-library-more", "line.3.horizontal.decrease", "媒体库分类", "", listOf("artists" to "关注歌手"), { showArtists = true }) else null,
             if (page == LibraryPage.Playlists && PlaylistEditAction.CREATE in (provider as? PlaylistEditCapability)?.playlistEditActions.orEmpty()) meiloxHeaderAction("source-library-create", "新建歌单", { navigateSourcePlaylistEditor(nav, selectedId) }) { SfIcon("plus", null) } else null,
             if (page == LibraryPage.History && historyState.canClearLocalHistory && historyViewModel != null)
                 meiloxHeaderAction("source-library-clear-history", stringResource(R.string.clear_history), historyViewModel::clearHistory) { SfIcon("trash", null) } else null,

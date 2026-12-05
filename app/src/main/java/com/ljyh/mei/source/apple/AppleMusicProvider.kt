@@ -91,7 +91,7 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
     override val feedKinds: Set<FeedKind> = setOf(FeedKind.HOME, FeedKind.DISCOVER, FeedKind.RADIO)
     override val collections: Set<LibraryCollection> = setOf(
         LibraryCollection.LIKED_TRACKS, LibraryCollection.SAVED_ALBUMS, LibraryCollection.SAVED_PLAYLISTS,
-        LibraryCollection.CREATED_PLAYLISTS,
+        LibraryCollection.CREATED_PLAYLISTS, LibraryCollection.FOLLOWED_ARTISTS,
     )
     override val collectionTypes: Set<ContentType> = setOf(ContentType.ALBUM, ContentType.PLAYLIST)
 
