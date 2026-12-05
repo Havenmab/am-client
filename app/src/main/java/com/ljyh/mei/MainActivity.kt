@@ -148,8 +148,8 @@ import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationOperation
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationPhase
 import com.ljyh.mei.ui.navigation.MeiloXPageHeaders
 import com.ljyh.mei.ui.navigation.LocalTopNavigationBarVisible
-import com.ljyh.mei.ui.navigation.MeiloXPageTopInset
 import com.ljyh.mei.ui.navigation.MeiloXTopNavigationBar
+import com.ljyh.mei.ui.navigation.MeiloXTopNavigationBarInset
 import com.ljyh.mei.ui.navigation.MeiloXVerticalScrollBar
 import com.ljyh.mei.ui.navigation.MeiloXPageEntry
 import com.ljyh.mei.ui.navigation.allowsBottomNavigation
@@ -1349,6 +1349,12 @@ class MainActivity : ComponentActivity() {
                                     } else emptyList()
                                     GlasmioNavigationScaffold(
                                         motion = headerMotion,
+                                        // The phone tab row occupies the space above the scaffold, so the
+                                        // scaffold's own status-bar offset now clears that row instead of
+                                        // the status bar: the title row lands directly under the capsules.
+                                        modifier = if (showsTopNavigationBar && !isLandscape) {
+                                            Modifier.padding(top = MeiloXTopNavigationBarInset)
+                                        } else Modifier,
                                         contentBackdrop = pageContentBackdrop,
                                         header = { pageHeaders.entry(it).spec },
                                         topBar = if (isLandscape) ({ availableWidth ->
@@ -1509,8 +1515,7 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .zIndex(0.5f)
-                                .padding(windowsInsets.only(WindowInsetsSides.Top).asPaddingValues())
-                                .padding(top = MeiloXPageTopInset),
+                                .padding(windowsInsets.only(WindowInsetsSides.Top).asPaddingValues()),
                         ) {
                             val navigationTabs = navigationItems.map { item ->
                                 GlasmioTabItem(

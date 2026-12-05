@@ -73,11 +73,6 @@ private fun pageBottomPadding(): Dp {
     return insets.asPaddingValues().calculateBottomPadding()
 }
 
-/** Room the phone-width top tab bar takes below the page title row, only while it is shown. */
-@Composable
-private fun topNavigationBarReservation(): Dp =
-    if (LocalTopNavigationBarVisible.current) MeiloXTopNavigationBarInset else 0.dp
-
 /** Detach full-screen dialog pages from the underlying route's navigation header and sidebar state. */
 @Composable
 fun MeiloXStandalonePageScope(content: @Composable () -> Unit) {
@@ -245,9 +240,12 @@ fun MeiloXPinnedPage(
     }.orEmpty()
     val isLandscape = rememberDeviceInfo().isLandscape
     val hidesHeading = header != null && isLandscape && !LocalGlasmioSidebarExpanded.current
-    // Primary tab roots own the shared account entry; detail pages keep only their own actions.
+    // The phone top row owns the account entry while it is on screen. The title row keeps it for
+    // regular width, the search destination and selection mode so exactly one icon is reachable.
     val route = LocalMeiRoute.current
-    val accountAction = if (route != null && route.isTabRoot && route.route != Screen.Search.route) {
+    val accountAction = if (!LocalTopNavigationBarVisible.current && route != null &&
+        route.isTabRoot && route.route != Screen.Search.route
+    ) {
         accountHeaderAction()
     } else null
     val ownActions = actions()
@@ -330,7 +328,7 @@ fun MeiloXPinnedPage(
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val padding = PaddingValues(
         start = IosPageHorizontalPadding,
-        top = status + MeiloXPageTopInset + LocalMeiloXSearchTopPadding.current + topNavigationBarReservation(),
+        top = status + MeiloXPageTopInset + LocalMeiloXSearchTopPadding.current,
         end = IosPageHorizontalPadding, bottom = bottomPadding + 24.dp,
     )
     val contentPadding = remember(padding, actionSearch) {
