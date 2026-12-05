@@ -23,6 +23,7 @@ enum class LibraryPage(
 ) {
     Songs(R.string.library_page_songs, SfSymbol.MusicNote),
     Playlists(R.string.library_page_playlists, SfSymbol.MusicNoteList),
+    Artists(R.string.library_page_artists, SfSymbol.PersonFilled),
     Albums(R.string.library_page_albums, SfSymbol.MusicNoteSquareStackFilled),
     Downloads(R.string.library_page_downloads, SfSymbol.Download, ContentFeature.Downloads),
     History(R.string.library_page_history, SfSymbol.Clock, ContentFeature.ListeningHistory),
@@ -75,9 +76,11 @@ enum class AppTab(
         )
         val configurablePages = movablePrimaryContentPages + libraryContentPages
 
-        fun fromLibraryPage(page: LibraryPage): AppTab = when (page) {
+        /** Artists is only reachable as a library category page, so it has no movable tab. */
+        fun fromLibraryPage(page: LibraryPage): AppTab? = when (page) {
             LibraryPage.Songs -> LibrarySongs
             LibraryPage.Playlists -> LibraryPlaylists
+            LibraryPage.Artists -> null
             LibraryPage.Albums -> LibraryAlbums
             LibraryPage.Downloads -> LibraryDownloads
             LibraryPage.History -> LibraryHistory
@@ -124,7 +127,7 @@ private fun normalizeHomeTabs(
     enabledFeatures: Set<ContentFeature>,
 ): List<AppTab> {
     val allowed = (
-        AppTab.movablePrimaryContentPages + separatedLibraryPages.map(AppTab::fromLibraryPage)
+        AppTab.movablePrimaryContentPages + separatedLibraryPages.mapNotNull(AppTab::fromLibraryPage)
     ).filter { it.isEnabled(enabledFeatures) }.toSet()
     return buildList {
         add(AppTab.Recommended)
@@ -151,7 +154,7 @@ private fun normalizeVisibleTabs(
             }
         }
         separatedLibraryPages.forEach { page ->
-            val tab = AppTab.fromLibraryPage(page)
+            val tab = AppTab.fromLibraryPage(page) ?: return@forEach
             if (tab !in homeTabs && tab.isEnabled(enabledFeatures)) add(tab)
         }
         add(AppTab.Search)
