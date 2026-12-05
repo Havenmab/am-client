@@ -1267,6 +1267,7 @@
     <string name="source_empty_home">暂无推荐内容</string>
     <string name="source_empty_discover">暂无发现内容</string>
     <string name="source_empty_radio">暂无广播内容</string>
+    <string name="source_feed_all_genres">全部</string>
     <string name="apple_music_account">Apple Music</string>
     <string name="apple_music_account_status">登录状态</string>
     <string name="apple_music_account_signed_in">已登录</string>
