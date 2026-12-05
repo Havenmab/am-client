@@ -72,6 +72,7 @@ fun PlayerProgressSlider(
     onPositionChange: (Long) -> Unit,
     modifier: Modifier = Modifier,
     onQualityMenuVisibilityChanged: (Boolean) -> Unit = {},
+    onSeekPreviewChanged: (Long?) -> Unit = {},
     edgeToEdgeTrack: Boolean = false,
     onTrackTopChanged: ((Float) -> Unit)? = null,
     viewportBounds: Rect? = null,
@@ -142,6 +143,7 @@ fun PlayerProgressSlider(
     var trackCenterInRoot by remember { mutableStateOf<Float?>(null) }
     val trackTopListener by rememberUpdatedState(onTrackTopChanged)
     val hasProgress by rememberUpdatedState(progressFraction > 0f)
+    val seekPreviewListener by rememberUpdatedState(onSeekPreviewChanged)
     if (onTrackTopChanged != null) LaunchedEffect(density) {
         snapshotFlow {
             trackCenterInRoot?.let { center ->
@@ -164,11 +166,13 @@ fun PlayerProgressSlider(
                 state = sliderState,
                 onValueChange = {
                     rawDragPosition = it
+                    seekPreviewListener(it.roundToLong())
                 },
                 onValueChangeFinished = {
                     if (rail.canCommitSeek()) {
                         onPositionChange(rawDragPosition.roundToLong())
                     }
+                    seekPreviewListener(null)
                 },
                 interactionSource = interactionSource,
                 modifier = Modifier

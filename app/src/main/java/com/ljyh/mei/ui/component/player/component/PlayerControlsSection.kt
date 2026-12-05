@@ -49,6 +49,7 @@ fun PlayerControlsSection(
     controlSpacing: Dp? = null,
     onProgressTrackTopChanged: ((Float) -> Unit)? = null,
     onQualityMenuVisibilityChanged: (Boolean) -> Unit = {},
+    onSeekPreviewChanged: (Long?) -> Unit = {},
     viewportBounds: Rect? = null,
 ) {
     val spacerHeight = controlSpacing ?: if (isCompact) 8.dp else AppleMusicDimensions.controlsGap
@@ -57,7 +58,7 @@ fun PlayerControlsSection(
         modifier = Modifier.fillMaxWidth()
     ) {
         PlayerProgressSection(position, duration, isPlaying, playerConnection, onProgressTrackTopChanged,
-            onQualityMenuVisibilityChanged, viewportBounds = viewportBounds)
+            onQualityMenuVisibilityChanged, onSeekPreviewChanged, viewportBounds = viewportBounds)
 
         Spacer(Modifier.height(spacerHeight))
 
@@ -116,6 +117,7 @@ internal fun PlayerProgressSection(
     playerConnection: PlayerConnection,
     onProgressTrackTopChanged: ((Float) -> Unit)? = null,
     onQualityMenuVisibilityChanged: (Boolean) -> Unit = {},
+    onSeekPreviewChanged: (Long?) -> Unit = {},
     horizontalPadding: Dp? = null,
     viewportBounds: Rect? = null,
 ) {
@@ -137,10 +139,10 @@ internal fun PlayerProgressSection(
     val seek: (Long) -> Unit = { playerConnection.player.seekTo(it) }
     if (progressBarStyle == ProgressBarStyle.LINEAR) {
         AppleMusicProgressSlider(currentPosition, currentDuration, seek, modifier, onProgressTrackTopChanged,
-            onQualityMenuVisibilityChanged, viewportBounds = viewportBounds)
+            onQualityMenuVisibilityChanged, onSeekPreviewChanged, viewportBounds = viewportBounds)
     } else {
         PlayerProgressSlider(currentPosition, currentDuration, isPlaying, seek, modifier,
-            onQualityMenuVisibilityChanged, edgeToEdgeTrack = horizontalPadding != null,
+            onQualityMenuVisibilityChanged, onSeekPreviewChanged, edgeToEdgeTrack = horizontalPadding != null,
             onTrackTopChanged = onProgressTrackTopChanged, viewportBounds = viewportBounds)
     }
 }

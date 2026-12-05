@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -63,6 +62,7 @@ import com.kyant.shapes.Capsule
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.LoopPlaybackKey
 import com.ljyh.mei.ui.component.player.component.LyricScreen
+import io.github.zennmn.lyrickt.LyricTypography
 import com.ljyh.mei.ui.component.player.component.PlayerControls
 import com.ljyh.mei.ui.component.player.component.PlayerPageActionButton
 import com.ljyh.mei.ui.component.player.component.PlayerProgressSection
@@ -86,7 +86,6 @@ fun AppleMusicTabletLayout(
     val mediaMetadata by stateContainer.mediaMetadata
     val isPlaying by stateContainer.isPlaying
     val playbackState by stateContainer.playbackState
-    val lyricLine by remember { derivedStateOf { stateContainer.lyricLine } }
     val isLiked by stateContainer.isLiked
     val canLike by stateContainer.canLike
 
@@ -129,6 +128,8 @@ fun AppleMusicTabletLayout(
         val tabletHandleTopInset = AppleMusicDimensions.handleTopInset
         val tabletQueueTopInset = tabletHandleTopInset + 24.dp
         val paneWidth = (lyricStart - tabletMargin * 2).coerceAtLeast(0.dp)
+        // 宽屏按歌词栏宽度取字号，避免超宽屏上行长过长。
+        val tabletMainTextSize = ((maxWidth - tabletMargin - paneWidth).value / 15f).coerceIn(28f, 40f)
         val paneMotion = tween<androidx.compose.ui.unit.Dp>(300, easing = FastOutSlowInEasing)
         val paneOffsetTarget = if (!showDetail) {
             (maxWidth - paneWidth) / 2 - tabletMargin
@@ -233,6 +234,7 @@ fun AppleMusicTabletLayout(
                         duration = { stateContainer.duration },
                         isPlaying = isPlaying,
                         playerConnection = stateContainer.playerConnection,
+                        onSeekPreviewChanged = { stateContainer.seekPreviewMs = it },
                         horizontalPadding = 0.dp,
                         viewportBounds = controlPaneBounds,
                     )
@@ -333,26 +335,21 @@ fun AppleMusicTabletLayout(
                         modifier = Modifier.fillMaxSize(),
                         lyrics = { active ->
                             LyricScreen(
-                                lyricData = lyricLine,
-                                active = active,
-                                synchronizeEntryWithParent = true,
-                                showSourceBadge = false,
-                                topFadeHeight = AppleMusicDimensions.lyricTopFade,
-                                bottomFadeHeight = AppleMusicDimensions.lyricBottomFade,
-                                rendererVerticalPadding = 0.dp,
-                                lyricOffset = tabletMargin + paneWidth / 2,
-                                centerMainLyric = true,
-                                regularLyricsLayout = true,
                                 playerConnection = stateContainer.playerConnection,
-                                contentPadding = PaddingValues(
-                                    start = 0.dp,
-                                    end = tabletMargin - AppleMusicDimensions.lyricRendererInset,
-                                    top = 0.dp,
-                                    bottom = 0.dp,
-                                ),
+                                active = active,
                                 modifier = Modifier.fillMaxSize(),
-                                onClick = {},
-                                onLongClick = {},
+                                seekPreviewMs = stateContainer.seekPreviewMs,
+                                // 对齐左侧封面的垂直中心
+                                focusCenterPx = with(density) { (tabletMargin + paneWidth / 2).toPx() },
+                                typography = LyricTypography(
+                                    mainTextSizeSp = tabletMainTextSize,
+                                    backgroundTextSizeSp = tabletMainTextSize * 0.65f,
+                                    translationTextSizeSp = tabletMainTextSize * 0.6f,
+                                    pronunciationTextSizeSp = tabletMainTextSize * 0.6f,
+                                    lineSpacingDp = 24f,
+                                    leftContentInsetDp = tabletMargin.value,
+                                    rightContentInsetDp = tabletMargin.value,
+                                ),
                                 controlsVisible = stateContainer.controlsVisible,
                             )
                         },

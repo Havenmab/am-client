@@ -40,7 +40,6 @@ import kotlinx.coroutines.launch
 @Composable
 fun SongInfoSheet(
     metadata: MediaMetadata,
-    qqSongId: String?,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -121,7 +120,6 @@ fun SongInfoSheet(
                     }
                 }
             }
-            if (qqSongId != null) item("qq") { InfoSection("QQ 音乐", listOf("QQ 歌曲 ID" to qqSongId)) }
             item("artists") {
                 InfoSection("歌手", metadata.artists.flatMap { artist -> buildList {
                     add("歌手" to artist.name)

@@ -22,7 +22,6 @@ import com.ljyh.mei.ui.component.player.state.PlayerStateContainer
 import com.ljyh.mei.ui.model.MoreAction
 import com.ljyh.mei.ui.model.availableFor
 import com.ljyh.mei.source.api.ProviderIds
-import com.ljyh.mei.utils.lyric.lyricStorageKey
 import com.ljyh.mei.ui.component.player.enterFloatingLyricsPip
 import io.github.neoruaa.glasmio.glass.GlasmioMenuAnchorState
 
@@ -104,13 +103,6 @@ class PlayerOverlayHandler(
     }
 
     /**
-     * 显示QQ音乐选择弹窗
-     */
-    fun showQQMusicSelection(mediaMetadata: MediaMetadata) {
-        _currentOverlay.value = OverlayState.QQMusicSelection(mediaMetadata)
-    }
-
-    /**
      * 显示音质选择弹窗
      */
     fun showMusicQualitySelection(current: Int) {
@@ -161,11 +153,6 @@ class PlayerOverlayHandler(
                     dismiss()
                     requestNotificationPermission()
                     stateContainer.playerViewModel.downloadSong(it, context)
-                }
-            }
-            MoreAction.DELETE -> {
-                mediaMetadata?.let {
-                    stateContainer.playerViewModel.deleteSongById(it.lyricStorageKey())
                 }
             }
             MoreAction.VIEW_PLAYLIST -> {

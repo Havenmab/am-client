@@ -19,8 +19,6 @@ enum class MoreAction(
 
     DOWNLOAD("download", R.string.more_action_download, "arrow.down.circle", 6, 4),
 
-    DELETE("delete", R.string.more_action_delete, "trash", 1, 9),
-
     // --- 播放列表操作 ---
     VIEW_PLAYLIST("view_playlist", R.string.more_action_view_playlist, "list.bullet", 7, 1),
 

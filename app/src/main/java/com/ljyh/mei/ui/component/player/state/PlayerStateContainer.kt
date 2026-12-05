@@ -22,16 +22,12 @@ import androidx.media3.common.Player.STATE_READY
 import androidx.media3.common.util.UnstableApi
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.data.model.metadata
-import com.ljyh.mei.data.model.qq.u.SearchResult
 import com.ljyh.mei.data.model.room.Playlist
 import com.ljyh.mei.data.network.Resource
 import com.ljyh.mei.playback.PlayerConnection
 import com.ljyh.mei.playback.nextPlaybackMediaItemIndex
 import com.ljyh.mei.ui.component.player.PlayerViewModel
 import com.ljyh.mei.ui.component.utils.LifecycleStartedEffect
-import com.ljyh.mei.ui.model.LyricData
-import com.ljyh.mei.utils.lyric.createDefaultLyricData
-import com.ljyh.mei.utils.lyric.lyricStorageKey
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import timber.log.Timber
@@ -56,10 +52,8 @@ class PlayerStateContainer(
     var isDragging by mutableStateOf(false)
         internal set
 
-    var lyricLine by mutableStateOf(createDefaultLyricData("歌词加载中"))
-        internal set
-
-    var currentSongId: String? = null
+    /** 宿主进度条拖动中的预览位置；null 表示没有在拖动。 */
+    var seekPreviewMs by mutableStateOf<Long?>(null)
         internal set
 
     lateinit var playbackState: State<Int>
@@ -69,9 +63,6 @@ class PlayerStateContainer(
         internal set
 
     lateinit var mediaMetadata: State<MediaMetadata?>
-        internal set
-
-    lateinit var qqLyricSearch: State<Resource<SearchResult>>
         internal set
 
     lateinit var checkSongLike: State<Resource<Boolean>>
@@ -155,7 +146,6 @@ fun rememberPlayerStateContainer(
     container.canSkipPrevious = playerConnection.canSkipPrevious.collectAsStateWithLifecycle()
     container.canSkipNext = playerConnection.canSkipNext.collectAsStateWithLifecycle()
 
-    container.qqLyricSearch = playerViewModel.searchResult.collectAsStateWithLifecycle()
     container.checkSongLike = playerViewModel.like.collectAsStateWithLifecycle()
     container.canLike = playerViewModel.canLike.collectAsStateWithLifecycle()
     container.allPlaylist = playerViewModel.localPlaylists.collectAsStateWithLifecycle()
@@ -240,17 +230,9 @@ fun rememberPlayerStateContainer(
 
     val lyricManager = playerViewModel.lyricManager
     val lyricMetadata = container.mediaMetadata.value
-    val lyricKey = lyricMetadata?.lyricStorageKey()
-    LifecycleStartedEffect(container, lyricManager, lyricKey) {
-        container.currentSongId = lyricKey
-        if (lyricKey == null || lyricMetadata == null ||
-            playerConnection.player.currentMediaItem?.metadata?.lyricStorageKey() != lyricKey
-        ) return@LifecycleStartedEffect
-
+    LifecycleStartedEffect(container, lyricManager, lyricMetadata) {
+        if (lyricMetadata == null) return@LifecycleStartedEffect
         lyricManager.loadLyrics(lyricMetadata)
-        lyricManager.lyricData.collect { lyricResult ->
-            if (lyricManager.songId == lyricKey) container.lyricLine = lyricResult
-        }
     }
 
     LaunchedEffect(nextMediaItem) {

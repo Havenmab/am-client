@@ -2,7 +2,6 @@ package com.ljyh.mei.ui.screen.playlist.component
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.ljyh.mei.constants.MusicQuality
 import com.ljyh.mei.data.model.MediaMetadata
@@ -33,12 +32,7 @@ fun PlaylistActionOverlay(
         is OverlayState.Share -> SystemShareSheet(
             metadata = overlay.metadata, onDismiss = onDismiss,
         )
-        is OverlayState.SongInfo -> {
-            val qqSongId by produceState<String?>(null, overlay.metadata.trackRef) {
-                value = playerViewModel.getQQSongId(overlay.metadata)
-            }
-            SongInfoSheet(metadata = overlay.metadata, qqSongId = qqSongId, onDismissRequest = onDismiss)
-        }
+        is OverlayState.SongInfo -> SongInfoSheet(metadata = overlay.metadata, onDismissRequest = onDismiss)
         is OverlayState.AddToPlaylist -> SourcePlaylistPickerSheet(overlay.track, onDismiss)
         is OverlayState.TrackActionMenu -> SourceTrackActions(
             metadata = overlay.track,

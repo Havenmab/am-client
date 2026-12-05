@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="artist_latest_release">最新發行</string>
-    <string name="player_find_lyrics">尋找歌詞</string>
     <string name="artist_info_title">歌手資訊</string>
     <string name="artist_play_hot_songs">播放熱門單曲</string>
     <string name="artist_hot_songs">熱門單曲</string>
@@ -48,7 +47,6 @@
     <string name="more_action_add_playlist">加入播放清單</string>
     <string name="more_action_share">分享</string>
     <string name="more_action_download">下載</string>
-    <string name="more_action_delete">刪除</string>
     <string name="more_action_view_playlist">檢視播放佇列</string>
     <string name="more_action_sleep_timer">睡眠計時器</string>
     <string name="sleep_timer_close">關閉睡眠計時器</string>
@@ -117,8 +115,6 @@
     <string name="song_wiki_empty">暫無百科資料</string>
     <string name="song_wiki_empty_description">這首歌曲暫時沒有可顯示的百科內容。</string>
     <string name="floating_lyrics_settings">懸浮窗歌詞</string>
-    <string name="floating_lyrics_translation">顯示翻譯</string>
-    <string name="floating_lyrics_next_line">顯示下一句</string>
     <string name="floating_lyrics_size">歌詞大小</string>
     <string name="floating_lyrics_usage">播放歌曲後，在更多動作中點選「懸浮窗歌詞」即可開啟；子母畫面支援上一首、播放/暫停和下一首。</string>
     <string name="pip_previous">上一首</string>
@@ -314,15 +310,11 @@
     <string name="about_melox_description">iOS 版參考實作</string>
     <string name="about_glasmio_description">高品質的 iOS 動畫與介面庫</string>
     <string name="about_amll_description">高品質逐字歌詞庫</string>
-    <string name="about_lyrics_ui_description">靈動的歌詞渲染元件</string>
     <string name="about_developer_debug">開發者除錯</string>
     <string name="about_developer_enabled">開發者除錯已開啟</string>
     <string name="about_delete_lyrics">刪除 AI 歌詞資料</string>
     <string name="about_delete_lyrics_description">清除 cached_lyric 資料表</string>
     <string name="about_lyrics_deleted">AI 歌詞快取已清除</string>
-    <string name="about_delete_qq_map">刪除 QQ 音樂 ID 資料</string>
-    <string name="about_delete_qq_map_description">清除 qqSong 資料表</string>
-    <string name="about_qq_map_deleted">QQ 音樂 ID 對應已清除</string>
     <string name="about_compose">基於 Jetpack Compose 建置</string>
     <string name="recognition_quick">3 秒</string>
     <string name="recognition_balanced">6 秒</string>
@@ -488,20 +480,12 @@
     <string name="cloud_upload">上傳</string>
     <string name="cloud_upload_progress">正在上傳 · %1$d%%</string>
     <string name="lyrics_settings">歌詞</string>
-    <string name="lyrics_visual_style">視覺樣式</string>
-    <string name="lyrics_style_presentation">呈現方案</string>
-    <string name="lyrics_style_apple">Apple</string>
-    <string name="lyrics_style_eva">EVA</string>
-    <string name="lyrics_style_textpv">TextPV</string>
-    <string name="lyrics_style_skyline">Skyline</string>
     <string name="lyrics_content">內容</string>
     <string name="lyrics_translation">翻譯歌詞</string>
     <string name="lyrics_romanization">羅馬音</string>
-    <string name="lyrics_animation">動畫</string>
-    <string name="lyrics_glow">焦點行發光</string>
-    <string name="lyrics_lift">焦點行升起</string>
-    <string name="lyrics_long_tone">長音強調</string>
-    <string name="lyrics_auto_follow">自動跟隨歌詞</string>
+    <string name="lyrics_presentation">呈現</string>
+    <string name="lyrics_distance_blur">距離模糊</string>
+    <string name="lyrics_lightweight_mode">輕量模式</string>
     <string name="search_type_song">單曲</string>
     <string name="search_type_artist">歌手</string>
     <string name="search_type_album">專輯</string>
@@ -692,7 +676,6 @@
     <string name="automatic_cache_threshold">觸發次數</string>
     <string name="automatic_cache_count">%1$d 次</string>
     <string name="automatic_cache_quality">自動快取音質</string>
-    <string name="lyric_copied">已複製歌詞</string>
     <string name="lyric_copy_failed">複製歌詞失敗</string>
     <string name="content_settings">內容設定</string>
     <string name="content_modules">內容模組</string>
@@ -871,21 +854,6 @@
     <string name="artist_all_albums_count">全部 %1$d 張專輯</string>
     <string name="artist_all_albums">全部專輯</string>
     <string name="artist_albums_empty">暫無專輯</string>
-    <string name="lyric_selection_title">歌詞來源</string>
-    <string name="lyric_selection_close">關閉歌詞來源</string>
-    <string name="lyric_selection_best_match">最佳匹配</string>
-    <string name="lyric_selection_source_netease">網易雲音樂</string>
-    <string name="lyric_selection_source_qq">QQ 音樂</string>
-    <string name="lyric_selection_source_am">Apple Music</string>
-    <string name="lyric_selection_source_other">歌詞來源</string>
-    <string name="lyric_selection_empty">找不到歌詞來源</string>
-    <string name="lyric_selection_delay">歌詞延遲</string>
-    <string name="lyric_selection_offset">%1$+.1f 秒</string>
-    <string name="lyric_selection_earlier">−0.5 秒</string>
-    <string name="lyric_selection_later">+0.5 秒</string>
-    <string name="lyric_selection_delay_hint">負值提前，正值延後，僅對這首歌生效。</string>
-    <string name="lyric_selection_reset_delay">恢復預設延遲</string>
-    <string name="lyric_selection_reset_source">恢復預設來源</string>
     <string name="listening_stats_title">聽歌足跡</string>
     <string name="listening_stats_total">累計收聽</string>
     <string name="listening_stats_entry">聽歌足跡</string>
@@ -1084,10 +1052,6 @@
     <string name="local_library_pending">等待下載</string>
     <string name="local_library_downloaded">已下載</string>
     <!-- values-zh-rTW/lyric_versions.xml -->
-    <string name="lyric_version_word">逐字</string>
-    <string name="lyric_version_line">逐行</string>
-    <string name="lyric_version_ttml">TTML</string>
-    <string name="lyric_version_selected">已選歌詞版本</string>
     <!-- values-zh-rTW/more_action_order.xml -->
     <string name="more_actions_order_title">編輯順序</string>
     <string name="more_actions_order_done">完成</string>

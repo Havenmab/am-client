@@ -110,6 +110,7 @@ import com.ljyh.mei.constants.ThumbnailCornerRadius
 import com.ljyh.mei.ui.component.player.MiniPlayer
 import com.ljyh.mei.ui.component.player.component.FluidBackground
 import com.ljyh.mei.ui.component.player.component.LyricScreen
+import io.github.zennmn.lyrickt.LyricTypography
 import com.ljyh.mei.ui.component.player.component.PlayerControlsSection
 import com.ljyh.mei.ui.component.player.component.playerAdditiveLayer
 import com.ljyh.mei.ui.component.player.overlay.PlayerOverlayHandler
@@ -192,7 +193,6 @@ fun AppleMusicPlayer(
     val isPlaying by stateContainer.isPlaying
     val playbackState by stateContainer.playbackState
     val isDragging by remember { derivedStateOf { stateContainer.isDragging } }
-    val lyricLine by remember { derivedStateOf { stateContainer.lyricLine } }
     val isLiked by stateContainer.isLiked
     val canLike by stateContainer.canLike
     val sheetLayers = LocalPlayerSheet.current
@@ -603,31 +603,17 @@ fun AppleMusicPlayer(
                             },
                             lyrics = { active ->
                                 LyricScreen(
-                                    lyricData = lyricLine,
-                                    active = active,
-                                    showSourceBadge = false,
-                                    topFadeHeight = 60.dp,
-                                    bottomFadeHeight = AppleMusicDimensions.lyricBottomFade,
-                                    rendererVerticalPadding = 0.dp,
-                                    synchronizeEntryWithParent = true,
-                                    lyricContentModifier = Modifier.graphicsLayer {
-                                        translationY = lyricEntryTranslationY()
-                                    },
-                                    controlsFadeRange = { viewportHeight ->
-                                        appleMusicLyricsControlsFadeRange(
-                                            viewportHeight, controlsFadeShift.value, lyricEntryTranslationY(),
-                                            controlsTop = (progressTrackTopInRoot?.minus(playerBoundsInRoot?.top ?: 0f)
-                                                ?: (maxHeightPx - measuredControlsHeight)) - lyricViewportTop,
-                                        )
-                                    },
                                     playerConnection = stateContainer.playerConnection,
+                                    active = active,
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(top = with(density) { lyricViewportTop.toDp() })
-                                        // Both upstream lyric text renderers add 16.dp internally.
-                                        .padding(horizontal = AppleMusicDimensions.lyricTextInset - AppleMusicDimensions.lyricRendererInset),
-                                    onClick = {},
-                                    onLongClick = {},
+                                        .padding(top = with(density) { lyricViewportTop.toDp() }),
+                                    seekPreviewMs = stateContainer.seekPreviewMs,
+                                    bottomObstructionPx = measuredControlsHeight,
+                                    typography = LyricTypography(
+                                        leftContentInsetDp = AppleMusicDimensions.lyricTextInset.value,
+                                        rightContentInsetDp = AppleMusicDimensions.lyricTextInset.value,
+                                    ),
                                     controlsVisible = stateContainer.controlsVisible,
                                     onToggleControls = { stateContainer.controlsVisible = it },
                                     controlsTapContainer = { playerCoordinates },
@@ -809,6 +795,7 @@ fun AppleMusicPlayer(
                                 controlSpacing = with(density) { controlGap.toDp() },
                                 onProgressTrackTopChanged = { progressTrackTopInRoot = it },
                                 onQualityMenuVisibilityChanged = { stateContainer.qualityMenuVisible = it },
+                                onSeekPreviewChanged = { stateContainer.seekPreviewMs = it },
                             )
                         }
                     }

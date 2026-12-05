@@ -88,6 +88,7 @@ internal fun AppleMusicProgressSlider(
     modifier: Modifier = Modifier,
     onTrackTopChanged: ((Float) -> Unit)? = null,
     onQualityMenuVisibilityChanged: (Boolean) -> Unit = {},
+    onSeekPreviewChanged: (Long?) -> Unit = {},
     viewportBounds: Rect? = null,
 ) {
     val playerConnection = LocalPlayerConnection.current
@@ -106,6 +107,7 @@ internal fun AppleMusicProgressSlider(
     val displayDuration = rail.durationMs
     val durationValid = displayDuration > 0L
     val onSeek by rememberUpdatedState(onPositionChange)
+    val seekPreviewListener by rememberUpdatedState(onSeekPreviewChanged)
     val layoutDirection = LocalLayoutDirection.current
     val isRtl = layoutDirection == LayoutDirection.Rtl
     val railGlow = rememberAutoMixRailGlow()
@@ -215,13 +217,20 @@ internal fun AppleMusicProgressSlider(
                         onHorizontalDrag = { change, _ ->
                             change.consume()
                             drag.update(change.position.x, size.width.toFloat(), isRtl)
+                            drag.fraction?.takeIf { durationValid }?.let { fraction ->
+                                seekPreviewListener((fraction * displayDuration.toDouble()).roundToLong())
+                            }
                         },
                         onDragEnd = {
                             drag.finish()?.let {
                                 if (seekToFraction(it)) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             }
+                            seekPreviewListener(null)
                         },
-                        onDragCancel = drag::cancel,
+                        onDragCancel = {
+                            drag.cancel()
+                            seekPreviewListener(null)
+                        },
                     )
                 },
             contentAlignment = Alignment.Center,

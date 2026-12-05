@@ -27,19 +27,15 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import com.ljyh.mei.R
-import com.ljyh.mei.constants.LyricAutoFollowEnabledKey
 import com.ljyh.mei.constants.SystemLyricsEnabledKey
 import com.ljyh.mei.constants.BluetoothLyricsEnabledKey
 import com.ljyh.mei.constants.FlymeStatusBarLyricsEnabledKey
-import com.ljyh.mei.constants.LyricGlowEnabledKey
-import com.ljyh.mei.constants.LyricLiftEnabledKey
-import com.ljyh.mei.constants.LyricLongToneEnabledKey
 import com.ljyh.mei.constants.LyricRomanizationEnabledKey
 import com.ljyh.mei.constants.LyricTranslationEnabledKey
-import com.ljyh.mei.constants.FloatingLyricsTranslationKey
-import com.ljyh.mei.constants.FloatingLyricsNextLineKey
 import com.ljyh.mei.constants.FloatingLyricsFontScaleKey
 import com.ljyh.mei.ui.component.MeiloXSwitch
+import com.ljyh.mei.ui.component.player.component.LyricDistanceBlurEnabledKey
+import com.ljyh.mei.ui.component.player.component.LyricLightweightModeKey
 import io.github.neoruaa.glasmio.ui.GlasmioSlider
 import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
 import io.github.neoruaa.glasmio.icons.SfIcon
@@ -58,15 +54,11 @@ fun LyricsSettings() {
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
     val (translation, onTranslation) = rememberPreference(LyricTranslationEnabledKey, true)
     val (romanization, onRomanization) = rememberPreference(LyricRomanizationEnabledKey, true)
-    val (glow, onGlow) = rememberPreference(LyricGlowEnabledKey, true)
-    val (lift, onLift) = rememberPreference(LyricLiftEnabledKey, true)
-    val (longTone, onLongTone) = rememberPreference(LyricLongToneEnabledKey, true)
-    val (autoFollow, onAutoFollow) = rememberPreference(LyricAutoFollowEnabledKey, true)
+    val (distanceBlur, onDistanceBlur) = rememberPreference(LyricDistanceBlurEnabledKey, true)
+    val (lightweightMode, onLightweightMode) = rememberPreference(LyricLightweightModeKey, false)
     val (systemLyrics, onSystemLyrics) = rememberPreference(SystemLyricsEnabledKey, true)
     val (bluetoothLyrics, onBluetoothLyrics) = rememberPreference(BluetoothLyricsEnabledKey, false)
     val (flymeLyrics, onFlymeLyrics) = rememberPreference(FlymeStatusBarLyricsEnabledKey, false)
-    val (floatingTranslation, onFloatingTranslation) = rememberPreference(FloatingLyricsTranslationKey, true)
-    val (floatingNext, onFloatingNext) = rememberPreference(FloatingLyricsNextLineKey, true)
     val (storedFloatingScale, onFloatingScale) = rememberPreference(FloatingLyricsFontScaleKey, 1f)
     var floatingScalePreview by remember { mutableStateOf<Float?>(null) }
     val floatingScale = floatingScalePreview ?: storedFloatingScale
@@ -83,11 +75,9 @@ fun LyricsSettings() {
             }
         }
         item {
-            SettingsGroup(stringResource(R.string.lyrics_animation)) {
-                LyricsToggleRow(stringResource(R.string.lyrics_glow), glow, onGlow)
-                LyricsToggleRow(stringResource(R.string.lyrics_lift), lift, onLift)
-                LyricsToggleRow(stringResource(R.string.lyrics_long_tone), longTone, onLongTone)
-                LyricsToggleRow(stringResource(R.string.lyrics_auto_follow), autoFollow, onAutoFollow)
+            SettingsGroup(stringResource(R.string.lyrics_presentation)) {
+                LyricsToggleRow(stringResource(R.string.lyrics_distance_blur), distanceBlur, onDistanceBlur)
+                LyricsToggleRow(stringResource(R.string.lyrics_lightweight_mode), lightweightMode, onLightweightMode)
             }
         }
         item {
@@ -109,8 +99,6 @@ fun LyricsSettings() {
         }
         item {
             SettingsGroup(stringResource(R.string.floating_lyrics_settings)) {
-                LyricsToggleRow(stringResource(R.string.floating_lyrics_translation), floatingTranslation, onFloatingTranslation)
-                LyricsToggleRow(stringResource(R.string.floating_lyrics_next_line), floatingNext, onFloatingNext)
                 SettingsCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
                         Row(Modifier.fillMaxWidth()) {

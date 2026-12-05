@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.shapes.Capsule
 import com.ljyh.mei.ui.component.player.component.LyricScreen
+import io.github.zennmn.lyrickt.LyricTypography
 import com.ljyh.mei.ui.component.player.component.PlayerActionToolbar
 import com.ljyh.mei.ui.component.player.component.PlayerControls
 import com.ljyh.mei.ui.component.player.component.PlayerProgressSection
@@ -63,7 +64,6 @@ internal fun NarrowLandscapePlayer(
     val playbackState by state.playbackState
     val liked by state.isLiked
     val canLike by state.canLike
-    val lyrics by remember { derivedStateOf { state.lyricLine } }
     val sheet = LocalPlayerSheet.current
     SideEffect { sheet?.coverSwipeEnabled = active }
     DisposableEffect(sheet) { onDispose { sheet?.coverSwipeEnabled = false } }
@@ -175,7 +175,6 @@ internal fun NarrowLandscapePlayer(
             val obstruction = { bottomControlsHeightPx * toolbarVisibility.value }
             val contentTop = { titleBottom() + with(density) { 16.dp.toPx() } }
             val bodyHeight = (maxHeight - top - 32.dp - titleHeight - 16.dp - bottom - toolbarHeight).coerceAtLeast(1.dp)
-            val lyricOffset = (coverSize / 2 - 8.dp - titleHeight - 16.dp).coerceAtLeast(0.dp)
 
             val metadataHeaderTop = {
                 appleMusicInfoOffset(
@@ -207,6 +206,7 @@ internal fun NarrowLandscapePlayer(
                         position = { state.sliderPosition.toLong() }, duration = { state.duration },
                         isPlaying = playing, playerConnection = state.playerConnection, horizontalPadding = 1.dp,
                         onQualityMenuVisibilityChanged = { state.qualityMenuVisible = it },
+                        onSeekPreviewChanged = { state.seekPreviewMs = it },
                     )
                     PlayerControls(
                         playerConnection = state.playerConnection, canSkipPrevious = state.canSkipPrevious.value,
@@ -229,7 +229,6 @@ internal fun NarrowLandscapePlayer(
                     controlsTop = heightPx - bottomControlsHeightPx - origin,
                 )
             val detailFade: (Float) -> ClosedFloatingPointRange<Float> = { controlsFade(it, detailTop()) }
-            val lyricFade: (Float) -> ClosedFloatingPointRange<Float> = { controlsFade(it, contentTop()) }
             // Measure the resident viewport to the moving toolbar boundary. Once it is
             // hidden, the viewport reaches the actual screen bottom, including the inset.
             Box(Modifier.fillMaxWidth().offset { IntOffset(0, detailTop().roundToInt()) }
@@ -254,26 +253,21 @@ internal fun NarrowLandscapePlayer(
                     ),
                     lyrics = { selected ->
                         LyricScreen(
-                            lyricData = lyrics, playerConnection = state.playerConnection, active = selected,
+                            playerConnection = state.playerConnection,
+                            active = selected,
                             controlsVisible = state.controlsVisible,
                             onToggleControls = { state.controlsVisible = it },
                             controlsTapContainer = { rightCoordinates },
                             controlsHeightPx = bottomControlsHeightPx,
                             controlsAutoHideBlocked = state.qualityMenuVisible,
-                            onClick = {}, onLongClick = {}, showSourceBadge = false,
-                            synchronizeEntryWithParent = true,
-                            topFadeHeight = 20.dp,
-                            bottomFadeHeight = AppleMusicDimensions.lyricBottomFade,
-                            rendererVerticalPadding = 0.dp,
-                            contentPadding = PaddingValues(horizontal = 0.dp),
-                            controlsFadeRange = lyricFade,
-                            lyricOffset = lyricOffset,
-                            mainLyricAnchorFraction = 0f,
-                            modifier = Modifier.fillMaxSize().padding(
-                                top = titleHeight + 16.dp,
-                                start = detailHorizontalInset - AppleMusicDimensions.lyricRendererInset,
-                                end = detailHorizontalInset - AppleMusicDimensions.lyricRendererInset,
+                            seekPreviewMs = state.seekPreviewMs,
+                            // 容器高度已经扣掉底部控件，这里不需要再让出遮挡。
+                            bottomObstructionPx = 0f,
+                            typography = LyricTypography(
+                                leftContentInsetDp = detailHorizontalInset.value,
+                                rightContentInsetDp = detailHorizontalInset.value,
                             ),
+                            modifier = Modifier.fillMaxSize().padding(top = titleHeight + 16.dp),
                         )
                     },
                     queue = { selected ->

@@ -10,25 +10,32 @@ import android.graphics.drawable.Icon
 import android.util.Rational
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ljyh.mei.R
-import com.ljyh.mei.data.model.metadata
+import com.ljyh.mei.constants.FloatingLyricsFontScaleKey
 import com.ljyh.mei.playback.MusicService
 import com.ljyh.mei.playback.PlayerConnection
 import com.ljyh.mei.ui.component.player.component.FluidBackground
-import com.ljyh.mei.ui.component.player.component.LyricScreen
-import com.ljyh.mei.ui.model.LyricSource
-import com.ljyh.mei.utils.lyric.createDefaultLyricData
-import com.ljyh.mei.utils.lyric.lyricStorageKey
+import com.ljyh.mei.utils.rememberPreference
 import com.ljyh.mei.widget.MusicWidgets
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.zennmn.lyrickt.LyricSong
+import kotlinx.coroutines.delay
 
 fun enterFloatingLyricsPip(context: Context, isPlaying: Boolean) {
     val activity = context as? Activity ?: return
@@ -70,45 +77,53 @@ fun floatingLyricsPipParams(context: Context, isPlaying: Boolean): PictureInPict
         .build()
 }
 
+/** PiP 只显示当前一行歌词；完整歌词页由 [com.ljyh.mei.ui.component.player.component.LyricScreen] 承担。 */
 @Composable
 fun FloatingLyricsPipScreen(playerConnection: PlayerConnection) {
     val context = LocalContext.current
     val metadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()
     val isPlaying by playerConnection.isPlaying.collectAsStateWithLifecycle()
     val lyricManager = playerConnection.service.lyricManager
-    val lyrics by lyricManager.lyricData.collectAsStateWithLifecycle()
-    val track = metadata
-    val lyricKey = track?.lyricStorageKey()
-    LaunchedEffect(lyricManager, lyricKey) {
-        if (track != null && playerConnection.player.currentMediaItem?.metadata?.lyricStorageKey() == lyricKey) {
-            lyricManager.loadLyrics(track)
-        }
+    val loadState by lyricManager.state.collectAsStateWithLifecycle()
+    val song = loadState.song
+    val fontScale by rememberPreference(FloatingLyricsFontScaleKey, 1f)
+    LaunchedEffect(lyricManager, metadata) {
+        metadata?.let(lyricManager::loadLyrics)
     }
     LaunchedEffect(context, isPlaying) {
         (context as? Activity)?.setPictureInPictureParams(floatingLyricsPipParams(context, isPlaying))
     }
-    val waiting = stringResource(R.string.lyrics_waiting)
-    val loading = remember(waiting) { createDefaultLyricData(waiting, source = LyricSource.Loading) }
-    val lyricData = lyrics.takeIf { lyricKey != null && lyricManager.songId == lyricKey } ?: loading
+    val positionMs by produceState(0L, playerConnection.player, isPlaying) {
+        while (true) {
+            value = playerConnection.player.currentPosition.coerceAtLeast(0L)
+            delay(if (isPlaying) 100L else 500L)
+        }
+    }
+    val line = song?.currentLineText(positionMs)
 
     val backdrop = rememberLayerBackdrop()
     Box(Modifier.fillMaxSize()) {
         FluidBackground(
-            imageUrl = track?.coverUrl,
-            trackRef = track?.trackRef,
+            imageUrl = metadata?.coverUrl,
+            trackRef = metadata?.trackRef,
             beatMeter = playerConnection.service.beatMeter,
             isPlaying = isPlaying,
             backdrop = backdrop,
             behindLyrics = true,
         )
-        LyricScreen(
-            lyricData = lyricData,
-            modifier = Modifier.fillMaxSize(),
-            playerConnection = playerConnection,
-            onClick = {},
-            onLongClick = {},
-            controlsVisible = false,
-            floatingLyrics = true,
+        Text(
+            text = line?.takeIf(String::isNotBlank) ?: stringResource(R.string.lyrics_waiting),
+            color = Color.White,
+            fontSize = (18f * fontScale.coerceIn(.75f, 1.35f)).sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
         )
     }
 }
+
+private fun LyricSong.currentLineText(positionMs: Long): String? =
+    lines.lastOrNull { it.begin <= positionMs }
+        ?.main
+        ?.let { voice -> voice.text.ifBlank { voice.tokens.joinToString("") { it.text } } }
+        ?.takeIf(String::isNotBlank)
