@@ -252,7 +252,9 @@ internal fun SourceFeedNoteCard(
     loading: Boolean,
     onClick: () -> Unit,
 ) {
-    val hasCaption = !card.eyebrow.isNullOrBlank() || !card.detail.isNullOrBlank()
+    // A recommendation card carries its description in detail; an editorial tagline fills the same line.
+    val body = card.detail?.takeIf(String::isNotBlank) ?: card.tagline?.takeIf(String::isNotBlank)
+    val hasCaption = !card.eyebrow.isNullOrBlank() || body != null
     Box(
         modifier = Modifier
             .size(cardWidth, cardHeight)
@@ -289,9 +291,9 @@ internal fun SourceFeedNoteCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            card.detail?.takeIf(String::isNotBlank)?.let { detail ->
+            body?.let { text ->
                 Text(
-                    detail,
+                    text,
                     color = Color.White.copy(alpha = 0.88f),
                     fontSize = 13.sp,
                     lineHeight = 17.sp,
