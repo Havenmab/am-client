@@ -278,6 +278,7 @@ dependencies {
     implementation(libs.reorderable)
 
     // 歌词组件
+    implementation(project(":lyrics"))
     implementation(libs.lyrics.core)
     implementation(libs.lyrics.ui)
     implementation(libs.provider)
