@@ -56,8 +56,9 @@ internal fun artworkTemplate(url: String?, edgePx: Int = DEFAULT_ARTWORK_EDGE): 
     return template.replace("{w}", edge).replace("{h}", edge).replace("{f}", "jpg")
 }
 
+/** Callers pass a resource's `attributes` object, which carries `artwork` directly. */
 internal fun JsonObject?.artworkUrl(edgePx: Int = DEFAULT_ARTWORK_EDGE): String =
-    artworkTemplate(path("attributes", "artwork", "url"), edgePx)
+    artworkTemplate(path("artwork", "url"), edgePx)
 
 /** Release dates arrive as "2001", "2001-05" or a full timestamp depending on the resource. */
 internal fun releaseDateEpochMs(value: String?): Long? {
