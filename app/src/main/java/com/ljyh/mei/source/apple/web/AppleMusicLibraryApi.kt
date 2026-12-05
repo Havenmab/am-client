@@ -46,6 +46,7 @@ class AppleMusicLibraryApi @Inject constructor(
     private val http: AppleMusicHttp,
     private val mapper: AppleMusicMapper,
     private val session: WebAppleMusicSession,
+    private val editorial: AppleMusicEditorialApi,
 ) {
     /**
      * One page of a library collection.
@@ -65,16 +66,17 @@ class AppleMusicLibraryApi @Inject constructor(
     }
 
     /**
-     * Home and discover feeds; radio has no source yet.
+     * The three surfaces the web backend serves: recommendations, genres over charts, and the editorial
+     * radio tab.
      *
      * [categoryId] is a catalog genre id on [FeedKind.DISCOVER] and is ignored elsewhere: the web
-     * surface exposes no per-category variant of the home recommendations, and radio has no surface.
+     * surface exposes no per-category variant of the home recommendations, and radio has one fixed tree.
      */
     suspend fun feed(kind: FeedKind, categoryId: String?, page: PageRequest): SourceFeedPage = when (kind) {
         FeedKind.HOME -> homeFeed(page)
         FeedKind.DISCOVER -> discoverFeed(categoryId, page)
-        // No station surface is verified yet, so the host renders its own empty state for radio.
-        FeedKind.RADIO -> SourceFeedPage(emptyList())
+        // The radio tree is curated per storefront and arrives whole, so it ignores the page window.
+        FeedKind.RADIO -> editorial.radioFeed()
     }
 
     /**
