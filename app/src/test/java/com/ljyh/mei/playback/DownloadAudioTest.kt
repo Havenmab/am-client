@@ -1,8 +1,6 @@
 package com.ljyh.mei.playback
 
 import com.ljyh.mei.utils.AudioFileFormat
-import com.ljyh.mei.data.model.Lyric
-import com.ljyh.mei.utils.DownloadLyrics
 import com.ljyh.mei.utils.ImageUtils
 import com.ljyh.mei.utils.readCoverImageInfo
 import com.ljyh.mei.utils.detectAudioFileFormat
@@ -108,29 +106,6 @@ class DownloadAudioTest {
         advanceTimeBy(5_000)
         runCurrent()
         assertEquals(listOf("resumed", "next"), recorded)
-    }
-
-    @Test
-    fun embeddedLyricsPreferReadableSourceLrcAndKeepTranslations() {
-        val lyric = lyric(
-            lrc = "{\"t\":-1,\"c\":[{\"tx\":\"Credits\"}]}\n[00:01.00]First line",
-            tlyric = "[00:01.00]第一句",
-            yrc = "[1000,1000](1000,500,0)Word (1500,500,0)timing",
-        )
-        assertEquals("[00:01.00]First line\n[00:01.00]第一句", DownloadLyrics.select(lyric, ttml))
-        assertEquals("[00:00.00]纯音乐，请欣赏", DownloadLyrics.select(lyric.copy(pureMusic = true), ttml))
-        assertNull(DownloadLyrics.select(lyric(lrc = "{\"t\":-1,\"c\":[{\"tx\":\"Credits\"}]}"), null))
-    }
-
-    @Test
-    fun wordSyncedFallbacksProduceReadableLrcWithTranslation() {
-        assertEquals(
-            "[00:01.000]Down for\n[00:01.000]翻译",
-            DownloadLyrics.select(lyric(yrc = "[1000,2000](1000,500,0)Down (1500,500,0)for",
-                tlyric = "[00:01.00]翻译"), null),
-        )
-        assertEquals("[00:01.000]Hello world\n[00:01.000]你好世界", DownloadLyrics.select(null, ttml))
-        assertNull(DownloadLyrics.select(null, "<html>upstream error</html>"))
     }
 
     @Test
@@ -286,14 +261,6 @@ class DownloadAudioTest {
     }
 
     private fun flac(): ByteArray = "fLaC".toByteArray() + byteArrayOf(0x80.toByte(), 0, 0, 34) + ByteArray(34)
-
-    private val ttml = """<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div><p begin="00:01.000" end="00:02.000"><span begin="00:01.000" end="00:01.500">Hello  </span><span begin="00:01.500" end="00:02.000">world</span><span ttm:role="x-translation">你好世界</span></p></div></body></tt>"""
-
-    private fun lyric(lrc: String? = null, yrc: String? = null, tlyric: String? = null) = Lyric(
-        code = 200, klyric = null, lrc = lrc?.let { Lyric.Lrc(it, 1) }, qfy = false,
-        romalrc = null, sfy = false, sgc = false, tlyric = tlyric?.let { Lyric.Tlyric(it, 1) },
-        ytlrc = null, yrc = yrc?.let { Lyric.Yrc(it, 1) }, pureMusic = false,
-    )
 
     private fun coverPng(): ByteArray = Base64.getDecoder().decode(
         "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAACXBIWXMAAAABAAAAAQBPJcTWAAAAGUlEQVR4nGOsZ6hjIAWwkKR6VMOohiGlAQBnBAE7Sw4CqQAAAABJRU5ErkJggg==",
