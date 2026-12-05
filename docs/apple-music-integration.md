@@ -2,7 +2,14 @@
 
 状态：M0 铺路、M1 接缝骨架、以及**真实接入**（网页登录 + amp-api 读取）已落地（2026-12-05，
 分支 `feat/apple-m0-m1`）。真实播放（整首）仍等 CDM 解密路径；当前只能播 30 秒未加密预览。
-CI：run `47475907307` 绿（含 Hilt 装配与全部 web 包）。
+CI：run `47479964295` 绿（含 Hilt 装配、全部 web 包与登录路由修复）。
+
+登录路由（实测 2026-12-05，务必照抄）：
+`https://music.apple.com/login` → **302 → /{storefront} → /{storefront}/new**，落在门店首页、
+没有登录表单；正确入口是 **`/{storefront}/login`**（`/cn/login` 返回 200，且内容与 `/cn/new` 不同）。
+另外 Apple 按**出口 IP** 改门店：从中国大陆访问 `/us/login`、`/gb/login` 都会 302 到 `/cn`，
+所以 storefront 取设备地区；若仍被重定向回首页，靠「页头登录按钮 + 弹窗回放到可见 WebView」兜住；
+再不行就用登录页里的「手动粘贴 Cookie」（原始 token 或整条 Cookie 都接受）。
 
 范围：阶段 3，为 am-client 接入 Apple Music 在线音源。本地音乐、播放器、歌词视图和 UI 沿用现有实现。
 
