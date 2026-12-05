@@ -110,6 +110,7 @@ import com.ljyh.mei.constants.ThumbnailCornerRadius
 import com.ljyh.mei.ui.component.player.MiniPlayer
 import com.ljyh.mei.ui.component.player.component.FluidBackground
 import com.ljyh.mei.ui.component.player.component.LyricScreen
+import io.github.zennmn.lyrickt.LyricTypography
 import com.ljyh.mei.ui.component.player.component.PlayerControlsSection
 import com.ljyh.mei.ui.component.player.component.playerAdditiveLayer
 import com.ljyh.mei.ui.component.player.overlay.PlayerOverlayHandler
@@ -606,8 +607,13 @@ fun AppleMusicPlayer(
                                     active = active,
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(top = with(density) { lyricViewportTop.toDp() })
-                                        .padding(horizontal = AppleMusicDimensions.lyricTextInset),
+                                        .padding(top = with(density) { lyricViewportTop.toDp() }),
+                                    seekPreviewMs = stateContainer.seekPreviewMs,
+                                    bottomObstructionPx = measuredControlsHeight,
+                                    typography = LyricTypography(
+                                        leftContentInsetDp = AppleMusicDimensions.lyricTextInset.value,
+                                        rightContentInsetDp = AppleMusicDimensions.lyricTextInset.value,
+                                    ),
                                     controlsVisible = stateContainer.controlsVisible,
                                     onToggleControls = { stateContainer.controlsVisible = it },
                                     controlsTapContainer = { playerCoordinates },
@@ -789,6 +795,7 @@ fun AppleMusicPlayer(
                                 controlSpacing = with(density) { controlGap.toDp() },
                                 onProgressTrackTopChanged = { progressTrackTopInRoot = it },
                                 onQualityMenuVisibilityChanged = { stateContainer.qualityMenuVisible = it },
+                                onSeekPreviewChanged = { stateContainer.seekPreviewMs = it },
                             )
                         }
                     }

@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.shapes.Capsule
 import com.ljyh.mei.ui.component.player.component.LyricScreen
+import io.github.zennmn.lyrickt.LyricTypography
 import com.ljyh.mei.ui.component.player.component.PlayerActionToolbar
 import com.ljyh.mei.ui.component.player.component.PlayerControls
 import com.ljyh.mei.ui.component.player.component.PlayerProgressSection
@@ -205,6 +206,7 @@ internal fun NarrowLandscapePlayer(
                         position = { state.sliderPosition.toLong() }, duration = { state.duration },
                         isPlaying = playing, playerConnection = state.playerConnection, horizontalPadding = 1.dp,
                         onQualityMenuVisibilityChanged = { state.qualityMenuVisible = it },
+                        onSeekPreviewChanged = { state.seekPreviewMs = it },
                     )
                     PlayerControls(
                         playerConnection = state.playerConnection, canSkipPrevious = state.canSkipPrevious.value,
@@ -258,11 +260,14 @@ internal fun NarrowLandscapePlayer(
                             controlsTapContainer = { rightCoordinates },
                             controlsHeightPx = bottomControlsHeightPx,
                             controlsAutoHideBlocked = state.qualityMenuVisible,
-                            modifier = Modifier.fillMaxSize().padding(
-                                top = titleHeight + 16.dp,
-                                start = detailHorizontalInset,
-                                end = detailHorizontalInset,
+                            seekPreviewMs = state.seekPreviewMs,
+                            // 容器高度已经扣掉底部控件，这里不需要再让出遮挡。
+                            bottomObstructionPx = 0f,
+                            typography = LyricTypography(
+                                leftContentInsetDp = detailHorizontalInset.value,
+                                rightContentInsetDp = detailHorizontalInset.value,
                             ),
+                            modifier = Modifier.fillMaxSize().padding(top = titleHeight + 16.dp),
                         )
                     },
                     queue = { selected ->

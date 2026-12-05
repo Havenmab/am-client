@@ -62,6 +62,7 @@ import com.kyant.shapes.Capsule
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.LoopPlaybackKey
 import com.ljyh.mei.ui.component.player.component.LyricScreen
+import io.github.zennmn.lyrickt.LyricTypography
 import com.ljyh.mei.ui.component.player.component.PlayerControls
 import com.ljyh.mei.ui.component.player.component.PlayerPageActionButton
 import com.ljyh.mei.ui.component.player.component.PlayerProgressSection
@@ -127,6 +128,8 @@ fun AppleMusicTabletLayout(
         val tabletHandleTopInset = AppleMusicDimensions.handleTopInset
         val tabletQueueTopInset = tabletHandleTopInset + 24.dp
         val paneWidth = (lyricStart - tabletMargin * 2).coerceAtLeast(0.dp)
+        // 宽屏按歌词栏宽度取字号，避免超宽屏上行长过长。
+        val tabletMainTextSize = ((maxWidth - tabletMargin - paneWidth).value / 15f).coerceIn(28f, 40f)
         val paneMotion = tween<androidx.compose.ui.unit.Dp>(300, easing = FastOutSlowInEasing)
         val paneOffsetTarget = if (!showDetail) {
             (maxWidth - paneWidth) / 2 - tabletMargin
@@ -231,6 +234,7 @@ fun AppleMusicTabletLayout(
                         duration = { stateContainer.duration },
                         isPlaying = isPlaying,
                         playerConnection = stateContainer.playerConnection,
+                        onSeekPreviewChanged = { stateContainer.seekPreviewMs = it },
                         horizontalPadding = 0.dp,
                         viewportBounds = controlPaneBounds,
                     )
@@ -334,6 +338,18 @@ fun AppleMusicTabletLayout(
                                 playerConnection = stateContainer.playerConnection,
                                 active = active,
                                 modifier = Modifier.fillMaxSize(),
+                                seekPreviewMs = stateContainer.seekPreviewMs,
+                                // 对齐左侧封面的垂直中心
+                                focusCenterPx = with(density) { (tabletMargin + paneWidth / 2).toPx() },
+                                typography = LyricTypography(
+                                    mainTextSizeSp = tabletMainTextSize,
+                                    backgroundTextSizeSp = tabletMainTextSize * 0.65f,
+                                    translationTextSizeSp = tabletMainTextSize * 0.6f,
+                                    pronunciationTextSizeSp = tabletMainTextSize * 0.6f,
+                                    lineSpacingDp = 24f,
+                                    leftContentInsetDp = tabletMargin.value,
+                                    rightContentInsetDp = tabletMargin.value,
+                                ),
                                 controlsVisible = stateContainer.controlsVisible,
                             )
                         },

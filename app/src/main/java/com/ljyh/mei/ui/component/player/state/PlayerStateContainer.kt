@@ -52,6 +52,10 @@ class PlayerStateContainer(
     var isDragging by mutableStateOf(false)
         internal set
 
+    /** 宿主进度条拖动中的预览位置；null 表示没有在拖动。 */
+    var seekPreviewMs by mutableStateOf<Long?>(null)
+        internal set
+
     lateinit var playbackState: State<Int>
         internal set
 
