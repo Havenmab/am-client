@@ -1,9 +1,8 @@
 # Apple Music 接入方案
 
-状态：M0 铺路与 M1 接缝骨架已落地（2026-12-05，分支 `feat/apple-m0-m1`）。CI 全绿：
-run `47470287218`（5 个功能提交）、run `47471306137`（定位按钮修复）。
-产物 `am-client-debug-feat-apple-m0-m1-2026-12-05-1114.apk`（假后端，仅用于 M1 验收）。
-M2 起的宿主侧仍待做。
+状态：M0 铺路、M1 接缝骨架、以及**真实接入**（网页登录 + amp-api 读取）已落地（2026-12-05，
+分支 `feat/apple-m0-m1`）。真实播放（整首）仍等 CDM 解密路径；当前只能播 30 秒未加密预览。
+CI：run `47475166346` 之后一轮修了 import（见 git log），以最新一次为准。
 
 范围：阶段 3，为 am-client 接入 Apple Music 在线音源。本地音乐、播放器、歌词视图和 UI 沿用现有实现。
 
@@ -187,8 +186,9 @@ interface AppleMusicSession {
 | M5 首页与互动 | `FeedCapability` 接 `SourceHomeFeedCache`；喜欢、收藏写穿 | `feed()`、`liked` / `setLiked`、`setSaved` | 首页有内容，喜欢状态与网页一致 |
 | M6 收尾 | 下载入口、缓存配额设置、补测试、文档 | — | CI 绿，真机回归 |
 
-- **M0、M1 已完成**（2026-12-05，分支 `feat/apple-m0-m1`，CI 绿，产物见 §状态）。M1 验收走的是假后端：
-  搜索、专辑、艺人、歌单、资料库、首页/发现都能取到内容；真实播放要等 M4 与接缝实现。
+- **M0、M1 已完成**；**M2 的宿主侧读取已用真实 amp-api 实现**（搜索/专辑/艺人/歌单/资料库/首页/发现/账号）。
+  真实目录验收需要先真机登录：设置 →「Apple Music」→ 登录（应用内 WebView），登录后 provider 从
+  `NEEDS_CONFIGURATION` 变 `READY`。播放仍只到 30 秒预览，整首等 M4 + CDM。
 - M0、M1 不依赖项目负责人的代码。
 - M2 之后每一项的宿主侧都可以先对着假后端做完，与项目负责人的实现并行。
 - 每个里程碑在独立 worktree 和分支上进行；代理不 push、不跑 Gradle，由负责人合并并跑 `scripts/ci.sh build`。验收以 CI 绿和真机可观测结果为准。
