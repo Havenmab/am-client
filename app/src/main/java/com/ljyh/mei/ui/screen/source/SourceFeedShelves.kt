@@ -78,7 +78,7 @@ internal fun SourceFeedSectionHeader(
     if (section.title.isBlank()) return
     val seeAll = section.seeAll
     val chevron = LocalGlassColors.current.tertiaryContent
-    val open = remember(seeAll, onSeeAll) {
+    val open: (() -> Unit)? = remember(seeAll, onSeeAll) {
         if (seeAll == null) null else ({ onSeeAll(seeAll) })
     }
     val rowModifier = Modifier
@@ -214,9 +214,10 @@ internal fun SourceFeedFeatureRow(
                     .width(cardWidth)
                     .clip(ShelfWideShape)
                     .homeArtworkBorder(ShelfWideShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .background(MaterialTheme.colorScheme.surface)
                     .clickable(interactionSource = null, indication = null) { onOpen(card) },
             ) {
+                // Station logos are drawn on white, so the artwork area stays on the card surface.
                 Box(Modifier.fillMaxWidth().aspectRatio(1.5f).padding(16.dp)) {
                     AsyncImage(
                         model = card.iconUrl.takeIf(String::isNotBlank)
@@ -226,7 +227,12 @@ internal fun SourceFeedFeatureRow(
                         contentScale = ContentScale.Fit,
                     )
                 }
-                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
                     card.eyebrow?.takeIf(String::isNotBlank)?.let { eyebrow ->
                         Text(
                             eyebrow,
