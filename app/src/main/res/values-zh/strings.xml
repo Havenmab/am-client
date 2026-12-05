@@ -1281,4 +1281,8 @@
     <string name="apple_music_login_hint">请在下方页面使用 Apple ID 登录，应用只在本机保存登录得到的会话凭据。</string>
     <string name="apple_music_login_close">关闭</string>
     <string name="apple_music_login_error">保存 Apple Music 登录状态失败，请重新登录。</string>
+    <string name="apple_music_login_reload">重新加载</string>
+    <string name="apple_music_login_manual">手动粘贴 Cookie</string>
+    <string name="apple_music_login_manual_hint">media-user-token=…</string>
+    <string name="apple_music_login_manual_save">用 Cookie 登录</string>
 </resources>

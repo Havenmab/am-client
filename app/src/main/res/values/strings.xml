@@ -1286,4 +1286,8 @@
     <string name="apple_music_login_hint">Sign in with your Apple ID in the page below. This app keeps only the resulting session token, on this device.</string>
     <string name="apple_music_login_close">Close</string>
     <string name="apple_music_login_error">Couldn’t store the Apple Music session. Sign in again.</string>
+    <string name="apple_music_login_reload">Reload</string>
+    <string name="apple_music_login_manual">Paste session cookie</string>
+    <string name="apple_music_login_manual_hint">media-user-token=…</string>
+    <string name="apple_music_login_manual_save">Sign in with cookie</string>
 </resources>

@@ -263,7 +263,12 @@ internal const val APPLE_MUSIC_ORIGIN = "https://music.apple.com"
 internal const val APPLE_MUSIC_USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
     "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15"
 internal const val APPLE_API_ORIGIN = "https://amp-api.music.apple.com"
-internal const val LOGIN_URL = "https://music.apple.com/login"
+/**
+ * The sign-in route is storefront scoped: \"/login\" without a storefront answers 302 -> /{storefront},
+ * which lands the WebView on the storefront home page with no form at all.
+ */
+internal fun appleMusicLoginUrl(storefront: String): String =
+    APPLE_MUSIC_ORIGIN + "/" + storefront.trim().lowercase(java.util.Locale.ROOT) + "/login"
 
 private const val API_HOST = "amp-api.music.apple.com"
 private const val HTTPS_PORT = 443
