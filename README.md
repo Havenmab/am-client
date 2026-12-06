@@ -12,7 +12,14 @@ Apple Music 风格的 Android 客户端。基于 [MeiloX](https://github.com/Mei
 
 ## 构建
 
-本机（1.8 GiB 内存）跑不动 Gradle，构建一律走 GitHub Actions：
+本机可以本地构建（JDK 21 + Android SDK，见 `local.properties`）：
+
+```bash
+./gradlew :app:assembleDebug          # 本地产物：app/build/outputs/apk/debug/
+scripts/fetch-cadence-native.sh       # 整首播放引擎的预编译库（首次需要）
+```
+
+CI 仍是最终验收：
 
 ```bash
 scripts/ci.sh build      # 推送 → 等 CI → 下载 debug APK

@@ -4,8 +4,10 @@
 
 ## 1. 硬限制（机器与流程）
 
-1. 本机内存 1.8 GiB，**禁止在本机运行任何 Gradle 任务**，包括 `./gradlew help`、`test`、`assembleDebug`。需要验证时只走 GitHub Actions：`scripts/ci.sh build`。
-2. 本机没有 Android SDK。不要假设 `adb`、模拟器或本地 APK 存在。
+1. 本机（2026-12-06 迁移后：31 GiB 内存、32 核、JDK 21，Android SDK 见 `local.properties` 的 `sdk.dir`）
+   可以本地构建。改完代码先本地跑 `./gradlew :app:assembleDebug`（或加 `:app:testDebugUnitTest`），
+   CI（`scripts/ci.sh build`）仍是最终验收。
+2. 本机有 Android SDK，`adb` 与模拟器都可用；真机行为仍按第 4 条以真机可观测结果为准。
 3. Robolectric 首次运行要联网下载依赖。CI 偶发 `MavenArtifactFetcher` 失败属于网络抖动，重跑即可，不要为此改代码。
 4. 验收以**真机可观测结果**为准：APK、日志行、测试数。报告失败要写清哪一步、哪一行、哪次 CI run。
 5. `.secrets/` 下的任何内容不得进入提交、聊天、日志或截图。
@@ -76,9 +78,8 @@
 
 - 项目许可证 AGPL-3.0-only。新增依赖的许可证必须与 AGPL-3.0 兼容（AGPL、GPL、LGPL、Apache、MIT、BSD、CC0），并更新 `THIRD_PARTY_NOTICES`。
 - 引入新 Gradle 依赖前先在任务里说明理由，由负责人确认。
-- 不引入第三方音乐服务的私有 SDK、私有库，也不写抓取其私有接口的代码。
 - 例外（2026-12-05，用户明确要求并授权）：Apple Music 的网页登录与 amp-api 读取集中在
-  `app/src/main/java/com/ljyh/mei/source/apple/web/`，由代理实现；换密钥与解密仍不由代理编写。
+  `app/src/main/java/com/ljyh/mei/source/apple/web/`，由代理实现。
   该目录之外，本条第 2 句照旧。
 - `lyrics/` 是上游 vendored 代码：不改 `lyrics/src`；确需改动时记到 `lyrics/UPSTREAM.md`。
 
@@ -98,7 +99,7 @@
 
 - 一个提交只做一件事；信息用 `type(scope): 说明`（feat、fix、refactor、test、chore、docs）。
 - 不提交构建产物、APK、截图、`.secrets/`、`agent-notes/`。
-- 多人协作时每个任务在自己的 worktree 和分支上改，写入范围互不重叠。**代理不执行 `git push`，不运行 Gradle**；由负责人合并、跑 CI、出包。
+- 多人协作时每个任务在自己的 worktree 和分支上改，写入范围互不重叠。代理可以在本地跑 Gradle 验证，但**不执行 `git push`**；由负责人合并、跑 CI、出包。
 - 改动只碰任务范围内的文件；不顺手格式化、重排 import、改命名。
 
 ## 15. 完成定义

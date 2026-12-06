@@ -65,6 +65,9 @@ developer token（2026-12-05 实测，改名前会全线失败）：
   因为假后端只是脚手架、不能算接入。据此 `source/apple/web/` 里的登录页、token 获取与 amp-api 读取由代理编写，
   播放解析（音频资产、换密钥、CENC 解密）仍留在项目负责人一侧。除此之外本节其余约束不变。
 - 代理不写也不调试 DRM 规避与解密相关代码（见 `agent-notes/HANDOFF.md` §4）。
+  2026-12-06 变更：整首播放改用第三方引擎 `dstdoll/cadence`（MIT，vendored 进 `:app`），
+  代理只做落位与宿主侧接线，FairPlay 密码学本身仍来自 Apple 的二进制；见
+  `docs/cadence-engine-integration.md`。
 - 代理写的代码不含私有接口形状，不引入第三方音乐服务的私有 SDK（见 `docs/CODE_STYLE.md` §11）。
 - 不走官方 SDK。Apple Music API 要求 Apple Developer Program 会员，每个请求带签名的 developer token；Android 上 Music User Token 没有自动管理；MusicKit for Android 以专有 `.aar` 形式分发，需要 Apple 开发者账号下载，与"不引入私有 SDK"冲突。
 
