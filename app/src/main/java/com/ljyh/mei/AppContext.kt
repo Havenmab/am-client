@@ -17,8 +17,11 @@ import com.ljyh.mei.constants.ImageCacheLimitMbKey
 import com.ljyh.mei.utils.dataStore
 import com.ljyh.mei.utils.log.FileLoggingTree
 import dagger.hilt.android.HiltAndroidApp
+import okhttp3.ConnectionPool
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+import com.ljyh.mei.utils.network.PreferredEdgeDns
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.CoroutineScope
@@ -63,6 +66,7 @@ class AppContext : Application(), SingletonImageLoader.Factory {
         @JvmStatic
         lateinit var instance: AppContext
 
+        private const val SLOW_IMAGE_MS = 1_000L
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
@@ -72,8 +76,27 @@ class AppContext : Application(), SingletonImageLoader.Factory {
                 .build()
             chain.proceed(newRequest)
         }
+        // Only the slow ones are logged: a stalled cover is invisible otherwise, and the log stays readable.
+        // The elapsed time is the wait for the response head, which is where a stalled handshake shows.
+        val timingInterceptor = Interceptor { chain ->
+            val startedAt = System.nanoTime()
+            try {
+                chain.proceed(chain.request())
+            } finally {
+                val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
+                if (elapsedMs >= SLOW_IMAGE_MS) Timber.tag("ImageNet").d("%s in %dms", chain.request().url.host, elapsedMs)
+            }
+        }
         val okHttpClient = OkHttpClient.Builder()
             .addInterceptor(headerInterceptor)
+            .addInterceptor(timingInterceptor)
+            // A node that stalls during the handshake is given a few seconds and then dropped for the next
+            // address; the CDN pool is kept alive longer so a good connection is reused across screens.
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(10, 10, TimeUnit.MINUTES))
+            .dns(PreferredEdgeDns())
             .build()
 
         return ImageLoader.Builder(this)

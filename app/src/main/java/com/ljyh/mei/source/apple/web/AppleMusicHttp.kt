@@ -55,7 +55,9 @@ class AppleMusicHttp @Inject constructor(
         .writeTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .proxy(Proxy.NO_PROXY)
         .dns(publicAddressDns)
-        .retryOnConnectionFailure(false)
+        // A connect or handshake timeout on one address is retried on the next one. These are reads, and
+        // a stalled edge node otherwise costs the full timeout before the request fails.
+        .retryOnConnectionFailure(true)
         // A redirect is a new socket, so the allow-list has to be enforced per hop and not per call.
         .addNetworkInterceptor { chain ->
             val url = chain.request().url
@@ -153,13 +155,14 @@ class AppleMusicHttp @Inject constructor(
         if (requiresUserToken(url) && mediaUserToken == null) {
             throw SourceException(SourceErrorCode.AUTH_REQUIRED, "Apple Music sign-in is required")
         }
+        val startedAt = System.nanoTime()
         var developerTokenValue = developerToken.token()
         val first = exchange(buildRequest(url, method, body, developerTokenValue, mediaUserToken))
-        if (first.code != HTTP_UNAUTHORIZED) return interpret(url, method, first)
+        if (first.code != HTTP_UNAUTHORIZED) return interpret(url, method, first, startedAt)
         Timber.tag(TAG).d("Apple Music rejected the developer token; retrying once (%s)",
             tokenPresence(developerTokenValue))
         developerTokenValue = developerToken.refresh()
-        return interpret(url, method, exchange(buildRequest(url, method, body, developerTokenValue, mediaUserToken)))
+        return interpret(url, method, exchange(buildRequest(url, method, body, developerTokenValue, mediaUserToken)), startedAt)
     }
 
     private fun buildRequest(
@@ -259,10 +262,11 @@ class AppleMusicHttp @Inject constructor(
         }
 
     /** Messages carry the status code only: a response body is remote data, not host copy. */
-    private fun interpret(url: HttpUrl, method: String, raw: RawResponse): JsonObject {
-        // Path and query only: they carry no credential, and without them a rejected endpoint leaves no
-        // trace in the diagnostic log at all.
-        Timber.tag(TAG).d("%s %s?%s -> %d", method, url.encodedPath, url.encodedQuery, raw.code)
+    private fun interpret(url: HttpUrl, method: String, raw: RawResponse, startedAt: Long): JsonObject {
+        // Path, query and elapsed time only: they carry no credential, and without them neither a rejected
+        // endpoint nor a slow one leaves a trace in the diagnostic log.
+        val elapsedMs = (System.nanoTime() - startedAt) / NANOS_PER_MILLI
+        Timber.tag(TAG).d("%s %s?%s -> %d in %dms", method, url.encodedPath, url.encodedQuery, raw.code, elapsedMs)
         return when {
             raw.code in 200..299 -> parse(raw.text)
             raw.code == HTTP_UNAUTHORIZED || raw.code == HTTP_FORBIDDEN -> throw SourceException(
@@ -324,6 +328,7 @@ private const val MAX_RESPONSE_BYTES = 8L * 1024L * 1024L
 private const val MAX_PATH_LENGTH = 4096
 private const val MAX_QUERY_KEY_LENGTH = 64
 private const val MAX_QUERY_VALUE_LENGTH = 2048
+private const val NANOS_PER_MILLI = 1_000_000L
 private const val HTTP_UNAUTHORIZED = 401
 private const val HTTP_FORBIDDEN = 403
 private const val HTTP_NOT_FOUND = 404

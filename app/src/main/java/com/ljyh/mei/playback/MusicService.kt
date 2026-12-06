@@ -1664,7 +1664,10 @@ class MusicService : MediaLibraryService(),
             ?: MusicQuality.EXHIGH.text
         val job = scope.launch {
             try {
+                val startedAt = System.nanoTime()
                 capability.preparePlayback(ref, quality) { }
+                Timber.tag("MusicService").d("full-track preparation ready for %s in %dms", ref.trackId,
+                    (System.nanoTime() - startedAt) / 1_000_000L)
                 // The start path may have given up before the download finished. Once the resource is ready
                 // the same entry is playable, so the source is rebuilt instead of leaving the error on screen.
                 if (player.currentMediaItem?.mediaId == mediaId && player.playerError != null) {

@@ -191,6 +191,13 @@ class SourceContentViewModel @Inject constructor(
                             }
                             return@account
                         }
+                        // A first visit shows the cached page and refreshes underneath; a pull to refresh or a
+                        // reload after an edit goes straight to the network so the stale copy never flashes back.
+                        // It is the same snapshot the offline path restores, so only the timing changes: the
+                        // first paint no longer waits for the network, and a failed refresh keeps the page.
+                        if (!sameOwner && !refreshing && requested.canCacheSnapshot() && provider?.status == SourceStatus.READY) {
+                            restoreCachedPage(requested, provider, token)
+                        }
                         load(requested, id, token, append = false, refresh = refreshing, forceAccountRefresh = refreshing)
                         // Home originally publishes the complete recommendation feed, including later modules.
                         if (requested is SourceContentRequest.Feed && requested.kind == FeedKind.HOME) {
@@ -398,28 +405,40 @@ class SourceContentViewModel @Inject constructor(
                         hasMore = collection.hasMore, nextCursor = collection.nextCursor, likedPlaylist = likedPlaylist)
                 }
                 is SourceContentRequest.Detail -> when (val ref = requested.ref) {
-                    is PlaylistRef -> {
-                        val refreshedTracks = if (page.refresh && !append) router.playlistTracks(ref, page) else null
+                    is PlaylistRef -> coroutineScope {
+                        // The header and the first page of tracks are independent reads, so they go out
+                        // together instead of one after the other.
+                        val pendingTracks = async { router.playlistTracks(ref, page) }
                         val info = if (append) (previous.detail as? SourceItem.PlaylistItem)?.playlist ?: router.playlist(ref) else router.playlist(ref)
                         currentCoroutineContext().ensureActive()
-                        if (token != generation || !sameOwner(boundProvider, previous)) return
+                        if (token != generation || !sameOwner(boundProvider, previous)) {
+                            pendingTracks.cancel()
+                            // The page check after this block drops the result; the tracks read is not awaited.
+                            return@coroutineScope previous
+                        }
                         if (!append) mutableState.value = state.value.copy(title = info.title, artworkUrl = info.artworkUrl,
                             description = info.description, detail = SourceItem.PlaylistItem(info))
-                        val tracks = refreshedTracks ?: router.playlistTracks(ref, page)
+                        val tracks = pendingTracks.await()
                         received = tracks.items.size
                         incomingRefs = tracks.items.map { it.ref }
                         previous.copy(title = info.title, artworkUrl = info.artworkUrl, description = info.description,
                             detail = SourceItem.PlaylistItem(info), items = mergeTrackItems(previous.items, tracks.items, append),
                             hasMore = tracks.hasMore, nextCursor = tracks.nextCursor)
                     }
-                    is AlbumRef -> {
-                        val refreshedTracks = if (page.refresh && !append) router.albumTracks(ref, page) else null
+                    is AlbumRef -> coroutineScope {
+                        // The header and the first page of tracks are independent reads, so they go out
+                        // together instead of one after the other.
+                        val pendingTracks = async { router.albumTracks(ref, page) }
                         val info = if (append) (previous.detail as? SourceItem.AlbumItem)?.album ?: router.album(ref) else router.album(ref)
                         currentCoroutineContext().ensureActive()
-                        if (token != generation || !sameOwner(boundProvider, previous)) return
+                        if (token != generation || !sameOwner(boundProvider, previous)) {
+                            pendingTracks.cancel()
+                            // The page check after this block drops the result; the tracks read is not awaited.
+                            return@coroutineScope previous
+                        }
                         if (!append) mutableState.value = state.value.copy(title = info.title, artworkUrl = info.artworkUrl,
                             description = info.description, detail = SourceItem.AlbumItem(info))
-                        val tracks = refreshedTracks ?: router.albumTracks(ref, page)
+                        val tracks = pendingTracks.await()
                         received = tracks.items.size
                         incomingRefs = tracks.items.map { it.ref }
                         previous.copy(title = info.title, artworkUrl = info.artworkUrl, description = info.description,
@@ -580,11 +599,16 @@ class SourceContentViewModel @Inject constructor(
                 current.copy(items = items)
             }
             is SourceContentRequest.Detail -> {
-                val playlist = cached.sections.firstOrNull()?.items?.singleOrNull() as? SourceItem.PlaylistItem ?: return false
+                val detail = cached.sections.firstOrNull()?.items?.singleOrNull() ?: return false
                 val tracks = cached.sections.getOrNull(1)?.items ?: return false
-                if (playlist.ref != requested.ref || tracks.any { it !is SourceItem.TrackItem }) return false
-                current.copy(title = playlist.title, artworkUrl = playlist.artworkUrl, description = playlist.playlist.description,
-                    detail = playlist, items = tracks)
+                if (detail.ref != requested.ref || tracks.any { it !is SourceItem.TrackItem }) return false
+                val description = when (detail) {
+                    is SourceItem.PlaylistItem -> detail.playlist.description
+                    is SourceItem.AlbumItem -> detail.album.description
+                    else -> return false
+                }
+                current.copy(title = detail.title, artworkUrl = detail.artworkUrl, description = description,
+                    detail = detail, items = tracks)
             }
             else -> return false
         }
@@ -1180,7 +1204,11 @@ private fun SourceContentRequest?.providerId(preferred: String): String = when (
 
 private fun SourceContentRequest.librarySnapshotKey(): String? = when (this) {
     is SourceContentRequest.Library -> collection.operation
-    is SourceContentRequest.Detail -> (ref as? PlaylistRef)?.let { "playlist:${it.playlistId}" }
+    is SourceContentRequest.Detail -> when (val ref = ref) {
+        is PlaylistRef -> "playlist:${ref.playlistId}"
+        is AlbumRef -> "album:${ref.albumId}"
+        else -> null
+    }
     else -> null
 }
 
