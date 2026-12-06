@@ -212,6 +212,7 @@ interface AppleMusicSession {
   在那之前 `availableQualities` 只报 `standard`。因为预览只是一次 HTTPS 往返，
   `AppleMusicProvider.resolve` 在就绪表为空时会内联取一次（仍受 resolver 的 12 秒超时约束）；
   真正的整首 `prepare` 必须留在 `preparePlayback` 里，不许挪进解析路径。
+- **整首播放的接缝契约与宿主侧接线**见 `docs/full-track-playback.md`（2026-12-06）。
 
 ## 6. 里程碑
 
