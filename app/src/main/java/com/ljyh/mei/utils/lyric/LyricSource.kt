@@ -3,7 +3,7 @@ package com.ljyh.mei.utils.lyric
 /**
  * 歌词来源。按 [priority] 升序尝试，取第一个命中的。
  *
- * 默认集合里只有 amll-ttml-db。Apple Music 官方源由使用者自己实现并以 priority 0 注册：
+ * 默认集合是 Apple Music 官方源（priority 0）和 amll-ttml-db（priority 10）。再加一个来源：
  * 实现本接口后，在 `LyricSourceModule` 里加一个 `@IntoSet` 绑定即可。
  */
 interface LyricSource {
