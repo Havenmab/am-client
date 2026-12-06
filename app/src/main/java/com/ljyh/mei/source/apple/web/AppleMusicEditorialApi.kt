@@ -244,7 +244,7 @@ class AppleMusicEditorialApi @Inject constructor(
                 id = stationId,
                 // A station that plays one continuous programme titles every event after itself.
                 title = onAir.text("title")?.takeIf { it != stationName } ?: stationName,
-                artworkUrl = AppleMusicFeedCards.templateUrl(attributes.child("artwork")),
+                artworkUrl = AppleMusicFeedCards.templateUrl(attributes.child("artwork"), ON_AIR_ARTWORK_EDGE),
                 iconUrl = AppleMusicFeedCards.templateUrl(tile.child("attributes").child("stationGlyph"), GLYPH_EDGE),
                 target = SourceFeedTarget.Station(stationId),
                 detail = onAir.child("description").text("standard")
@@ -401,6 +401,8 @@ class AppleMusicEditorialApi @Inject constructor(
         const val SESSIONS_SHELF = "Apple Music Sessions"
         /** The glyph is a 136x88 mark drawn at roughly 40dp; twice that is already sharp. */
         const val GLYPH_EDGE = 240
+        /** The card crops a 4:1 cover down to 1.5:1, so the cover is fetched wide enough to stay sharp. */
+        const val ON_AIR_ARTWORK_EDGE = 2400
         val RADIO_TAB_ORDER = listOf("subscriber", "nonsubscriber", "optout", "legacy")
         /** The browse and music groupings publish one untokened tab, so any tab is the right one. */
         val NO_TAB_ORDER = emptyList<String>()

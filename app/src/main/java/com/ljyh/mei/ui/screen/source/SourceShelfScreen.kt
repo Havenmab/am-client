@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -52,6 +53,7 @@ import com.ljyh.mei.ui.component.utils.rememberDeviceInfo
 import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.navigation.MeiloXPinnedPage
+import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 
 /**
@@ -118,6 +120,7 @@ internal fun SourceShelfScreen(
                         bottom = padding.calculateBottomPadding() + HomeSectionSpacing,
                     ),
                 ) {
+                    if (section.title.isNotBlank()) item { SourceShelfHeader(section.title) }
                     item {
                         SourceFeedRowList(
                             cards = cards,
@@ -139,6 +142,9 @@ internal fun SourceShelfScreen(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
+                    if (section.title.isNotBlank()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) { SourceShelfHeader(section.title) }
+                    }
                     items(cards, key = { it.id }) { card ->
                         SourceShelfCell(card, wide, onClick = { openCard(card) })
                     }
@@ -152,6 +158,17 @@ internal fun SourceShelfScreen(
             else -> SourceShelfMessage(emptyText, padding)
         }
     }
+}
+
+/** The pinned page only names itself once its list scrolls under the bar, so the shelf says it here. */
+@Composable
+private fun SourceShelfHeader(title: String) {
+    Text(
+        title,
+        style = IosTypography.largeTitle,
+        color = LocalGlassColors.current.content,
+        modifier = Modifier.padding(bottom = 4.dp),
+    )
 }
 
 @Composable

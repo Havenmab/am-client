@@ -220,11 +220,15 @@ internal fun SourceFeedFeatureRow(
                 // Station logos are drawn on white, so the artwork area stays on the card surface.
                 Box(Modifier.fillMaxWidth().aspectRatio(1.5f).padding(16.dp)) {
                     AsyncImage(
-                        model = card.iconUrl.takeIf(String::isNotBlank)
-                            ?: card.artworkUrl.takeIf(String::isNotBlank),
+                        // The station glyph is a white mark meant for a dark surface, so the cover wins
+                        // whenever the station published one.
+                        model = card.artworkUrl.takeIf(String::isNotBlank)
+                            ?: card.iconUrl.takeIf(String::isNotBlank),
                         contentDescription = null,
                         modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Fit,
+                        // A station cover is a wide banner with its logo in the middle: cropping its sides
+                        // is what makes the logo fill the card the way the original does.
+                        contentScale = if (card.target is SourceFeedTarget.Station) ContentScale.Crop else ContentScale.Fit,
                     )
                 }
                 Column(
