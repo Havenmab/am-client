@@ -150,11 +150,19 @@ internal class AppleStreamResolver(
  * thread until that segment is decrypted and stored (the player reads on its own thread, so this is
  * where streaming gets its back-pressure).
  */
-/** Runs a blocking segment read so it can be bounded; one thread per open data source is plenty. */
+/** Runs a blocking engine call so it can be bounded; one thread per open data source is plenty. */
 private val READ_EXECUTOR = java.util.concurrent.Executors.newCachedThreadPool { runnable ->
     Thread(runnable, "apple-stream-read").apply { isDaemon = true }
 }
 private const val READ_TIMEOUT_SECONDS = 20L
+
+/** Opening resolves the playlist, fetches the init segment and warms the keys, so it needs a bound too. */
+private const val OPEN_TIMEOUT_SECONDS = 30L
+
+/** The first reads are where a stall shows up, so they are logged; later ones would only be noise. */
+private const val LOGGED_READS = 8
+
+private const val STREAM_TAG = "AppleMusicEngine"
 
 @OptIn(UnstableApi::class)
 internal class AppleStreamDataSource(
@@ -165,16 +173,28 @@ internal class AppleStreamDataSource(
     private var reader: ClearStreamReader? = null
     private var remaining = 0L
     private var opened = false
+    private var trackId = ""
+    private var position = 0L
+    private var reads = 0
 
     override fun open(dataSpec: DataSpec): Long {
         uri = dataSpec.uri
         transferInitializing(dataSpec)
         val text = dataSpec.uri.toString()
-        val trackId = AppleStreaming.trackIdOf(text)
+        val id = AppleStreaming.trackIdOf(text)
             ?: throw IOException("Not a streaming URI: $text")
         val quality = dataSpec.uri.getQueryParameter("q").orEmpty().ifBlank { "exhigh" }
-        val stream = cache.stream(trackId, using = resolverFor(quality))
+        val started = System.currentTimeMillis()
+        // Without a bound and a log line here, a stall in the engine is invisible: the loader thread waits
+        // and the player only ever reports buffered=0.
+        val stream = try {
+            bounded(OPEN_TIMEOUT_SECONDS, "open") { cache.stream(id, using = resolverFor(quality)) }
+        } catch (failed: IOException) {
+            Timber.tag(STREAM_TAG).w(failed, "stream open failed track=%s quality=%s", id, quality)
+            throw failed
+        }
         val total = stream.layout.totalSize
+        if (total <= 0L) throw IOException("Stream layout of $id is empty")
         if (dataSpec.position > total) {
             throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
         }
@@ -185,8 +205,16 @@ internal class AppleStreamDataSource(
             minOf(dataSpec.length, available)
         }
         reader = ClearStreamReader(stream, dataSpec.position)
+        trackId = id
+        position = dataSpec.position
+        reads = 0
         opened = true
         transferStarted(dataSpec)
+        Timber.tag(STREAM_TAG).d(
+            "stream open track=%s quality=%s position=%d length=%d total=%d segments=%d cached=%d in %dms",
+            id, quality, dataSpec.position, dataSpec.length, total, stream.segmentCount,
+            stream.cachedSegments(), System.currentTimeMillis() - started,
+        )
         return remaining
     }
 
@@ -195,19 +223,27 @@ internal class AppleStreamDataSource(
         if (remaining == 0L) return C.RESULT_END_OF_INPUT
         val reader = reader ?: return C.RESULT_END_OF_INPUT
         val want = minOf(length.toLong(), remaining).toInt()
+        val started = System.currentTimeMillis()
         // A read that needs an unseen segment fetches and decrypts it right here. When that work wedges
         // (a licence exchange that never answers, a segment that never arrives) the loader thread would
         // block forever and the player only reports "stuck", so the read itself is bounded and fails.
-        val task = READ_EXECUTOR.submit(Callable { reader.read(buffer, offset, want) })
         val count = try {
-            task.get(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        } catch (timeout: TimeoutException) {
-            task.cancel(true)
-            throw IOException("Segment read timed out after ${READ_TIMEOUT_SECONDS}s")
-        } catch (failed: ExecutionException) {
-            throw (failed.cause as? IOException) ?: IOException("Segment read failed", failed.cause)
+            bounded(READ_TIMEOUT_SECONDS, "read") { reader.read(buffer, offset, want) }
+        } catch (failed: IOException) {
+            Timber.tag(STREAM_TAG).w(failed, "stream read failed track=%s position=%d want=%d", trackId, position, want)
+            throw failed
         }
         if (count < 0) return C.RESULT_END_OF_INPUT
+        // Zero bytes for a non-zero request makes the extractor retry forever without progress.
+        if (count == 0) throw IOException("Stream reader returned no bytes at $position for $want requested")
+        if (reads < LOGGED_READS) {
+            Timber.tag(STREAM_TAG).d(
+                "stream read #%d track=%s position=%d want=%d got=%d in %dms",
+                reads + 1, trackId, position, want, count, System.currentTimeMillis() - started,
+            )
+        }
+        reads++
+        position += count
         remaining -= count
         bytesTransferred(count)
         return count
@@ -222,7 +258,21 @@ internal class AppleStreamDataSource(
         if (opened) {
             opened = false
             transferEnded()
+            Timber.tag(STREAM_TAG).d("stream close track=%s reads=%d position=%d", trackId, reads, position)
         }
+    }
+}
+
+/** Bounds one blocking engine call and turns its failures into IO errors the player can report. */
+private fun <T> bounded(timeoutSeconds: Long, what: String, block: () -> T): T {
+    val task = READ_EXECUTOR.submit(Callable { block() })
+    return try {
+        task.get(timeoutSeconds, TimeUnit.SECONDS)
+    } catch (timeout: TimeoutException) {
+        task.cancel(true)
+        throw IOException("Stream $what timed out after ${timeoutSeconds}s")
+    } catch (failed: ExecutionException) {
+        throw (failed.cause as? IOException) ?: IOException("Stream $what failed", failed.cause)
     }
 }
 
