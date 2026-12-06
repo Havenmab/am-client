@@ -242,6 +242,10 @@ class MusicService : MediaLibraryService(),
     @Inject
     lateinit var appleStreaming: com.ljyh.mei.source.apple.engine.AppleStreaming
 
+    /** Opens Apple Music tracks in that cache before the player asks for them. */
+    @Inject
+    lateinit var appleStreamWarmer: com.ljyh.mei.source.apple.AppleStreamWarmer
+
     private val playbackFailures = PlaybackFailureTracker()
     private var failureProgressJob: Job? = null
     private var sourceRecoveryJob: Job? = null
@@ -1557,6 +1561,7 @@ class MusicService : MediaLibraryService(),
         playbackSnapshotJob?.cancel()
         artistLogoPrefetchJob?.cancel()
         automaticCachePlayback.reset()
+        appleStreamWarmer.cancelAll()
         persistPlaybackSnapshotBlocking()
         CacheManager.release()
         mediaSession.release()
@@ -1647,6 +1652,26 @@ class MusicService : MediaLibraryService(),
         val next = player.currentMediaItemIndex + 1
         if (next in 0 until player.mediaItemCount) {
             player.getMediaItemAt(next)?.mediaId?.let(::prepareFullTrack)
+        }
+        warmAppleStreams()
+    }
+
+    /**
+     * Opens the current, next and previous Apple Music tracks in the engine's stream cache, so the
+     * player's own open finds the playlist, the keys and the first segment already there.
+     */
+    private fun warmAppleStreams() {
+        scope.launch {
+            val quality = context.dataStore[MusicQualityKey]?.let(::normalizePlaybackQuality)
+                ?: MusicQuality.EXHIGH.text
+            val index = player.currentMediaItemIndex
+            fun appleTrackAt(offset: Int): String? = (index + offset)
+                .takeIf { it in 0 until player.mediaItemCount }
+                ?.let { player.getMediaItemAt(it)?.mediaId }
+                ?.let { mediaId -> TrackRefCodec.decode(mediaId) }
+                ?.takeIf { ref -> ref.providerId == ProviderIds.APPLE_MUSIC && ref.trackId.all { it in '0'..'9' } }
+                ?.trackId
+            appleStreamWarmer.setWindow(appleTrackAt(0), appleTrackAt(1), appleTrackAt(-1), quality)
         }
     }
 
@@ -2067,8 +2092,12 @@ class MusicService : MediaLibraryService(),
         private const val PLAYBACK_SNAPSHOT_DEBOUNCE_MS = 500L
         private const val MAX_SOURCE_RECOVERY_ATTEMPTS = 1
         private const val MAX_TEMPORARY_RECOVERY_ATTEMPTS = 2
-        /** How many tracks may be downloading and decrypting at once (current plus a short prefetch chain). */
-        private const val MAX_PREPARATIONS = 1
+        /**
+         * How many tracks may be preparing at once. One was not enough: preparing the next track cancelled
+         * the current one, and the player's own open then cancelled the next one, so neither ever finished
+         * ahead of time. Three leaves room for the current track, the next one and the previous one.
+         */
+        private const val MAX_PREPARATIONS = 3
         private const val TEMPORARY_RECOVERY_DELAY_MS = 1_000L
         private const val STUCK_BUFFERING_TIMEOUT_MS = 30_000
         private const val PLAYBACK_SNAPSHOT_INTERVAL_MS = 5_000L

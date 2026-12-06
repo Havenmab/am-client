@@ -293,6 +293,16 @@ interface AppleMusicSession {
 - 歌曲资源自带 `attributes.hasLyrics`，资料库歌曲也有。`Track.hasLyrics` → `MediaMetadata.hasLyrics` → `LyricManager`：切歌时来源判定没歌词，歌词页立刻收起、展开按钮置灰；有歌词或来源不知道时，歌词页先显示加载圈，加载完没有歌词同样收起。
 - 账号没登录时官方歌词接口不可用，会落到 amll-ttml-db。
 
+### 7.10 起播预热（2026-12-06）
+
+官方 Android 客户端（7.0.3）的做法：自定义 `PlayerLoadControl`（起播缓冲 5 s、最小/最大 50 s），`shouldContinueLoading` 在缓冲不足 300 s 时继续向后两个 period 预读，`shouldPrepareNextPeriodForCaching` 在当前 period 不再读网络时提前准备下一首；`PlaybackQueueMediaSource.prepareMediaSourceUpstream` 在条目入队时就 prepare 它的媒体源；播放列表数据里带首段用的 prefetch key。
+
+宿主侧对应改动：
+
+- `MAX_PREPARATIONS` 从 1 改成 3。原来的值会让准备下一首取消当前那首，播放器打开当前那首时又取消下一首，两边互相取消，谁也准备不完。
+- 新增 `AppleStreamWarmer`：切歌时把当前、下一首、上一首在引擎的流缓存里打开并读出第一段，播放器的 data source 随后复用同一份缓存。
+- 引擎侧待办（不在宿主改）：`prepare` 和流打开时各请求一次目录歌曲，起播路径上重复；`StreamCache.setWindow`（预取下一首 30 s、上一首 15 s、补齐整首、裁剪缓存）宿主没有调用，因为它的默认 resolver 变体键和宿主音质不一致。
+
 ## 8. 待定事项
 
 1. 项目负责人的实现放哪：**已定**——同一模块的 `source/apple/`，实现 `AppleMusicBackend`/
