@@ -402,7 +402,7 @@ internal fun SourceFeedSectionContent(
         SourceFeedSectionHeader(section, onSeeAll)
         if (section.layout == SourceFeedLayout.HERO && section.cards.isNotEmpty()) {
             val cardKeys = remember(section.cards) { section.cards.map { it.id } }
-            HomeRecommendationRow(cardKeys) { index ->
+            HomeRecommendationRow(cardKeys) { index, active ->
                 val card = section.cards[index]
                 val ref = (card.target as? SourceFeedTarget.Content)?.ref
                 val track = ref?.let { tracks.firstOrNull { track -> track.ref == it } }
@@ -421,6 +421,7 @@ internal fun SourceFeedSectionContent(
                         cardWidth = heroWidth,
                         cardHeight = heroHeight,
                         loading = loadingCard == card.id,
+                        active = active,
                         onClick = cardClick,
                     )
                 } else {
@@ -442,7 +443,7 @@ internal fun SourceFeedSectionContent(
             val itemKeys = remember(section.items) {
                 section.items.map { "${it.ref.providerId}:${it.ref.type.wireName}:${it.ref.contentId}" }
             }
-            HomeRecommendationRow(itemKeys) { index ->
+            HomeRecommendationRow(itemKeys) { index, _ ->
                 val value = section.items[index]
                 val track = (value as? SourceItem.TrackItem)?.track
                 val alternateVersion = trackAlternateVersionAction(track?.ref, value.title, track?.hasAlternateVersion == true)

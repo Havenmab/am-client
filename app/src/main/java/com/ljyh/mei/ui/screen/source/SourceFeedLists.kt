@@ -254,6 +254,7 @@ internal fun SourceFeedNoteCard(
     cardWidth: Dp,
     cardHeight: Dp,
     loading: Boolean,
+    active: Boolean = false,
     onClick: () -> Unit,
 ) {
     if (card.artworkAspect?.let { it in SQUARE_COVER_ASPECT } == true) {
@@ -280,6 +281,10 @@ internal fun SourceFeedNoteCard(
             model = card.artworkUrl.takeIf(String::isNotBlank),
             modifier = Modifier.matchParentSize(),
         )
+        val motionUrl = card.motionUrl
+        if (active && motionUrl != null && !loading) {
+            SourceFeedMotionCover(motionUrl, Modifier.matchParentSize())
+        }
         if (hasCaption) {
             Box(
                 Modifier

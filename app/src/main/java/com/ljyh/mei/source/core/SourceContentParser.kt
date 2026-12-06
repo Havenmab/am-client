@@ -157,7 +157,13 @@ internal class SourceContentParser(
             optionalArray(value, "coverCaptions", 10).map { string(it, 1000, allowEmpty = true) },
             optionalText(value, "detail", 1000), titleMaxLines,
             optionalText(value, "eyebrow", 1000), optionalText(value, "tagline", 1000),
-            optionalFloat(value, "artworkAspect"))
+            optionalFloat(value, "artworkAspect"), motionUrl(value))
+    }
+
+    /** A clip is only ever fetched from an https page, so the payload cannot point one anywhere else. */
+    private fun motionUrl(value: JsonObject): String? = optionalText(value, "motionUrl", 8192)?.takeIf { url ->
+        val uri = try { java.net.URI(url) } catch (_: java.net.URISyntaxException) { invalid() }
+        uri.scheme == "https" && !uri.host.isNullOrEmpty()
     }
 
     private fun targetOf(raw: JsonObject): SourceFeedTarget = when (text(raw, "kind", 30)) {

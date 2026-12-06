@@ -276,8 +276,9 @@ class AppleMusicLibraryApi @Inject constructor(
         // Only this endpoint localizes its titles; the editorial pills come from the storefront editors.
         "l" to feedLanguage(),
         // Without this the featured shelf only carries each resource's own cover; with it every station,
-        // playlist and album brings the tall artwork the shelf is designed around.
-        "extend" to EDITORIAL_ARTWORK,
+        // playlist and album brings the tall artwork the shelf is designed around, and stations also bring
+        // the moving version of it.
+        "extend" to "$EDITORIAL_ARTWORK,$EDITORIAL_VIDEO",
     )
 
     /** This endpoint accepts only the +HH:MM form here; minutes or a zone name are rejected. */
@@ -351,11 +352,14 @@ class AppleMusicLibraryApi @Inject constructor(
         val cards = contents.mapNotNull { resource ->
             val meta = resource.child("meta")
             val attributes = resource.child("attributes")
-            // A square cover is the album kind: it stays whole on top of the card and the strip under it is
-            // filled from its own bottom edge. Everything else is drawn at the card's shape.
-            val sourceAspect = AppleMusicFeedCards.aspectOf(attributes.child("artwork"))
-            val square = sourceAspect != null && sourceAspect in HERO_SQUARE_ASPECT
-            val artwork = if (square) attributes.child("artwork") else heroArtwork(resource)
+            val editorial = heroArtwork(resource)
+            val source = attributes.child("artwork")
+            // The shelf is designed around the tall editorial image, so that wins whenever the source
+            // published one. Without it a square cover stays whole on top of the card and the strip under
+            // it is filled from its own bottom edge; a wide banner is cropped to the card's shape.
+            val sourceAspect = AppleMusicFeedCards.aspectOf(source)
+            val square = editorial == null && sourceAspect != null && sourceAspect in HERO_SQUARE_ASPECT
+            val artwork = editorial ?: source
             AppleMusicFeedCards.recommendation(
                 resource = resource,
                 coverUrl = if (square) {
@@ -364,6 +368,8 @@ class AppleMusicLibraryApi @Inject constructor(
                     AppleMusicFeedCards.templateUrl(artwork, HERO_CARD_WIDTH_PX, HERO_CARD_HEIGHT_PX)
                 },
                 aspect = if (square) 1f else HERO_CARD_ASPECT,
+                motionUrl = if (square) null else attributes.child("editorialVideo")
+                    .child("motionTallVideo3x4").text("video"),
                 reason = meta.child("reason").text("stringForDisplay"),
                 detail = meta.child("subtitle").text("stringForDisplay"),
             )
@@ -373,8 +379,8 @@ class AppleMusicLibraryApi @Inject constructor(
     }
 
     /**
-     * The tall editorial image the featured shelf is designed around: station and playlist covers are wide
-     * banners, and only this image is drawn at the card's shape. A resource without one keeps its cover.
+     * The tall editorial image the featured shelf is designed around, or null when the source published
+     * none. Station and playlist covers are wide banners, and only this image has the card's shape.
      */
     private fun heroArtwork(resource: JsonObject): JsonObject? {
         val attributes = resource.child("attributes")
@@ -385,7 +391,6 @@ class AppleMusicLibraryApi @Inject constructor(
             ?: motion?.get("motionTallVideo3x4").objectOrNull()?.child("previewFrame")
             ?: motion?.get("motionDetailTall").objectOrNull()?.child("previewFrame")
             ?: editorial?.get("superHeroWide").objectOrNull()
-            ?: attributes.child("artwork")
     }
 
     /**
@@ -686,6 +691,7 @@ class AppleMusicLibraryApi @Inject constructor(
         const val PLATFORM_WEB = "web"
         const val PRIMARY_CONTENT = "primary-content"
         const val EDITORIAL_ARTWORK = "editorialArtwork"
+        const val EDITORIAL_VIDEO = "editorialVideo"
         const val KIND_CONCERTS = "concerts-for-you"
         const val DISPLAY_NOTES_HERO = "MusicNotesHeroShelf"
         const val TYPE_STATIONS = "stations"

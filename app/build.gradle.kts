@@ -215,6 +215,8 @@ dependencies {
     implementation(libs.miuix.ui.android)
     implementation(libs.androidx.navigation3.runtime)
     implementation(libs.media3)
+    // The featured cards play Apple's moving covers, which are HLS streams.
+    implementation(libs.media3.hls)
     implementation(libs.media3.session)
     implementation(libs.media3.okhttp)
     implementation(libs.annotations)

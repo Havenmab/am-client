@@ -18,12 +18,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.ljyh.mei.constants.*
 import com.ljyh.mei.ui.component.utils.rememberDeviceInfo
@@ -34,9 +39,14 @@ import io.github.neoruaa.glasmio.scaffold.glasmioHorizontalEdgeToEdge
 import kotlin.math.abs
 import kotlin.math.sign
 
-/** All home providers share the original eager recommendation row and its edge-aware snapping. */
+/**
+ * All home providers share the original eager recommendation row and its edge-aware snapping.
+ *
+ * [content] is told whether its card is the one the reader is looking at: the leftmost card that is fully
+ * on screen. A moving cover only plays on that card.
+ */
 @Composable
-internal fun HomeRecommendationRow(keys: List<String>, content: @Composable (Int) -> Unit) {
+internal fun HomeRecommendationRow(keys: List<String>, content: @Composable (Int, Boolean) -> Unit) {
     val landscape = rememberDeviceInfo().isLandscape
     val width = if (landscape) RecommendCardWidth else PortraitRecommendCardWidth
     val height = if (landscape) RecommendCardHeight else PortraitRecommendCardHeight
@@ -46,14 +56,35 @@ internal fun HomeRecommendationRow(keys: List<String>, content: @Composable (Int
     val contentPadding = glasmioHorizontalContentPadding(
         androidx.compose.foundation.layout.PaddingValues(horizontal = HomeRowHorizontalPadding),
     )
+    val density = LocalDensity.current
+    var viewportWidth by remember { mutableIntStateOf(0) }
+    val startPadding = with(density) { contentPadding.calculateLeftPadding(LayoutDirection.Ltr).roundToPx() }
+    val cardPx = with(density) { width.roundToPx() }
+    val stride = with(density) { (width + spacing).roundToPx() }
+    val activeIndex = remember(scrollState.value, viewportWidth, keys.size, startPadding, cardPx, stride) {
+        var best = 0
+        var bestVisible = -1
+        for (index in keys.indices) {
+            val left = startPadding + index * stride - scrollState.value
+            val visible = (minOf(left + cardPx, viewportWidth) - maxOf(left, 0)).coerceAtLeast(0)
+            if (visible > bestVisible + 1) {
+                best = index
+                bestVisible = visible
+            }
+        }
+        best
+    }
     // The row is at least one card tall and grows for the caption a featured card adds below its artwork.
     Row(Modifier.fillMaxWidth().swipeBackExcluded().heightIn(min = height)
         .glasmioHorizontalEdgeToEdge()
+        .onSizeChanged { viewportWidth = it.width }
         .horizontalScroll(scrollState, flingBehavior = fling),
         verticalAlignment = Alignment.Top) {
         // Keep both the original card spacing and the hardware safe area inside the scroll range.
         Row(Modifier.padding(contentPadding), horizontalArrangement = Arrangement.spacedBy(spacing)) {
-            keys.forEachIndexed { index, itemKey -> key(itemKey) { content(index) } }
+            keys.forEachIndexed { index, itemKey ->
+                key(itemKey) { content(index, index == activeIndex) }
+            }
         }
     }
 }

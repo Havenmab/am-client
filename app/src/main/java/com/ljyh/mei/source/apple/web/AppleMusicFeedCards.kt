@@ -127,6 +127,7 @@ internal object AppleMusicFeedCards {
         tagline: String? = null,
         coverUrl: String? = null,
         aspect: Float? = null,
+        motionUrl: String? = null,
     ): SourceFeedCard? {
         val id = contentId(resource) ?: return null
         val type = resource.text("type")
@@ -147,6 +148,7 @@ internal object AppleMusicFeedCards {
                 eyebrow = reason,
                 tagline = tagline,
                 artworkAspect = aspect,
+                motionUrl = httpsUrl(motionUrl),
             )
             TYPE_ALBUMS, TYPE_LIBRARY_ALBUMS -> SourceFeedCard(
                 id = id,
@@ -158,6 +160,7 @@ internal object AppleMusicFeedCards {
                 eyebrow = reason,
                 tagline = tagline,
                 artworkAspect = aspect,
+                motionUrl = httpsUrl(motionUrl),
             )
             TYPE_PLAYLISTS, TYPE_LIBRARY_PLAYLISTS -> SourceFeedCard(
                 id = id,
@@ -169,6 +172,7 @@ internal object AppleMusicFeedCards {
                 eyebrow = reason,
                 tagline = tagline,
                 artworkAspect = aspect,
+                motionUrl = httpsUrl(motionUrl),
             )
             // An editorial item is a marketing card: it has no playable resource, only a web page.
             TYPE_EDITORIAL_ITEMS -> SourceFeedCard(
@@ -181,6 +185,7 @@ internal object AppleMusicFeedCards {
                 eyebrow = reason ?: notes.text("tagline"),
                 tagline = tagline,
                 artworkAspect = aspect,
+                motionUrl = httpsUrl(motionUrl),
             )
             else -> null
         }

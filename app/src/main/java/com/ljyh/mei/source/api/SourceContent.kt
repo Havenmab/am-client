@@ -129,6 +129,8 @@ data class SourceFeedCard(
     val tagline: String? = null,
     /** Width ÷ height of the image at [artworkUrl]; null when the source did not publish one. */
     val artworkAspect: Float? = null,
+    /** A short clip that plays over the artwork, always https; null when the source has none. */
+    val motionUrl: String? = null,
 )
 data class SourceFeedSection(
     val id: String, val title: String, val layout: SourceFeedLayout, val items: List<SourceItem>,
