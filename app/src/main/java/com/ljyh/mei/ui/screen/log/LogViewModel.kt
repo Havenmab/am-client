@@ -44,11 +44,17 @@ class LogViewModel @Inject constructor(
             val context = getApplication<Application>()
             val logDir = File(context.filesDir, "app_logs")
             val crashDir = File(context.filesDir, "crash_logs")
+            // The engine keeps its redacted log and the previous run's native crash lines in folders of
+            // its own; without them a playback failure that ends the process cannot be explained.
+            val engineDir = File(context.filesDir, "logs")
+            val engineCrashDir = context.getExternalFilesDir("logs")
 
             val files = mutableListOf<File>()
             // 安全检查文件夹是否存在
             if (logDir.exists()) files.addAll(logDir.listFiles() ?: emptyArray())
             if (crashDir.exists()) files.addAll(crashDir.listFiles() ?: emptyArray())
+            files.addAll(logFilesIn(engineDir))
+            files.addAll(logFilesIn(engineCrashDir))
 
             // 按最后修改时间降序排列（最新的在最上面）
             files.sortByDescending { it.lastModified() }
@@ -56,6 +62,9 @@ class LogViewModel @Inject constructor(
             _logFiles.value = files
         }
     }
+
+    private fun logFilesIn(dir: File?): List<File> =
+        dir?.listFiles()?.filter { it.isFile && it.name.endsWith(".log") }.orEmpty()
 
     /**
      * 读取文件内容
@@ -118,6 +127,8 @@ class LogViewModel @Inject constructor(
     fun clearAllLogs() {
         viewModelScope.launch(Dispatchers.IO) {
             _logFiles.value.forEach {
+                // The engine's own logs stay: they are the only record of a native crash.
+                if (it.parentFile?.name == "logs") return@forEach
                 try { it.delete() } catch (e: Exception) { e.printStackTrace() }
             }
             loadLogFiles() // 刷新列表

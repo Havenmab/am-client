@@ -3,4 +3,7 @@
     <!-- 对应 context.filesDir -->
     <files-path name="app_logs" path="app_logs/" />
     <files-path name="crash_logs" path="crash_logs/" />
+    <!-- 引擎日志与 native 崩溃记录，诊断日志页分享用 -->
+    <files-path name="engine_logs" path="logs/" />
+    <external-files-path name="engine_crash_logs" path="logs/" />
 </paths>

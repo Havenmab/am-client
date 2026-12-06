@@ -101,7 +101,7 @@ fun LogFileItem(
     secondaryTextColor: Color,
     onClick: () -> Unit
 ) {
-    val isCrash = file.name.startsWith("crash")
+    val isCrash = file.name.contains("crash")
     val date = Date(file.lastModified())
     val locale = LocalConfiguration.current.locales[0]
     val format = remember(locale) { SimpleDateFormat("MM-dd HH:mm:ss", locale) }
