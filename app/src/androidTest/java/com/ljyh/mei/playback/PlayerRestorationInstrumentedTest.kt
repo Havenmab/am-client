@@ -61,9 +61,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
+import org.junit.ClassRule
 import org.junit.Rule
+import org.junit.rules.TestRule
 import org.junit.Test
+import org.junit.runner.Description
 import org.junit.runner.RunWith
+import org.junit.runners.model.Statement
 
 /** Real playback and UI checks restricted to an explicitly opted-in, isolated application. */
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -79,8 +83,6 @@ class PlayerRestorationInstrumentedTest {
 
     @Before
     fun prepareIsolatedPausedPlayback() {
-        assumeTrue(InstrumentationRegistry.getArguments().getString("issue62Restoration") == "true")
-        assumeTrue(context.packageName == "com.neoruaa.meilox.issue62")
         val connected = CountDownLatch(1)
         val reference = AtomicReference<MusicService?>()
         val binding = object : ServiceConnection {
@@ -136,7 +138,7 @@ class PlayerRestorationInstrumentedTest {
                 }
                 if (keepFixture) {
                     val persistence = PlaybackPersistence(context)
-                    val snapshot = onMain { persistence.capture(service.player, service.queueTitle, false) }
+                    val snapshot = onMain { persistence.capture(service.player, service.queueTitle) }
                     runBlocking(Dispatchers.IO) { persistence.save(snapshot) }
                 } else {
                     runBlocking(Dispatchers.IO) { service.songRepository.deleteById(FIXTURE_ID) }
@@ -397,7 +399,22 @@ class PlayerRestorationInstrumentedTest {
     }
 
     companion object {
+        // 先于 Activity 规则判定 opt-in：不满足时整个类直接跳过，不会在别的包上启动 MainActivity。
+        @JvmField @ClassRule val optIn = OptInRule()
+
         private const val FIXTURE_ID = "local_620001"
         private const val TITLE = "Issue 62 recovery"
+    }
+}
+
+class OptInRule : TestRule {
+    override fun apply(base: Statement, description: Description): Statement = object : Statement() {
+        override fun evaluate() {
+            assumeTrue(InstrumentationRegistry.getArguments().getString("issue62Restoration") == "true")
+            assumeTrue(
+                InstrumentationRegistry.getInstrumentation().targetContext.packageName == "com.neoruaa.meilox.issue62"
+            )
+            base.evaluate()
+        }
     }
 }

@@ -790,7 +790,7 @@ class AppleMusicTitleRenderingTest {
                     order.map { PhoneQueueEntry(it.toString(), MediaItem.Builder().build(), it) },
                     current.value.toString(),
                     state.layoutInfo.visibleItemsInfo.associate { it.key.toString() to it.offset.toFloat() },
-                    state.layoutInfo.viewportEndOffset.toFloat(), rowHeight, gap, null, false, 0f,
+                    state.layoutInfo.viewportEndOffset.toFloat(), rowHeight, gap,
                 ).headerTop(height, 0f)
                 // Match the player event: preserve old geometry before publishing the new queue.
                 anchor.update(track.toString(), true, order.getOrNull(next - 1)?.toString(), gap,
@@ -815,7 +815,7 @@ class AppleMusicTitleRenderingTest {
                         QueueRowsSnapshot(
                             entries, current.value.toString(),
                             layout.visibleItemsInfo.associate { it.key.toString() to it.offset.toFloat() },
-                            layout.viewportEndOffset.toFloat(), rowHeight, gap, null, false, 0f,
+                            layout.viewportEndOffset.toFloat(), rowHeight, gap,
                         ).headerTop(height, 0f)
                     }
                 }) {

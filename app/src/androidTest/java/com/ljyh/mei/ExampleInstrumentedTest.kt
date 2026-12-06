@@ -21,7 +21,8 @@ class ExampleInstrumentedTest {
     fun useAppContext() {
         // Context of the app under test.
         val appContext = InstrumentationRegistry.getInstrumentation().targetContext
-        assertEquals("com.neoruaa.meilox", appContext.packageName)
+        // 隔离测试用 com.havenmab.amclient.test，正式包是 com.havenmab.amclient。
+        assertTrue(appContext.packageName.startsWith("com.havenmab.amclient"))
 
         val result=isWithinSameDayWindow(1736518123739)
         println(result)
