@@ -50,7 +50,7 @@ class AppleMusicEditorialApi @Inject constructor(
      * the stores it has not curated; the caller then keeps its chart fallback.
      */
     suspend fun browseEditorialCards(): List<SourceFeedCard> {
-        val node = groupingChildren(BROWSE_NAME, NO_TAB_ORDER).firstOrNull() ?: return emptyList()
+        val node = groupingChildren(BROWSE_NAME, NO_TAB_ORDER, BROWSE_EXTEND).firstOrNull() ?: return emptyList()
         return node.relationship("children").mapNotNull(::editorialCard)
     }
 
@@ -68,33 +68,29 @@ class AppleMusicEditorialApi @Inject constructor(
     /**
      * One editorial tile.
      *
-     * A tile either wraps a playlist or links to a store page; the badge is the label above the title and
-     * the playlist publishes one short line that the original page prints over the artwork.
+     * Only a tile that opens a playlist is published: the original page shows no tile whose only
+     * destination is an iTunes Store page. The badge is the label above the title and the playlist
+     * publishes one short line that the original page prints over the artwork.
+     *
+     * The cover is a wide banner, never the playlist's square cover: most tiles carry their own, and the
+     * rest take the playlist's hero banner. Either way it is asked for at the card's 16:9 shape so the
+     * server crops it to fit instead of the card cropping the middle out of a square.
      */
     private fun editorialCard(tile: JsonObject): SourceFeedCard? {
         val tileId = tile.text("id") ?: return null
         val attributes = tile.child("attributes")
-        val content = tile.relationship("contents").firstOrNull()
-        // 317 tiles carry no artwork of their own, so the wrapped playlist supplies the image.
-        val artwork = attributes.child("artwork") ?: content?.child("attributes")?.child("artwork")
-        if (content != null) {
-            val card = AppleMusicFeedCards.recommendation(
-                resource = content,
-                artwork = artwork,
-                reason = attributes.text("designBadge") ?: attributes.text("designTag"),
-                tagline = content.child("attributes").child("editorialNotes").text("short"),
-            ) ?: return null
-            return card.copy(id = tileId)
-        }
-        val url = AppleMusicFeedCards.httpsUrl(attributes.child("link").text("url")) ?: return null
-        return SourceFeedCard(
-            id = tileId,
-            title = attributes.text("designTag") ?: attributes.child("link").text("label") ?: return null,
-            artworkUrl = AppleMusicFeedCards.templateUrl(artwork),
-            subtitle = attributes.child("link").text("label").orEmpty(),
-            target = SourceFeedTarget.ExternalUrl(url),
-            eyebrow = attributes.text("designBadge"),
-        )
+        val content = tile.relationship("contents").firstOrNull() ?: return null
+        val contentAttributes = content.child("attributes")
+        val banner = attributes.child("artwork")
+            ?: contentAttributes.child("editorialArtwork").child("subscriptionHero")
+            ?: contentAttributes.child("artwork")
+        val card = AppleMusicFeedCards.recommendation(
+            resource = content,
+            coverUrl = AppleMusicFeedCards.templateUrl(banner, TILE_WIDTH_PX, TILE_HEIGHT_PX),
+            reason = attributes.text("designBadge") ?: attributes.text("designTag"),
+            tagline = contentAttributes.child("editorialNotes").text("short"),
+        ) ?: return null
+        return card.copy(id = tileId)
     }
 
     private fun musicShelf(node: JsonObject, usedIds: MutableSet<String>): SourceFeedSection? {
@@ -180,10 +176,14 @@ class AppleMusicEditorialApi @Inject constructor(
      * the one the paid app shows, so it wins and the others are only fallbacks for a storefront that does
      * not serve it.
      */
-    private suspend fun groupingChildren(name: String, tabOrder: List<String>): List<JsonObject> {
+    private suspend fun groupingChildren(
+        name: String,
+        tabOrder: List<String>,
+        extra: Map<String, String> = emptyMap(),
+    ): List<JsonObject> {
         val response = http.get(
             GROUPINGS_PATH.format(http.storefront()),
-            EDITORIAL_PARAMS + mapOf("name" to name),
+            EDITORIAL_PARAMS + mapOf("name" to name) + extra,
         )
         val grouping = response.children("data").firstOrNull()
             ?: throw SourceException(SourceErrorCode.INVALID_RESPONSE, "Apple Music returned no editorial grouping")
@@ -406,6 +406,11 @@ class AppleMusicEditorialApi @Inject constructor(
         val RADIO_TAB_ORDER = listOf("subscriber", "nonsubscriber", "optout", "legacy")
         /** The browse and music groupings publish one untokened tab, so any tab is the right one. */
         val NO_TAB_ORDER = emptyList<String>()
+        /** Without this a tile's playlist only carries its square cover, not the banner the tile shows. */
+        val BROWSE_EXTEND = mapOf("extend" to "editorialArtwork")
+        /** The discover tile is 16:9, so the banner is fetched at that shape and cropped by the server. */
+        const val TILE_WIDTH_PX = 1280
+        const val TILE_HEIGHT_PX = 720
         /** No shelf prints more than a row's worth of cards; the payloads ship exactly twenty. */
         const val MAX_SHELF_ITEMS = 30
         val CLOCK: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
