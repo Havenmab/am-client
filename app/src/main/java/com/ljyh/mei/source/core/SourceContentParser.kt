@@ -156,7 +156,8 @@ internal class SourceContentParser(
             optionalText(value, "subtitle", 1000).orEmpty(), artwork(value, "iconUrl"), target,
             optionalArray(value, "coverCaptions", 10).map { string(it, 1000, allowEmpty = true) },
             optionalText(value, "detail", 1000), titleMaxLines,
-            optionalText(value, "eyebrow", 1000), optionalText(value, "tagline", 1000))
+            optionalText(value, "eyebrow", 1000), optionalText(value, "tagline", 1000),
+            optionalFloat(value, "artworkAspect"))
     }
 
     private fun targetOf(raw: JsonObject): SourceFeedTarget = when (text(raw, "kind", 30)) {
@@ -239,6 +240,12 @@ internal class SourceContentParser(
         catch (_: ArithmeticException) { invalid() }
     }
     private fun optionalBoolean(value: JsonObject, key: String): Boolean? = value.get(key)?.takeUnless { it.isJsonNull }?.let(::boolean)
+    private fun optionalFloat(value: JsonObject, key: String): Float? = value.get(key)?.takeUnless { it.isJsonNull }?.let {
+        if (!it.isJsonPrimitive || !it.asJsonPrimitive.isNumber) invalid()
+        val number = it.asFloat
+        if (!number.isFinite() || number < 0.1f || number > 10f) invalid()
+        number
+    }
     private fun text(value: JsonObject, key: String, max: Int, allowEmpty: Boolean = false): String = string(value.get(key) ?: invalid(), max, allowEmpty)
     private fun optionalText(value: JsonObject, key: String, max: Int): String? = value.get(key)?.takeUnless { it.isJsonNull }?.let { string(it, max, allowEmpty = true) }
     private fun optionalId(value: JsonObject, key: String): String? = optionalText(value, key, 2048)?.also { if (it.isBlank()) invalid() }

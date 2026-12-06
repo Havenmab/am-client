@@ -344,14 +344,6 @@ fun SourceFeedScreen(
                             }
                         }
                     }
-                    if (kind == FeedKind.DISCOVER && categories.isNotEmpty()) item("source-feed-categories") {
-                        sourceDiscoverCategoryGrid(
-                            categories = categories,
-                            selectedId = categoryId.orEmpty(),
-                            columns = discoverColumns,
-                            onSelect = { categoryId = it.takeIf(String::isNotEmpty) },
-                        )
-                    }
                     if (state.providerId == selectedId) {
                         if (kind == FeedKind.DISCOVER) {
                             val sections = state.sections.filter { it.layout != SourceFeedLayout.EDITORIAL }
@@ -695,113 +687,6 @@ private fun LazyListScope.sourceDiscoverItems(
             }
         }
     }
-}
-
-/** The empty id of the leading "All" tile: it is the page's unfiltered state. */
-private const val DISCOVER_ALL_CATEGORY_ID = ""
-
-/** About 1.5:1, like the original genre tiles. */
-private const val DiscoverCategoryTileAspect = 1.5f
-
-private val DiscoverCategoryTileCorner = 12.dp
-private val DiscoverCategoryTileSpacing = 10.dp
-private val DiscoverCategoryTileBorder = 2.dp
-
-/**
- * Fixed dark pairs: white tile names stay readable and one genre keeps one colour across refreshes.
- * These are the source's own brand-free surfaces, so nothing here is sampled from album artwork.
- */
-private val DiscoverCategoryGradients = listOf(
-    Color(0xFF35355F) to Color(0xFF6E3F63),
-    Color(0xFF1B3446) to Color(0xFF2E6E7A),
-    Color(0xFF47202C) to Color(0xFF8A3B44),
-    Color(0xFF23331F) to Color(0xFF4E6B3F),
-    Color(0xFF3F2B14) to Color(0xFF8A5A2B),
-    Color(0xFF2B1E4A) to Color(0xFF4B3E8C),
-    Color(0xFF123340) to Color(0xFF2C6373),
-    Color(0xFF44204A) to Color(0xFF7A2E63),
-    Color(0xFF2F2F35) to Color(0xFF5A5A66),
-    Color(0xFF1E3A5F) to Color(0xFF3C6E9F),
-)
-
-/**
- * The discover tab's genre tiles.
- *
- * A grid nested in the page would be a second scrolling layout, so the tiles are chunked into plain rows
- * that share the page's own scroll.
- */
-@Composable
-private fun sourceDiscoverCategoryGrid(
-    categories: List<SourceCategory>,
-    selectedId: String,
-    columns: Int,
-    onSelect: (String) -> Unit,
-) {
-    val allLabel = stringResource(R.string.source_feed_all_genres)
-    // "All" leads the grid and carries the empty id, so tapping it drops the genre filter again.
-    val tiles = remember(categories, allLabel) {
-        listOf(SourceCategory(DISCOVER_ALL_CATEGORY_ID, allLabel)) + categories
-    }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DiscoverCategoryTileSpacing)) {
-        tiles.chunked(columns).forEach { row ->
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(DiscoverCategoryTileSpacing),
-            ) {
-                row.forEach { category ->
-                    Box(Modifier.weight(1f)) {
-                        DiscoverCategoryTile(
-                            category = category,
-                            selected = category.id == selectedId,
-                            onClick = { onSelect(category.id) },
-                        )
-                    }
-                }
-                // A short last row keeps every tile as wide as a full row's.
-                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DiscoverCategoryTile(category: SourceCategory, selected: Boolean, onClick: () -> Unit) {
-    val brush = remember(category.id, category.title) { discoverCategoryBrush(category) }
-    val shape = remember { ContinuousRoundedRectangle(DiscoverCategoryTileCorner) }
-    val selectionBorder = if (selected) {
-        Modifier.border(DiscoverCategoryTileBorder, Color.White.copy(alpha = 0.9f), shape)
-    } else Modifier
-    Box(
-        modifier = Modifier.fillMaxWidth()
-            .aspectRatio(DiscoverCategoryTileAspect)
-            .clip(shape)
-            .background(brush)
-            .then(selectionBorder)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        contentAlignment = Alignment.BottomStart,
-    ) {
-        Text(
-            text = category.title,
-            color = Color.White,
-            style = IosTypography.headline,
-            fontWeight = FontWeight.Bold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-/**
- * The same genre always gets the same pair of colours: the palette is picked by a hash of the id (the name
- * for the "All" tile), so a refresh never reshuffles the grid.
- */
-private fun discoverCategoryBrush(category: SourceCategory): Brush {
-    val seed = category.id.ifEmpty { category.title }
-        .fold(0) { hash, character -> hash * 31 + character.code }
-    val index = (seed and Int.MAX_VALUE) % DiscoverCategoryGradients.size
-    val (start, end) = DiscoverCategoryGradients[index]
-    return Brush.linearGradient(listOf(start, end))
 }
 
 @Composable

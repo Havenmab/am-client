@@ -27,9 +27,13 @@ internal object AppleMusicFeedCards {
     internal fun contentId(resource: JsonObject): String? =
         catalogId(resource) ?: resource.text("id")?.takeIf { ID_SHAPE.matches(it) }
 
-    private fun catalogId(resource: JsonObject): String? =
-        resource.child("attributes").child("playParams").text("catalogId")?.takeIf { ID_SHAPE.matches(it) }
+    private fun catalogId(resource: JsonObject): String? {
+        val playParams = resource.child("attributes").child("playParams")
+        return playParams.text("catalogId")?.takeIf { ID_SHAPE.matches(it) }
+            // A library row the account made itself only carries its catalog identity as globalId.
+            ?: playParams.text("globalId")?.takeIf { ID_SHAPE.matches(it) }
             ?: resource.child("meta").strings("catalogIds").firstOrNull { ID_SHAPE.matches(it) }
+    }
 
     /**
      * A station card: the cover, the name, and the one line the payload prints under it (the provider, or a
@@ -121,6 +125,8 @@ internal object AppleMusicFeedCards {
         reason: String? = null,
         detail: String? = null,
         tagline: String? = null,
+        coverUrl: String? = null,
+        aspect: Float? = null,
     ): SourceFeedCard? {
         val id = contentId(resource) ?: return null
         val type = resource.text("type")
@@ -128,7 +134,9 @@ internal object AppleMusicFeedCards {
         if (type in LIBRARY_TYPES && catalogId(resource) == null) return null
         val attributes = resource.child("attributes")
         val notes = attributes.child("editorialNotes")
-        val cover = artwork?.let { templateUrl(it) } ?: attributes.artworkUrl(SQUARE_ARTWORK_EDGE)
+        val cover = coverUrl?.takeIf(String::isNotBlank)
+            ?: artwork?.let { templateUrl(it) }
+            ?: attributes.artworkUrl(SQUARE_ARTWORK_EDGE)
         return when (type) {
             TYPE_STATIONS -> SourceFeedCard(
                 id = id,
@@ -138,6 +146,7 @@ internal object AppleMusicFeedCards {
                 detail = detail,
                 eyebrow = reason,
                 tagline = tagline,
+                artworkAspect = aspect,
             )
             TYPE_ALBUMS, TYPE_LIBRARY_ALBUMS -> SourceFeedCard(
                 id = id,
@@ -148,6 +157,7 @@ internal object AppleMusicFeedCards {
                 detail = detail,
                 eyebrow = reason,
                 tagline = tagline,
+                artworkAspect = aspect,
             )
             TYPE_PLAYLISTS, TYPE_LIBRARY_PLAYLISTS -> SourceFeedCard(
                 id = id,
@@ -158,6 +168,7 @@ internal object AppleMusicFeedCards {
                 detail = detail,
                 eyebrow = reason,
                 tagline = tagline,
+                artworkAspect = aspect,
             )
             // An editorial item is a marketing card: it has no playable resource, only a web page.
             TYPE_EDITORIAL_ITEMS -> SourceFeedCard(
@@ -169,6 +180,7 @@ internal object AppleMusicFeedCards {
                 detail = detail ?: notes.text("short"),
                 eyebrow = reason ?: notes.text("tagline"),
                 tagline = tagline,
+                artworkAspect = aspect,
             )
             else -> null
         }
@@ -203,6 +215,22 @@ internal object AppleMusicFeedCards {
         }
         return template.replace("{w}", scaledWidth.toString())
             .replace("{h}", scaledHeight.toString())
+            .replace("{f}", "jpg")
+    }
+
+    /** Width ÷ height of an artwork template, or null when the payload does not publish its size. */
+    internal fun aspectOf(artwork: JsonObject?): Float? {
+        val width = artwork.integerNumber("width") ?: return null
+        val height = artwork.integerNumber("height") ?: return null
+        if (width <= 0 || height <= 0) return null
+        return width.toFloat() / height.toFloat()
+    }
+
+    /** Fills a template with an exact box, so the server crops a wide cover down to that shape. */
+    internal fun templateUrl(artwork: JsonObject?, widthPx: Int, heightPx: Int): String {
+        val template = artwork.text("url") ?: return ""
+        return template.replace("{w}", widthPx.toString())
+            .replace("{h}", heightPx.toString())
             .replace("{f}", "jpg")
     }
 

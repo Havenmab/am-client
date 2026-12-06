@@ -39,7 +39,9 @@ import com.ljyh.mei.constants.HomeRowHorizontalPadding
 import com.ljyh.mei.source.api.FeedKind
 import com.ljyh.mei.source.api.SourceFeedCard
 import com.ljyh.mei.source.api.SourceFeedTarget
+import com.ljyh.mei.ui.component.home.CardExtInfo
 import com.ljyh.mei.ui.component.home.HomeCoverImage
+import com.ljyh.mei.ui.component.home.RecommendCard
 import com.ljyh.mei.ui.component.home.homeArtworkBorder
 import com.ljyh.mei.ui.navigation.MeiNavigator
 import com.ljyh.mei.ui.screen.NavigationBuilder
@@ -241,8 +243,10 @@ internal fun SourceFeedLinkList(
 }
 
 /**
- * The 2:3 featured card of a recommendation shelf: one scrim, then the badge, title and description
- * the feed wrote onto it.
+ * The featured card of a recommendation shelf.
+ *
+ * A square cover keeps its shape on top of the card and the strip under it is filled from the cover's own
+ * bottom edge, the way the original home card does it; a cover published at the card's shape fills it.
  */
 @Composable
 internal fun SourceFeedNoteCard(
@@ -252,9 +256,19 @@ internal fun SourceFeedNoteCard(
     loading: Boolean,
     onClick: () -> Unit,
 ) {
-    // A recommendation card carries its description in detail; an editorial tagline fills the same line.
-    val body = card.detail?.takeIf(String::isNotBlank) ?: card.tagline?.takeIf(String::isNotBlank)
-    val hasCaption = !card.eyebrow.isNullOrBlank() || body != null
+    if (card.artworkAspect?.let { it in SQUARE_COVER_ASPECT } == true) {
+        RecommendCard(
+            cover = card.artworkUrl,
+            extInfo = CardExtInfo(null, ""),
+            isLoading = loading,
+            cardWidth = cardWidth,
+            cardHeight = cardHeight,
+            onClick = onClick,
+            caption = { SourceFeedHeroCaption(card, compact = true) },
+        )
+        return
+    }
+    val hasCaption = !card.eyebrow.isNullOrBlank() || !card.detail.isNullOrBlank()
     Box(
         modifier = Modifier
             .size(cardWidth, cardHeight)
@@ -279,29 +293,49 @@ internal fun SourceFeedNoteCard(
             )
         }
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(12.dp)) {
-            card.eyebrow?.takeIf(String::isNotBlank)?.let { eyebrow ->
-                Text(eyebrow, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
-            }
-            Text(
-                card.title,
-                color = Color.White,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            body?.let { text ->
-                Text(
-                    text,
-                    color = Color.White.copy(alpha = 0.88f),
-                    fontSize = 13.sp,
-                    lineHeight = 17.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            SourceFeedHeroCaption(card, compact = false)
         }
+    }
+}
+
+/** A cover within this range of width ÷ height is square, so the card keeps it whole on top. */
+private val SQUARE_COVER_ASPECT = 0.9f..1.1f
+
+/**
+ * The badge, title and blurb of a featured card.
+ *
+ * [compact] is the size that fits the strip under a square cover; the full-bleed card has room for more.
+ */
+@Composable
+private fun SourceFeedHeroCaption(card: SourceFeedCard, compact: Boolean) {
+    card.eyebrow?.takeIf(String::isNotBlank)?.let { eyebrow ->
+        Text(
+            eyebrow,
+            color = Color.White.copy(alpha = 0.9f),
+            fontSize = if (compact) 11.sp else 12.sp,
+            lineHeight = if (compact) 14.sp else 16.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    Text(
+        card.title,
+        color = Color.White,
+        fontSize = if (compact) 16.sp else 19.sp,
+        lineHeight = if (compact) 19.sp else 23.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
+    card.detail?.takeIf(String::isNotBlank)?.let { detail ->
+        Text(
+            detail,
+            color = Color.White.copy(alpha = 0.88f),
+            fontSize = if (compact) 12.sp else 13.sp,
+            lineHeight = if (compact) 15.sp else 17.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

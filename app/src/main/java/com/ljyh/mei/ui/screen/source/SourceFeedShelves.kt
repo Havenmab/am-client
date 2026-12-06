@@ -217,8 +217,8 @@ internal fun SourceFeedFeatureRow(
                     .background(MaterialTheme.colorScheme.surface)
                     .clickable(interactionSource = null, indication = null) { onOpen(card) },
             ) {
-                // Station logos are drawn on white, so the artwork area stays on the card surface.
-                Box(Modifier.fillMaxWidth().aspectRatio(1.5f).padding(16.dp)) {
+                // The cover runs to the card's own edges, the way the original draws it.
+                Box(Modifier.fillMaxWidth().aspectRatio(1.5f)) {
                     AsyncImage(
                         // The station glyph is a white mark meant for a dark surface, so the cover wins
                         // whenever the station published one.

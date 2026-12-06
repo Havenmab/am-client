@@ -12,7 +12,6 @@ import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.source.api.ProviderInstanceId
 import com.ljyh.mei.source.api.SourceAccount
 import com.ljyh.mei.source.api.SourceAccountRef
-import com.ljyh.mei.source.api.SourceCategory
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.SourceException
 import com.ljyh.mei.source.api.SourceFeedCard
@@ -86,26 +85,18 @@ class AppleMusicLibraryApi @Inject constructor(
     /**
      * Discover is the editorial strip over the storefront curated shelves.
      *
-     * The genre list rides along with the shelves instead of being its own request the host has to make
-     * first, and it is published on the first page only: a page cursor never adds genres, and a genre
-     * filter does not change them.
-     *
      * The curated shelves are best effort: a storefront that publishes no browse grouping, or a read that
-     * fails, keeps the genre tiles over charts, because a generic discover tab beats an error page. A genre
+     * fails, falls back to the charts, because a generic discover tab beats an error page. A genre
      * selection keeps that surface too, since it is the only part with a per-genre variant.
      */
     private suspend fun discoverFeed(categoryId: String?, page: PageRequest): SourceFeedPage = coroutineScope {
-        // Both requests are independent, so the grids cost one round trip instead of two. The genre list
-        // never throws (it degrades to empty), so only the charts can fail here and cancel it.
-        val categories = if (page.offset == 0) async { discoverCategories() } else null
         val curated = if (page.offset == 0 && categoryId == null) async { discoverSections() } else null
         val sections = curated?.await().orEmpty()
-        val result = if (sections.isEmpty()) {
+        if (sections.isEmpty()) {
             chartFeed(DISCOVER_CHART_TYPES, DISCOVER_PREFIX, page, genreId = categoryId)
         } else {
             SourceFeedPage(sections)
         }
-        result.copy(categories = categories?.await().orEmpty())
     }
 
     /**
@@ -131,32 +122,6 @@ class AppleMusicLibraryApi @Inject constructor(
     } catch (error: Exception) {
         Timber.tag(TAG).d("discover editorial unavailable (%s)", degradeReason(error))
         fallback
-    }
-
-    /**
-     * The genre tiles of the discover tab, in payload order.
-     *
-     * A genre is only usable when the host can both key it and name it, so an entry missing either half
-     * is dropped instead of becoming a blank tile; a repeated id is collapsed for the same reason, since
-     * the host keys its tiles by id.
-     */
-    private suspend fun discoverCategories(): List<SourceCategory> {
-        val storefront = http.storefront()
-        val response = try {
-            http.get(GENRES_PATH.format(storefront))
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            Timber.tag(TAG).d("catalog genres unavailable (%s)", degradeReason(error))
-            return emptyList()
-        }
-        val genres = response.children("data").mapNotNull { genre ->
-            val id = genre.text("id")?.takeIf(::isSafeCatalogId) ?: return@mapNotNull null
-            // The genre name has been seen both nested under attributes and inlined; both are accepted.
-            val name = genre.child("attributes").text("name") ?: genre.text("name") ?: return@mapNotNull null
-            SourceCategory(id, name)
-        }
-        return genres.distinctBy { it.id }.take(MAX_CATEGORIES)
     }
 
     /**
@@ -382,15 +347,36 @@ class AppleMusicLibraryApi @Inject constructor(
     private fun heroSection(id: String, title: String, contents: List<JsonObject>): SourceFeedSection? {
         val cards = contents.mapNotNull { resource ->
             val meta = resource.child("meta")
+            val artwork = heroArtwork(resource)
             AppleMusicFeedCards.recommendation(
                 resource = resource,
-                artwork = heroArtwork(resource),
+                coverUrl = heroCover(artwork),
+                aspect = heroCoverAspect(artwork),
                 reason = meta.child("reason").text("stringForDisplay"),
                 detail = meta.child("subtitle").text("stringForDisplay"),
             )
         }
         if (cards.isEmpty()) return null
         return SourceFeedSection(id, title, SourceFeedLayout.HERO, emptyList(), cards = cards)
+    }
+
+    /**
+     * A square cover keeps its shape on top of the card, so it is fetched as a square; any other cover is
+     * fetched at the card's own shape, which lets the server crop a wide banner down to fit it.
+     */
+    private fun heroCover(artwork: JsonObject?): String {
+        val aspect = AppleMusicFeedCards.aspectOf(artwork)
+        return if (aspect == null || aspect in HERO_SQUARE_ASPECT) {
+            AppleMusicFeedCards.templateUrl(artwork, HERO_SQUARE_EDGE)
+        } else {
+            AppleMusicFeedCards.templateUrl(artwork, HERO_CARD_WIDTH_PX, HERO_CARD_HEIGHT_PX)
+        }
+    }
+
+    /** The shape [heroCover] asked for, so the card knows whether the cover fills it or sits on top. */
+    private fun heroCoverAspect(artwork: JsonObject?): Float {
+        val aspect = AppleMusicFeedCards.aspectOf(artwork)
+        return if (aspect == null || aspect in HERO_SQUARE_ASPECT) 1f else HERO_CARD_ASPECT
     }
 
     /** Hero art is the tall editorial image; ordinary resources only carry their square cover. */
@@ -681,7 +667,6 @@ class AppleMusicLibraryApi @Inject constructor(
         const val PROFILE_PATH = "/v1/me"
         const val CATALOG_SONG_PATH = "/v1/catalog/%s/songs/%s"
         const val CHARTS_PATH = "/v1/catalog/%s/charts"
-        const val GENRES_PATH = "/v1/catalog/%s/genres"
         const val SUBSCRIPTION_META = "subscription"
         const val CHART_LIMIT = "10"
         const val PREVIEW_QUALITY = "standard"
@@ -689,10 +674,14 @@ class AppleMusicLibraryApi @Inject constructor(
         const val HTTPS_SCHEME = "https"
         const val ACCOUNT_ID_LENGTH = 16
         const val MAX_SECTION_ITEMS = 30
-        /** The host renders one tile per genre, so a drifting payload cannot grow the grid without bound. */
-        const val MAX_CATEGORIES = 60
         /** The listen-now view is the shelf set the original home page draws; the bare one loses nine. */
         const val LISTEN_NOW = "listen-now"
+        /** The featured card is three units wide and four tall; a wider cover is cropped to that shape. */
+        const val HERO_CARD_ASPECT = 0.75f
+        const val HERO_CARD_WIDTH_PX = 900
+        const val HERO_CARD_HEIGHT_PX = 1200
+        const val HERO_SQUARE_EDGE = 1200
+        val HERO_SQUARE_ASPECT = 0.9f..1.1f
         const val PLATFORM_WEB = "web"
         const val PRIMARY_CONTENT = "primary-content"
         const val KIND_CONCERTS = "concerts-for-you"

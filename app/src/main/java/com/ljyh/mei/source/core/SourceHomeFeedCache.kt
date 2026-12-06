@@ -283,7 +283,7 @@ class SourceHomeFeedCache internal constructor(
                     obj("id" to card.id, "title" to card.title, "artworkUrl" to card.artworkUrl,
                         "subtitle" to card.subtitle, "iconUrl" to card.iconUrl, "target" to target(card.target),
                         "coverCaptions" to strings(card.coverCaptions), "detail" to card.detail, "titleMaxLines" to card.titleMaxLines,
-                        "eyebrow" to card.eyebrow, "tagline" to card.tagline)
+                        "eyebrow" to card.eyebrow, "tagline" to card.tagline, "artworkAspect" to card.artworkAspect)
                 })
         }, "categories" to array(page.categories) { obj("id" to it.id, "title" to it.title) })
     }

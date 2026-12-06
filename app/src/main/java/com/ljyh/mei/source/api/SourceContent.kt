@@ -127,6 +127,8 @@ data class SourceFeedCard(
     val eyebrow: String? = null,
     /** One line overlaid on the artwork. */
     val tagline: String? = null,
+    /** Width ÷ height of the image at [artworkUrl]; null when the source did not publish one. */
+    val artworkAspect: Float? = null,
 )
 data class SourceFeedSection(
     val id: String, val title: String, val layout: SourceFeedLayout, val items: List<SourceItem>,

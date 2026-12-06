@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -84,6 +85,8 @@ fun RecommendCard(
     showAlternateVersion: Boolean = false,
     onAlternateVersionClick: (() -> Unit)? = null,
     onClick: () -> Unit = {},
+    /** Replaces the default two-line caption; it is bottom-aligned inside the strip under the cover. */
+    caption: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val coverModel = cover.takeIf { it.isNotBlank() }?.largeImage()
@@ -166,18 +169,22 @@ fun RecommendCard(
                     bottom = 16.dp,
                 ),
         ) {
-            RecommendationDescription(extInfo, showAlternateVersion, onAlternateVersionClick)
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = title.orEmpty(),
-                color = Color.White,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (caption != null) {
+                caption()
+            } else {
+                RecommendationDescription(extInfo, showAlternateVersion, onAlternateVersionClick)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = title.orEmpty(),
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
         if (isLoading) {
             MeiloXProgressIndicator(
