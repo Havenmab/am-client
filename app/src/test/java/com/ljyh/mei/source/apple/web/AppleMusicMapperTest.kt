@@ -3,11 +3,15 @@ package com.ljyh.mei.source.apple.web
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The artwork template lives under a resource's `attributes`, which is what the mapper passes. Reading
- * it one level too deep returned an empty URL for every item, so every cover rendered as a placeholder.
+ * The mapper decides which id a row opens with, and both halves of that decision have bitten before:
+ * the artwork template was read one level too deep (every cover empty), and a library row kept its own
+ * key ("p.…") because the catalog id the payload carried in its `catalog` relationship was ignored
+ * (every library album answered "no audio resource").
  */
 class AppleMusicMapperTest {
     private val mapper = AppleMusicMapper()
@@ -25,8 +29,29 @@ class AppleMusicMapperTest {
         assertEquals("", album?.artworkUrl)
     }
 
+    @Test fun libraryAlbumOpensThroughItsCatalogTwin() {
+        val album = mapper.album(gson.fromJson(LIBRARY_ALBUM_WITH_TWIN, JsonObject::class.java))
+
+        assertEquals("1440857782", album?.ref?.albumId)
+    }
+
+    @Test fun libraryAlbumKeepsItsOwnKeyWithoutACatalogIdentity() {
+        val album = mapper.album(gson.fromJson(LIBRARY_ALBUM_WITHOUT_TWIN, JsonObject::class.java))
+
+        assertEquals("p.5Yf3e7k2Q", album?.ref?.albumId)
+    }
+
+    @Test fun libraryKeyIsToldApartFromACatalogId() {
+        assertTrue(isAppleLibraryKey("p.5Yf3e7k2Q"))
+        assertTrue(isAppleLibraryKey("i.6d5B0b2b2b2b"))
+        assertFalse(isAppleLibraryKey("1440857781"))
+        assertFalse(isAppleLibraryKey("pl.f4d106fedfbd2e3b"))
+    }
+
     private companion object {
         const val TRACK = """{"id":"1440857781","type":"songs","attributes":{"name":"Song","artistName":"Artist","durationInMillis":1000,"artwork":{"url":"https://is1-ssl.mzstatic.com/image/thumb/Music/{w}x{h}bb.{f}"}}}"""
         const val ALBUM_WITHOUT_ARTWORK = """{"id":"1440857782","type":"albums","attributes":{"name":"Album"}}"""
+        const val LIBRARY_ALBUM_WITH_TWIN = """{"id":"p.5Yf3e7k2Q","type":"library-albums","attributes":{"name":"Album"},"relationships":{"catalog":{"data":[{"id":"1440857782","type":"albums"}]}}}"""
+        const val LIBRARY_ALBUM_WITHOUT_TWIN = """{"id":"p.5Yf3e7k2Q","type":"library-albums","attributes":{"name":"Album","playParams":{"id":"p.5Yf3e7k2Q","isLibrary":true,"kind":"album"}}}"""
     }
 }

@@ -19,10 +19,14 @@ import com.ljyh.mei.source.api.Track
 import com.ljyh.mei.source.api.TrackRef
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import timber.log.Timber
 
 /**
  * Catalog reads over amp-api: search plus the four detail resources.
+ *
+ * A ref whose id is a library key ("p.…", "i.…") is served from /v1/me/library instead: the catalog
+ * paths answer 404 for such a key, and a library row must still open.
  *
  * Only transport and paging live here; every payload shape is decoded by [AppleMusicMapper] so the
  * host never sees Apple's JSON (integration doc §5.3). Nothing is cached on purpose: M2 puts the small
@@ -49,11 +53,12 @@ class AppleMusicCatalogApi @Inject constructor(
     }
 
     suspend fun track(ref: TrackRef): Track? {
-        val storefront = http.storefront()
         val body = try {
             // An unusable ref is "no such song" as well: the seam allows null here, so only auth,
             // network and server trouble should reach the caller as an error.
-            val id = catalogId(ref)
+            val id = resourceId(ref)
+            if (isAppleLibraryKey(id)) return libraryTrack(ref, id)
+            val storefront = http.storefront()
             http.get("/v1/catalog/$storefront/songs/$id", mapOf("include" to "artists,albums"))
         } catch (error: SourceException) {
             if (error.code == SourceErrorCode.NOT_FOUND) return null
@@ -62,12 +67,23 @@ class AppleMusicCatalogApi @Inject constructor(
         return body.children("data").firstOrNull()?.let { mapper.track(it) }
     }
 
+    /** A library song has no catalog row under its own key, so the library row itself is the answer. */
+    private suspend fun libraryTrack(ref: TrackRef, id: String): Track? {
+        val row = try {
+            libraryRow("/v1/me/library/songs/$id")
+        } catch (error: SourceException) {
+            if (error.code == SourceErrorCode.NOT_FOUND) return null
+            throw error
+        }
+        return mapper.track(row)?.copy(ref = ref)
+    }
+
     suspend fun tracks(refs: List<TrackRef>): List<Track> {
         if (refs.isEmpty()) return emptyList()
         val ids = refs.asSequence()
             .filter { it.providerId == ProviderIds.APPLE_MUSIC }
             .map { it.contentId }
-            .filter { isCatalogId(it) }
+            .filter { isSafeId(it) && !isAppleLibraryKey(it) }
             .distinct()
             .toList()
         if (ids.isEmpty()) {
@@ -86,51 +102,75 @@ class AppleMusicCatalogApi @Inject constructor(
     }
 
     suspend fun album(ref: AlbumRef): SourceAlbumInfo {
-        val id = catalogId(ref)
-        val storefront = http.storefront()
-        val body = http.get("/v1/catalog/$storefront/albums/$id", mapOf("include" to "tracks,artists"))
-        return mapper.album(single(body)) ?: throw unmappable("album")
+        val id = resourceId(ref)
+        if (isAppleLibraryKey(id)) {
+            val row = libraryRow("/v1/me/library/albums/$id")
+            // The catalog twin describes the same album with the track count its catalog tracks match;
+            // a row without one is described by itself.
+            val resource = row.appleCatalogId()?.let { twin -> catalogOrNull { catalogAlbum(twin) } } ?: row
+            return mapper.album(resource)?.copy(ref = ref) ?: throw unmappable("album")
+        }
+        return mapper.album(catalogAlbum(id)) ?: throw unmappable("album")
     }
 
     suspend fun albumTracks(ref: AlbumRef, page: PageRequest): SourcePage<Track> {
-        val id = catalogId(ref)
+        val id = resourceId(ref)
+        if (isAppleLibraryKey(id)) {
+            val catalogId = libraryRow("/v1/me/library/albums/$id").appleCatalogId()
+            val body = catalogId?.let { twin ->
+                catalogOrNull { fetchPaged("/v1/catalog/${http.storefront()}/albums/$twin/tracks", page) }
+            } ?: fetchLibraryPaged("/v1/me/library/albums/$id/tracks", page)
+            return flatPage(body) { mapper.tracks(it) }
+        }
         val storefront = http.storefront()
         val body = fetchPaged("/v1/catalog/$storefront/albums/$id/tracks", page)
         return flatPage(body) { mapper.tracks(it) }
     }
 
+    private suspend fun catalogAlbum(id: String): JsonObject {
+        val storefront = http.storefront()
+        return single(http.get("/v1/catalog/$storefront/albums/$id", mapOf("include" to "tracks,artists")))
+    }
+
     suspend fun artist(ref: ArtistRef): SourceArtistInfo {
-        val id = catalogId(ref)
+        val id = resourceId(ref)
         val storefront = http.storefront()
         val body = http.get("/v1/catalog/$storefront/artists/$id", mapOf("include" to "albums"))
         return mapper.artist(single(body)) ?: throw unmappable("artist")
     }
 
     suspend fun artistTracks(ref: ArtistRef, page: PageRequest): SourcePage<Track> {
-        val id = catalogId(ref)
+        val id = resourceId(ref)
         val storefront = http.storefront()
         val body = fetchPaged("/v1/catalog/$storefront/artists/$id/songs", page)
         return flatPage(body) { mapper.tracks(it) }
     }
 
     suspend fun artistAlbums(ref: ArtistRef, page: PageRequest): SourcePage<SourceAlbumInfo> {
-        val id = catalogId(ref)
+        val id = resourceId(ref)
         val storefront = http.storefront()
         val body = fetchPaged("/v1/catalog/$storefront/artists/$id/albums", page)
         return flatPage(body) { mapper.albums(it) }
     }
 
     suspend fun playlist(ref: PlaylistRef): SourcePlaylist {
-        val id = catalogId(ref)
+        val id = resourceId(ref)
+        if (isAppleLibraryKey(id)) {
+            val row = libraryRow("/v1/me/library/playlists/$id")
+            return mapper.playlist(row)?.copy(ref = ref) ?: throw unmappable("playlist")
+        }
         val storefront = http.storefront()
         val body = http.get("/v1/catalog/$storefront/playlists/$id")
         return mapper.playlist(single(body)) ?: throw unmappable("playlist")
     }
 
     suspend fun playlistTracks(ref: PlaylistRef, page: PageRequest): SourcePage<Track> {
-        val id = catalogId(ref)
-        val storefront = http.storefront()
-        val body = fetchPaged("/v1/catalog/$storefront/playlists/$id/tracks", page)
+        val id = resourceId(ref)
+        val body = if (isAppleLibraryKey(id)) {
+            fetchLibraryPaged("/v1/me/library/playlists/$id/tracks", page)
+        } else {
+            fetchPaged("/v1/catalog/${http.storefront()}/playlists/$id/tracks", page)
+        }
         return flatPage(body) { rows ->
             // A playlist owned by the signed-in user interleaves library-songs with catalog songs, so
             // rows are classified by their own type instead of being assumed to be catalog songs.
@@ -152,6 +192,38 @@ class AppleMusicCatalogApi @Inject constructor(
         if (cursor != null) return http.get(cursor)
         val window = mapOf("offset" to page.offset.toString(), "limit" to page.limit.toString())
         return http.get(path, params + window)
+    }
+
+    /**
+     * One library row, with its catalog twin when the endpoint honours `include=catalog`: an include the
+     * endpoint rejects must not cost the row itself.
+     */
+    private suspend fun libraryRow(path: String): JsonObject = single(libraryBody(path, emptyMap()))
+
+    private suspend fun fetchLibraryPaged(path: String, page: PageRequest): JsonObject {
+        val cursor = page.cursor
+        if (cursor != null) return http.get(cursor)
+        val window = mapOf("offset" to page.offset.toString(), "limit" to page.limit.toString())
+        return libraryBody(path, window)
+    }
+
+    private suspend fun libraryBody(path: String, params: Map<String, String>): JsonObject = try {
+        http.get(path, params + LIBRARY_INCLUDE)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: SourceException) {
+        if (error.code != SourceErrorCode.UNAVAILABLE) throw error
+        Timber.tag(TAG).d("library include=catalog rejected, retrying bare (%s)", path)
+        http.get(path, params)
+    }
+
+    /** A catalog read that answers "gone" instead of failing, for the twin a library row points at. */
+    private suspend fun catalogOrNull(read: suspend () -> JsonObject): JsonObject? = try {
+        read()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: SourceException) {
+        if (error.code == SourceErrorCode.NOT_FOUND) null else throw error
     }
 
     /** Item-list endpoints answer `data` plus a top-level `next`; `next == null` means the last page. */
@@ -191,16 +263,16 @@ class AppleMusicCatalogApi @Inject constructor(
      * Ids are interpolated into URL paths, so they are checked first: a slash or query mark smuggled
      * into a ref would otherwise redirect the request to a different endpoint.
      */
-    private fun catalogId(ref: ContentRef): String {
+    private fun resourceId(ref: ContentRef): String {
         // Another provider's ref must never become an Apple URL; it would address an unrelated resource.
         if (ref.providerId != ProviderIds.APPLE_MUSIC) throw SourceException(SourceErrorCode.NOT_FOUND)
-        return ref.contentId.takeIf { isCatalogId(it) } ?: throw SourceException(SourceErrorCode.NOT_FOUND)
+        return ref.contentId.takeIf { isSafeId(it) } ?: throw SourceException(SourceErrorCode.NOT_FOUND)
     }
 
-    private fun isCatalogId(value: String): Boolean =
+    private fun isSafeId(value: String): Boolean =
         value.isNotEmpty() && value.length <= MAX_ID_LENGTH && value.all { isIdChar(it) }
 
-    /** Covers numeric song/album/artist ids and prefixed playlist ids (`pl.`/`p.`), nothing else. */
+    /** Covers numeric song/album/artist ids and prefixed ids (`pl.`/`p.`/`i.`), nothing else. */
     private fun isIdChar(char: Char): Boolean =
         char in 'a'..'z' || char in 'A'..'Z' || char in '0'..'9' || char == '.' || char == '_' || char == '-'
 
@@ -214,5 +286,6 @@ class AppleMusicCatalogApi @Inject constructor(
          * a plausible search into INVALID_RESPONSE, while no term this long changes the results.
          */
         const val MAX_TERM_CHARS = 200
+        val LIBRARY_INCLUDE = mapOf("include" to "catalog")
     }
 }

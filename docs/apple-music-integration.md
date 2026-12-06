@@ -266,12 +266,22 @@ interface AppleMusicSession {
 
 网页版接口或凭据机制变化时，provider 的 `status` 置为 `NEEDS_CONFIGURATION`，错误码用 `AUTH_EXPIRED` / `UNAVAILABLE`，UI 降级提示，不让 App 崩溃。
 
+### 7.7 资料库 id 与目录 id（2026-12-06）
+
+资料库行用自己的 key（`p.…`、`i.…`、`l.…`），目录接口只认 Adam id。拿 library key 去打 `/v1/catalog/{sf}/albums/{id}` 一律 404，页面报「没有可用的音频资源」。处理分两层：
+
+- 映射层（`AppleMusicMapper` 与 `AppleMusicFeedCards` 共用 `appleCatalogId()`）：行里带的目录身份优先，取值顺序是 `relationships.catalog`（`include=catalog` 才有）、`attributes.playParams.catalogId`、`playParams.globalId`、`meta.catalogId` / `meta.catalogIds`；都没有才退回行自己的 key。
+- 详情层（`AppleMusicCatalogApi`）：ref 是 library key 时改走 `/v1/me/library/…`。专辑、歌曲、歌单的单行读 `/v1/me/library/{kind}/{id}`；专辑有目录孪生就连信息带曲目一起走目录（两边曲目数一致），没有就走资料库曲目；`include=catalog` 被拒时退回不带 include 的请求。返回的 ref 保持请求的 ref，否则 `SourceRouter` 判 `INVALID_RESPONSE`。
+
+`GET` 的路径、查询串和状态码会进诊断日志（不含 header 和 body），资料库页还会记一行「N 行里有 M 行带目录 id」。
+
 ## 8. 待定事项
 
 1. 项目负责人的实现放哪：**已定**——同一模块的 `source/apple/`，实现 `AppleMusicBackend`/
    `AppleMusicSession`，不动 `settings.gradle.kts` 与工作流。
 2. 资料库镜像怎么存：曲目元数据复用 `song` 表（`providerId`、`providerTrackId` 已是中性字段，历史、喜欢、下载能直接用），集合关系和同步游标用新表（推荐）；还是全部用独立新表。**未定**（M3）。
 3. 开工顺序：**已定**——先做 M0、M1，已完成。
+4. 资料库行在哪个字段带目录 id（`relationships.catalog` / `playParams` / `meta`）是用代码一起覆盖的，真机上哪种生效要等诊断日志确认；艺术家（`library-artists`）的详情还没有 library 回退。
 
 ## 9. 参考
 

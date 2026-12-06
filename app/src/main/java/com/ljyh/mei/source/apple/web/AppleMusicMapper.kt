@@ -122,19 +122,14 @@ class AppleMusicMapper @Inject constructor() {
 
     /**
      * Library resources are keyed by their own ids ("i.…", "l.…", "pl.…") while catalog calls need the
-     * Adam id. playParams.catalogId carries the catalog identity when the row came from a library, so it
-     * wins; the raw id is accepted as a fallback so a library-only row still renders instead of vanishing.
+     * Adam id, so the catalog identity the payload carries wins ([appleCatalogId]). The raw id is the
+     * fallback, which keeps a library-only row visible instead of vanishing; its detail reads are served
+     * from /v1/me/library by [AppleMusicCatalogApi].
      */
-    private fun JsonObject.contentId(): String? {
-        val playParams = child("attributes").child("playParams")
-        return playParams.text("catalogId")?.takeIf(CONTENT_ID::matches)
-            // A library row the account made itself only carries its catalog identity as globalId.
-            ?: playParams.text("globalId")?.takeIf(CONTENT_ID::matches)
-            ?: text("id")?.takeIf(CONTENT_ID::matches)
-    }
+    private fun JsonObject.contentId(): String? =
+        appleCatalogId() ?: text("id")?.takeIf(APPLE_CONTENT_ID::matches)
 
     private companion object {
-        val CONTENT_ID = Regex("[A-Za-z0-9._-]{1,120}")
         const val EXPLICIT = "explicit"
     }
 }

@@ -52,6 +52,38 @@ internal fun JsonObject?.relationship(name: String): List<JsonObject> =
 internal fun JsonObject?.relationshipTotal(name: String): Int? =
     child("relationships")?.child(name)?.child("meta")?.integerNumber("total")
 
+/** The id shape every ref handed to the host must have: safe to interpolate into a URL path. */
+internal val APPLE_CONTENT_ID = Regex("[A-Za-z0-9._-]{1,120}")
+
+/**
+ * The catalog (Adam) id a library row points at, or null when the payload carries none.
+ *
+ * amp-api keys a library row by its own id ("i.…", "p.…", "l.…") while catalog endpoints answer only the
+ * Adam id, and the payload offers that identity in three places: the `catalog` relationship that
+ * `include=catalog` adds, `attributes.playParams`, and the row's `meta`.
+ */
+internal fun JsonObject?.appleCatalogId(): String? {
+    val related = relationship("catalog").firstNotNullOfOrNull { it.text("id") }
+    if (related != null && APPLE_CONTENT_ID.matches(related)) return related
+    val playParams = child("attributes").child("playParams")
+    val meta = child("meta")
+    return playParams.text("catalogId")?.takeIf(APPLE_CONTENT_ID::matches)
+        // A library row the account made itself only carries its catalog identity as globalId.
+        ?: playParams.text("globalId")?.takeIf(APPLE_CONTENT_ID::matches)
+        ?: meta.text("catalogId")?.takeIf(APPLE_CONTENT_ID::matches)
+        ?: meta.strings("catalogIds").firstOrNull(APPLE_CONTENT_ID::matches)
+}
+
+/**
+ * Whether [id] keys a library row instead of a catalog resource.
+ *
+ * A library key is a one-letter prefix ("i.…", "p.…", "l.…") that a catalog path answers with 404.
+ * Catalog ids are numeric and catalog playlists are the one prefixed kind ("pl.…"), so a single letter
+ * before the dot tells the two apart.
+ */
+internal fun isAppleLibraryKey(id: String): Boolean =
+    id.length > 2 && id[1] == '.' && id[0].isLetter()
+
 /**
  * amp-api artwork URLs are templates such as "…/{w}x{h}bb.jpg". The server rejects an unresolved
  * template, so every URL handed to the host is filled in here.

@@ -63,9 +63,12 @@ class AppleMusicLibraryApi @Inject constructor(
         val response = libraryPage(collection, page)
         // The router rejects a whole page when one item's type disagrees with the collection, so a stray
         // resource kind is dropped instead of failing every other row.
-        val items = mapper.items(response.children("data")).filter { it.ref.type == collection.type }
+        val rows = response.children("data")
+        val items = mapper.items(rows).filter { it.ref.type == collection.type }
         val next = response.text("next")
-        Timber.tag(TAG).d("library %s: %d items, next=%s", collection.operation, items.size, next != null)
+        // The catalog-id count says whether the page can open its rows through the catalog at all.
+        Timber.tag(TAG).d("library %s: %d items, %d of %d rows carry a catalog id, next=%s",
+            collection.operation, items.size, rows.count { it.appleCatalogId() != null }, rows.size, next != null)
         return SourcePage(items, hasMore = next != null, nextCursor = next)
     }
 

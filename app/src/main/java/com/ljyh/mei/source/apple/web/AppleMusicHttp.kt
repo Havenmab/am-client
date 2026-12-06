@@ -42,7 +42,7 @@ data class AppleMusicAccountSummary(
  * - the credential headers are attached here and nowhere else;
  * - requests can only leave for Apple hosts, checked on every network hop;
  * - responses are capped, so a hostile or broken gateway cannot exhaust the heap;
- * - no logging interceptor is installed, and no log line ever contains a token or a body.
+ * - no logging interceptor is installed, and no log line ever contains a token, a header or a body.
  */
 @Singleton
 class AppleMusicHttp @Inject constructor(
@@ -155,11 +155,11 @@ class AppleMusicHttp @Inject constructor(
         }
         var developerTokenValue = developerToken.token()
         val first = exchange(buildRequest(url, method, body, developerTokenValue, mediaUserToken))
-        if (first.code != HTTP_UNAUTHORIZED) return interpret(first)
+        if (first.code != HTTP_UNAUTHORIZED) return interpret(url, method, first)
         Timber.tag(TAG).d("Apple Music rejected the developer token; retrying once (%s)",
             tokenPresence(developerTokenValue))
         developerTokenValue = developerToken.refresh()
-        return interpret(exchange(buildRequest(url, method, body, developerTokenValue, mediaUserToken)))
+        return interpret(url, method, exchange(buildRequest(url, method, body, developerTokenValue, mediaUserToken)))
     }
 
     private fun buildRequest(
@@ -259,17 +259,25 @@ class AppleMusicHttp @Inject constructor(
         }
 
     /** Messages carry the status code only: a response body is remote data, not host copy. */
-    private fun interpret(raw: RawResponse): JsonObject = when {
-        raw.code in 200..299 -> parse(raw.text)
-        raw.code == HTTP_UNAUTHORIZED || raw.code == HTTP_FORBIDDEN -> throw SourceException(
-            SourceErrorCode.AUTH_EXPIRED,
-            "Apple Music session was rejected (${raw.code})",
-        )
-        raw.code == HTTP_NOT_FOUND || raw.code == HTTP_GONE -> throw SourceException(
-            SourceErrorCode.NOT_FOUND,
-            "Apple Music resource is gone (${raw.code})",
-        )
-        else -> throw SourceException(SourceErrorCode.UNAVAILABLE, "Apple Music request failed (${raw.code})")
+    private fun interpret(url: HttpUrl, method: String, raw: RawResponse): JsonObject {
+        // Path and query only: they carry no credential, and without them a rejected endpoint leaves no
+        // trace in the diagnostic log at all.
+        Timber.tag(TAG).d("%s %s?%s -> %d", method, url.encodedPath, url.encodedQuery, raw.code)
+        return when {
+            raw.code in 200..299 -> parse(raw.text)
+            raw.code == HTTP_UNAUTHORIZED || raw.code == HTTP_FORBIDDEN -> throw SourceException(
+                SourceErrorCode.AUTH_EXPIRED,
+                "Apple Music session was rejected (${raw.code})",
+            )
+            raw.code == HTTP_NOT_FOUND || raw.code == HTTP_GONE -> throw SourceException(
+                SourceErrorCode.NOT_FOUND,
+                "Apple Music resource is gone (${raw.code})",
+            )
+            else -> throw SourceException(
+                SourceErrorCode.UNAVAILABLE,
+                "Apple Music request failed (${raw.code})",
+            )
+        }
     }
 
     private fun parse(text: String): JsonObject = try {

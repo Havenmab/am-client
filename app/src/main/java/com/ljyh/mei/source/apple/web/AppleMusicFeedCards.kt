@@ -25,15 +25,7 @@ internal object AppleMusicFeedCards {
      * the catalog identity the payload carries wins and the raw id is the fallback for catalog resources.
      */
     internal fun contentId(resource: JsonObject): String? =
-        catalogId(resource) ?: resource.text("id")?.takeIf { ID_SHAPE.matches(it) }
-
-    private fun catalogId(resource: JsonObject): String? {
-        val playParams = resource.child("attributes").child("playParams")
-        return playParams.text("catalogId")?.takeIf { ID_SHAPE.matches(it) }
-            // A library row the account made itself only carries its catalog identity as globalId.
-            ?: playParams.text("globalId")?.takeIf { ID_SHAPE.matches(it) }
-            ?: resource.child("meta").strings("catalogIds").firstOrNull { ID_SHAPE.matches(it) }
-    }
+        resource.appleCatalogId() ?: resource.text("id")?.takeIf(APPLE_CONTENT_ID::matches)
 
     /**
      * A station card: the cover, the name, and the one line the payload prints under it (the provider, or a
@@ -132,7 +124,7 @@ internal object AppleMusicFeedCards {
         val id = contentId(resource) ?: return null
         val type = resource.text("type")
         // A library row with no catalog identity has no page the host can open, so it is not published.
-        if (type in LIBRARY_TYPES && catalogId(resource) == null) return null
+        if (type in LIBRARY_TYPES && resource.appleCatalogId() == null) return null
         val attributes = resource.child("attributes")
         val notes = attributes.child("editorialNotes")
         val cover = coverUrl?.takeIf(String::isNotBlank)
@@ -257,7 +249,6 @@ internal object AppleMusicFeedCards {
     private const val TYPE_PLAYLISTS = "playlists"
     private const val TYPE_LIBRARY_PLAYLISTS = "library-playlists"
     private const val TYPE_EDITORIAL_ITEMS = "editorial-items"
-    private val ID_SHAPE = Regex("[A-Za-z0-9._-]{1,120}")
     private val LIBRARY_TYPES = setOf("library-albums", "library-playlists")
     /** Album and episode covers stay small: they are drawn at roughly 160dp on the densest display. */
     private const val SQUARE_ARTWORK_EDGE = 600
