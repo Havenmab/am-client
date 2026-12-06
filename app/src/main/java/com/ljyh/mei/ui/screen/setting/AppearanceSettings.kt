@@ -48,6 +48,7 @@ import com.ljyh.mei.constants.NormalLyricTextWeightKey
 import com.ljyh.mei.constants.NormalLyricTextSizeKey
 import com.ljyh.mei.constants.OriginalCoverKey
 import com.ljyh.mei.constants.HorizontalSafeAreaEnabledKey
+import com.ljyh.mei.constants.KeepBottomBarExpandedKey
 import com.ljyh.mei.constants.BottomFloatingContentExtraSpacingKey
 import com.ljyh.mei.constants.DefaultBottomFloatingContentExtraSpacing
 import com.ljyh.mei.constants.MaxBottomFloatingContentExtraSpacing
@@ -93,6 +94,7 @@ fun AppearanceSettings(
     var showColorPicker by remember { mutableStateOf(false) }
     val (playlistStyle, setPlaylistStyle) = rememberEnumPreference(PlaylistCoverStyleKey, PlaylistCoverStyle.Combination)
     val (playlistHeader, setPlaylistHeader) = rememberPreference(PlaylistTrackTableHeaderKey, false)
+    val (keepBottomBarExpanded, setKeepBottomBarExpanded) = rememberPreference(KeepBottomBarExpandedKey, false)
     val (horizontalSafeAreaEnabled, setHorizontalSafeAreaEnabled) =
         rememberPreference(HorizontalSafeAreaEnabledKey, true)
     val (bottomFloatingExtraSpacing, setBottomFloatingExtraSpacing) =
@@ -161,6 +163,13 @@ fun AppearanceSettings(
                     "arrow.left.and.right",
                     horizontalSafeAreaEnabled,
                     setHorizontalSafeAreaEnabled,
+                )
+                AppearanceToggle(
+                    R.string.appearance_fixed_bottom_bar,
+                    R.string.appearance_fixed_bottom_bar_description,
+                    "rectangle.split.3x1.fill",
+                    keepBottomBarExpanded,
+                    setKeepBottomBarExpanded,
                 )
                 AppearanceBottomFloatingSpacing(bottomFloatingExtraSpacing, setBottomFloatingExtraSpacing)
                 AppearanceToggle(

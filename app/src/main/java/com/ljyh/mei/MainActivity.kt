@@ -75,6 +75,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.State
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -88,6 +89,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onSizeChanged
@@ -147,11 +152,9 @@ import io.github.neoruaa.glasmio.scaffold.rememberGlasmioAdaptiveNavigationState
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationOperation
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationPhase
 import com.ljyh.mei.ui.navigation.MeiloXPageHeaders
-import com.ljyh.mei.ui.navigation.LocalTopNavigationBarVisible
-import com.ljyh.mei.ui.navigation.MeiloXTopNavigationBar
-import com.ljyh.mei.ui.navigation.MeiloXTopNavigationBarInset
 import com.ljyh.mei.ui.navigation.MeiloXVerticalScrollBar
 import com.ljyh.mei.ui.navigation.MeiloXPageEntry
+import com.ljyh.mei.ui.navigation.rememberMeiloXNavigationScrollState
 import com.ljyh.mei.ui.navigation.allowsBottomNavigation
 import com.ljyh.mei.ui.navigation.navigationRoute
 import com.ljyh.mei.ui.navigation.navigationTab
@@ -159,8 +162,12 @@ import com.ljyh.mei.ui.navigation.usesTabMotion
 import com.ljyh.mei.ui.component.sheet.LocalMiniPlayerChromeMotion
 import com.ljyh.mei.ui.component.sheet.LocalMiniPlayerSearchBounds
 import com.ljyh.mei.ui.component.sheet.LocalMiniPlayerVerticalOffset
+import com.ljyh.mei.ui.component.sheet.LocalMiniPlayerChromeHint
+import com.ljyh.mei.ui.component.sheet.MiniPlayerChromeHint
 import com.ljyh.mei.ui.component.sheet.MiniPlayerChromeMotion
 import com.ljyh.mei.ui.component.sheet.rememberMiniPlayerChromeMotion
+import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationBarWithTrailingItem
+import io.github.neoruaa.glasmio.scaffold.glasmioNavigationScrollHint
 import androidx.navigation3.ui.NavDisplayTransitionEffects
 import io.github.neoruaa.glasmio.scaffold.navigation.iosPopTransitionSpec
 import io.github.neoruaa.glasmio.scaffold.navigation.iosPredictivePopTransitionSpec
@@ -178,6 +185,7 @@ import com.ljyh.mei.constants.LibraryTabEnabledKey
 import com.ljyh.mei.constants.DownloadsTabEnabledKey
 import com.ljyh.mei.constants.ListeningHistoryTabEnabledKey
 import com.ljyh.mei.constants.NavigationTabOrderKey
+import com.ljyh.mei.constants.KeepBottomBarExpandedKey
 import com.ljyh.mei.constants.HorizontalSafeAreaEnabledKey
 import com.ljyh.mei.constants.BottomFloatingContentExtraSpacingKey
 import com.ljyh.mei.constants.BottomBarHorizontalPadding
@@ -196,6 +204,8 @@ import com.ljyh.mei.constants.LandscapeMiniPlayerHeight
 import com.ljyh.mei.ui.component.utils.rememberDeviceInfo
 import androidx.compose.foundation.layout.widthIn
 import com.ljyh.mei.constants.MiniPlayerHeight
+import com.ljyh.mei.constants.NavigationBarHeight
+import com.ljyh.mei.constants.NavigationBarSurfaceHeight
 import com.ljyh.mei.constants.NavigationBarBottomMargin
 import com.ljyh.mei.data.model.toMediaMetadata
 import com.ljyh.mei.data.model.toMediaItem
@@ -423,6 +433,7 @@ class MainActivity : ComponentActivity() {
             val colorfulPageBackgrounds = navigationPreferences?.let {
                 it[com.ljyh.mei.constants.ColorfulDetailBackgroundsKey] ?: true
             } ?: false
+            val keepBottomBarExpanded = navigationPreferences?.get(KeepBottomBarExpandedKey) ?: false
             val horizontalSafeAreaEnabled = navigationPreferences?.get(HorizontalSafeAreaEnabledKey) ?: true
             val bottomFloatingContentExtraSpacing =
                 (navigationPreferences?.get(BottomFloatingContentExtraSpacingKey)
@@ -555,11 +566,34 @@ class MainActivity : ComponentActivity() {
                 }
 
             }
+            val scrollPlayerSheet = remember { mutableStateOf<GlasmioBottomSheetState?>(null) }
+            val navigationScrollAllowed = remember { mutableStateOf(false) }
+            val scrollSheetAllowsNavigation by remember(scrollPlayerSheet) {
+                derivedStateOf {
+                    val scrollSheet = scrollPlayerSheet.value
+                    scrollSheet == null || scrollSheet.isCollapsed || scrollSheet.isDismissed
+                }
+            }
+            val navigationViewportProvider = remember(pageHeaders, navController) {
+                { pageHeaders.entry(navController.currentEntry?.contentKey ?: MeiRoute(Screen.Home.route).contentKey).viewport }
+            }
             val pageChromeColors = remember(pageHeaders, navController) {
                 derivedStateOf {
                     navController.currentEntry?.let { pageHeaders.entry(it.contentKey).spec.colors }
                 }
             }
+            val navigationScroll = rememberMeiloXNavigationScrollState(
+                viewportProvider = navigationViewportProvider,
+                enabled = navigationScrollAllowed.value && !active && !keepBottomBarExpanded &&
+                    scrollSheetAllowsNavigation,
+            )
+            val navigationBarExpanded = keepBottomBarExpanded || !navigationScroll.compactTarget
+            LaunchedEffect(keepBottomBarExpanded) {
+                if (keepBottomBarExpanded) navigationScroll.expand()
+            }
+
+
+
             val systemDark = isSystemInDarkTheme()
             val effectiveDark = when (appAppearance) {
                 AppAppearance.System -> systemDark
@@ -625,6 +659,7 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier
                             .fillMaxSize()
                             .background(if (pictureInPictureMode) Color.Black else MaterialTheme.colorScheme.background)
+                            .nestedScroll(navigationScroll.nestedScrollConnection)
                             .onSizeChanged {
                                 isMeasured = true
                             }
@@ -702,7 +737,8 @@ class MainActivity : ComponentActivity() {
                         navigationTabOrder,
                     ) {
                         // The four primary destinations keep the agreed order; module tabs
-                        // follow the saved order behind them.
+                        // follow the saved order behind them. Settings is not a tab: the account
+                        // icon in the page title bar opens it.
                         val available = buildList {
                             add(Index.Home)
                             if (findMusicTabEnabled) add(Index.FindMusic)
@@ -730,22 +766,27 @@ class MainActivity : ComponentActivity() {
 
                     val currentNavigationItems = rememberUpdatedState(navigationItems)
                     val shouldAllowNavigationBar = allowsBottomNavigation(currentRoute)
-                    // Phone-width tabs sit below the page title row; regular-width tabs share it.
-                    // Pages keep their top reservation in step through LocalTopNavigationBarVisible.
-                    val showsTopNavigationBar = shouldAllowNavigationBar &&
+                    val showsBottomNavigation = shouldAllowNavigationBar && !isLandscape &&
                         selectionToolbar.content.value == null
-                    val topNavigationBarVisible = navigationPreferences != null && showsTopNavigationBar &&
-                        playerVisibilitySynchronized && !isLandscape
-                    // The mini player no longer folds into a bottom bar, so it never compacts.
-                    val shouldCompactMiniPlayer = false
+                    SideEffect { navigationScrollAllowed.value = showsBottomNavigation }
+                    // Route visibility must not reset the expanded/compact shape. This keeps a
+                    // MiniNav compact while it fades out. The expanded preference overrides
+                    // scrolling without changing which routes can display the navigation bar.
+                    val shouldCompactMiniPlayer =
+                        !isLandscape && shouldAllowNavigationBar && !navigationBarExpanded
+
+
 
                     val searchBarFocusRequester = remember { FocusRequester() }
                     // Keep the anchor stable while the navigation morphs. The mini player
                     // moves inside the collapsed host with the same continuous spring.
-                    val collapsedBottomReservation = if (active && !isLandscape) {
-                        navigationBottomMargin + searchToolbarSurfaceHeight -
+                    val collapsedBottomReservation = when {
+                        active && !isLandscape -> navigationBottomMargin + searchToolbarSurfaceHeight -
                             searchToolbarVerticalOffset + searchControlSpacing
-                    } else navigationBottomMargin
+                        shouldAllowNavigationBar && !isLandscape ->
+                            navigationBottomMargin + NavigationBarHeight - NavigationBarBottomMargin
+                        else -> navigationBottomMargin
+                    }
                     val collapsedBound = collapsedBottomReservation + miniPlayerHeight
                     val searchMiniPlayerOffset = remember(
                         active, searchToolbarBottomPadding, navigationBottomMargin, isLandscape,
@@ -758,6 +799,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    val compactNavigationProgress = navigationScroll.compactProgress
                     val playerBottomSheetState = rememberGlasmioBottomSheetState(
                         dismissedBound = 0.dp,
                         collapsedBound = collapsedBound,
@@ -779,9 +821,46 @@ class MainActivity : ComponentActivity() {
                         sheet = playerBottomSheetState,
                         centerTravel = miniPlayerCenterTravel,
                     )
+                    val chromeHintProgress = navigationScroll.scrollHintProgress
+                    // UIKit's hint wrapper retains the regular accessory reservation even
+                    // while the visible accessory is inline. Include the bottom allocation.
+                    val chromeReservation = remember(playerBottomSheetState, navigationBottomMargin) {
+                        {
+                            NavigationBarSurfaceHeight + navigationBottomMargin +
+                                if (playerBottomSheetState.isDismissed) 0.dp
+                                else NavigationBarBottomMargin + MiniPlayerHeight
+                        }
+                    }
+                    val navigationHint = remember(chromeHintProgress, chromeReservation, navigationBottomMargin) {
+                        MiniPlayerChromeHint(chromeHintProgress) {
+                            NavigationBarSurfaceHeight + navigationBottomMargin - chromeReservation() / 2
+                        }
+                    }
+                    val miniPlayerHint = remember(
+                        chromeHintProgress, chromeReservation, miniPlayerChromeMotion,
+                        playerBottomSheetState, miniPlayerCenterTravel, searchMiniPlayerOffset,
+                    ) {
+                        MiniPlayerChromeHint(chromeHintProgress) {
+                            val miniAnchor = if (playerBottomSheetState.progress == 0f &&
+                                !playerBottomSheetState.isDragging
+                            ) playerBottomSheetState.value else playerBottomSheetState.collapsedBound
+                            miniAnchor -
+                                miniPlayerCenterTravel * miniPlayerChromeMotion.verticalProgress.value -
+                                searchMiniPlayerOffset() -
+                                chromeReservation() / 2
+                        }
+                    }
                     val playerBackgroundReady = remember { mutableStateOf(false) }
                     val onPlayerBackgroundReadyChanged = remember {
                         { ready: Boolean -> playerBackgroundReady.value = ready }
+                    }
+                    DisposableEffect(playerBottomSheetState) {
+                        scrollPlayerSheet.value = playerBottomSheetState
+                        onDispose {
+                            if (scrollPlayerSheet.value === playerBottomSheetState) {
+                                scrollPlayerSheet.value = null
+                            }
+                        }
                     }
                     val windowInsetsController = remember {
                         WindowInsetsControllerCompat(window, window.decorView)
@@ -990,7 +1069,6 @@ class MainActivity : ComponentActivity() {
                         return@BoxWithConstraints
                     }
                     CompositionLocalProvider(
-                        LocalTopNavigationBarVisible provides topNavigationBarVisible,
                         com.ljyh.mei.ui.local.LocalSelectionToolbar provides selectionToolbar,
                         LocalDatabase provides database,
                         LocalNavController provides navController,
@@ -1083,6 +1161,7 @@ class MainActivity : ComponentActivity() {
                                     playerSavedState.SaveableStateProvider("player") {
                                         AnimatedMiniPlayerLayer(
                                             motion = miniPlayerChromeMotion,
+                                            hint = miniPlayerHint,
                                             centerTravel = miniPlayerCenterTravel,
                                             searchVerticalOffset = searchMiniPlayerOffset,
                                             searchBoundsState = adaptiveNavigation.tabBarBounds,
@@ -1203,6 +1282,7 @@ class MainActivity : ComponentActivity() {
                                     val windowsInsetsState = rememberUpdatedState(windowsInsets)
                                     val bottomInsetState = rememberUpdatedState(bottomInset)
                                     val navigationBottomMarginState = rememberUpdatedState(navigationBottomMargin)
+                                    val navigationBarExpandedState = rememberUpdatedState(navigationBarExpanded)
                                     val playerDismissedState = rememberUpdatedState(playerDismissed)
                                     val isLandscapeState = rememberUpdatedState(isLandscape)
                                     val landscapeTopSearchOverlayState = rememberUpdatedState(landscapeTopSearchOverlay)
@@ -1220,6 +1300,7 @@ class MainActivity : ComponentActivity() {
                                         windowsInsetsState,
                                         bottomInsetState,
                                         navigationBottomMarginState,
+                                        navigationBarExpandedState,
                                         playerDismissedState,
                                         isLandscapeState,
                                         landscapeTopSearchOverlayState,
@@ -1250,12 +1331,14 @@ class MainActivity : ComponentActivity() {
                                                 }
                                                 val currentBottomInset = bottomInsetState.value
                                                 val currentNavBottomMargin = navigationBottomMarginState.value
+                                                val currentNavBarExpanded = navigationBarExpandedState.value
                                                 val currentPlayerDismissed = playerDismissedState.value
                                                 val currentIsLandscape = isLandscapeState.value
                                                 val entryPlayerAwareWindowInsets = remember(
                                                     meiRoute.route,
                                                     currentBottomInset,
                                                     currentNavBottomMargin,
+                                                    currentNavBarExpanded,
                                                     currentPlayerDismissed,
                                                     entryWindowInsets,
                                                     currentIsLandscape,
@@ -1263,6 +1346,7 @@ class MainActivity : ComponentActivity() {
                                                     playerAwareWindowInsetsForRoute(
                                                         route = meiRoute.route,
                                                         isLandscape = currentIsLandscape,
+                                                        navigationBarVisible = currentNavBarExpanded,
                                                         playerDismissed = currentPlayerDismissed,
                                                         windowsInsets = entryWindowInsets,
                                                         bottomInset = currentBottomInset,
@@ -1349,12 +1433,6 @@ class MainActivity : ComponentActivity() {
                                     } else emptyList()
                                     GlasmioNavigationScaffold(
                                         motion = headerMotion,
-                                        // The phone tab row occupies the space above the scaffold, so the
-                                        // scaffold's own status-bar offset now clears that row instead of
-                                        // the status bar: the title row lands directly under the capsules.
-                                        modifier = if (showsTopNavigationBar && !isLandscape) {
-                                            Modifier.padding(top = MeiloXTopNavigationBarInset)
-                                        } else Modifier,
                                         contentBackdrop = pageContentBackdrop,
                                         header = { pageHeaders.entry(it).spec },
                                         topBar = if (isLandscape) ({ availableWidth ->
@@ -1506,16 +1584,28 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
-                        // Phone-width primary tabs sit directly below the page title row, so the
-                        // title keeps its action slot and the bar keeps search at its trailing edge.
                         AnimatedVisibility(
-                            visible = topNavigationBarVisible,
+                            visible = navigationPreferences != null && showsBottomNavigation,
                             enter = fadeIn(),
                             exit = fadeOut(),
                             modifier = Modifier
-                                .align(Alignment.TopCenter)
+                                .align(Alignment.BottomCenter)
+                                // Keep expanded navigation and both compact controls below the mini-player.
                                 .zIndex(0.5f)
-                                .padding(windowsInsets.only(WindowInsetsSides.Top).asPaddingValues()),
+                                // Detach the off-screen bottom bar (and its page backdrop pyramid) from
+                                // HWUI prepareTree once it slides below the viewport or the player covers it.
+                                .layout { measurable, constraints ->
+                                    val placeable = measurable.measure(constraints)
+                                    layout(placeable.width, placeable.height) {
+                                        if (pageVisible.value) {
+                                            val slidePx = ((navigationBottomMargin + NavigationBarHeight) *
+                                                playerBottomSheetState.progress.coerceIn(0f, 1f)).roundToPx()
+                                            if (slidePx < placeable.height + 2.dp.roundToPx()) {
+                                                placeable.place(0, slidePx)
+                                            }
+                                        }
+                                    }
+                                },
                         ) {
                             val navigationTabs = navigationItems.map { item ->
                                 GlasmioTabItem(
@@ -1527,17 +1617,17 @@ class MainActivity : ComponentActivity() {
                             CompositionLocalProvider(
                                 LocalGlassColors provides (pageChromeColors.value ?: glassColors),
                             ) {
-                                MeiloXTopNavigationBar(
+                                AnimatedBottomNavigationRow(
+                                    compactProgress = compactNavigationProgress,
+                                    hint = navigationHint,
                                     items = navigationTabs,
                                     selectedKey = selectedNavigationItem,
-                                    searchItem = GlasmioTabItem(
-                                        key = Index.Search,
-                                        label = stringResource(R.string.app_tab_search),
-                                        symbol = SfSymbol.Search,
-                                    ),
+                                    onExpand = navigationScroll::expand,
                                     onSelected = selectNavigationItem,
                                     onSearchClick = { openSearchTab(true) },
                                     backdrop = bottomControlsBackdrop,
+                                    playerBottomSheetState = playerBottomSheetState,
+                                    bottomMargin = navigationBottomMargin,
                                     onSearchBoundsChanged = { adaptiveNavigation.tabBarBounds.value = it },
                                 )
                             }
@@ -1707,6 +1797,7 @@ private val searchControlSpacing = 8.dp
 @Composable
 private fun BoxScope.AnimatedMiniPlayerLayer(
     motion: MiniPlayerChromeMotion,
+    hint: MiniPlayerChromeHint,
     centerTravel: Dp,
     searchVerticalOffset: () -> Dp,
     searchBoundsState: State<androidx.compose.ui.geometry.Rect?>,
@@ -1757,6 +1848,7 @@ private fun BoxScope.AnimatedMiniPlayerLayer(
             LocalGlassBackdrop provides backdrop,
             LocalMiniPlayerAppearance provides pageDarkAppearance,
             LocalMiniPlayerChromeMotion provides motion,
+            LocalMiniPlayerChromeHint provides hint,
         ) {
             BottomSheetPlayer(
                 state = state,
@@ -1769,9 +1861,44 @@ private fun BoxScope.AnimatedMiniPlayerLayer(
     }
 }
 
+@Composable
+private fun AnimatedBottomNavigationRow(
+    compactProgress: State<Float>,
+    hint: MiniPlayerChromeHint,
+    items: List<GlasmioTabItem<Index>>,
+    selectedKey: Index,
+    onExpand: () -> Unit,
+    onSelected: (Index) -> Unit,
+    onSearchClick: () -> Unit,
+    backdrop: Backdrop,
+    playerBottomSheetState: GlasmioBottomSheetState,
+    bottomMargin: Dp,
+    onSearchBoundsChanged: (androidx.compose.ui.geometry.Rect) -> Unit = {},
+) {
+    GlasmioNavigationBarWithTrailingItem(
+        items = items,
+        trailingItem = GlasmioTabItem(Index.Search, stringResource(R.string.app_tab_search), SfSymbol.Search),
+        selectedKey = selectedKey,
+        onExpand = onExpand,
+        onSelected = { item -> if (item == Index.Search) onSearchClick() else onSelected(item) },
+        onReselect = onSelected,
+        compactProgress = compactProgress,
+        backdrop = backdrop,
+        onItemBoundsChanged = { key, bounds -> if (key == Index.Search) onSearchBoundsChanged(bounds) },
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = bottomNavigationHorizontalMargin)
+            .glasmioNavigationScrollHint(hint.progress) {
+                TransformOrigin(.5f, hint.pivotFromTop().toPx() / size.height.coerceAtLeast(1f))
+            }
+            .padding(bottom = bottomMargin),
+    )
+}
+
 private fun playerAwareWindowInsetsForRoute(
     route: String,
     isLandscape: Boolean,
+    navigationBarVisible: Boolean,
     playerDismissed: Boolean,
     windowsInsets: WindowInsets,
     bottomInset: Dp,
@@ -1779,6 +1906,9 @@ private fun playerAwareWindowInsetsForRoute(
 ): WindowInsets {
     val allowsNavigationBar = allowsBottomNavigation(route) || route == Screen.Search.route
     var bottom = if (allowsNavigationBar || !playerDismissed) navigationBottomMargin else bottomInset
+    if (!isLandscape && allowsNavigationBar && (navigationBarVisible || route == Screen.Setting.route)) {
+        bottom += NavigationBarHeight - NavigationBarBottomMargin
+    }
     if (!playerDismissed || route == Screen.Setting.route) {
         bottom += if (isLandscape) LandscapeMiniPlayerHeight else MiniPlayerHeight
     }

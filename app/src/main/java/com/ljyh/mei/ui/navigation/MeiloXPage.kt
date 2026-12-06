@@ -67,6 +67,9 @@ internal val LocalMeiloXSearchTopPadding = compositionLocalOf { 0.dp }
 private val LocalMeiloXPageHeader = staticCompositionLocalOf<MeiloXPageHeader?> { null }
 
 @Composable
+/** Distance from the safe-area top to the first row of page content below the title row. */
+private val MeiloXPageTopInset = 72.dp
+
 private fun pageBottomPadding(): Dp {
     val insets = if (LocalMeiRoute.current != null) LocalPlayerAwareWindowInsets.current
         else WindowInsets.navigationBars
@@ -240,12 +243,9 @@ fun MeiloXPinnedPage(
     }.orEmpty()
     val isLandscape = rememberDeviceInfo().isLandscape
     val hidesHeading = header != null && isLandscape && !LocalGlasmioSidebarExpanded.current
-    // The phone top row owns the account entry while it is on screen. The title row keeps it for
-    // regular width, the search destination and selection mode so exactly one icon is reachable.
+    // Primary tab roots carry the account entry in their title bar; detail pages keep only their own actions.
     val route = LocalMeiRoute.current
-    val accountAction = if (!LocalTopNavigationBarVisible.current && route != null &&
-        route.isTabRoot && route.route != Screen.Search.route
-    ) {
+    val accountAction = if (route != null && route.isTabRoot && route.route != Screen.Search.route) {
         accountHeaderAction()
     } else null
     val ownActions = actions()

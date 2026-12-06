@@ -962,6 +962,8 @@
     <!-- values/appearance_options.xml -->
     <string name="appearance_interface">Interface</string>
     <string name="appearance_horizontal_safe_area">Horizontal safe area</string>
+    <string name="appearance_fixed_bottom_bar">Keep tab bar expanded</string>
+    <string name="appearance_fixed_bottom_bar_description">Keep the bottom tabs expanded while scrolling.</string>
     <string name="appearance_liquid_glass">Liquid Glass</string>
     <string name="appearance_liquid_glass_description">Use light refraction and fluid glass effects. Turn off for frosted glass.</string>
     <string name="appearance_glass_hdr_effects">Liquid Glass HDR effects (Experimental)</string>
