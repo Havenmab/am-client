@@ -32,6 +32,13 @@ class DecryptingAppleMusicBackend @Inject constructor(
         quality: String,
         onProgress: (Float) -> Unit,
     ): AudioResource {
+        // The engine's libraries are 4 KB aligned: on a 16 KB page device they cannot load at all, so
+        // the caller gets a code it can explain instead of a native failure.
+        if (devicePageSizeBytes() >= LARGE_PAGE_BYTES) {
+            throw SourceException(
+                SourceErrorCode.INCOMPATIBLE_DEVICE, "Apple Music engine needs a 4 KB page device",
+            )
+        }
         if (!STREAMING_ENABLED) {
             val prepared = download.prepare(ref.trackId, quality, onProgress)
             return AudioResource(

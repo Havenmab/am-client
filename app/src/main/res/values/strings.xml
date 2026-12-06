@@ -1257,6 +1257,7 @@
     <string name="source_auth_error">Sign in again or check the source settings.</string>
     <string name="source_timeout_error">The source request timed out.</string>
     <string name="source_unsupported_error">This source does not support this feature.</string>
+    <string name="source_incompatible_device_error">This device uses 16 KB memory pages, which the Apple Music engine does not support yet.</string>
     <string name="source_missing_error">This source is disabled or missing.</string>
     <string name="source_no_audio_error">No audio is available.</string>
     <string name="source_ambiguous_error">Choose a matching song.</string>

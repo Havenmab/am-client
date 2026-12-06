@@ -15,6 +15,7 @@ internal fun sourceErrorResource(code: SourceErrorCode?): Int = when (code) {
     SourceErrorCode.AUTH_REQUIRED, SourceErrorCode.AUTH_EXPIRED -> R.string.source_auth_error
     SourceErrorCode.TIMEOUT -> R.string.source_timeout_error
     SourceErrorCode.UNSUPPORTED -> R.string.source_unsupported_error
+    SourceErrorCode.INCOMPATIBLE_DEVICE -> R.string.source_incompatible_device_error
     SourceErrorCode.MISSING_PROVIDER -> R.string.source_missing_error
     SourceErrorCode.NOT_FOUND, SourceErrorCode.UNAVAILABLE -> R.string.source_no_audio_error
     SourceErrorCode.AMBIGUOUS_MATCH -> R.string.source_ambiguous_error

@@ -1,6 +1,8 @@
 package com.ljyh.mei.source.apple.engine
 
 import android.content.Context
+import android.system.Os
+import android.system.OsConstants
 import app.cadence.backend.engine.SecretFiles
 import app.cadence.backend.engine.media.EngineDownloader
 import app.cadence.backend.engine.media.NativeWrapper
@@ -30,6 +32,11 @@ class CadenceEngine @Inject constructor(@ApplicationContext private val context:
     /** First caller initialises the native wrapper; later callers get the result of that first attempt. */
     fun ensureStarted(): Boolean {
         if (started) return true
+        val pageSize = devicePageSizeBytes()
+        if (pageSize >= LARGE_PAGE_BYTES) {
+            Timber.tag(TAG).w("cadence engine disabled: device page size is %d bytes", pageSize)
+            return false
+        }
         started = engineStart()
         Timber.tag(TAG).d("cadence engine started=%s", started)
         return started
@@ -78,3 +85,9 @@ class CadenceEngine @Inject constructor(@ApplicationContext private val context:
         const val MUSIC_TOKEN = "MUSIC_TOKEN"
     }
 }
+
+/** The device's page size, or the classic 4 KB when it cannot be read. */
+internal fun devicePageSizeBytes(): Long = runCatching { Os.sysconf(OsConstants._SC_PAGESIZE) }.getOrDefault(4_096L)
+
+/** Apple's prebuilt libraries are 4 KB aligned, so a 16 KB page device cannot load them. */
+internal const val LARGE_PAGE_BYTES = 16_384L
