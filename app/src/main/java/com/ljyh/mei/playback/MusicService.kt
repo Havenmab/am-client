@@ -242,10 +242,6 @@ class MusicService : MediaLibraryService(),
     @Inject
     lateinit var appleStreaming: com.ljyh.mei.source.apple.engine.AppleStreaming
 
-    /** Opens Apple Music tracks in that cache before the player asks for them. */
-    @Inject
-    lateinit var appleStreamWarmer: com.ljyh.mei.source.apple.AppleStreamWarmer
-
     private val playbackFailures = PlaybackFailureTracker()
     private var failureProgressJob: Job? = null
     private var sourceRecoveryJob: Job? = null
@@ -1561,7 +1557,6 @@ class MusicService : MediaLibraryService(),
         playbackSnapshotJob?.cancel()
         artistLogoPrefetchJob?.cancel()
         automaticCachePlayback.reset()
-        appleStreamWarmer.cancelAll()
         persistPlaybackSnapshotBlocking()
         CacheManager.release()
         mediaSession.release()
@@ -1653,14 +1648,14 @@ class MusicService : MediaLibraryService(),
         if (next in 0 until player.mediaItemCount) {
             player.getMediaItemAt(next)?.mediaId?.let(::prepareFullTrack)
         }
-        warmAppleStreams()
+        prepareAppleStreamWindow()
     }
 
     /**
-     * Opens the current, next and previous Apple Music tracks in the engine's stream cache, so the
+     * Declares the current, next and previous Apple Music tracks to the engine's stream cache, so the
      * player's own open finds the playlist, the keys and the first segment already there.
      */
-    private fun warmAppleStreams() {
+    private fun prepareAppleStreamWindow() {
         scope.launch {
             val quality = context.dataStore[MusicQualityKey]?.let(::normalizePlaybackQuality)
                 ?: MusicQuality.EXHIGH.text
@@ -1671,7 +1666,7 @@ class MusicService : MediaLibraryService(),
                 ?.let { mediaId -> TrackRefCodec.decode(mediaId) }
                 ?.takeIf { ref -> ref.providerId == ProviderIds.APPLE_MUSIC && ref.trackId.all { it in '0'..'9' } }
                 ?.trackId
-            appleStreamWarmer.setWindow(appleTrackAt(0), appleTrackAt(1), appleTrackAt(-1), quality)
+            appleStreaming.setWindow(appleTrackAt(0), appleTrackAt(1), appleTrackAt(-1), quality)
         }
     }
 

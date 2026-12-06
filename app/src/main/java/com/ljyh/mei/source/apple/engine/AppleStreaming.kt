@@ -18,15 +18,19 @@ import app.cadence.backend.engine.media.WrapperKeyClient
 import app.cadence.backend.engine.stream.ClearStreamReader
 import app.cadence.backend.engine.stream.HlsMedia
 import app.cadence.backend.engine.stream.HlsMediaParser
+import app.cadence.backend.engine.stream.NativeSegmentSource
 import app.cadence.backend.engine.stream.StreamCache
-import app.cadence.backend.engine.stream.StreamPlayback
+import app.cadence.backend.engine.stream.StreamConfig
 import app.cadence.backend.engine.stream.StreamResolver
+import com.google.gson.JsonObject
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.SourceException
 import com.ljyh.mei.source.apple.web.AppleMusicHttp
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -41,8 +45,9 @@ import timber.log.Timber
  *
  * The player is handed a [SCHEME] URI for one track and reads it through [AppleStreamDataSource], which
  * serves the clear fragmented MP4 the engine's stream cache assembles
- * (`[clear init][sidx][segment…]`). Nothing is downloaded ahead of the read position except the window
- * the cache keeps; a seek into an unread part blocks that read until the segment lands.
+ * (`[clear init][sidx][segment…]`). [setWindow] tells the same cache which tracks surround the playing
+ * one, so the opening of the next track and the rest of the current one are fetched before the player
+ * asks for them.
  */
 @Singleton
 class AppleStreaming @Inject constructor(
@@ -50,6 +55,30 @@ class AppleStreaming @Inject constructor(
     private val engine: CadenceEngine,
     private val http: AppleMusicHttp,
 ) {
+    /** The quality the window prefetch resolves for; the host declares it together with the window. */
+    @Volatile private var windowQuality: String = DEFAULT_QUALITY
+
+    /** One native bridge for this cache: it owns the FairPlay contexts and the shared prefetch key. */
+    private val segments = NativeSegmentSource(context.applicationContext)
+
+    /**
+     * The cache playback reads and the window prefetch fills. It is this class's own instance rather than
+     * the engine's shared one because a stream is keyed by the rendition name its resolver reports, and
+     * the prefetch has to resolve the one the host's quality names.
+     */
+    private val cache = StreamCache(
+        root = File(context.cacheDir, "apple-stream"),
+        resolver = object : StreamResolver {
+            override val variant: String get() = windowQuality
+            override fun media(trackId: String): HlsMedia = resolver(windowQuality).media(trackId)
+        },
+        source = segments,
+        log = { Timber.tag(TAG).d(it) },
+    )
+
+    /** The catalogue lookup a preparation already made, so opening the stream does not repeat it. */
+    private val catalog = ConcurrentHashMap<String, CatalogEntry>()
+
     /** Whether [uri] is a streaming resource this class produced. */
     fun isStreaming(uri: String): Boolean = trackIdOf(uri) != null
 
@@ -59,13 +88,26 @@ class AppleStreaming @Inject constructor(
             throw SourceException(SourceErrorCode.UNAVAILABLE, "The Apple Music engine did not start")
         }
         val attributes = AppleCatalog.attributes(http, trackId)
+        rememberCatalog(trackId, attributes)
         val hls = AppleCatalog.enhancedHls(attributes)
             ?: throw SourceException(SourceErrorCode.UNAVAILABLE, "Track has no encrypted HLS asset")
         // Every track's first segment is protected by one shared prefetch key; fetching it in the
         // background here keeps the first read from waiting on a licence round trip.
-        StreamPlayback.warmUp(context)
+        segments.warmUp()
         Timber.tag(TAG).d("streaming %s at %s (%d chars of master URL)", trackId, quality, hls.length)
         return uriFor(trackId, quality)
+    }
+
+    /**
+     * Declares the tracks around the playback position. The cache then fetches, in this order and off the
+     * player's loader thread, the first segment of the current track, the opening of the next one, the
+     * rest of the current track and the opening of the previous one, and trims what no longer fits.
+     */
+    fun setWindow(current: String?, next: String?, previous: String?, quality: String) {
+        // The engine's libraries are 4 KB aligned: on a 16 KB page device nothing can be fetched.
+        if (devicePageSizeBytes() >= LARGE_PAGE_BYTES) return
+        windowQuality = quality
+        cache.setWindow(current, next, previous, StreamConfig())
     }
 
     /** A factory whose data source serves streaming URIs and hands every other URI to [standard]. */
@@ -74,15 +116,30 @@ class AppleStreaming @Inject constructor(
     }
 
     fun streamDataSource(): DataSource =
-        AppleStreamDataSource(StreamPlayback.cache(context)) { quality ->
-            AppleStreamResolver(context, http, quality)
-        }
+        AppleStreamDataSource(cache) { quality -> resolver(quality) }
+
+    private fun resolver(quality: String): StreamResolver =
+        AppleStreamResolver(context, http, quality) { trackId -> knownCatalog(trackId) }
+
+    /** The lookup is reused only while it is fresh: the master URL it carries is tokenised and expires. */
+    private fun knownCatalog(trackId: String): JsonObject? =
+        catalog[trackId]?.takeIf { System.currentTimeMillis() - it.fetchedAtMs < CATALOG_TTL_MS }?.attributes
+
+    private fun rememberCatalog(trackId: String, attributes: JsonObject) {
+        if (catalog.size >= MAX_CATALOG_ENTRIES) catalog.clear()
+        catalog[trackId] = CatalogEntry(attributes, System.currentTimeMillis())
+    }
+
+    private data class CatalogEntry(val attributes: JsonObject, val fetchedAtMs: Long)
 
     companion object {
         private const val TAG = "AppleMusicEngine"
         const val SCHEME = "mei-apple-stream"
         private const val PREFIX = "$SCHEME://track/"
         private const val QUALITY_PARAM = "q"
+        private const val DEFAULT_QUALITY = "exhigh"
+        private const val CATALOG_TTL_MS = 30_000L
+        private const val MAX_CATALOG_ENTRIES = 16
 
         fun uriFor(trackId: String, quality: String): String =
             "$PREFIX$trackId?$QUALITY_PARAM=$quality"
@@ -91,9 +148,6 @@ class AppleStreaming @Inject constructor(
             if (!uri.startsWith(PREFIX)) return null
             return Uri.parse(uri).lastPathSegment?.takeIf(String::isNotBlank)
         }
-
-        private fun qualityOf(uri: String): String =
-            Uri.parse(uri).getQueryParameter(QUALITY_PARAM).orEmpty().ifBlank { "exhigh" }
     }
 }
 
@@ -120,11 +174,19 @@ internal class AppleStreamResolver(
     private val context: Context,
     private val http: AppleMusicHttp,
     private val quality: String,
+    private val knownAttributes: (String) -> JsonObject? = { null },
 ) : StreamResolver {
     override val variant: String get() = quality
 
     override fun media(trackId: String): HlsMedia = runBlocking {
-        val attributes = AppleCatalog.attributes(http, trackId)
+        // A preparation already looked the track up, so the stream opens without a second request. A
+        // master that stopped working is answered by asking again, the way the engine's own resolver does.
+        val known = knownAttributes(trackId)
+        val fromKnown = known?.let { attributes -> runCatching { resolve(trackId, attributes) }.getOrNull() }
+        fromKnown ?: resolve(trackId, AppleCatalog.attributes(http, trackId))
+    }
+
+    private suspend fun resolve(trackId: String, attributes: JsonObject): HlsMedia {
         val hls = AppleCatalog.enhancedHls(attributes)
             ?: throw IOException("Track $trackId has no encrypted master")
         // A Bluetooth link advertises 44.1 kHz/16-bit only; asking for the 48 kHz 24-bit master makes the
@@ -136,7 +198,7 @@ internal class AppleStreamResolver(
             atmos = AppleCatalog.atmos(quality),
         )
         val playlist = plan.mediaPlaylist.ifBlank { Http.text(plan.mediaUrl) }
-        HlsMediaParser.parse(playlist, plan.mediaUrl).copy(
+        return HlsMediaParser.parse(playlist, plan.mediaUrl).copy(
             declaredBitDepth = plan.bitDepth,
             declaredSampleRate = plan.sampleRate,
             declaredSpatial = plan.kind == "spatial" || plan.kind == "atmos",

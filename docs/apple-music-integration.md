@@ -300,8 +300,8 @@ interface AppleMusicSession {
 宿主侧对应改动：
 
 - `MAX_PREPARATIONS` 从 1 改成 3。原来的值会让准备下一首取消当前那首，播放器打开当前那首时又取消下一首，两边互相取消，谁也准备不完。
-- 新增 `AppleStreamWarmer`：切歌时把当前、下一首、上一首在引擎的流缓存里打开并读出第一段，播放器的 data source 随后复用同一份缓存。
-- 引擎侧待办（不在宿主改）：`prepare` 和流打开时各请求一次目录歌曲，起播路径上重复；`StreamCache.setWindow`（预取下一首 30 s、上一首 15 s、补齐整首、裁剪缓存）宿主没有调用，因为它的默认 resolver 变体键和宿主音质不一致。
+- `AppleStreaming` 自己持有一份 `StreamCache`（`cacheDir/apple-stream`），播放器和窗口预取用同一个变体键；切歌时宿主调 `setWindow(当前, 下一首, 上一首, 音质)`，缓存按「当前首段 → 下一首 30 s → 当前整首 → 上一首 15 s」的顺序在后台取，播放器的 data source 随后复用同一份缓存。
+- `prepare` 查过的目录歌曲在 30 秒内复用，流打开时不再重复请求；master 失效时重新查。
 
 ## 8. 待定事项
 
