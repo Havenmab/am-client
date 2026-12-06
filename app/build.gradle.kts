@@ -177,6 +177,9 @@ android {
         // StoreServices/FairPlay stack is loaded straight out of the APK, and extracting it
         // changes the library paths its key path observes (docs/cadence-engine-integration.md).
         jniLibs.useLegacyPackaging = !cadenceEngineStaged
+        // The staged engine set carries the toolchain's libc++_shared.so and the CMake build emits the
+        // same library, so the merger sees it twice and fails. One copy is enough.
+        jniLibs.pickFirsts += "**/libc++_shared.so"
         dex.useLegacyPackaging = true
     }
 }
