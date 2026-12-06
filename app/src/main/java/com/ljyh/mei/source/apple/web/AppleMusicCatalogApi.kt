@@ -67,6 +67,22 @@ class AppleMusicCatalogApi @Inject constructor(
         return body.children("data").firstOrNull()?.let { mapper.track(it) }
     }
 
+    /**
+     * The id a track plays under: a library key resolves through its library row to the catalog twin,
+     * and null means the row has no twin to play.
+     */
+    suspend fun playableId(ref: TrackRef): String? {
+        val id = resourceId(ref)
+        if (!isAppleLibraryKey(id)) return id
+        val row = try {
+            libraryRow("/v1/me/library/songs/$id")
+        } catch (error: SourceException) {
+            if (error.code == SourceErrorCode.NOT_FOUND) return null
+            throw error
+        }
+        return row.appleCatalogId()
+    }
+
     /** A library song has no catalog row under its own key, so the library row itself is the answer. */
     private suspend fun libraryTrack(ref: TrackRef, id: String): Track? {
         val row = try {

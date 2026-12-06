@@ -88,6 +88,10 @@ class WebAppleMusicBackend @Inject constructor(
 
     override suspend fun availableQualities(ref: TrackRef): List<String> = librarySource.availableQualities(ref)
 
+    /** Both playback paths key on the catalog id, so a library song is resolved to its twin first. */
+    override suspend fun playableRef(ref: TrackRef): TrackRef =
+        catalog.playableId(ref)?.let { ref.copy(trackId = it) } ?: ref
+
     override suspend fun prepare(ref: TrackRef, quality: String, onProgress: (Float) -> Unit): AudioResource =
         librarySource.prepare(ref, quality, onProgress)
 

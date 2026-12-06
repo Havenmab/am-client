@@ -53,6 +53,13 @@ interface AppleMusicBackend {
 
     // Playback. Preparation is long running; the host keeps it off the playback start path.
     suspend fun availableQualities(ref: TrackRef): List<String>
+
+    /**
+     * Maps a ref onto the id playback is keyed by. A library song is keyed by its own id ("i.…") while
+     * playback needs the catalog id, so a backend that serves library rows answers the catalog twin
+     * here; one that needs no mapping returns the ref unchanged.
+     */
+    suspend fun playableRef(ref: TrackRef): TrackRef = ref
     suspend fun prepare(ref: TrackRef, quality: String, onProgress: (Float) -> Unit): AudioResource
 
     // Only the implementation knows which URIs its own preparation produced (integration doc §7.2).

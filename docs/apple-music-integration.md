@@ -273,6 +273,8 @@ interface AppleMusicSession {
 - 映射层（`AppleMusicMapper` 与 `AppleMusicFeedCards` 共用 `appleCatalogId()`）：行里带的目录身份优先，取值顺序是 `relationships.catalog`（`include=catalog` 才有）、`attributes.playParams.catalogId`、`playParams.globalId`、`meta.catalogId` / `meta.catalogIds`；都没有才退回行自己的 key。
 - 详情层（`AppleMusicCatalogApi`）：ref 是 library key 时改走 `/v1/me/library/…`。专辑、歌曲、歌单的单行读 `/v1/me/library/{kind}/{id}`；专辑有目录孪生就连信息带曲目一起走目录（两边曲目数一致），没有就走资料库曲目；`include=catalog` 被拒时退回不带 include 的请求。返回的 ref 保持请求的 ref，否则 `SourceRouter` 判 `INVALID_RESPONSE`。
 
+播放走的是目录 id：`AppleMusicBackend.playableRef` 把 library key 的曲目换成它的目录孪生再交给 `prepare`（资料库行没有孪生就原样返回），ready 表仍按宿主请求的 ref 记，所以 `resolve` 不用改。
+
 `GET` 的路径、查询串和状态码会进诊断日志（不含 header 和 body），资料库页还会记一行「N 行里有 M 行带目录 id」。
 
 ## 8. 待定事项

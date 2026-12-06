@@ -218,7 +218,9 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
         try {
             return gate.mutex.withLock {
                 readyExact(ref, quality)?.let { return@withLock it }
-                val resource = call { backend.prepare(ref, quality, onProgress) }
+                // Playback is keyed on the catalog id, while the ready table stays keyed on the ref the
+                // host asked for, so a library song resolves to its twin without changing its identity.
+                val resource = call { backend.prepare(backend.playableRef(ref), quality, onProgress) }
                 // A logout while preparing must not publish a file the account may no longer own.
                 requireSignedIn()
                 ready.computeIfAbsent(ref) { ConcurrentHashMap<String, AudioResource>() }[quality] = resource
