@@ -93,11 +93,11 @@ class DecryptingAppleMusicBackend @Inject constructor(
 
     private companion object {
         /**
-         * Streaming is parked while its read path is debugged: on the test device it never delivered data
-         * (the player stayed at buffered=0 even after the licence exchange succeeded), while the landed-file
-         * path is known to play. Flip back once `AppleStreaming` can be validated on its own.
+         * Streaming is on again for validation: the device was signed in anew, and `AppleStreaming` now
+         * bounds its open and logs its first reads, so a stall shows where it stops. The landed-file path
+         * stays as the fallback for a track the stream cache cannot open.
          */
-        const val STREAMING_ENABLED = false
+        const val STREAMING_ENABLED = true
         val QUALITIES = listOf("standard", "exhigh", "lossless", "hires", "dolby")
         const val SCHEME_FILE = "file"
         const val MIME_ALAC = "audio/mp4; codecs=alac"
