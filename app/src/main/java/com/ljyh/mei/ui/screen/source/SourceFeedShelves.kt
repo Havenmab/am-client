@@ -375,13 +375,11 @@ internal fun SourceFeedEditorialRow(
                     )
                 }
                 Spacer(Modifier.height(10.dp))
-                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+                // The whole card is clipped, so the scrim under the tagline rounds with the artwork.
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(ShelfWideShape)) {
                     HomeCoverImage(
                         model = card.artworkUrl.takeIf(String::isNotBlank),
-                        modifier = Modifier
-                            .matchParentSize()
-                            .clip(ShelfWideShape)
-                            .homeArtworkBorder(ShelfWideShape),
+                        modifier = Modifier.matchParentSize().homeArtworkBorder(ShelfWideShape),
                     )
                     card.tagline?.takeIf(String::isNotBlank)?.let { tagline ->
                         Box(
