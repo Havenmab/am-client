@@ -152,11 +152,6 @@
             android:taskAffinity=""
             android:theme="@style/Theme.Music.WidgetPlayback" />
 
-        <activity
-            android:name=".source.apple.web.AppleMusicLoginActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden"
-            android:exported="false"
-            android:theme="@style/Theme.Music" />
 
         <service
             android:name=".playback.MusicService"

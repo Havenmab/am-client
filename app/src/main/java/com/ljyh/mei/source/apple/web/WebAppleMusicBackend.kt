@@ -36,11 +36,11 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  */
 @Singleton
 class WebAppleMusicBackend @Inject constructor(
-    private val webSession: WebAppleMusicSession,
+    private val appleSession: AppleMusicSession,
     private val catalog: AppleMusicCatalogApi,
     private val librarySource: AppleMusicLibraryApi,
 ) : AppleMusicBackend {
-    override val session: AppleMusicSession get() = webSession
+    override val session: AppleMusicSession get() = appleSession
 
     override suspend fun search(query: String, type: ContentType, page: PageRequest): SourcePage<SourceItem> =
         catalog.search(query, type, page)

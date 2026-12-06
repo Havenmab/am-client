@@ -10,7 +10,6 @@ import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.SourceException
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
-import java.net.URLDecoder
 import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -143,26 +142,6 @@ class AppleMusicCredentials @Inject constructor(
 }
 
 /**
- * A cookie value is percent-encoded often enough that the header is decoded before validation instead
- * of storing an unusable credential.
- */
-internal fun appleMediaUserToken(cookieHeader: String?): String? {
-    val header = cookieHeader ?: return null
-    for (entry in header.split(';')) {
-        val cookie = entry.trim()
-        if (!cookie.startsWith(MEDIA_USER_TOKEN_COOKIE + "=")) continue
-        val raw = cookie.substringAfter('=').trim()
-        val value = if ('%' in raw) {
-            runCatching { URLDecoder.decode(raw, Charsets.UTF_8.name()) }.getOrDefault(raw)
-        } else {
-            raw
-        }
-        normalizeMediaUserToken(value)?.let { return it }
-    }
-    return null
-}
-
-/**
  * The cookie is attacker-influenced input as far as this app is concerned: anything that is not a
  * plausible token is rejected here instead of being persisted and replayed against amp-api.
  */
@@ -189,7 +168,6 @@ internal fun credentialRevision(token: String): String {
 
 private val Context.appleMusicAccountStore by preferencesDataStore(name = "apple_music_account")
 
-private const val MEDIA_USER_TOKEN_COOKIE = "media-user-token"
 private const val TOKEN_MIN_LENGTH = 40
 private const val TOKEN_MAX_LENGTH = 4096
 private const val REVISION_BYTES = 8

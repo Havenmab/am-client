@@ -4,7 +4,8 @@ import com.ljyh.mei.source.api.MusicProvider
 import com.ljyh.mei.source.apple.AppleMusicBackend
 import com.ljyh.mei.source.apple.AppleMusicProvider
 import com.ljyh.mei.source.apple.AppleMusicSession
-import com.ljyh.mei.source.apple.web.WebAppleMusicBackend
+import com.ljyh.mei.source.apple.engine.DecryptingAppleMusicBackend
+import com.ljyh.mei.source.apple.engine.NativeAppleMusicSession
 import com.ljyh.mei.source.local.LocalProvider
 import dagger.Module
 import dagger.Provides
@@ -28,13 +29,19 @@ object SourceModule {
     @IntoSet
     fun provideAppleMusicProvider(provider: AppleMusicProvider): MusicProvider = provider
 
-    /** Phase 3 binding: the real web backend. [com.ljyh.mei.source.apple.FakeAppleMusicBackend] stays for tests. */
+    /**
+     * Phase 3 binding: the real web backend, with playback served by the Cadence engine's decryption.
+     * [com.ljyh.mei.source.apple.FakeAppleMusicBackend] stays for tests.
+     */
     @Provides
     @Singleton
-    fun provideAppleMusicBackend(backend: WebAppleMusicBackend): AppleMusicBackend = backend
+    fun provideAppleMusicBackend(backend: DecryptingAppleMusicBackend): AppleMusicBackend = backend
 
-    /** The session seam is owned by the backend, so it must be derived from the same instance. */
+    /**
+     * Sign-in runs through Apple's StoreServices libraries (the credentials FairPlay needs), so the
+     * session is the native one; the backend above reads through the same instance.
+     */
     @Provides
     @Singleton
-    fun provideAppleMusicSession(backend: AppleMusicBackend): AppleMusicSession = backend.session
+    fun provideAppleMusicSession(session: NativeAppleMusicSession): AppleMusicSession = session
 }

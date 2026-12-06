@@ -1286,12 +1286,15 @@
     <string name="apple_music_account_sign_in">登录 Apple Music</string>
     <string name="apple_music_account_sign_out">退出登录</string>
     <string name="apple_music_account_error">登录状态更新失败，请重试</string>
-    <string name="apple_music_login_title">Apple Music 登录</string>
-    <string name="apple_music_login_hint">请在下方页面使用 Apple ID 登录，应用只在本机保存登录得到的会话凭据。</string>
-    <string name="apple_music_login_close">关闭</string>
-    <string name="apple_music_login_error">保存 Apple Music 登录状态失败，请重新登录。</string>
-    <string name="apple_music_login_reload">重新加载</string>
-    <string name="apple_music_login_manual">手动粘贴 Cookie</string>
-    <string name="apple_music_login_manual_hint">media-user-token=…</string>
-    <string name="apple_music_login_manual_save">用 Cookie 登录</string>
+    <string name="apple_music_account_apple_id">Apple ID</string>
+    <string name="apple_music_account_password">密码</string>
+    <string name="apple_music_account_verification_code">验证码</string>
+    <string name="apple_music_account_verify">验证</string>
+    <string name="apple_music_account_signing_in">正在登录…</string>
+    <string name="apple_music_account_awaiting_code">Apple 已向你的受信任设备发送六位验证码。</string>
+    <string name="apple_music_account_error_auth">Apple ID 或密码被拒绝。</string>
+    <string name="apple_music_account_error_code">验证码不正确，请重试。</string>
+    <string name="apple_music_account_error_network">无法连接 Apple，请检查网络后重试。</string>
+    <string name="apple_music_account_error_engine">此设备无法使用播放引擎。</string>
+    <string name="apple_music_account_error_token">已登录，但 Apple 尚未签发账号凭据，请重试。</string>
 </resources>

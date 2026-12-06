@@ -49,6 +49,11 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
+import app.cadence.playback.Eac3AudioRenderer
+import app.cadence.playback.AlacAudioRenderer
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import android.os.Handler
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.analytics.PlaybackStats
@@ -232,6 +237,10 @@ class MusicService : MediaLibraryService(),
 
     @Inject
     lateinit var mediaUriProvider: MediaUriProvider
+
+    /** Serves Apple Music tracks from the engine's stream cache, one decrypted segment at a time. */
+    @Inject
+    lateinit var appleStreaming: com.ljyh.mei.source.apple.engine.AppleStreaming
 
     private val playbackFailures = PlaybackFailureTracker()
     private var failureProgressJob: Job? = null
@@ -1582,7 +1591,11 @@ class MusicService : MediaLibraryService(),
     private fun createDataSourceFactory(): DataSource.Factory = DataSource.Factory {
         val simpleCache = CacheManager.getSimpleCache(context)
 
-        ResolvingDataSource.Factory(CacheManager.getPlaybackDataSourceFactory(context, simpleCache)) { dataSpec ->
+        // The resolve step rewrites the spec to whatever provider produced it, so the routing wrapper sits
+        // under it: streaming URIs are served by the engine's per-segment decrypting data source, and every
+        // other URI (a landed file, an https preview) keeps the existing cache/network stack.
+        val standard = CacheManager.getPlaybackDataSourceFactory(context, simpleCache)
+        ResolvingDataSource.Factory(appleStreaming.route(standard)) { dataSpec ->
             val mediaId = dataSpec.key ?: error("No media key")
             val quality = context.dataStore[MusicQualityKey]
                 ?.let(::normalizePlaybackQuality)
@@ -1605,11 +1618,67 @@ class MusicService : MediaLibraryService(),
                     .build()
             }
 
+            // Start the provider's preparation before asking it to resolve: resolving is what the player
+            // waits on here, so the request and the work must not serialize.
+            prepareFullTrack(mediaId)
             runBlocking {
                 val resolved = mediaUriProvider.resolveMediaSource(mediaId, quality, allowDolby = supportsDolby)
                 resolvedMediaDataSpec(dataSpec, resolved)
             }
         }.createDataSource()
+    }
+
+    /**
+     * Full-track preparation, keyed by media id. Switching tracks must not cancel the work for the track
+     * the user lands on, so a few preparations stay in flight together and only the oldest is dropped at
+     * the cap; each takes a download plus a decrypt, far longer than a resolver attempt.
+     */
+    private val preparations = LinkedHashMap<String, Job>()
+
+    /**
+     * Full-track playback is a download plus a decrypt, which neither the resolver's attempt timeout nor
+     * the media data source may hold (integration doc §7.1), so it starts as soon as a track becomes
+     * current and reports through the provider's in-memory ready table. The next entry is prepared too,
+     * so advancing the queue does not wait for a download.
+     */
+    private fun startFullTrackPreparation(mediaItem: MediaItem?) {
+        val mediaId = mediaItem?.mediaId ?: return
+        prepareFullTrack(mediaId)
+        val next = player.currentMediaItemIndex + 1
+        if (next in 0 until player.mediaItemCount) {
+            player.getMediaItemAt(next)?.mediaId?.let(::prepareFullTrack)
+        }
+    }
+
+    private fun prepareFullTrack(mediaId: String) {
+        if (preparations.containsKey(mediaId)) return
+        val ref = TrackRefCodec.decode(mediaId) ?: return
+        val owner = sourceRouter.registry.provider(ref.providerId) ?: return
+        val capability = owner as? PreparedPlaybackCapability ?: return
+        while (preparations.size >= MAX_PREPARATIONS) {
+            val oldest = preparations.entries.firstOrNull() ?: break
+            oldest.value.cancel()
+            preparations.remove(oldest.key)
+        }
+        val quality = context.dataStore[MusicQualityKey]?.let(::normalizePlaybackQuality)
+            ?: MusicQuality.EXHIGH.text
+        val job = scope.launch {
+            try {
+                capability.preparePlayback(ref, quality) { }
+                // The start path may have given up before the download finished. Once the resource is ready
+                // the same entry is playable, so the source is rebuilt instead of leaving the error on screen.
+                if (player.currentMediaItem?.mediaId == mediaId && player.playerError != null) {
+                    refreshPlaybackSource(player.currentMediaItemIndex, player.currentPosition, player.playWhenReady)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failed: Exception) {
+                Timber.tag("MusicService").d(failed, "full-track preparation failed for %s", ref.trackId)
+            } finally {
+                preparations.remove(mediaId)
+            }
+        }
+        preparations[mediaId] = job
     }
 
     private fun effectivePlaybackCacheQuality(quality: String): String =
@@ -1628,6 +1697,10 @@ class MusicService : MediaLibraryService(),
         ProfileAudioOutputProvider(mode, when (mode) {
             AudioOutputMode.AAudio -> NativeAudioOutputProvider(this, useOpenSles = false)
             AudioOutputMode.OpenSLES -> NativeAudioOutputProvider(this, useOpenSles = true)
+            // Media3 multiplies the HAL's minimum buffer by four by default, which on this device asked for
+            // two seconds of PCM; creating an AudioTrack that large hung the vendor audio HAL long enough
+            // for the audioserver watchdog to abort it (integration doc §8.4). One times the minimum is
+            // about half a second.
             else -> AudioTrackAudioOutputProvider.Builder(this).build()
         })
 
@@ -1668,13 +1741,46 @@ class MusicService : MediaLibraryService(),
         updateAudioEffectSession()
     }
 
+    /**
+     * Diagnostic switch (2026-12-06): build the stock media3 audio path to isolate whether the custom
+     * sink stack (ModeAudioSink, the beat meter wrapper, the equalizer chain, the buffer cap) is what
+     * wedges the device's audioserver. Flip back to false once the culprit is known.
+     */
+    private val vanillaAudioForDiagnosis = false
+
     private fun createRenderersFactory() =
         object : DefaultRenderersFactory(this) {
+            /**
+             * Android ships no ALAC decoder, so Apple Music's lossless rendition is decoded by the engine's
+             * native decoder; Dolby Atmos (E-AC-3) is added after the platform renderers, which cannot take it.
+             */
+            override fun buildAudioRenderers(
+                context: Context,
+                extensionRendererMode: Int,
+                mediaCodecSelector: MediaCodecSelector,
+                enableDecoderFallback: Boolean,
+                audioSink: AudioSink,
+                eventHandler: Handler,
+                eventListener: AudioRendererEventListener,
+                out: ArrayList<Renderer>,
+            ) {
+                out += AlacAudioRenderer(eventHandler, eventListener, audioSink)
+                super.buildAudioRenderers(
+                    context, extensionRendererMode, mediaCodecSelector,
+                    enableDecoderFallback, audioSink, eventHandler, eventListener, out,
+                )
+                out += Eac3AudioRenderer(eventHandler, eventListener, audioSink)
+            }
+
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean,
-            ): AudioSink = ModeAudioSink(createAudioOutputProvider(audioOutputMode)) { provider ->
+            ): AudioSink = if (vanillaAudioForDiagnosis) {
+                DefaultAudioSink.Builder(this@MusicService)
+                    .setAudioOutputProvider(AudioTrackAudioOutputProvider.Builder(this@MusicService).build())
+                    .build()
+            } else ModeAudioSink(createAudioOutputProvider(audioOutputMode)) { provider ->
                 val mode = (provider as ProfileAudioOutputProvider).mode
                 val fallback = DefaultAudioSink.Builder(this@MusicService)
                     .setAudioOutputProvider(beatMeter.wrap(provider))
@@ -1929,6 +2035,7 @@ class MusicService : MediaLibraryService(),
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         if (isRefreshingPlaybackSource) return
         mediaItem?.metadata?.let { mediaUriProvider.rememberTrack(it, mediaItem.mediaId) }
+        startFullTrackPreparation(mediaItem)
         playbackFailures.onMediaItemTransition(mediaItem?.queueEntryId ?: mediaItem?.mediaId, reason)
         if (mediaItem?.mediaId != qualityMediaId) resetCurrentQualityState(mediaItem?.mediaId)
         val startsNewHistorySession = mediaItem?.mediaId != historySessionMediaId || reason in NEW_HISTORY_SESSION_REASONS
@@ -1957,6 +2064,8 @@ class MusicService : MediaLibraryService(),
         private const val PLAYBACK_SNAPSHOT_DEBOUNCE_MS = 500L
         private const val MAX_SOURCE_RECOVERY_ATTEMPTS = 1
         private const val MAX_TEMPORARY_RECOVERY_ATTEMPTS = 2
+        /** How many tracks may be downloading and decrypting at once (current plus a short prefetch chain). */
+        private const val MAX_PREPARATIONS = 1
         private const val TEMPORARY_RECOVERY_DELAY_MS = 1_000L
         private const val STUCK_BUFFERING_TIMEOUT_MS = 30_000
         private const val PLAYBACK_SNAPSHOT_INTERVAL_MS = 5_000L

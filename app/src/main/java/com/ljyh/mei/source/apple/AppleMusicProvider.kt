@@ -46,6 +46,7 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -108,6 +109,9 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
     private val sessionLock = Any()
     private var lastSession: AppleMusicSessionState? = null
     private val ready = ConcurrentHashMap<TrackRef, ConcurrentHashMap<String, AudioResource>>()
+
+    /** Tracks whose preparation is in flight, so [resolve] knows whether waiting can pay off. */
+    private val preparing: MutableSet<TrackRef> = ConcurrentHashMap.newKeySet()
     private val preparationGates = HashMap<PreparationKey, PreparationGate>()
     private val preparationGatesLock = Any()
 
@@ -186,11 +190,17 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
         syncSession()
         requireOwnRef(ref)
         readyAny(ref, requestedQuality)?.let { return it }
-        // The web seam prepares one preview asset in a single HTTPS round trip, and the resolver already
-        // bounds this path with its attempt timeout, so paying for it here keeps start-up working before
-        // the M4 prefetch task exists. A full-track prepare must NOT move onto this path: it stays on
-        // preparePlayback, outside the timeout.
-        return call { backend.prepare(ref, requestedQuality) { } }
+        // Preparation starts as the data source asks for the track, so the resource can land moments after
+        // this call. Failing immediately would make the host skip the track ("unavailable"), and the skip
+        // would race the next preparation into another skip, so wait here instead — nothing is downloaded
+        // on this path, and the resolver's attempt timeout still bounds it (§7.1).
+        var waited = 0L
+        while (waited < PREPARE_WAIT_MS) {
+            delay(PREPARE_POLL_MS)
+            waited += PREPARE_POLL_MS
+            readyAny(ref, requestedQuality)?.let { return it }
+        }
+        throw SourceException(SourceErrorCode.UNAVAILABLE, "Track is not prepared yet")
     }
 
     override suspend fun preparePlayback(
@@ -204,6 +214,7 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
         readyExact(ref, quality)?.let { return it }
         val key = PreparationKey(ref, quality)
         val gate = enterPreparation(key)
+        preparing.add(ref)
         try {
             return gate.mutex.withLock {
                 readyExact(ref, quality)?.let { return@withLock it }
@@ -215,6 +226,7 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
             }
         } finally {
             leavePreparation(key, gate)
+            preparing.remove(ref)
         }
     }
 
@@ -315,5 +327,9 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
     companion object {
         /** The brand name is not translated, so no Context or string resource is needed here. */
         const val DISPLAY_NAME = "Apple Music"
+
+        /** How long a resolve may wait for a preparation that is already running. */
+        const val PREPARE_WAIT_MS = 10_000L
+        const val PREPARE_POLL_MS = 100L
     }
 }

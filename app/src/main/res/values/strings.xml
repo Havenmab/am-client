@@ -1291,12 +1291,15 @@
     <string name="apple_music_account_sign_in">Sign in to Apple Music</string>
     <string name="apple_music_account_sign_out">Sign out</string>
     <string name="apple_music_account_error">Couldn’t change the sign-in state. Try again.</string>
-    <string name="apple_music_login_title">Apple Music sign-in</string>
-    <string name="apple_music_login_hint">Sign in with your Apple ID in the page below. This app keeps only the resulting session token, on this device.</string>
-    <string name="apple_music_login_close">Close</string>
-    <string name="apple_music_login_error">Couldn’t store the Apple Music session. Sign in again.</string>
-    <string name="apple_music_login_reload">Reload</string>
-    <string name="apple_music_login_manual">Paste session cookie</string>
-    <string name="apple_music_login_manual_hint">media-user-token=…</string>
-    <string name="apple_music_login_manual_save">Sign in with cookie</string>
+    <string name="apple_music_account_apple_id">Apple ID</string>
+    <string name="apple_music_account_password">Password</string>
+    <string name="apple_music_account_verification_code">Verification code</string>
+    <string name="apple_music_account_verify">Verify</string>
+    <string name="apple_music_account_signing_in">Signing in…</string>
+    <string name="apple_music_account_awaiting_code">Apple sent a six-digit code to your trusted device.</string>
+    <string name="apple_music_account_error_auth">Apple rejected that Apple ID or password.</string>
+    <string name="apple_music_account_error_code">That verification code didn’t work. Try again.</string>
+    <string name="apple_music_account_error_network">Couldn’t reach Apple. Check the connection and try again.</string>
+    <string name="apple_music_account_error_engine">The playback engine isn’t available on this device.</string>
+    <string name="apple_music_account_error_token">Signed in, but Apple hasn’t issued the account token yet. Try again.</string>
 </resources>

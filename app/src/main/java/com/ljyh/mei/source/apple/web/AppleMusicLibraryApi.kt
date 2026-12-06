@@ -23,6 +23,7 @@ import com.ljyh.mei.source.api.SourceItem
 import com.ljyh.mei.source.api.SourcePage
 import com.ljyh.mei.source.api.TrackRef
 import com.ljyh.mei.source.api.type
+import com.ljyh.mei.source.apple.AppleMusicSession
 import com.ljyh.mei.source.apple.AppleMusicSessionState
 import java.security.MessageDigest
 import java.time.OffsetDateTime
@@ -48,7 +49,7 @@ import timber.log.Timber
 class AppleMusicLibraryApi @Inject constructor(
     private val http: AppleMusicHttp,
     private val mapper: AppleMusicMapper,
-    private val session: WebAppleMusicSession,
+    private val session: AppleMusicSession,
     private val editorial: AppleMusicEditorialApi,
 ) {
     /**

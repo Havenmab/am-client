@@ -1,7 +1,5 @@
 package com.ljyh.mei.ui.screen.setting
 
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -14,6 +12,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ljyh.mei.R
+import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
@@ -25,8 +24,6 @@ fun AppleMusicAccountScreen(viewModel: AppleMusicAccountViewModel = hiltViewMode
     val navController = LocalNavController.current
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
     val state by viewModel.state.collectAsStateWithLifecycle()
-    // The session seam resumes the web sign-in on this activity's task.
-    val activity = LocalActivity.current as? ComponentActivity
 
     MeiloXPinnedListPage(
         title = stringResource(R.string.apple_music_account),
@@ -53,26 +50,33 @@ fun AppleMusicAccountScreen(viewModel: AppleMusicAccountViewModel = hiltViewMode
                 )
             }
         }
-        item {
-            SettingsGroupedList {
-                GlasmioListRow(
-                    title = stringResource(
-                        if (state.signedIn) R.string.apple_music_account_sign_out
-                        else R.string.apple_music_account_sign_in,
-                    ),
-                    systemName = "person.crop.circle",
-                    enabled = !state.isBusy && (state.signedIn || activity != null),
-                    showDisclosure = false,
-                    onClick = {
-                        if (state.signedIn) viewModel.signOut() else activity?.let(viewModel::signIn)
-                    },
+        if (state.signedIn) {
+            item {
+                SettingsGroupedList {
+                    GlasmioListRow(
+                        title = stringResource(R.string.apple_music_account_sign_out),
+                        systemName = "person.crop.circle",
+                        enabled = !state.isBusy,
+                        showDisclosure = false,
+                        onClick = viewModel::signOut,
+                    )
+                }
+            }
+        } else {
+            // The native sign-in owns its own steps, so the form is shown instead of an activity launch.
+            item {
+                AppleMusicSignInForm(
+                    phase = state.phase,
+                    enabled = !state.isBusy,
+                    onSignIn = viewModel::signIn,
+                    onSubmitCode = viewModel::submitCode,
                 )
             }
         }
         if (state.error != null) {
             item {
                 Text(
-                    stringResource(R.string.apple_music_account_error),
+                    stringResource(state.error.messageRes()),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(horizontal = 16.dp),
@@ -80,4 +84,14 @@ fun AppleMusicAccountScreen(viewModel: AppleMusicAccountViewModel = hiltViewMode
             }
         }
     }
+}
+
+/** Only the codes the sign-in flow can produce are named; anything else uses the generic copy. */
+private fun SourceErrorCode?.messageRes(): Int = when (this) {
+    SourceErrorCode.AUTH_REQUIRED -> R.string.apple_music_account_error_auth
+    SourceErrorCode.VERIFICATION_REQUIRED -> R.string.apple_music_account_error_code
+    SourceErrorCode.NETWORK, SourceErrorCode.TIMEOUT -> R.string.apple_music_account_error_network
+    SourceErrorCode.UNAVAILABLE -> R.string.apple_music_account_error_engine
+    SourceErrorCode.AUTH_EXPIRED -> R.string.apple_music_account_error_token
+    else -> R.string.apple_music_account_error
 }
