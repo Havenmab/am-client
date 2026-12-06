@@ -275,6 +275,9 @@ class AppleMusicLibraryApi @Inject constructor(
         "include[personal-recommendation]" to PRIMARY_CONTENT,
         // Only this endpoint localizes its titles; the editorial pills come from the storefront editors.
         "l" to feedLanguage(),
+        // Without this the featured shelf only carries each resource's own cover; with it every station,
+        // playlist and album brings the tall artwork the shelf is designed around.
+        "extend" to EDITORIAL_ARTWORK,
     )
 
     /** This endpoint accepts only the +HH:MM form here; minutes or a zone name are rejected. */
@@ -347,11 +350,20 @@ class AppleMusicLibraryApi @Inject constructor(
     private fun heroSection(id: String, title: String, contents: List<JsonObject>): SourceFeedSection? {
         val cards = contents.mapNotNull { resource ->
             val meta = resource.child("meta")
-            val artwork = heroArtwork(resource)
+            val attributes = resource.child("attributes")
+            // A square cover is the album kind: it stays whole on top of the card and the strip under it is
+            // filled from its own bottom edge. Everything else is drawn at the card's shape.
+            val sourceAspect = AppleMusicFeedCards.aspectOf(attributes.child("artwork"))
+            val square = sourceAspect != null && sourceAspect in HERO_SQUARE_ASPECT
+            val artwork = if (square) attributes.child("artwork") else heroArtwork(resource)
             AppleMusicFeedCards.recommendation(
                 resource = resource,
-                coverUrl = heroCover(artwork),
-                aspect = heroCoverAspect(artwork),
+                coverUrl = if (square) {
+                    AppleMusicFeedCards.templateUrl(artwork, HERO_SQUARE_EDGE)
+                } else {
+                    AppleMusicFeedCards.templateUrl(artwork, HERO_CARD_WIDTH_PX, HERO_CARD_HEIGHT_PX)
+                },
+                aspect = if (square) 1f else HERO_CARD_ASPECT,
                 reason = meta.child("reason").text("stringForDisplay"),
                 detail = meta.child("subtitle").text("stringForDisplay"),
             )
@@ -361,30 +373,19 @@ class AppleMusicLibraryApi @Inject constructor(
     }
 
     /**
-     * A square cover keeps its shape on top of the card, so it is fetched as a square; any other cover is
-     * fetched at the card's own shape, which lets the server crop a wide banner down to fit it.
+     * The tall editorial image the featured shelf is designed around: station and playlist covers are wide
+     * banners, and only this image is drawn at the card's shape. A resource without one keeps its cover.
      */
-    private fun heroCover(artwork: JsonObject?): String {
-        val aspect = AppleMusicFeedCards.aspectOf(artwork)
-        return if (aspect == null || aspect in HERO_SQUARE_ASPECT) {
-            AppleMusicFeedCards.templateUrl(artwork, HERO_SQUARE_EDGE)
-        } else {
-            AppleMusicFeedCards.templateUrl(artwork, HERO_CARD_WIDTH_PX, HERO_CARD_HEIGHT_PX)
-        }
-    }
-
-    /** The shape [heroCover] asked for, so the card knows whether the cover fills it or sits on top. */
-    private fun heroCoverAspect(artwork: JsonObject?): Float {
-        val aspect = AppleMusicFeedCards.aspectOf(artwork)
-        return if (aspect == null || aspect in HERO_SQUARE_ASPECT) 1f else HERO_CARD_ASPECT
-    }
-
-    /** Hero art is the tall editorial image; ordinary resources only carry their square cover. */
     private fun heroArtwork(resource: JsonObject): JsonObject? {
-        val editorial = resource.child("attributes").child("editorialArtwork")
+        val attributes = resource.child("attributes")
+        val editorial = attributes.child("editorialArtwork")
+        val motion = attributes.child("editorialVideo")
         return editorial?.get("superHeroTall").objectOrNull()
+            ?: editorial?.get("staticDetailTall").objectOrNull()
+            ?: motion?.get("motionTallVideo3x4").objectOrNull()?.child("previewFrame")
+            ?: motion?.get("motionDetailTall").objectOrNull()?.child("previewFrame")
             ?: editorial?.get("superHeroWide").objectOrNull()
-            ?: resource.child("attributes").child("artwork")
+            ?: attributes.child("artwork")
     }
 
     /**
@@ -684,6 +685,7 @@ class AppleMusicLibraryApi @Inject constructor(
         val HERO_SQUARE_ASPECT = 0.9f..1.1f
         const val PLATFORM_WEB = "web"
         const val PRIMARY_CONTENT = "primary-content"
+        const val EDITORIAL_ARTWORK = "editorialArtwork"
         const val KIND_CONCERTS = "concerts-for-you"
         const val DISPLAY_NOTES_HERO = "MusicNotesHeroShelf"
         const val TYPE_STATIONS = "stations"
