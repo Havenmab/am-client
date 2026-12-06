@@ -40,6 +40,9 @@ class AppleMusicMapper @Inject constructor() {
             artworkUrl = attributes.artworkUrl(),
             isrc = attributes.text("isrc"),
             explicit = attributes.text("contentRating") == EXPLICIT,
+            // Apple publishes this on the song itself, so the host knows before any lookup whether a
+            // lyrics page can open at all.
+            hasLyrics = attributes.flag("hasLyrics"),
         )
     }
 

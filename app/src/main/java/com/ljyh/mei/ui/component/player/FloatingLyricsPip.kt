@@ -112,7 +112,9 @@ fun FloatingLyricsPipScreen(playerConnection: PlayerConnection) {
             behindLyrics = true,
         )
         Text(
-            text = line?.takeIf(String::isNotBlank) ?: stringResource(R.string.lyrics_waiting),
+            // 没有歌词的曲目不再一直显示「等待歌词」：只有还在加载或确实有歌词时才提示。
+            text = line?.takeIf(String::isNotBlank)
+                ?: stringResource(R.string.lyrics_waiting).takeIf { loadState.available }.orEmpty(),
             color = Color.White,
             fontSize = (18f * fontScale.coerceIn(.75f, 1.35f)).sp,
             fontWeight = FontWeight.Bold,

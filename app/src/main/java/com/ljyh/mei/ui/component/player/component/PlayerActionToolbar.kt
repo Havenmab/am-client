@@ -70,6 +70,7 @@ fun PlayerActionToolbar(
     val playerConnection = LocalPlayerConnection.current ?: return
     val context = LocalContext.current
     val currentMetadata by playerConnection.mediaMetadata.collectAsState()
+    val lyricState by playerConnection.service.lyricManager.state.collectAsStateWithLifecycle()
     val registry = playerConnection.service.sourceRouter.registry
     val sourceRevision by registry.revision.collectAsStateWithLifecycle()
     val owner = remember(registry, currentMetadata?.trackRef, sourceRevision) {
@@ -134,6 +135,7 @@ fun PlayerActionToolbar(
                         contentDescription = stringResource(action.labelRes),
                         isSelected = lyricsVisible,
                         pressedAlpha = pressedAlpha,
+                        enabled = lyricState.available,
                         onClick = onLyricClick
                     )
                 }
@@ -239,6 +241,8 @@ fun PlayerActionToolbar(
     }
 }
 
+private const val DISABLED_ALPHA = 0.35f
+
 @Composable
 internal fun PlayerPlayModeButton(
     playMode: PlayMode,
@@ -282,7 +286,7 @@ internal fun PlayerPageActionButton(
 ) {
     val selectedBackground = isSelected && showSelectedBackground
     ShadowedIconButton(
-        modifier = modifier.semantics { selected = isSelected },
+        modifier = modifier.semantics { selected = isSelected }.alpha(if (enabled) 1f else DISABLED_ALPHA),
         onClick = onClick,
         enabled = enabled,
         pressedAlpha = pressedAlpha,

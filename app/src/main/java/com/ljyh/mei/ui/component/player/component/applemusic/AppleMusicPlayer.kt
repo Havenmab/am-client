@@ -110,6 +110,7 @@ import com.ljyh.mei.constants.ThumbnailCornerRadius
 import com.ljyh.mei.ui.component.player.MiniPlayer
 import com.ljyh.mei.ui.component.player.component.FluidBackground
 import com.ljyh.mei.ui.component.player.component.LyricScreen
+import com.ljyh.mei.ui.component.player.component.rememberLyricsAvailable
 import io.github.zennmn.lyrickt.LyricTypography
 import com.ljyh.mei.ui.component.player.component.PlayerControlsSection
 import com.ljyh.mei.ui.component.player.component.playerAdditiveLayer
@@ -149,13 +150,18 @@ fun AppleMusicPlayer(
     var page by rememberSaveable {
         mutableStateOf(if (lyricsRequest?.value == true) AppleMusicPlayerPage.Lyrics else AppleMusicPlayerPage.Artwork)
     }
+    val lyricsAvailable = rememberLyricsAvailable(stateContainer.playerConnection)
     LaunchedEffect(lyricsRequest?.value) {
         if (lyricsRequest?.value == true) {
-            page = AppleMusicPlayerPage.Lyrics
+            if (lyricsAvailable) page = AppleMusicPlayerPage.Lyrics
             lyricsRequest.value = false
         }
     }
     val showLyrics = page == AppleMusicPlayerPage.Lyrics
+    // A track the source says has no lyrics closes the page on its own.
+    LaunchedEffect(lyricsAvailable) {
+        if (!lyricsAvailable && page == AppleMusicPlayerPage.Lyrics) page = AppleMusicPlayerPage.Artwork
+    }
     val showQueue = page == AppleMusicPlayerPage.Queue
     val showDetail = page != AppleMusicPlayerPage.Artwork
     var lastDetailPage by rememberSaveable { mutableStateOf(AppleMusicPlayerPage.Lyrics) }

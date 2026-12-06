@@ -6,8 +6,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -25,8 +23,8 @@ import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -43,6 +41,7 @@ import com.ljyh.mei.constants.LyricTranslationEnabledKey
 import com.ljyh.mei.constants.NormalLyricTextSizeKey
 import com.ljyh.mei.constants.NormalLyricTextWeightKey
 import com.ljyh.mei.playback.PlayerConnection
+import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
 import com.ljyh.mei.ui.component.utils.LifecycleStartedEffect
 import com.ljyh.mei.utils.rememberEnumPreference
@@ -58,6 +57,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import kotlin.math.abs
+
+/** 歌词页现在能不能展开：来源判定没歌词时收起，加载中先让页面准备好。 */
+@Composable
+internal fun rememberLyricsAvailable(playerConnection: PlayerConnection): Boolean {
+    val state by playerConnection.service.lyricManager.state.collectAsStateWithLifecycle()
+    return state.available
+}
 
 private const val SeekConfirmTimeoutMs = 1_000L
 private const val HostSeekConfirmTimeoutMs = 400L
@@ -222,10 +228,13 @@ fun LyricScreen(
                 lyricsView = null
             },
         )
-        if (song == null) {
-            Text(
-                text = stringResource(R.string.lyrics_waiting),
-                modifier = Modifier.align(Alignment.Center).padding(horizontal = 32.dp),
+        // A page that is being prepared shows a spinner; a track without lyrics is never opened, so
+        // there is nothing to say in the other states.
+        if (song == null && loadState.loading) {
+            MeiloXProgressIndicator(
+                modifier = Modifier.align(Alignment.Center),
+                color = Color.White,
+                size = 28.dp,
             )
         }
     }

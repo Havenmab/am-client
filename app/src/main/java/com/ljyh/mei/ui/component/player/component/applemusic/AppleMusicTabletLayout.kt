@@ -62,6 +62,7 @@ import com.kyant.shapes.Capsule
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.LoopPlaybackKey
 import com.ljyh.mei.ui.component.player.component.LyricScreen
+import com.ljyh.mei.ui.component.player.component.rememberLyricsAvailable
 import io.github.zennmn.lyrickt.LyricTypography
 import com.ljyh.mei.ui.component.player.component.PlayerControls
 import com.ljyh.mei.ui.component.player.component.PlayerPageActionButton
@@ -91,6 +92,7 @@ fun AppleMusicTabletLayout(
 
     var isShowingPlaylist by stateContainer.landscapeQueueSelected
     var showDetail by stateContainer.landscapeDetailVisible
+    val lyricsAvailable = rememberLyricsAvailable(stateContainer.playerConnection)
     var footerHeightPx by remember { mutableIntStateOf(0) }
     var albumActionsHeightPx by remember { mutableIntStateOf(0) }
     val shuffleEnabled by stateContainer.playerConnection.shuffleModeEnabled.collectAsState()
@@ -388,6 +390,7 @@ fun AppleMusicTabletLayout(
                         systemName = if (showDetail && !isShowingPlaylist) "quote.bubble.fill" else "quote.bubble",
                         contentDescription = stringResource(R.string.player_action_lyrics),
                         isSelected = showDetail && !isShowingPlaylist,
+                        enabled = lyricsAvailable,
                         onClick = {
                             if (showDetail && !isShowingPlaylist) {
                                 showDetail = false

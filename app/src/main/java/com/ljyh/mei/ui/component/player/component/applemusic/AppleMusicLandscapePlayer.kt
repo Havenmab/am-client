@@ -25,6 +25,7 @@ import com.ljyh.mei.constants.LandscapeMiniPlayerHeight
 import com.ljyh.mei.ui.component.player.LocalPlayerLyricsRequest
 import com.ljyh.mei.ui.component.player.MiniPlayer
 import com.ljyh.mei.ui.component.player.component.FluidBackground
+import com.ljyh.mei.ui.component.player.component.rememberLyricsAvailable
 import com.ljyh.mei.ui.component.player.overlay.PlayerOverlayHandler
 import com.ljyh.mei.ui.component.player.rememberPlayerSheetPresentation
 import com.ljyh.mei.ui.component.player.state.PlayerStateContainer
@@ -70,16 +71,28 @@ fun AppleMusicLandscapePlayer(
     var pendingExpansion by remember { mutableStateOf<Job?>(null) }
     var narrowPage by rememberSaveable { mutableStateOf(AppleMusicPlayerPage.Artwork) }
     val lyricsRequest = LocalPlayerLyricsRequest.current
+    val lyricsAvailable = rememberLyricsAvailable(stateContainer.playerConnection)
     LaunchedEffect(lyricsRequest?.value) {
         if (lyricsRequest?.value == true) {
-            narrowPage = AppleMusicPlayerPage.Lyrics
-            stateContainer.landscapeQueueSelected.value = false
-            stateContainer.landscapeDetailVisible.value = true
+            if (lyricsAvailable) {
+                narrowPage = AppleMusicPlayerPage.Lyrics
+                stateContainer.landscapeQueueSelected.value = false
+                stateContainer.landscapeDetailVisible.value = true
+            }
             lyricsRequest.value = false
+        }
+    }
+    // A track the source says has no lyrics closes the lyrics detail on its own.
+    LaunchedEffect(lyricsAvailable) {
+        if (lyricsAvailable) return@LaunchedEffect
+        if (narrowPage == AppleMusicPlayerPage.Lyrics) narrowPage = AppleMusicPlayerPage.Artwork
+        if (stateContainer.landscapeDetailVisible.value && !stateContainer.landscapeQueueSelected.value) {
+            stateContainer.landscapeDetailVisible.value = false
         }
     }
 
     fun openLandscapeDetail(queueSelected: Boolean) {
+        if (!queueSelected && !lyricsAvailable) return
         if (sheetLayers?.isTransitioning == true) return
         val previousBounds = sheetLayers?.fullArtworkBounds
         val needsArtworkPlacement = device.isTablet &&

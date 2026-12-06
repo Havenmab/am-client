@@ -287,6 +287,12 @@ interface AppleMusicSession {
 - 封面：图片客户端用 `PreferredEdgeDns` 按实测握手耗时给 mzstatic 节点排序（好节点在前，坏节点超时后换下一个地址），连接池保留更久。
 - 接口客户端打开 `retryOnConnectionFailure`，连接或握手超时会换下一个地址。
 
+### 7.9 歌词（2026-12-06 实测）
+
+- 官方歌词是两个资源：`/v1/catalog/{sf}/songs/{id}/syllable-lyrics`（`itunes:timing="Word"`，每个词一个 `span`）和 `/lyrics`（`itunes:timing="Line"`）。两个并发请求，词级优先；没歌词的歌两个都 404（`40403 No related resources`）。
+- 歌曲资源自带 `attributes.hasLyrics`，资料库歌曲也有。`Track.hasLyrics` → `MediaMetadata.hasLyrics` → `LyricManager`：切歌时来源判定没歌词，歌词页立刻收起、展开按钮置灰；有歌词或来源不知道时，歌词页先显示加载圈，加载完没有歌词同样收起。
+- 账号没登录时官方歌词接口不可用，会落到 amll-ttml-db。
+
 ## 8. 待定事项
 
 1. 项目负责人的实现放哪：**已定**——同一模块的 `source/apple/`，实现 `AppleMusicBackend`/

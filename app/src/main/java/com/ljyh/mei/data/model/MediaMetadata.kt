@@ -36,6 +36,8 @@ data class MediaMetadata(
     val isrc: String? = null,
     val recordingVersion: String? = null,
     val hasAlternateVersion: Boolean = false,
+    /** What the source already knows about lyrics; null when it cannot tell before a lookup. */
+    val hasLyrics: Boolean? = null,
 ) {
     data class Artist(
         val id: Long,
@@ -197,6 +199,7 @@ fun Track.toMediaMetadata() = MediaMetadata(
     isrc = isrc,
     recordingVersion = version,
     hasAlternateVersion = hasAlternateVersion,
+    hasLyrics = hasLyrics,
 )
 
 fun MediaMetadata.toSourceTrack() = Track(
@@ -210,6 +213,7 @@ fun MediaMetadata.toSourceTrack() = Track(
     isrc = isrc,
     version = recordingVersion,
     hasAlternateVersion = hasAlternateVersion,
+    hasLyrics = hasLyrics,
 )
 
 val MediaMetadata.supportsNeteaseSongActions: Boolean

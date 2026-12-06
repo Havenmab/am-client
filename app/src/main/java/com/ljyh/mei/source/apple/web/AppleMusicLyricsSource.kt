@@ -5,12 +5,18 @@ import com.ljyh.mei.utils.lyric.LyricSource
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.supervisorScope
 import timber.log.Timber
 
 /**
  * Apple Music's own lyrics for a catalog song, as the TTML its web player renders.
  *
- * The endpoint answers only for a signed-in account and only for songs Apple publishes lyrics for, so a
+ * Word-timed lyrics are their own resource: `syllable-lyrics` answers `itunes:timing="Word"` with one
+ * span per word, `lyrics` answers line timing. A song can have either, so both are asked at once and the
+ * word-timed document wins.
+ *
+ * The endpoints answer only for a signed-in account and only for songs Apple publishes lyrics for, so a
  * refusal or a missing document is an ordinary miss: the repository moves on to the next source.
  */
 @Singleton
@@ -22,17 +28,24 @@ class AppleMusicLyricsSource @Inject constructor(
 
     override suspend fun fetch(query: LyricQuery): String? {
         val trackId = query.trackId.takeIf(::isCatalogSongId) ?: return null
-        return try {
-            http.get(LYRICS_PATH.format(http.storefront(), trackId))
-                .children("data").firstOrNull()
-                ?.child("attributes")?.text("ttml")
-                ?.takeIf(String::isNotBlank)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failed: Exception) {
-            Timber.tag(TAG).d("lyrics unavailable for %s (%s)", trackId, failed.javaClass.simpleName)
-            null
+        val storefront = http.storefront()
+        return supervisorScope {
+            val wordTimed = async { document(SYLLABLE_LYRICS_PATH.format(storefront, trackId), trackId) }
+            val lineTimed = async { document(LYRICS_PATH.format(storefront, trackId), trackId) }
+            wordTimed.await() ?: lineTimed.await()
         }
+    }
+
+    private suspend fun document(path: String, trackId: String): String? = try {
+        http.get(path)
+            .children("data").firstOrNull()
+            ?.child("attributes")?.text("ttml")
+            ?.takeIf(String::isNotBlank)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failed: Exception) {
+        Timber.tag(TAG).d("lyrics unavailable for %s at %s (%s)", trackId, path, failed.javaClass.simpleName)
+        null
     }
 
     /** Library rows carry their own ids; only the numeric Adam id addresses a catalog song. */
@@ -42,6 +55,7 @@ class AppleMusicLyricsSource @Inject constructor(
     private companion object {
         const val TAG = "AppleMusic"
         const val LYRICS_PATH = "/v1/catalog/%s/songs/%s/lyrics"
+        const val SYLLABLE_LYRICS_PATH = "/v1/catalog/%s/songs/%s/syllable-lyrics"
         const val MAX_ID_LENGTH = 32
     }
 }

@@ -41,6 +41,14 @@ class AppleMusicMapperTest {
         assertEquals("p.5Yf3e7k2Q", album?.ref?.albumId)
     }
 
+    @Test fun trackCarriesTheLyricsFlag() {
+        val withLyrics = mapper.track(gson.fromJson(TRACK, JsonObject::class.java))
+        val withoutLyrics = mapper.track(gson.fromJson(TRACK_WITHOUT_LYRICS, JsonObject::class.java))
+
+        assertEquals(true, withLyrics?.hasLyrics)
+        assertEquals(false, withoutLyrics?.hasLyrics)
+    }
+
     @Test fun libraryKeyIsToldApartFromACatalogId() {
         assertTrue(isAppleLibraryKey("p.5Yf3e7k2Q"))
         assertTrue(isAppleLibraryKey("i.6d5B0b2b2b2b"))
@@ -49,7 +57,8 @@ class AppleMusicMapperTest {
     }
 
     private companion object {
-        const val TRACK = """{"id":"1440857781","type":"songs","attributes":{"name":"Song","artistName":"Artist","durationInMillis":1000,"artwork":{"url":"https://is1-ssl.mzstatic.com/image/thumb/Music/{w}x{h}bb.{f}"}}}"""
+        const val TRACK = """{"id":"1440857781","type":"songs","attributes":{"name":"Song","artistName":"Artist","durationInMillis":1000,"hasLyrics":true,"artwork":{"url":"https://is1-ssl.mzstatic.com/image/thumb/Music/{w}x{h}bb.{f}"}}}"""
+        const val TRACK_WITHOUT_LYRICS = """{"id":"1440857785","type":"songs","attributes":{"name":"Noise","artistName":"Artist","durationInMillis":1000,"hasLyrics":false}}"""
         const val ALBUM_WITHOUT_ARTWORK = """{"id":"1440857782","type":"albums","attributes":{"name":"Album"}}"""
         const val LIBRARY_ALBUM_WITH_TWIN = """{"id":"p.5Yf3e7k2Q","type":"library-albums","attributes":{"name":"Album"},"relationships":{"catalog":{"data":[{"id":"1440857782","type":"albums"}]}}}"""
         const val LIBRARY_ALBUM_WITHOUT_TWIN = """{"id":"p.5Yf3e7k2Q","type":"library-albums","attributes":{"name":"Album","playParams":{"id":"p.5Yf3e7k2Q","isLibrary":true,"kind":"album"}}}"""

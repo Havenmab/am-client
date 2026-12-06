@@ -46,6 +46,8 @@ class LyricManager @Inject constructor(
     private var rawSong: LyricSong? = null
     private var rawSourceId: String? = null
     private var offsetMs = 0
+    /** 当前曲目来源给出的歌词预判；null 表示来源要查了才知道。 */
+    private var expected: Boolean? = null
     private val preloaded = LinkedHashMap<String, LyricFetchResult>()
 
     fun loadLyrics(metadata: MediaMetadata, forceReload: Boolean = false) {
@@ -60,6 +62,8 @@ class LyricManager @Inject constructor(
             rawSourceId = null
             offsetMs = 0
         }
+        // 来源在曲目元数据里就带着有没有歌词，切歌的同一刻就能决定歌词页展开还是收起。
+        expected = metadata.hasLyrics
         publish(loading = true)
         loadJob = scope.launch {
             val offset = readOffset(key)
@@ -107,6 +111,7 @@ class LyricManager @Inject constructor(
         rawSong = null
         rawSourceId = null
         offsetMs = 0
+        expected = null
         mutableState.value = LyricLoadState()
     }
 
@@ -133,6 +138,7 @@ class LyricManager @Inject constructor(
             song = rawSong?.withOffset(offsetMs),
             loading = loading,
             sourceId = rawSourceId,
+            available = rawSong != null || loading && expected != false,
         )
     }
 
