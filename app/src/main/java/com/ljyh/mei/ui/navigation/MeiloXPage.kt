@@ -66,10 +66,10 @@ internal class MeiloXPageHeaders {
 internal val LocalMeiloXSearchTopPadding = compositionLocalOf { 0.dp }
 private val LocalMeiloXPageHeader = staticCompositionLocalOf<MeiloXPageHeader?> { null }
 
-@Composable
 /** Distance from the safe-area top to the first row of page content below the title row. */
 private val MeiloXPageTopInset = 72.dp
 
+@Composable
 private fun pageBottomPadding(): Dp {
     val insets = if (LocalMeiRoute.current != null) LocalPlayerAwareWindowInsets.current
         else WindowInsets.navigationBars
