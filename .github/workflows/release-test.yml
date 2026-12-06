@@ -44,6 +44,11 @@ jobs:
 
       # R8 + 资源压缩 + debug 签名：只用于和正式包对比体积与流畅度，不可分发。
       # 排除 lintVital：它和 R8 并行时内存峰值高，两次都在这个阶段被 runner 关闭。
+      # Apple's FairPlay/StoreServices libraries are not redistributed here; the pinned Cadence
+      # commit is fetched and hash-checked so the engine is included in the artifact.
+      - name: Stage the Cadence engine libraries
+        run: scripts/fetch-cadence-native.sh
+
       - name: Build release APK
         run: ./gradlew :app:assembleRelease -Pmei.releaseDebugSigned=true -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease --no-daemon
 

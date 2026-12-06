@@ -14,6 +14,17 @@ LyricKt (lyrics/)
 lyrics/ is vendored from https://github.com/Zennmn/LyricKt (AGPL-3.0-only); see
 lyrics/LICENSE, lyrics/UPSTREAM.md and the upstream THIRD_PARTY_NOTICES.md.
 
+Cadence (app/src/main/java/app/cadence/backend)
+-----------------------------------------------
+
+app/cadence/backend is vendored from https://github.com/dstdoll/cadence (MIT,
+commit 63cdde0d682d86605dbe36b958a6d5481ca6af31) to provide full-track playback;
+see docs/cadence-engine-integration.md. It depends on prebuilt Apple binaries
+(FairPlay, StoreServices and related frameworks) that this repository does not
+redistribute or relicense: scripts/fetch-cadence-native.sh stages them into a
+git-ignored jniLibs directory from the pinned Cadence commit, and any APK built
+with them is subject to Apple's own terms.
+
 Third-Party Notices
 ===================
 

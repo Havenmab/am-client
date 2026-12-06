@@ -1,0 +1,70 @@
+diff --git a/native/cadence-native-rs/src/core.rs b/native/cadence-native-rs/src/core.rs
+index 2515084..ab6de79 100644
+--- a/native/cadence-native-rs/src/core.rs
++++ b/native/cadence-native-rs/src/core.rs
+@@ -105,6 +105,8 @@ apple_externs! {
+     fn dialog_title(this: *mut c_void) -> *mut StdString;
+     #[link_name = "_ZNK17storeservicescore14ProtocolDialog7buttonsEv"]
+     fn dialog_buttons(this: *mut c_void) -> *mut StdVector;
++    #[link_name = "_ZNK17storeservicescore14ProtocolDialog7messageEv"]
++    fn dialog_message(this: *mut c_void) -> *mut StdString;
+     #[link_name = "_ZNK17storeservicescore14ProtocolButton5titleEv"]
+     fn button_title(this: *mut c_void) -> *mut StdString;
+     #[link_name = "_ZN17storeservicescore22ProtocolDialogResponseC1Ev"]
+@@ -669,6 +671,7 @@ extern "C" fn dialog_handler(j: c_long, proto_dialog: *mut SharedPtr, _resp_hand
+             return;
+         }
+         let title = cstr_of(sys::StdString::data(title_ptr));
++        nlog(&format!("{} title={:?}", describe_dialog(dialog_obj), redact(&title)));
+ 
+         // ProtocolDialogResponse in heap (libc::calloc so retaining the shared_ptr past return cannot UAF stack).
+         let buf = libc::calloc(1, 72) as *mut u8;
+@@ -1361,6 +1364,48 @@ pub(crate) fn nlog(msg: &str) {
+     }
+ }
+ 
++/// Log-safe form of a server-supplied dialog string: e-mail addresses masked, length capped.
++fn redact(value: &str) -> String {
++    let masked = value
++        .split(' ')
++        .map(|word| {
++            let clean = word.trim_matches(|c: char| c == ',' || c == '.' || c == ':' || c == ';');
++            if clean.contains('@') && clean.contains('.') { "<email>" } else { word }
++        })
++        .collect::<Vec<_>>()
++        .join(" ");
++    if masked.chars().count() > 200 {
++        format!("{}…", masked.chars().take(200).collect::<String>())
++    } else {
++        masked
++    }
++}
++
++/// One line per dialog Apple shows: title, message and button titles. The sign-in flow is dialog
++/// driven and this crate answers only "Sign In", so an unhandled dialog is otherwise invisible.
++unsafe fn describe_dialog(dialog_obj: *mut c_void) -> String {
++    let message = cstr_of(sys::StdString::data(dialog_message(dialog_obj)));
++    let mut buttons: Vec<String> = Vec::new();
++    let vector = dialog_buttons(dialog_obj);
++    if !vector.is_null() {
++        let mut item = (*vector).begin as *mut SharedPtr;
++        let end = (*vector).end as *mut SharedPtr;
++        while item != end && buttons.len() < 8 {
++            let title = button_title((*item).obj);
++            if title.is_null() {
++                break;
++            }
++            buttons.push(redact(&cstr_of(sys::StdString::data(title))));
++            item = item.add(1);
++        }
++    }
++    format!(
++        "dialog-probe msg={:?} buttons={:?}",
++        redact(&message),
++        buttons,
++    )
++}
++
+ unsafe fn cstr_of(p: *const c_char) -> std::borrow::Cow<'static, str> {
+     if p.is_null() {
+         std::borrow::Cow::Borrowed("")

@@ -84,6 +84,16 @@ val ciRunAttempt = if (isCanonicalCi) providers.gradleProperty("mei.ciRunAttempt
         require(if (ciRunNumber > 0) it > 0 else it == 0) { "CI run attempt must match the run number." }
     } else 0
 
+/**
+ * The Cadence engine behind full-track playback carries Apple's own StoreServices/FairPlay
+ * libraries, which this repository does not redistribute: scripts/fetch-cadence-native.sh stages
+ * them into the git-ignored jniLibs directory. The build only switches to the engine's packaging
+ * and dependency shape once that directory is populated, so a checkout without it builds as before.
+ */
+val cadenceEngineMarker = "libcadence-native.so"
+val cadenceEngineStaged = layout.projectDirectory.dir("src/main/jniLibs/arm64-v8a")
+    .asFile.listFiles().orEmpty().any { it.name == cadenceEngineMarker }
+
 android {
     namespace = "com.ljyh.mei"
     compileSdk {
@@ -163,7 +173,10 @@ android {
     packaging {
         // Direct-distribution APKs prioritize download size. Android extracts these
         // entries at install time instead of mmap'ing them directly from the APK.
-        jniLibs.useLegacyPackaging = true
+        // With the Cadence engine staged, upstream's validated layout wins instead: Apple's
+        // StoreServices/FairPlay stack is loaded straight out of the APK, and extracting it
+        // changes the library paths its key path observes (docs/cadence-engine-integration.md).
+        jniLibs.useLegacyPackaging = !cadenceEngineStaged
         dex.useLegacyPackaging = true
     }
 }
@@ -198,6 +211,17 @@ dependencies {
     val glasmioVersion = providers.gradleProperty("glasmio.version").orElse("0.1.6")
     implementation("io.github.neoruaa.glasmio:glasmio-scaffold:${glasmioVersion.get()}")
     implementation("io.github.neoruaa.glasmio:glasmio-preference:${glasmioVersion.get()}")
+
+    // Apple's libandroidappmusic.so is a JavaCPP build and resolves org.bytedeco.javacpp.* while
+    // it loads; without those classes the load leaves a fatal pending exception behind.
+    if (cadenceEngineStaged) {
+        implementation("org.bytedeco:javacpp:1.5.11")
+    }
+
+    // Vendored Cadence engine (app/cadence/backend/**, see docs/cadence-engine-integration.md):
+    // its models are @Serializable and its publish step writes through SAF documents.
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.androidx.documentfile)
 
     implementation(libs.oboe)
     implementation(libs.androidx.core.ktx)

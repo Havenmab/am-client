@@ -1,0 +1,20 @@
+diff --git a/native/store-config/src/lib.rs b/native/store-config/src/lib.rs
+index da4b38d..b686699 100644
+--- a/native/store-config/src/lib.rs
++++ b/native/store-config/src/lib.rs
+@@ -27,13 +27,13 @@ use std::fmt;
+ /// Apple Music client identifier.
+ pub const CLIENT_IDENTIFIER: &str = "Music";
+ /// Product version reported by the observed app.
+-pub const PRODUCT_VERSION: &str = "5.0.2";
++pub const PRODUCT_VERSION: &str = "7.0.3";
+ /// Platform identifier without the release (which goes in `product_version`).
+ pub const PLATFORM_IDENTIFIER: &str = "Android";
+ /// Model declared by the app, regardless of actual hardware.
+ pub const DEVICE_MODEL: &str = "Pixel 8";
+ /// Build number accompanying the model.
+-pub const BUILD_VERSION: &str = "7663314";
++pub const BUILD_VERSION: &str = "1626";
+ 
+ /// The nine fields of `RequestContextConfig`.
+ #[derive(Debug, Clone, PartialEq, Eq)]

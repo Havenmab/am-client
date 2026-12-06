@@ -171,3 +171,20 @@
 -keep class com.hchen.superlyricapi.* { *; }
 # SuperLyricApi compiles this framework entry point against its compile-only stubs.
 -dontwarn android.os.ServiceManager
+
+# --- Cadence engine (app/cadence/backend, see docs/cadence-engine-integration.md) ---
+# JNI looks members up by their exact binary names, so R8 must not rename or strip these classes.
+-keep class app.cadence.backend.engine.media.NativeDrm { native <methods>; }
+-keep class app.cadence.backend.engine.media.NativeWrapper { native <methods>; }
+-keep class app.cadence.backend.engine.media.NativeAlac { native <methods>; }
+-keep class app.cadence.backend.engine.media.NativeEac3 { native <methods>; }
+-keep class app.cadence.backend.real.NativeAuth { native <methods>; }
+# The native layer reports events by calling these static methods by name.
+-keepclassmembers class app.cadence.backend.engine.media.NativeWrapper {
+    public static void onNativeEvent(int, java.lang.String, java.lang.String);
+    public static void onNativeNotice(java.lang.String, java.lang.String, java.lang.String, java.lang.String);
+    public static void onAppleLog(java.lang.String, java.lang.String);
+}
+# libandroidappmusic.so is a JavaCPP build: it resolves these classes while it loads.
+-keep class org.bytedeco.javacpp.** { *; }
+-dontwarn org.bytedeco.**

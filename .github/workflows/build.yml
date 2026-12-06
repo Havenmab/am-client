@@ -44,6 +44,11 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      # Apple's FairPlay/StoreServices libraries are not redistributed here; the pinned Cadence
+      # commit is fetched and hash-checked so the engine is included in the artifact.
+      - name: Stage the Cadence engine libraries
+        run: scripts/fetch-cadence-native.sh
+
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --no-daemon
 

@@ -30,3 +30,6 @@ agent-notes/
 *.aab
 *.jks
 *.keystore
+
+# Cadence engine: Apple StoreServices/FairPlay binaries staged by scripts/fetch-cadence-native.sh
+/app/src/main/jniLibs/
