@@ -59,6 +59,12 @@ open class NativeLyricsView @JvmOverloads constructor(
     }
 
     companion object {
+        /**
+         * How long the lyrics stay where a reader scrolled them after the finger lifts, before they
+         * follow the current line again. Long enough to read the lines around the one that is playing.
+         */
+        private const val RESUME_FOLLOW_IDLE_MS = 5_000L
+
         /** Aligns voices and compiles the timeline without measuring a view or accessing the UI thread. */
         fun prepareSong(song: LyricSong): PreparedSong =
             traced("LyricKt.prepare") { prepareDisplayedSong(displayedSong(song)) }
@@ -872,7 +878,7 @@ open class NativeLyricsView @JvmOverloads constructor(
         if (resumingFollow) {
             val entered = !inGap && (next.enteredLineIndices.isNotEmpty() ||
                 previous?.activeInterlude != null && next.activeInterlude == null)
-            if (!entered || touched || scrollState != SCROLL_STATE_IDLE || now - idleSince < 500L) return
+            if (!entered || touched || scrollState != SCROLL_STATE_IDLE || now - idleSince < RESUME_FOLLOW_IDLE_MS) return
             resumingOffscreen = !visible(target)
             browsing = false
         }

@@ -57,7 +57,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
-import kotlin.math.abs
 
 /** 歌词页现在能不能展开：来源判定没歌词时收起，加载中先让页面准备好。 */
 @Composable
@@ -190,23 +189,17 @@ fun LyricScreen(
                 val downY = container.localPositionOf(host, down.position).y
                 val tapAreaTop = (container.size.height - currentControlsHeightPx).coerceAtLeast(0f)
                 val inControlsArea = downY >= tapAreaTop
-                var lastY = down.position.y
-                var scrolled = false
+                var moved = false
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val change = event.changes.singleOrNull() ?: break
                     if (change.id != down.id) break
-                    val dy = change.position.y - lastY
-                    lastY = change.position.y
-                    if (!scrolled && abs(dy) > viewConfiguration.touchSlop) {
-                        scrolled = true
-                        // 上滑隐藏控件，下滑显示控件
-                        onToggleControls(dy > 0)
-                    }
+                    // A drag belongs to the lyrics: it scrolls them to show the surrounding lines and
+                    // never shows or hides the controls. Only a tap on the controls area toggles them.
+                    if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
                     val held = change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis
-                    val moved = (change.position - down.position).getDistance() > viewConfiguration.touchSlop
                     if (change.changedToUpIgnoreConsumed()) {
-                        if (inControlsArea && !scrolled && !held && !change.isConsumed) {
+                        if (inControlsArea && !moved && !held && !change.isConsumed) {
                             onToggleControls(!controlsVisible)
                         }
                         break

@@ -615,7 +615,9 @@ fun AppleMusicPlayer(
                                         .fillMaxSize()
                                         .padding(top = with(density) { lyricViewportTop.toDp() }),
                                     seekPreviewMs = stateContainer.seekPreviewMs,
-                                    bottomObstructionPx = measuredControlsHeight,
+                                    // The controls cover the bottom of the lyrics only while they are
+                                    // shown; hidden, the lyrics run to the bottom of the screen.
+                                    bottomObstructionPx = if (stateContainer.controlsVisible) measuredControlsHeight else 0f,
                                     typography = LyricTypography(
                                         leftContentInsetDp = AppleMusicDimensions.lyricTextInset.value,
                                         rightContentInsetDp = AppleMusicDimensions.lyricTextInset.value,

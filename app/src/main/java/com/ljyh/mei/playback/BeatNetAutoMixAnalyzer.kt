@@ -2,6 +2,7 @@ package com.ljyh.mei.playback
 
 import android.content.Context
 import android.media.AudioFormat
+import app.cadence.backend.api.AlacDecoderSession
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -189,6 +190,11 @@ internal class AndroidAudioDecoder(
                     val startUs = startMs * 1_000
                     val endUs = (startMs + durationMs) * 1_000
                     extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                    // Many devices ship no ALAC decoder of their own (playback uses this app's), so
+                    // lossless is decoded by the same decoder playback uses.
+                    if (mime.equals(ALAC_MIME, ignoreCase = true)) {
+                        return@runInterruptible decodeAlac(extractor, inputFormat, startUs, endUs, durationMs, coroutineContext)
+                    }
                     codec = MediaCodec.createDecoderByType(mime).apply {
                         configure(inputFormat, null, null, 0)
                         start()
@@ -265,6 +271,73 @@ internal class AndroidAudioDecoder(
         }
     }
 }
+
+/**
+ * Decodes an ALAC track packet by packet with the app's own decoder. [coroutineContext] is only read,
+ * so the caller's cancellation is honoured between packets.
+ */
+private fun decodeAlac(
+    extractor: MediaExtractor,
+    inputFormat: MediaFormat,
+    startUs: Long,
+    endUs: Long,
+    durationMs: Long,
+    coroutineContext: kotlin.coroutines.CoroutineContext,
+): FloatArray {
+    val cookie = alacCookie(inputFormat) ?: error("ALAC track exposes no magic cookie")
+    // A native library that is not loaded makes this an analysis miss, never a crash.
+    val session = try {
+        AlacDecoderSession.open(cookie, false)
+    } catch (failed: Throwable) {
+        null
+    } ?: error("ALAC decoder could not be opened")
+    try {
+        val pcm = BeatNetPcmBuffer(durationMs)
+        val channels = inputFormat.integerOrDefault(MediaFormat.KEY_CHANNEL_COUNT, 2)
+        val sampleRate = inputFormat.integerOrDefault(MediaFormat.KEY_SAMPLE_RATE, 44_100)
+        val packet = ByteBuffer.allocateDirect(ALAC_PACKET_CAPACITY)
+        val output = ByteBuffer.allocateDirect(session.maxOutputBytes)
+        while (true) {
+            coroutineContext.ensureActive()
+            val sampleTime = extractor.sampleTime
+            if (sampleTime < 0 || sampleTime >= endUs) break
+            packet.clear()
+            val size = extractor.readSampleData(packet, 0)
+            if (size < 0) break
+            val written = session.decode(packet, 0, size, output, false)
+            if (written < 0) error("ALAC analysis decode failed ($written)")
+            pcm.append(output, 0, written, sampleTime, channels, AudioFormat.ENCODING_PCM_16BIT, sampleRate, startUs, endUs)
+            extractor.advance()
+        }
+        pcm.finish()
+        check(pcm.sampleCount > 0) { "Audio decoder returned no samples" }
+        return pcm.samples
+    } finally {
+        session.close()
+    }
+}
+
+/**
+ * The ALAC magic cookie the extractor exposes for an MP4 track. Some extractors hand over the whole
+ * `alac` atom; the decoder wants the configuration after its four byte header.
+ */
+private fun alacCookie(format: MediaFormat): ByteArray? {
+    val specific = format.getByteBuffer(ALAC_CODEC_SPECIFIC_DATA_KEY) ?: return null
+    val bytes = ByteArray(specific.remaining())
+    specific.duplicate().get(bytes)
+    return when (bytes.size) {
+        ALAC_ATOM_SIZE -> bytes.copyOfRange(ALAC_ATOM_HEADER_SIZE, bytes.size)
+        ALAC_CONFIG_SIZE -> bytes
+        else -> null
+    }
+}
+
+private const val ALAC_MIME = "audio/alac"
+private const val ALAC_CODEC_SPECIFIC_DATA_KEY = "csd-0"
+private const val ALAC_ATOM_HEADER_SIZE = 4
+private const val ALAC_CONFIG_SIZE = 24
+private const val ALAC_ATOM_SIZE = ALAC_ATOM_HEADER_SIZE + ALAC_CONFIG_SIZE
+private const val ALAC_PACKET_CAPACITY = 4 * 1024 * 1024
 
 /** Resamples directly into the model's bounded window without retaining source-rate PCM. */
 internal class BeatNetPcmBuffer(durationMs: Long) {
