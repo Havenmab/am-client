@@ -11,6 +11,12 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_CMDLINE_TOOLS: '15859902'
+      ANDROID_PLATFORM: '37.1'
+      ANDROID_BUILD_TOOLS: '37.0.0'
+      ANDROID_NDK: '27.1.12297006'
+      ANDROID_CMAKE: '3.22.1'
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -35,17 +41,41 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          cmdline-tools-version: 15859902
+          cmdline-tools-version: ${{ env.ANDROID_CMDLINE_TOOLS }}
           packages: platform-tools
 
-      - name: Install Android SDK packages
-        run: sdkmanager "platforms;android-37.1" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1"
+      - name: Resolve the Android SDK path
+        id: android-sdk
+        run: echo "path=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}" >> "$GITHUB_OUTPUT"
 
+      # The NDK alone is over a gigabyte. The key carries every version, so a bump installs afresh.
+      - name: Cache the Android SDK packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.android-sdk.outputs.path }}
+          key: android-sdk-v1-${{ runner.os }}-cmdline-${{ env.ANDROID_CMDLINE_TOOLS }}-platform-${{ env.ANDROID_PLATFORM }}-build-tools-${{ env.ANDROID_BUILD_TOOLS }}-ndk-${{ env.ANDROID_NDK }}-cmake-${{ env.ANDROID_CMAKE }}
+          restore-keys: |
+            android-sdk-v1-${{ runner.os }}-cmdline-${{ env.ANDROID_CMDLINE_TOOLS }}-
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;$ANDROID_NDK" "cmake;$ANDROID_CMAKE"
+
+      # setup-gradle only writes the cache on the default branch; on any other branch it is read-only,
+      # so every run here compiled all tasks from scratch. This branch is long lived, so it writes too.
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
 
       # Apple's FairPlay/StoreServices libraries are not redistributed here; the pinned Cadence
-      # commit is fetched and hash-checked so the engine is included in the artifact.
+      # commit is fetched and hash-checked so the engine is included in the artifact. The key follows
+      # the manifest and the script, so a new pinned commit or hash stages again.
+      - name: Cache the Cadence engine libraries
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/jniLibs/arm64-v8a
+          key: cadence-native-v1-${{ runner.os }}-${{ hashFiles('scripts/cadence-native.sha256', 'scripts/fetch-cadence-native.sh') }}
+
       - name: Stage the Cadence engine libraries
         run: scripts/fetch-cadence-native.sh
 

@@ -31,6 +31,11 @@ API=https://api.github.com/repos/$REPO
 api() { curl -sS -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" "$@"; }
 die() { printf '%s\n' "$@" >&2; exit 1; }
 
+# 下载包有一百多兆：临时目录无论成功失败都删掉，别把磁盘塞满。
+TMP_DIRS=()
+cleanup_tmp() { [ ${#TMP_DIRS[@]} -eq 0 ] || rm -rf -- "${TMP_DIRS[@]}"; }
+trap cleanup_tmp EXIT
+
 branch_of() { git rev-parse --abbrev-ref HEAD; }
 
 pick_run() { # $1=sha → "id status conclusion"
@@ -68,6 +73,7 @@ wait_run() { # $1=sha $2=timeout $3=event(optional)
 
 print_failures() { # $1=run id
   local tmp; tmp=$(mktemp -d)
+  TMP_DIRS+=("$tmp/x")
   api -L "$API/actions/runs/$1/logs" -o "$tmp/logs.zip" || die "拿不到日志"
   unzip -o -q "$tmp/logs.zip" -d "$tmp/x" || die "日志解不开"
   echo "=== 失败关键行 ==="
@@ -85,6 +91,7 @@ print_failures() { # $1=run id
 
 download_apk() { # $1=run id $2=branch $3=artifact name $4=file prefix
   local tmp; tmp=$(mktemp -d)
+  TMP_DIRS+=("$tmp")
   local aid
   aid=$(api "$API/actions/runs/$1/artifacts" | ARTIFACT="$3" python3 -c '
 import json, os, sys
