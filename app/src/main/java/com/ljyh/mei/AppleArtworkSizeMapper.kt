@@ -3,6 +3,7 @@ package com.ljyh.mei
 import coil3.map.Mapper
 import coil3.request.Options
 import coil3.size.pxOrElse
+import com.ljyh.mei.utils.appleArtworkEdge
 import kotlin.math.roundToInt
 
 /**
@@ -26,9 +27,7 @@ internal object AppleArtworkSizeMapper : Mapper<String, String> {
         val longest = maxOf(width, height)
         if (longest <= 0) return null
         val edge = (requested * OVERSAMPLE).roundToInt().coerceIn(MIN_EDGE, MAX_EDGE)
-        val scaledWidth = (width.toLong() * edge / longest).coerceAtLeast(1L)
-        val scaledHeight = (height.toLong() * edge / longest).coerceAtLeast(1L)
-        return data.replaceRange(match.range.first + 1, match.range.last + 1, "${scaledWidth}x${scaledHeight}")
+        return data.appleArtworkEdge(edge)
     }
 
     private const val ARTWORK_HOST = "mzstatic.com/"

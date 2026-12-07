@@ -56,6 +56,7 @@ import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
 import com.ljyh.mei.ui.component.sheet.playerArtwork
 import com.ljyh.mei.utils.image.saveImageToGallery
 import com.ljyh.mei.utils.rememberPreference
+import com.ljyh.mei.utils.appleArtworkEdge
 import com.ljyh.mei.utils.size1600
 import com.ljyh.mei.utils.smallImage
 import kotlinx.coroutines.launch
@@ -136,7 +137,7 @@ fun Cover(
                 AsyncImage(
                     model = ImageRequest.Builder(context)
                         .placeholderMemoryCacheKey(url.smallImage())
-                        .data(if (originalCover) url else url.size1600())
+                        .data(if (originalCover) url.appleArtworkEdge(3000) else url.appleArtworkEdge(1600))
                         .crossfade(false)
                         .build(),
                     contentScale = ContentScale.Crop,

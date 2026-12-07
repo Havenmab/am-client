@@ -65,11 +65,13 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.foundation.Image
 import androidx.compose.ui.draw.alpha
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.graphics.Brush
 import coil3.compose.AsyncImage
 import com.ljyh.mei.ui.component.MotionArtwork
 import com.ljyh.mei.ui.component.player.LocalPlayerArtwork
 import com.ljyh.mei.ui.component.utils.rememberDeviceInfo
+import com.ljyh.mei.utils.appleArtworkEdge
 import com.ljyh.mei.ui.component.player.LocalPlayerLyricsRequest
 import com.ljyh.mei.ui.component.player.PlayerArtworkTransition
 import com.ljyh.mei.ui.component.sheet.playerArtwork
@@ -459,7 +461,7 @@ fun AppleMusicPlayer(
                     Box(Modifier.fillMaxSize().background(pageColor)) {
                         coverUrl?.let { url ->
                             AsyncImage(
-                                model = url,
+                                model = url.appleArtworkEdge(1600),
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),

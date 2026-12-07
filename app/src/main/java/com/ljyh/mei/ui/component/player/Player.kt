@@ -24,6 +24,7 @@ import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
+import com.ljyh.mei.utils.appleArtworkEdge
 import com.ljyh.mei.ui.component.sheet.rememberPlayerSheetLayers
 import com.ljyh.mei.ui.component.sheet.PlayerSheetArtworkOverlay
 import androidx.compose.ui.Modifier
@@ -194,7 +195,7 @@ fun BottomSheetPlayer(
         url to key(url) {
             rememberAsyncImagePainter(
                 ImageRequest.Builder(context)
-                    .data(url)
+                    .data(url.appleArtworkEdge(1440))
                     .size(1440)
                     .precision(Precision.INEXACT)
                     .build(),

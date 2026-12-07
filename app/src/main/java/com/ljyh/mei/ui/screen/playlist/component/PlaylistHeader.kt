@@ -2,6 +2,7 @@ package com.ljyh.mei.ui.screen.playlist.component
 
 import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.MotionArtwork
+import com.ljyh.mei.utils.appleArtworkEdge
 import com.ljyh.mei.ui.component.home.homeArtworkBorder
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -488,7 +489,7 @@ private fun MotionHeroCover(
         contentAlignment = Alignment.BottomCenter,
     ) {
         AsyncImage(
-            model = cover,
+            model = cover.appleArtworkEdge(HERO_COVER_EDGE),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.matchParentSize(),
@@ -594,7 +595,7 @@ private fun PlaylistCover(
             when (style) {
                 PlaylistCoverStyle.Cover ->
                     AsyncImage(
-                        model = cover,
+                        model = cover.appleArtworkEdge(DETAIL_COVER_EDGE),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.matchParentSize(),
@@ -602,7 +603,7 @@ private fun PlaylistCover(
 
                 PlaylistCoverStyle.FirstSongImage ->
                     AsyncImage(
-                        model = coverList.firstOrNull() ?: cover,
+                        model = (coverList.firstOrNull() ?: cover).appleArtworkEdge(DETAIL_COVER_EDGE),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.matchParentSize(),
@@ -611,7 +612,7 @@ private fun PlaylistCover(
                 PlaylistCoverStyle.Combination -> {
                     if (coverList.size < 5) {
                         AsyncImage(
-                            model = cover,
+                            model = cover.appleArtworkEdge(DETAIL_COVER_EDGE),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.matchParentSize(),
@@ -628,6 +629,10 @@ private fun PlaylistCover(
         MotionArtwork(motionUrl, Modifier.matchParentSize())
     }
 }
+
+/** A full-bleed hero is fetched at this many pixels on its long side; a card cover at a little less. */
+private const val HERO_COVER_EDGE = 1600
+private const val DETAIL_COVER_EDGE = 1200
 
 @Composable
 private fun buildPlaylistMetadata(

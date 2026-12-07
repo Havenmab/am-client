@@ -20,6 +20,22 @@ import kotlinx.coroutines.CancellationException
 import okhttp3.ResponseBody
 import timber.log.Timber
 
+/**
+ * Apple's cover addresses carry their size as the last path segment (".../300x300bb.jpg"); this asks
+ * for [edge] pixels on the long side, keeping the proportions. Any other address is returned as it is.
+ */
+fun String.appleArtworkEdge(edge: Int): String {
+    if (!contains("mzstatic.com/")) return this
+    val match = Regex("/(\\d+)x(\\d+)(?=[^/]*$)").find(this) ?: return this
+    val width = match.groupValues[1].toIntOrNull() ?: return this
+    val height = match.groupValues[2].toIntOrNull() ?: return this
+    val longest = maxOf(width, height)
+    if (longest <= 0 || edge <= 0) return this
+    val scaledWidth = (width.toLong() * edge / longest).coerceAtLeast(1L)
+    val scaledHeight = (height.toLong() * edge / longest).coerceAtLeast(1L)
+    return replaceRange(match.range.first + 1, match.range.last + 1, "${scaledWidth}x${scaledHeight}")
+}
+
 fun String.smallImage(): String {
     if (!isNeteaseArtwork()) return this
     return "$this?param=100y100"
