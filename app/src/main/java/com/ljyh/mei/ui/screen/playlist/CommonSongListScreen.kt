@@ -190,8 +190,12 @@ fun SongListDetailScreen(
     val tallMotion = !device.isLandscape && !device.isTablet
     val motion = uiData.motion
     val motionUrl = motion?.let { if (tallMotion) it.tallUrl ?: it.squareUrl else it.squareUrl ?: it.tallUrl }
-    // A moving cover tints the page from its own colour, read from the clip.
-    var motionColor by remember(motionUrl) { mutableStateOf<Color?>(null) }
+    // A moving cover tints the page from the colour Apple publishes for its preview frame: the tall clip's
+    // on a phone, the square one's on a tablet.
+    val motionColor = remember(motion, tallMotion) {
+        (if (tallMotion) motion?.tallBgColor else motion?.squareBgColor)
+            ?.let { Color(android.graphics.Color.parseColor("#$it")) }
+    }
     val coverStyle by rememberEnumPreference(PlaylistCoverStyleKey, PlaylistCoverStyle.Combination)
     val backgroundCover =
         if (useCoverBackground) {
@@ -255,8 +259,6 @@ fun SongListDetailScreen(
                         playlistPortrait = usePlaylistPortraitHeader && !device.isLandscape,
                         motionUrl = motionUrl,
                         tallMotion = tallMotion && motion?.tallUrl != null,
-                        onMotionColor = { motionColor = it },
-                        sampleMotionBottom = tallMotion && motion?.tallUrl != null,
                     )
                 }
                 if (isLoading) {

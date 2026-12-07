@@ -2,7 +2,6 @@ package com.ljyh.mei.ui.screen.playlist.component
 
 import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.MotionArtwork
-import com.ljyh.mei.ui.component.MotionColorSample
 import com.ljyh.mei.ui.component.home.homeArtworkBorder
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -112,10 +111,6 @@ fun PlaylistHeader(
     motionUrl: String? = null,
     /** The clip is the tall one, so the cover takes its shape. */
     tallMotion: Boolean = false,
-    /** Told the colour of the clip, for a page that tints its background from it. */
-    onMotionColor: ((Color) -> Unit)? = null,
-    /** The clip is tall, so its bottom edge is what meets the content below it. */
-    sampleMotionBottom: Boolean = false,
 ) {
     val colors = LocalGlassColors.current
     val actionHeight = if (horizontal) 54.dp else 44.dp
@@ -174,8 +169,6 @@ fun PlaylistHeader(
                 isLoading = isLoading,
                 motionUrl = motionUrl,
                 tallMotion = tallMotion,
-                onMotionColor = onMotionColor,
-                sampleMotionBottom = sampleMotionBottom,
             )
         }
         val information: @Composable () -> Unit = {
@@ -472,8 +465,6 @@ private fun PlaylistCover(
     isLoading: Boolean = false,
     motionUrl: String? = null,
     tallMotion: Boolean = false,
-    onMotionColor: ((Color) -> Unit)? = null,
-    sampleMotionBottom: Boolean = false,
 ) {
     val shape = ContinuousRoundedRectangle(if (portrait) 12.dp else 14.dp)
     androidx.compose.foundation.layout.Box(
@@ -536,12 +527,7 @@ private fun PlaylistCover(
                 }
             }
         // The still cover stays underneath until the first frame of the clip is drawn.
-        MotionArtwork(
-            motionUrl,
-            Modifier.matchParentSize(),
-            region = if (sampleMotionBottom) MotionColorSample.Bottom else MotionColorSample.Whole,
-            onColor = onMotionColor,
-        )
+        MotionArtwork(motionUrl, Modifier.matchParentSize())
     }
 }
 

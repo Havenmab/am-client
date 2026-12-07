@@ -19,7 +19,13 @@ val ContentRef.type: ContentType get() = when (this) {
  * The moving clips a cover can come with: a tall 3:4 one for a phone-sized page and a square one for a
  * tablet-sized page. Either may be missing; a source that publishes none has no motion cover.
  */
-data class SourceMotionArtwork(val tallUrl: String? = null, val squareUrl: String? = null) {
+data class SourceMotionArtwork(
+    val tallUrl: String? = null,
+    val squareUrl: String? = null,
+    /** The colour the source publishes for each clip's preview frame, as six hex digits ("a1a08a"). */
+    val tallBgColor: String? = null,
+    val squareBgColor: String? = null,
+) {
     val isEmpty: Boolean get() = tallUrl == null && squareUrl == null
 }
 

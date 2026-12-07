@@ -112,12 +112,17 @@ internal fun artworkTemplate(url: String?, edgePx: Int = DEFAULT_ARTWORK_EDGE): 
  */
 internal fun JsonObject?.motionArtwork(): SourceMotionArtwork? {
     val video = this?.child("editorialVideo") ?: return null
-    val tall = (video.child("motionTallVideo3x4") ?: video.child("motionDetailTall")).motionClip()
-    val square = (video.child("motionSquareVideo1x1") ?: video.child("motionDetailSquare")).motionClip()
-    return SourceMotionArtwork(tall, square).takeUnless(SourceMotionArtwork::isEmpty)
+    val tall = video.child("motionTallVideo3x4") ?: video.child("motionDetailTall")
+    val square = video.child("motionSquareVideo1x1") ?: video.child("motionDetailSquare")
+    return SourceMotionArtwork(tall.motionClip(), square.motionClip(), tall.motionBackground(), square.motionBackground())
+        .takeUnless(SourceMotionArtwork::isEmpty)
 }
 
 private fun JsonObject?.motionClip(): String? = this?.text("video")?.takeIf { it.startsWith("https://") }
+
+/** The colour a page tints its background from; Apple publishes it beside the clip's preview frame. */
+private fun JsonObject?.motionBackground(): String? = this?.child("previewFrame")?.text("bgColor")
+    ?.takeIf { it.matches(Regex("[0-9a-fA-F]{6}")) }
 
 /** Callers pass a resource's `attributes` object, which carries `artwork` directly. */
 internal fun JsonObject?.artworkUrl(edgePx: Int = DEFAULT_ARTWORK_EDGE): String =
