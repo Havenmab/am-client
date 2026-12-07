@@ -62,7 +62,7 @@ object WrapperKeyClient {
         AppLog.log("API", "master=$masterUrl")
         parseMaster(readMaster(masterUrl), masterUrl, preferredBitDepth, maxSampleRate, codec, atmos) { variants ->
             val c = HlsVariants.choose(variants, codec, atmos, preferredBitDepth, maxSampleRate)
-            Picked(c.variant, c.codec, c.kind, "", "", 0, "")
+            Picked(c.variant, c.codec, c.kind, "", 0, "")
         }
     }
 

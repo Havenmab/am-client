@@ -839,6 +839,8 @@ class MusicService : MediaLibraryService(),
         if (::autoMixController.isInitialized) {
             autoMixController.resetForQualityChange()
         }
+        // The window prefetch is keyed by the quality it resolves for, so a new choice has to be declared.
+        if (::player.isInitialized) prepareAppleStreamWindow()
     }
 
     /** Recreates prepared sources while preserving the current entry, position, and queue order. */
