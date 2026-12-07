@@ -303,6 +303,14 @@ interface AppleMusicSession {
 - `AppleStreaming` 自己持有一份 `StreamCache`（`cacheDir/apple-stream`），播放器和窗口预取用同一个变体键；切歌时宿主调 `setWindow(当前, 下一首, 上一首, 音质)`，缓存按「当前首段 → 下一首 30 s → 当前整首 → 上一首 15 s」的顺序在后台取，播放器的 data source 随后复用同一份缓存。
 - `prepare` 查过的目录歌曲在 30 秒内复用，流打开时不再重复请求；master 失效时重新查。
 
+### 7.11 节拍与过渡（2026-12-07）
+
+- 苹果的节拍数据：`GET /v1/catalog/{sf}/songs/{id}/audio-analysis`（批量 `/v1/catalog/{sf}/audio-analysis?ids=…`），开发者 token 即可，不需要 media-user-token。返回 `beats.beatsInMilliseconds`、`beats.barsInMilliseconds`、`bpm`（main / beginning / ending）、`key`、`loudness`、`energy`、`danceability`、`acousticness`、`melodicness`、`valence`、`vocalActivity`。资料库 key（`i.…`）没有这个资源，要用目录 id。`AppleMusicAudioAnalysisSource` 按曲目 id 缓存，没分析的也记住。
+- 自动过渡的选点换成 MeloX 的做法（`AutoMixTransition.kt`）：过渡时长先按小节数定死（3–32 s），再在出曲、入曲的拍网格上两两配对，按 8 项加权罚分取最小（时序 0.25、边界 0.19、重叠 0.17、轮廓 0.13、安静开头 0.09、乐句 0.08、安静结尾 0.05、变速 0.04）；重叠区间另有 5 项响度/频谱罚分。
+- 特征提取顺带算出打分要用的逐帧信号（能量、响度、低/中/高频占比、频谱新颖度），算法和 MeloX 一致。
+- Apple Music 的歌有分析数据时直接用它的 BPM、节拍、小节线，不再跑本地模型；窗口信号仍然本地解码计算。
+- 和 MeloX 的差别：MeloX 分析整首，我们目前只分析出曲结尾和入曲开头各 32 s，所以入曲候选点被限制在窗口内（`latestIncomingStart` 不超过「窗口末尾 − 过渡时长」）。设置里多了「避开安静开头」「分析置信度门槛」「失败行为」。
+
 ## 8. 待定事项
 
 1. 项目负责人的实现放哪：**已定**——同一模块的 `source/apple/`，实现 `AppleMusicBackend`/

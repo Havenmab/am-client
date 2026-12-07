@@ -1,0 +1,430 @@
+package com.ljyh.mei.playback
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+import kotlin.math.sin
+
+/**
+ * The frame-aligned signals one analysed window carries, at the 50 frames per second the model runs at.
+ *
+ * Times are absolute track seconds. A time outside the window reads the fallback, so a scorer never
+ * mistakes "not analysed" for "silent".
+ */
+class AutoMixWindowSignals(
+    val regionStartMs: Long,
+    val energy: FloatArray,
+    val loudnessDb: FloatArray,
+    val low: FloatArray,
+    val mid: FloatArray,
+    val high: FloatArray,
+    val novelty: FloatArray,
+) {
+    fun energyAt(seconds: Double): Float = valueAt(energy, seconds, 0f)
+
+    fun loudnessAt(seconds: Double): Float = valueAt(loudnessDb, seconds, -120f)
+
+    fun noveltyAt(seconds: Double): Float = valueAt(novelty, seconds, 0f)
+
+    fun profileAt(seconds: Double) = AutoMixSpectralProfile(
+        low = valueAt(low, seconds, 0f),
+        mid = valueAt(mid, seconds, 0f),
+        high = valueAt(high, seconds, 0f),
+    )
+
+    private fun valueAt(values: FloatArray, seconds: Double, fallback: Float): Float {
+        val frame = ((seconds - regionStartMs / 1_000.0) * FRAMES_PER_SECOND).roundToInt()
+        return if (frame in values.indices) values[frame] else fallback
+    }
+
+    private companion object {
+        const val FRAMES_PER_SECOND = 50.0
+    }
+}
+
+data class AutoMixSpectralProfile(val low: Float, val mid: Float, val high: Float)
+
+data class BeatNetTrackAnalysis(
+    val bpm: Double,
+    val confidence: Double,
+    val beatsMs: LongArray,
+    val downbeatsMs: LongArray,
+    /** The window's signals; null when the analysis carries beats only. */
+    val signals: AutoMixWindowSignals? = null,
+    /** True when the beats came from the provider's own analysis instead of the local model. */
+    val fromProvider: Boolean = false,
+)
+
+data class BeatNetPairAnalysis(val outgoing: BeatNetTrackAnalysis, val incoming: BeatNetTrackAnalysis)
+
+data class SmartAutoMixPlan(
+    val outgoingStartMs: Long,
+    val incomingStartMs: Long,
+    val durationMs: Long,
+    val outgoingEndRate: Float,
+    val incomingStartRate: Float,
+    val confidence: Double,
+)
+
+/** What a track pair falls back to when no smart plan can be made. */
+enum class AutoMixFallbackBehavior { Crossfade, ShortCrossfade, Normal }
+
+/** The user settings a smart plan is made with. */
+internal data class AutoMixTransitionOptions(
+    val transitionBars: Int,
+    val tailCutBars: Int,
+    val tempoMatching: Boolean,
+    val maximumTempoAdjustmentPercent: Float,
+    val skipsQuietOpening: Boolean,
+    val minimumAnalysisConfidence: Float,
+)
+
+/**
+ * Chooses where two tracks overlap, ported from MeloX's AutoMix planner.
+ *
+ * The duration is fixed first from the bar counts, then every pair of beat-aligned start points is
+ * scored and the lowest penalty wins. The port keeps MeloX's weights and thresholds; the only difference
+ * is that the outgoing side is analysed as one window at the end of the track, so its candidates start
+ * at that window.
+ */
+internal object AutoMixTransitionPlanner {
+    private data class TempoRates(val alignedIncomingBpm: Double, val outgoingEnd: Double, val incomingStart: Double)
+
+    fun plan(
+        options: AutoMixTransitionOptions,
+        outgoingDurationMs: Long,
+        incomingDurationMs: Long,
+        pair: BeatNetPairAnalysis,
+    ): SmartAutoMixPlan? {
+        val outgoing = pair.outgoing
+        val incoming = pair.incoming
+        val confidence = min(outgoing.confidence, incoming.confidence)
+        val outgoingSignals = outgoing.signals ?: return null
+        val incomingSignals = incoming.signals ?: return null
+        if (confidence < options.minimumAnalysisConfidence) return null
+        if (!outgoing.bpm.isFinite() || !incoming.bpm.isFinite() || outgoing.bpm <= 0 || incoming.bpm <= 0) return null
+        if (outgoing.beatsMs.isEmpty() || incoming.beatsMs.isEmpty()) return null
+
+        val outgoingDuration = outgoingDurationMs / 1_000.0
+        val incomingDuration = incomingDurationMs / 1_000.0
+        if (outgoingDuration <= 1 || incomingDuration <= 1) return null
+
+        val rates = tempoRates(outgoing.bpm, incoming.bpm, options)
+        val outgoingSecondsPerBeat = 60 / outgoing.bpm
+        val incomingSecondsPerBeat = 60 / rates.alignedIncomingBpm
+        val secondsPerBar = outgoingSecondsPerBeat * 4
+        val desiredOutgoingEnd = min(max(outgoingDuration - options.tailCutBars * secondsPerBar, 1.0), outgoingDuration)
+        val requestedDuration = options.transitionBars * 4 * (outgoingSecondsPerBeat + incomingSecondsPerBeat) / 2
+        val averageOutgoingRate = (1 + rates.outgoingEnd) / 2
+        val averageIncomingRate = (rates.incomingStart + 1) / 2
+        val maximumDuration = min(
+            min(
+                max((desiredOutgoingEnd - 0.5) / max(averageOutgoingRate, 0.01), 0.0),
+                max((incomingDuration - 0.5) / max(averageIncomingRate, 0.01), 0.0),
+            ),
+            32.0,
+        )
+        val transitionDuration = min(max(requestedDuration, 3.0), maximumDuration)
+        if (transitionDuration < 1) return null
+
+        val candidate = AutoMixTransitionScorer.bestCandidate(
+            outgoing = outgoing,
+            incoming = incoming,
+            outgoingDuration = outgoingDuration,
+            incomingDuration = incomingDuration,
+            desiredOutgoingEnd = desiredOutgoingEnd,
+            transitionDuration = transitionDuration,
+            outgoingEndRate = rates.outgoingEnd,
+            incomingStartRate = rates.incomingStart,
+            skipsQuietOpening = options.skipsQuietOpening,
+        ) ?: return null
+
+        return SmartAutoMixPlan(
+            outgoingStartMs = (candidate.outgoingStartTime * 1_000).roundToLong(),
+            incomingStartMs = (candidate.incomingStartTime * 1_000).roundToLong(),
+            durationMs = (transitionDuration * 1_000).roundToLong(),
+            outgoingEndRate = rates.outgoingEnd.toFloat(),
+            incomingStartRate = rates.incomingStart.toFloat(),
+            confidence = confidence,
+        )
+    }
+
+    private fun tempoRates(outgoingBpm: Double, incomingBpm: Double, options: AutoMixTransitionOptions): TempoRates {
+        val alignedIncomingBpm = listOf(incomingBpm / 2, incomingBpm, incomingBpm * 2)
+            .minByOrNull { abs(it - outgoingBpm) } ?: incomingBpm
+        if (!options.tempoMatching) return TempoRates(alignedIncomingBpm, 1.0, 1.0)
+        val incomingStartRate = outgoingBpm / alignedIncomingBpm
+        if (abs(incomingStartRate - 1) * 100 > options.maximumTempoAdjustmentPercent) {
+            return TempoRates(alignedIncomingBpm, 1.0, 1.0)
+        }
+        return TempoRates(
+            alignedIncomingBpm = alignedIncomingBpm,
+            outgoingEnd = (alignedIncomingBpm / outgoingBpm).coerceIn(0.92, 1.08),
+            incomingStart = incomingStartRate.coerceIn(0.92, 1.08),
+        )
+    }
+}
+
+internal data class AutoMixTransitionCandidate(
+    val outgoingStartTime: Double,
+    val incomingStartTime: Double,
+    val score: Double,
+)
+
+/** Scores every pair of beat-aligned start points and keeps the lowest penalty. */
+internal object AutoMixTransitionScorer {
+    fun bestCandidate(
+        outgoing: BeatNetTrackAnalysis,
+        incoming: BeatNetTrackAnalysis,
+        outgoingDuration: Double,
+        incomingDuration: Double,
+        desiredOutgoingEnd: Double,
+        transitionDuration: Double,
+        outgoingEndRate: Double,
+        incomingStartRate: Double,
+        skipsQuietOpening: Boolean,
+    ): AutoMixTransitionCandidate? {
+        val outgoingSignals = outgoing.signals ?: return null
+        val incomingSignals = incoming.signals ?: return null
+        val outgoingContentDuration = tempoContentSeconds(transitionDuration, 1.0, outgoingEndRate)
+        val incomingContentDuration = tempoContentSeconds(transitionDuration, incomingStartRate, 1.0)
+        val latestOutgoingStart = desiredOutgoingEnd - outgoingContentDuration
+        // The signals cover one window, so a start whose overlap would run past it is not considered;
+        // MeloX analyses the whole track and has no such limit.
+        val incomingWindowEnd = incomingSignals.regionStartMs / 1_000.0 + incomingSignals.energy.size / 50.0
+        val latestIncomingStart = min(
+            min(min(incomingDuration * 0.25, 48.0), incomingDuration - incomingContentDuration - 0.25),
+            max(incomingWindowEnd - incomingContentDuration, 0.0),
+        )
+        if (latestOutgoingStart <= 0 || latestIncomingStart < 0) return null
+
+        val outgoingBeats = AutoMixSignalMetrics.beatCandidates(outgoing)
+        val incomingBeats = AutoMixSignalMetrics.beatCandidates(incoming)
+        if (outgoingBeats.isEmpty() || incomingBeats.isEmpty()) return null
+
+        val targetOutgoingStart = latestOutgoingStart
+        val earliestOutgoingStart = max(
+            max(outgoingDuration * 0.52, targetOutgoingStart - max(transitionDuration * 2, 24.0)),
+            outgoingSignals.regionStartMs / 1_000.0,
+        )
+        var outgoingCandidates = outgoingBeats.filter {
+            it.time >= earliestOutgoingStart && it.time <= latestOutgoingStart + 0.08
+        }
+        if (outgoingCandidates.isEmpty()) {
+            outgoingCandidates = outgoingBeats.filter { it.time <= latestOutgoingStart + 0.08 }.takeLast(48)
+        }
+        var incomingCandidates = incomingBeats.filter { it.time >= 0 && it.time <= latestIncomingStart + 0.08 }
+        if (incomingCandidates.isEmpty()) incomingCandidates = listOf(AutoMixBeatCandidate(0.0, 0))
+        if (outgoingCandidates.isEmpty() || incomingCandidates.isEmpty()) return null
+
+        var best: AutoMixTransitionCandidate? = null
+        for (outgoingCandidate in outgoingCandidates) {
+            for (incomingCandidate in incomingCandidates) {
+                val score = score(
+                    outgoingCandidate, incomingCandidate, targetOutgoingStart, transitionDuration,
+                    outgoingEndRate, incomingStartRate, outgoingSignals, incomingSignals, skipsQuietOpening,
+                )
+                val current = best
+                if (current != null && score >= current.score) continue
+                best = AutoMixTransitionCandidate(outgoingCandidate.time, incomingCandidate.time, score)
+            }
+        }
+        return best
+    }
+
+    private fun score(
+        outgoingCandidate: AutoMixBeatCandidate,
+        incomingCandidate: AutoMixBeatCandidate,
+        targetOutgoingStart: Double,
+        transitionDuration: Double,
+        outgoingEndRate: Double,
+        incomingStartRate: Double,
+        outgoing: AutoMixWindowSignals,
+        incoming: AutoMixWindowSignals,
+        skipsQuietOpening: Boolean,
+    ): Double {
+        val timingPenalty = min(
+            abs(outgoingCandidate.time - targetOutgoingStart) / max(transitionDuration * 1.75, 12.0),
+            1.0,
+        )
+        val phrasePenalty = (
+            AutoMixSignalMetrics.phrasePenalty(outgoingCandidate.index) +
+                AutoMixSignalMetrics.phrasePenalty(incomingCandidate.index)
+            ) / 2
+        val boundaryPenalty = 1 - (
+            AutoMixSignalMetrics.boundaryStrength(outgoingCandidate.time, outgoing) +
+                AutoMixSignalMetrics.boundaryStrength(incomingCandidate.time, incoming)
+            ) / 2
+        val contourPenalty = (
+            AutoMixSignalMetrics.outgoingContourPenalty(outgoingCandidate.time, outgoing) +
+                AutoMixSignalMetrics.incomingContourPenalty(incomingCandidate.time, incoming)
+            ) / 2
+        val quietIncomingPenalty = if (skipsQuietOpening) {
+            max(0.2 - AutoMixSignalMetrics.meanEnergy(incomingCandidate.time, 1.5, incoming), 0.0) / 0.2
+        } else {
+            0.0
+        }
+        val quietOutgoingPenalty = max(0.12 - AutoMixSignalMetrics.meanEnergy(outgoingCandidate.time, 1.5, outgoing), 0.0) / 0.12
+        val overlapPenalty = AutoMixTransitionOverlapScorer.penalty(
+            outgoingStart = outgoingCandidate.time,
+            incomingStart = incomingCandidate.time,
+            transitionDuration = transitionDuration,
+            outgoingEndRate = outgoingEndRate,
+            incomingStartRate = incomingStartRate,
+            outgoing = outgoing,
+            incoming = incoming,
+        )
+        val tempoPenalty = min(abs(incomingStartRate - 1) / 0.08, 1.0)
+        return timingPenalty * 0.25 +
+            phrasePenalty * 0.08 +
+            boundaryPenalty * 0.19 +
+            contourPenalty * 0.13 +
+            quietIncomingPenalty * 0.09 +
+            quietOutgoingPenalty * 0.05 +
+            overlapPenalty * 0.17 +
+            tempoPenalty * 0.04
+    }
+}
+
+/** Penalises the overlap itself: how the two tracks' loudness and spectra collide while both play. */
+internal object AutoMixTransitionOverlapScorer {
+    private const val SAMPLE_COUNT = 16
+
+    fun penalty(
+        outgoingStart: Double,
+        incomingStart: Double,
+        transitionDuration: Double,
+        outgoingEndRate: Double,
+        incomingStartRate: Double,
+        outgoing: AutoMixWindowSignals,
+        incoming: AutoMixWindowSignals,
+    ): Double {
+        var continuityPenalty = 0.0
+        var lowFrequencyCrowding = 0.0
+        var midFrequencyCrowding = 0.0
+        var spectralMismatch = 0.0
+        var loudnessMismatch = 0.0
+        val outgoingReference = AutoMixSignalMetrics.meanEnergy(outgoingStart, 1.0, outgoing)
+        val incomingEndTime = incomingStart + tempoContentSeconds(transitionDuration, incomingStartRate, 1.0)
+        val incomingReference = AutoMixSignalMetrics.meanEnergy(max(incomingEndTime - 1, incomingStart), 1.0, incoming)
+
+        for (sampleIndex in 0..SAMPLE_COUNT) {
+            val progress = sampleIndex.toDouble() / SAMPLE_COUNT
+            val outgoingTime = outgoingStart + tempoContentSeconds(transitionDuration, 1.0, outgoingEndRate, progress)
+            val incomingTime = incomingStart + tempoContentSeconds(transitionDuration, incomingStartRate, 1.0, progress)
+            val (outgoingGain, incomingGain) = equalPowerGains(progress)
+            val outgoingEnergy = outgoing.energyAt(outgoingTime).toDouble()
+            val incomingEnergy = incoming.energyAt(incomingTime).toDouble()
+            val combinedEnergy = outgoingEnergy * outgoingGain + incomingEnergy * incomingGain
+            val expectedEnergy = outgoingReference + (incomingReference - outgoingReference) * progress
+            continuityPenalty += min(abs(combinedEnergy - expectedEnergy), 1.0)
+
+            val outgoingProfile = outgoing.profileAt(outgoingTime)
+            val incomingProfile = incoming.profileAt(incomingTime)
+            val overlapGain = min(outgoingGain, incomingGain)
+            lowFrequencyCrowding += min(
+                outgoingProfile.low * outgoingGain,
+                incomingProfile.low * incomingGain,
+            )
+            val outgoingMidPresence = max(outgoingProfile.mid - 0.3, 0.0) * outgoingEnergy
+            val incomingMidPresence = max(incomingProfile.mid - 0.3, 0.0) * incomingEnergy
+            midFrequencyCrowding += min(outgoingMidPresence * outgoingGain, incomingMidPresence * incomingGain)
+            spectralMismatch += spectralDifference(outgoingProfile, incomingProfile) * overlapGain
+            loudnessMismatch += loudnessDifference(outgoing, outgoingTime, incoming, incomingTime) * overlapGain
+        }
+
+        val divisor = (SAMPLE_COUNT + 1).toDouble()
+        return min(
+            continuityPenalty / divisor * 0.36 +
+                lowFrequencyCrowding / divisor * 0.22 +
+                midFrequencyCrowding / divisor * 0.17 +
+                spectralMismatch / divisor * 0.1 +
+                loudnessMismatch / divisor * 0.15,
+            1.0,
+        )
+    }
+
+    private fun spectralDifference(outgoing: AutoMixSpectralProfile, incoming: AutoMixSpectralProfile): Double =
+        abs(outgoing.low - incoming.low).toDouble() +
+            abs(outgoing.mid - incoming.mid).toDouble() +
+            abs(outgoing.high - incoming.high).toDouble()
+
+    private fun loudnessDifference(
+        outgoing: AutoMixWindowSignals,
+        outgoingTime: Double,
+        incoming: AutoMixWindowSignals,
+        incomingTime: Double,
+    ): Double {
+        val outgoingLoudness = outgoing.loudnessAt(outgoingTime).toDouble()
+        val incomingLoudness = incoming.loudnessAt(incomingTime).toDouble()
+        if (!outgoingLoudness.isFinite() || !incomingLoudness.isFinite()) return 0.0
+        return min(abs(outgoingLoudness - incomingLoudness) / 18, 1.0)
+    }
+}
+
+internal data class AutoMixBeatCandidate(val time: Double, val index: Int)
+
+/** The per-frame measurements the scorer reads. */
+internal object AutoMixSignalMetrics {
+    fun boundaryStrength(time: Double, signals: AutoMixWindowSignals): Double {
+        val novelty = (-8..8).maxOf { signals.noveltyAt(max(time + it * 0.1, 0.0)).toDouble() }
+        val before = meanEnergy(max(time - 1.5, 0.0), 1.5, signals)
+        val after = meanEnergy(time, 1.5, signals)
+        return min(novelty * 0.75 + abs(after - before) * 0.25, 1.0)
+    }
+
+    fun outgoingContourPenalty(time: Double, signals: AutoMixWindowSignals): Double {
+        val before = meanEnergy(max(time - 2, 0.0), 2.0, signals)
+        val after = meanEnergy(time, 2.0, signals)
+        return min(max(after - before, 0.0), 1.0)
+    }
+
+    fun incomingContourPenalty(time: Double, signals: AutoMixWindowSignals): Double {
+        val opening = meanEnergy(time, 1.5, signals)
+        val following = meanEnergy(time + 2, 1.5, signals)
+        return min(max(opening - following, 0.0), 1.0)
+    }
+
+    /** Zero on a 16-beat boundary, one halfway between two of them. */
+    fun phrasePenalty(beatIndex: Int): Double {
+        val remainder = beatIndex % 16
+        return min(remainder, 16 - remainder) / 8.0
+    }
+
+    fun meanEnergy(from: Double, duration: Double, signals: AutoMixWindowSignals): Double {
+        val sampleCount = max((duration / 0.1).roundToInt(), 1)
+        var total = 0.0
+        for (index in 0..sampleCount) {
+            total += signals.energyAt(from + index * duration / sampleCount)
+        }
+        return total / (sampleCount + 1)
+    }
+
+    /** Beats and downbeats as one ordered boundary list, without a boundary closer than 80 ms to the last. */
+    fun beatCandidates(analysis: BeatNetTrackAnalysis): List<AutoMixBeatCandidate> {
+        val sorted = (analysis.beatsMs + analysis.downbeatsMs).map { it / 1_000.0 }.sorted()
+        val boundaries = ArrayList<Double>(sorted.size)
+        for (time in sorted) {
+            val previous = boundaries.lastOrNull()
+            if (previous != null && abs(time - previous) < 0.08) continue
+            boundaries += time
+        }
+        return boundaries.mapIndexed { index, time -> AutoMixBeatCandidate(time, index) }
+    }
+}
+
+/** Seconds of content a wall-clock [duration] covers while the rate moves from [startRate] to [endRate]. */
+internal fun tempoContentSeconds(duration: Double, startRate: Double, endRate: Double, through: Double = 1.0): Double =
+    duration * (startRate * through + (endRate - startRate) * (through.pow(3) - through.pow(4) / 2))
+
+/** The equal-power gains at [progress]: the curve the overlap scorer evaluates with. */
+internal fun equalPowerGains(progress: Double): Pair<Double, Double> {
+    val clamped = progress.coerceIn(0.0, 1.0)
+    val smoothed = clamped * clamped * (3 - 2 * clamped)
+    return cos(smoothed * PI / 2) to sin(smoothed * PI / 2)
+}

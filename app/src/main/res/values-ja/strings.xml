@@ -440,6 +440,11 @@
   <string name="automix_tail_bars">-%1$d 個のバー</string>
   <string name="tempo_matching">テンポマッチング</string>
   <string name="maximum_tempo_adjustment">テンポ調整の最大値 · %1$d%%</string>
+    <string name="automix_skip_quiet_opening">静かな冒頭を避ける</string>
+    <string name="automix_minimum_confidence">解析信頼度 · %1$d%%</string>
+    <string name="automix_fallback_crossfade">失敗時はクロスフェード</string>
+    <string name="automix_fallback_short">失敗時は 3 秒カット</string>
+    <string name="automix_fallback_normal">失敗時はフェードなし</string>
   <string name="suggestions_available">候補があります</string>
   <string name="app_tab_home">ホーム</string>
   <string name="app_tab_recommended">おすすめ</string>

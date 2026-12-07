@@ -34,6 +34,16 @@ internal fun JsonObject?.wholeNumber(name: String): Long? =
 
 internal fun JsonObject?.integerNumber(name: String): Int? = wholeNumber(name)?.toInt()
 
+/** A fractional number, such as a tempo or a loudness value. */
+internal fun JsonObject?.doubleNumber(name: String): Double? =
+    this?.get(name)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asDouble
+
+/** A number array, such as beat times in milliseconds; entries that are not numbers are dropped. */
+internal fun JsonObject?.longs(name: String): List<Long> =
+    this?.get(name).arrayOrNull()?.mapNotNull { element ->
+        element.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong
+    }.orEmpty()
+
 internal fun JsonObject?.flag(name: String): Boolean? =
     this?.get(name)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean
 

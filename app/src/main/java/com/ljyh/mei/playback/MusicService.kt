@@ -242,6 +242,10 @@ class MusicService : MediaLibraryService(),
     @Inject
     lateinit var appleStreaming: com.ljyh.mei.source.apple.engine.AppleStreaming
 
+    /** Apple Music's own beat and tempo analysis, used instead of the local model when it has one. */
+    @Inject
+    lateinit var appleAudioAnalysis: com.ljyh.mei.source.apple.web.AppleMusicAudioAnalysisSource
+
     private val playbackFailures = PlaybackFailureTracker()
     private var failureProgressJob: Job? = null
     private var sourceRecoveryJob: Job? = null
@@ -429,6 +433,7 @@ class MusicService : MediaLibraryService(),
                     ?: MusicQuality.EXHIGH.text
                 mediaUriProvider.resolveMediaSource(item.mediaId, quality, allowDolby = supportsDolby)
             },
+            appleAudioAnalysis = appleAudioAnalysis,
         )
         audioPlayer = AudioPlayer(player) {
             autoMixController.isTransitioning || audioOutputMode == AudioOutputMode.UsbBitPerfect

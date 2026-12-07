@@ -37,9 +37,12 @@ import com.ljyh.mei.constants.AutoMixDurationKey
 import com.ljyh.mei.constants.AutoMixEnabledKey
 import com.ljyh.mei.constants.AutoMixFadeCurve
 import com.ljyh.mei.constants.AutoMixFadeCurveKey
+import com.ljyh.mei.constants.AutoMixFallbackBehaviorKey
 import com.ljyh.mei.constants.AutoMixMaxTempoAdjustmentKey
+import com.ljyh.mei.constants.AutoMixMinimumConfidenceKey
 import com.ljyh.mei.constants.AutoMixMode
 import com.ljyh.mei.constants.AutoMixModeKey
+import com.ljyh.mei.constants.AutoMixSkipsQuietOpeningKey
 import com.ljyh.mei.constants.AutoMixTailCutBarsKey
 import com.ljyh.mei.constants.AutoMixTempoMatchingKey
 import com.ljyh.mei.constants.AutoMixTransitionBarsKey
@@ -72,6 +75,7 @@ import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.local.LocalPlayerConnection
 import com.ljyh.mei.ui.screen.Screen
+import com.ljyh.mei.playback.AutoMixFallbackBehavior
 import com.ljyh.mei.utils.rememberEnumPreference
 import com.ljyh.mei.utils.rememberPreference
 import kotlin.math.roundToInt
@@ -107,11 +111,16 @@ fun PlaySetting(
     val (storedMaximumTempo, onMaximumTempoChange) = rememberPreference(AutoMixMaxTempoAdjustmentKey, 5f)
     val (transitionBars, onTransitionBarsChange) = rememberPreference(AutoMixTransitionBarsKey, 8)
     val (tailCutBars, onTailCutBarsChange) = rememberPreference(AutoMixTailCutBarsKey, 4)
+    val (skipsQuietOpening, onSkipsQuietOpeningChange) = rememberPreference(AutoMixSkipsQuietOpeningKey, true)
+    val (storedMinimumConfidence, onMinimumConfidenceChange) = rememberPreference(AutoMixMinimumConfidenceKey, 0.42f)
+    val (fallbackBehavior, onFallbackBehaviorChange) = rememberEnumPreference(AutoMixFallbackBehaviorKey, AutoMixFallbackBehavior.Crossfade)
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
     var autoMixDurationPreview by remember { mutableStateOf<Float?>(null) }
     var maximumTempoPreview by remember { mutableStateOf<Float?>(null) }
+    var minimumConfidencePreview by remember { mutableStateOf<Float?>(null) }
     val autoMixDuration = autoMixDurationPreview ?: storedAutoMixDuration
     val maximumTempo = maximumTempoPreview ?: storedMaximumTempo
+    val minimumConfidence = minimumConfidencePreview ?: storedMinimumConfidence
     val requiresXiaomiFloatingLyricsPermission = remember { isXiaomiFloatingLyricsPermissionRequired() }
     val floatingLyricsPermissionDescription = stringResource(
         if (requiresXiaomiFloatingLyricsPermission) R.string.notification_floating_lyrics_background_permission_description_xiaomi
@@ -297,6 +306,30 @@ fun PlaySetting(
                             onMaximumTempoChange(maximumTempoPreview ?: storedMaximumTempo)
                         },
                     )
+                    if (autoMixMode == AutoMixMode.Smart) {
+                        ToggleRow(
+                            stringResource(R.string.automix_skip_quiet_opening), "speaker.slash",
+                            skipsQuietOpening, onSkipsQuietOpeningChange,
+                        )
+                        SliderRow(
+                            title = stringResource(R.string.automix_minimum_confidence, (minimumConfidence * 100).roundToInt()),
+                            value = minimumConfidence,
+                            onValueChange = { minimumConfidencePreview = it },
+                            range = 0.2f..0.8f,
+                            onValueChangeFinished = {
+                                onMinimumConfidenceChange(minimumConfidencePreview ?: storedMinimumConfidence)
+                            },
+                        )
+                        GlasmioSegmentedControl(
+                            items = listOf(
+                                AutoMixFallbackBehavior.Crossfade to stringResource(R.string.automix_fallback_crossfade),
+                                AutoMixFallbackBehavior.ShortCrossfade to stringResource(R.string.automix_fallback_short),
+                                AutoMixFallbackBehavior.Normal to stringResource(R.string.automix_fallback_normal),
+                            ),
+                            selected = fallbackBehavior, onSelected = onFallbackBehaviorChange,
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                        )
+                    }
                 }
             }
         }

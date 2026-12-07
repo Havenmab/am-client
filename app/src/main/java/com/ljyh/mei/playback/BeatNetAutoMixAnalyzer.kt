@@ -10,6 +10,8 @@ import android.net.Uri
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSink
 import androidx.media3.datasource.cache.CacheDataSource
+import com.ljyh.mei.source.api.TrackRefCodec
+import com.ljyh.mei.source.apple.web.AppleMusicAudioAnalysisSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
@@ -34,18 +36,6 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-data class BeatNetTrackAnalysis(
-    val bpm: Double,
-    val confidence: Double,
-    val beatsMs: LongArray,
-    val downbeatsMs: LongArray,
-)
-
-data class BeatNetPairAnalysis(
-    val outgoing: BeatNetTrackAnalysis,
-    val incoming: BeatNetTrackAnalysis,
-)
-
 internal object BeatNetNative {
     init {
         System.loadLibrary("beatnet_native")
@@ -55,17 +45,16 @@ internal object BeatNetNative {
     external fun predict(features: FloatArray): FloatArray?
 }
 
-data class SmartAutoMixPlan(
-    val outgoingStartMs: Long,
-    val incomingStartMs: Long,
-    val durationMs: Long,
-    val outgoingEndRate: Float,
-    val incomingStartRate: Float,
-    val confidence: Double,
-)
-
-/** Android port of MeloX's BeatNet feature, inference, and temporal-decoding pipeline. */
-class BeatNetAutoMixAnalyzer(private val context: Context) : AutoCloseable {
+/**
+ * Android port of MeloX's BeatNet feature, inference, and temporal-decoding pipeline.
+ *
+ * [providerAnalysis] replaces the model for a track the source already analysed: its beats, bars and
+ * tempo are used as they are, and only the window's signals are still measured here.
+ */
+class BeatNetAutoMixAnalyzer(
+    private val context: Context,
+    private val providerAnalysis: AppleMusicAudioAnalysisSource? = null,
+) : AutoCloseable {
     private data class CacheKey(val mediaId: String, val sourceKey: String, val startMs: Long)
 
     private val audioDecoder = AndroidAudioDecoder(context)
@@ -97,13 +86,24 @@ class BeatNetAutoMixAnalyzer(private val context: Context) : AutoCloseable {
         val decoded = withContext(Dispatchers.IO) {
             audioDecoder.decode(source, startMs, WINDOW_DURATION_MS)
         }
-        val features = featureExtractor.extract(decoded)
+        val features = featureExtractor.extract(decoded, startMs)
         currentCoroutineContext().ensureActive()
-        val activations = predict(features)
-        currentCoroutineContext().ensureActive()
-        return BeatNetTemporalDecoder.decode(activations, startMs).also {
-            synchronized(cache) { cache[key] = it }
+        val provided = providerAnalysis?.analysis(TrackRefCodec.decode(mediaId))
+        val analysis = if (provided != null) {
+            BeatNetTrackAnalysis(
+                bpm = provided.bpm,
+                confidence = 1.0,
+                beatsMs = provided.beatsMs,
+                downbeatsMs = provided.barsMs,
+                signals = features.signals,
+                fromProvider = true,
+            )
+        } else {
+            val activations = predict(features.values)
+            currentCoroutineContext().ensureActive()
+            BeatNetTemporalDecoder.decode(activations, startMs, features.signals)
         }
+        return analysis.also { synchronized(cache) { cache[key] = it } }
     }
 
     private fun predict(features: FloatArray): Array<FloatArray> {
@@ -125,50 +125,6 @@ class BeatNetAutoMixAnalyzer(private val context: Context) : AutoCloseable {
 
     companion object {
         const val WINDOW_DURATION_MS = 32_000L
-
-        fun makePlan(
-            pair: BeatNetPairAnalysis,
-            outgoingDurationMs: Long,
-            transitionBars: Int,
-            tailCutBars: Int,
-            tempoMatching: Boolean,
-            maximumTempoAdjustmentPercent: Float,
-        ): SmartAutoMixPlan? {
-            val confidence = min(pair.outgoing.confidence, pair.incoming.confidence)
-            if (confidence < 0.08 || pair.outgoing.beatsMs.isEmpty() || pair.incoming.beatsMs.isEmpty()) return null
-            val outgoingBpm = pair.outgoing.bpm.takeIf { it.isFinite() && it > 0 } ?: return null
-            val incomingBpm = pair.incoming.bpm.takeIf { it.isFinite() && it > 0 } ?: return null
-            val alignedIncomingBpm = listOf(incomingBpm / 2, incomingBpm, incomingBpm * 2)
-                .minBy { abs(it - outgoingBpm) }
-            val requestedRate = outgoingBpm / alignedIncomingBpm
-            val mayMatch = tempoMatching && abs(requestedRate - 1) * 100 <= maximumTempoAdjustmentPercent
-            val incomingRate = if (mayMatch) requestedRate.coerceIn(0.92, 1.08).toFloat() else 1f
-            val outgoingRate = if (mayMatch) (alignedIncomingBpm / outgoingBpm).coerceIn(0.92, 1.08).toFloat() else 1f
-            val outgoingBeatMs = 60_000.0 / outgoingBpm
-            val incomingBeatMs = 60_000.0 / alignedIncomingBpm
-            val requestedDuration = (transitionBars.coerceAtLeast(1) * 4 * (outgoingBeatMs + incomingBeatMs) / 2)
-                .roundToInt().toLong().coerceIn(3_000L, 32_000L)
-            val desiredEnd = (outgoingDurationMs - tailCutBars.coerceAtLeast(0) * 4 * outgoingBeatMs)
-                .roundToInt().toLong().coerceAtLeast(requestedDuration)
-            val targetStart = (desiredEnd - requestedDuration).coerceAtLeast(0L)
-            val outgoingCandidates = if (pair.outgoing.downbeatsMs.isNotEmpty()) {
-                pair.outgoing.downbeatsMs
-            } else pair.outgoing.beatsMs
-            val outgoingStart = outgoingCandidates.minByOrNull { abs(it - targetStart) } ?: targetStart
-            val incomingCandidates = if (pair.incoming.downbeatsMs.isNotEmpty()) {
-                pair.incoming.downbeatsMs
-            } else pair.incoming.beatsMs
-            val incomingStart = incomingCandidates.firstOrNull { it in 0L..8_000L } ?: 0L
-            val duration = min(requestedDuration, (outgoingDurationMs - outgoingStart).coerceAtLeast(1_000L))
-            return SmartAutoMixPlan(
-                outgoingStartMs = outgoingStart,
-                incomingStartMs = incomingStart,
-                durationMs = duration,
-                outgoingEndRate = outgoingRate,
-                incomingStartRate = incomingRate,
-                confidence = confidence,
-            )
-        }
     }
 }
 
@@ -383,17 +339,27 @@ internal fun ByteBuffer.readAnalysisPcmSample(encoding: Int): Float = when (enco
 private fun MediaFormat.integerOrDefault(key: String, default: Int): Int =
     if (containsKey(key)) getInteger(key) else default
 
+/** The model's input plus the per-frame signals a transition is scored with. */
+private class BeatNetFeatures(val values: FloatArray, val signals: AutoMixWindowSignals)
+
 private class BeatNetFeatureExtractor {
     private data class WeightedBin(val index: Int, val weight: Float)
 
     private val window = FloatArray(FRAME_SIZE) { index ->
         (0.5 - 0.5 * cos(2 * PI * index / FRAME_SIZE)).toFloat()
     }
-    private val filters = makeFilters()
+    private val filterBank = makeFilters()
+    private val filters = filterBank.first
+    private val centerFrequencies = filterBank.second
 
-    fun extract(samples: FloatArray): FloatArray {
+    fun extract(samples: FloatArray, regionStartMs: Long): BeatNetFeatures {
         require(samples.size == SAMPLE_RATE * WINDOW_SECONDS)
         val values = FloatArray(FRAME_COUNT * FEATURE_COUNT)
+        val rawEnergy = FloatArray(FRAME_COUNT)
+        val lowRatios = FloatArray(FRAME_COUNT)
+        val midRatios = FloatArray(FRAME_COUNT)
+        val highRatios = FloatArray(FRAME_COUNT)
+        val spectralFlux = FloatArray(FRAME_COUNT)
         val previousBands = FloatArray(BAND_COUNT)
         val real = DoubleArray(FFT_SIZE)
         val imaginary = DoubleArray(FFT_SIZE)
@@ -401,28 +367,111 @@ private class BeatNetFeatureExtractor {
             real.fill(0.0)
             imaginary.fill(0.0)
             val start = frameIndex * HOP_SIZE - FRAME_SIZE / 2
+            var energy = 0.0
             for (windowIndex in 0 until FRAME_SIZE) {
                 val sampleIndex = start + windowIndex
-                if (sampleIndex in samples.indices) real[windowIndex] = (samples[sampleIndex] * window[windowIndex]).toDouble()
+                if (sampleIndex in samples.indices) {
+                    val sample = samples[sampleIndex]
+                    real[windowIndex] = (sample * window[windowIndex]).toDouble()
+                    energy += sample.toDouble() * sample
+                }
             }
+            // The energy a frame carries is measured before the window, the way MeloX measures it.
+            rawEnergy[frameIndex] = sqrt(energy / FRAME_SIZE).toFloat()
             fft(real, imaginary)
             val magnitudes = DoubleArray(FFT_BIN_COUNT) { index ->
                 sqrt(real[index] * real[index] + imaginary[index] * imaginary[index]) * 0.5
             }
             val offset = frameIndex * FEATURE_COUNT
+            var lowMagnitude = 0f
+            var midMagnitude = 0f
+            var highMagnitude = 0f
+            var lowCount = 0
+            var midCount = 0
+            var highCount = 0
+            var flux = 0f
             for (bandIndex in 0 until BAND_COUNT) {
                 var magnitude = 0.0
                 for (weighted in filters[bandIndex]) magnitude += magnitudes[weighted.index] * weighted.weight
                 val logarithmic = log10(magnitude + 1).toFloat()
+                val positiveDelta = max(logarithmic - previousBands[bandIndex], 0f)
                 values[offset + bandIndex] = logarithmic
-                values[offset + BAND_COUNT + bandIndex] = max(logarithmic - previousBands[bandIndex], 0f)
+                values[offset + BAND_COUNT + bandIndex] = positiveDelta
                 previousBands[bandIndex] = logarithmic
+                flux += positiveDelta
+                when (centerFrequencies[bandIndex]) {
+                    in 0.0..<250.0 -> {
+                        lowMagnitude += logarithmic
+                        lowCount++
+                    }
+                    in 250.0..<4_000.0 -> {
+                        midMagnitude += logarithmic
+                        midCount++
+                    }
+                    else -> {
+                        highMagnitude += logarithmic
+                        highCount++
+                    }
+                }
             }
+            val lowAverage = lowMagnitude / max(lowCount, 1)
+            val midAverage = midMagnitude / max(midCount, 1)
+            val highAverage = highMagnitude / max(highCount, 1)
+            val spectralTotal = max(lowAverage + midAverage + highAverage, Float.MIN_VALUE)
+            lowRatios[frameIndex] = lowAverage / spectralTotal
+            midRatios[frameIndex] = midAverage / spectralTotal
+            highRatios[frameIndex] = highAverage / spectralTotal
+            spectralFlux[frameIndex] = if (frameIndex == 0) 0f else flux
         }
-        return values
+        val normalizedEnergy = normalizeEnergy(rawEnergy)
+        return BeatNetFeatures(
+            values = values,
+            signals = AutoMixWindowSignals(
+                regionStartMs = regionStartMs,
+                energy = normalizedEnergy,
+                loudnessDb = FloatArray(FRAME_COUNT) { index -> decibels(rawEnergy[index]) },
+                low = lowRatios,
+                mid = midRatios,
+                high = highRatios,
+                novelty = makeSpectralNovelty(spectralFlux, normalizedEnergy),
+            ),
+        )
     }
 
-    private fun makeFilters(): List<List<WeightedBin>> {
+    /** 0..1 against a reference that keeps a quiet passage quiet instead of stretching it to full scale. */
+    private fun normalizeEnergy(values: FloatArray): FloatArray {
+        val sorted = values.sortedArray()
+        val maximum = sorted.lastOrNull() ?: return values
+        if (maximum <= 0f) return values
+        val highIndex = min(((sorted.size - 1) * 0.9).toInt(), sorted.size - 1)
+        val reference = max(max(sorted[highIndex], maximum * 0.25f), Float.MIN_VALUE)
+        return FloatArray(values.size) { index -> (values[index] / reference).coerceIn(0f, 1f) }
+    }
+
+    private fun makeSpectralNovelty(spectralFlux: FloatArray, normalizedEnergy: FloatArray): FloatArray {
+        val normalizedFlux = normalizeEnergy(spectralFlux)
+        val smoothedEnergy = movingAverage(normalizedEnergy, radius = 10)
+        val combined = FloatArray(normalizedFlux.size) { index ->
+            val previousIndex = max(index - 25, 0)
+            normalizedFlux[index] * 0.72f + abs(smoothedEnergy[index] - smoothedEnergy[previousIndex]) * 0.28f
+        }
+        return normalizeEnergy(combined)
+    }
+
+    private fun movingAverage(values: FloatArray, radius: Int): FloatArray {
+        if (values.isEmpty()) return values
+        val prefix = FloatArray(values.size + 1)
+        for (index in values.indices) prefix[index + 1] = prefix[index] + values[index]
+        return FloatArray(values.size) { index ->
+            val lower = max(index - radius, 0)
+            val upper = min(index + radius + 1, values.size)
+            (prefix[upper] - prefix[lower]) / max(upper - lower, 1)
+        }
+    }
+
+    private fun decibels(rootMeanSquare: Float): Float = max(20 * log10(max(rootMeanSquare, 1e-6f)), -120f)
+
+    private fun makeFilters(): Pair<List<List<WeightedBin>>, DoubleArray> {
         val originalBinCount = 705
         val originalSpacing = SAMPLE_RATE.toDouble() / (originalBinCount * 2)
         val left = floor(log2(30.0 / 440.0) * 24).toInt()
@@ -448,7 +497,9 @@ private class BeatNetFeatureExtractor {
             raw.map { WeightedBin(it.index, it.weight / sum) }
         }
         check(result.size == BAND_COUNT) { "BeatNet filter bank has ${result.size} bands instead of $BAND_COUNT" }
-        return result
+        // Each filter spans three neighbouring original bins, so its centre is the middle one.
+        val centers = DoubleArray(result.size) { index -> originalBins[index + 1] * originalSpacing }
+        return result to centers
     }
 
     private fun fft(real: DoubleArray, imaginary: DoubleArray) {
@@ -510,7 +561,7 @@ private class BeatNetFeatureExtractor {
 private object BeatNetTemporalDecoder {
     private const val FRAMES_PER_SECOND = 50.0
 
-    fun decode(activations: Array<FloatArray>, regionStartMs: Long): BeatNetTrackAnalysis {
+    fun decode(activations: Array<FloatArray>, regionStartMs: Long, signals: AutoMixWindowSignals): BeatNetTrackAnalysis {
         require(activations.size == BeatNetFeatureExtractor.FRAME_COUNT)
         val beats = FloatArray(activations.size) { activations[it][0] }
         val downbeats = FloatArray(activations.size) { activations[it][1] }
@@ -555,6 +606,7 @@ private object BeatNetTemporalDecoder {
             confidence = confidence,
             beatsMs = beatFrames.map(::frameToMs).toLongArray(),
             downbeatsMs = downbeatFrames.map(::frameToMs).toLongArray(),
+            signals = signals,
         )
     }
 

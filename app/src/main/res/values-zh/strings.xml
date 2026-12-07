@@ -445,6 +445,11 @@
     <string name="automix_tail_bars">提前 %1$d 小节</string>
     <string name="tempo_matching">速度匹配</string>
     <string name="maximum_tempo_adjustment">最大速度调整 · %1$d%%</string>
+    <string name="automix_skip_quiet_opening">避开安静开头</string>
+    <string name="automix_minimum_confidence">分析置信度 · %1$d%%</string>
+    <string name="automix_fallback_crossfade">失败时交叉淡化</string>
+    <string name="automix_fallback_short">失败时 3 秒短切</string>
+    <string name="automix_fallback_normal">失败时不淡化</string>
     <string name="suggestions_available">有可用的搜索建议</string>
     <string name="app_tab_home">首页</string>
     <string name="app_tab_recommended">推荐</string>

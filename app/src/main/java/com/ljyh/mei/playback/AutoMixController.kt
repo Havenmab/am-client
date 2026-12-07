@@ -14,9 +14,12 @@ import com.ljyh.mei.constants.AutoMixDurationKey
 import com.ljyh.mei.constants.AutoMixEnabledKey
 import com.ljyh.mei.constants.AutoMixFadeCurve
 import com.ljyh.mei.constants.AutoMixFadeCurveKey
+import com.ljyh.mei.constants.AutoMixFallbackBehaviorKey
 import com.ljyh.mei.constants.AutoMixMaxTempoAdjustmentKey
+import com.ljyh.mei.constants.AutoMixMinimumConfidenceKey
 import com.ljyh.mei.constants.AutoMixMode
 import com.ljyh.mei.constants.AutoMixModeKey
+import com.ljyh.mei.constants.AutoMixSkipsQuietOpeningKey
 import com.ljyh.mei.constants.AutoMixTailCutBarsKey
 import com.ljyh.mei.constants.AutoMixTempoMatchingKey
 import com.ljyh.mei.constants.AutoMixTransitionBarsKey
@@ -58,6 +61,9 @@ data class AutoMixRuntimeConfiguration(
     val maximumTempoAdjustmentPercent: Float = 8f,
     val transitionBars: Int = 8,
     val tailCutBars: Int = 0,
+    val skipsQuietOpening: Boolean = true,
+    val minimumAnalysisConfidence: Float = 0.42f,
+    val fallbackBehavior: AutoMixFallbackBehavior = AutoMixFallbackBehavior.Crossfade,
 )
 
 internal data class AutoMixStatus(
@@ -84,6 +90,7 @@ class AutoMixController internal constructor(
     private val player: StableDeckPlayer,
     private val scope: CoroutineScope,
     private val sourceResolver: suspend (MediaItem) -> ResolvedMediaSource,
+    appleAudioAnalysis: com.ljyh.mei.source.apple.web.AppleMusicAudioAnalysisSource? = null,
 ) : Player.Listener {
     private data class ActiveTransition(
         val outgoingDeck: ExoPlayer,
@@ -128,6 +135,8 @@ class AutoMixController internal constructor(
     private val endPauseRecovery = AutoMixEndPauseRecovery()
     private val analysisTask = SmartAutoMixAnalysisTask(scope)
     private var smartPlan: SmartAutoMixPlan? = null
+    /** True once the analysis of the current pair has answered, with or without a plan. */
+    private var smartPlanResolved = false
     private var sourceGeneration = 0L
     private var monitorJob: Job? = null
     private var preferenceJob: Job? = null
@@ -137,7 +146,7 @@ class AutoMixController internal constructor(
     private var retryAttempts = 0
     private var isPromotingDeck = false
     private var released = false
-    private val analyzer = BeatNetAutoMixAnalyzer(context.applicationContext)
+    private val analyzer = BeatNetAutoMixAnalyzer(context.applicationContext, appleAudioAnalysis)
 
     private val deckListeners = player.deckPlayers.associateWith { deck ->
         object : Player.Listener {
@@ -156,6 +165,7 @@ class AutoMixController internal constructor(
                 if (configuration != previous) {
                     analysisTask.reset()
                     smartPlan = null
+                    smartPlanResolved = false
                 }
                 monitorJob?.cancel()
                 monitorJob = null
@@ -317,6 +327,7 @@ class AutoMixController internal constructor(
         sourceGeneration++
         analysisTask.reset()
         smartPlan = null
+        smartPlanResolved = false
         resetRetryState()
         cancelTransition(prepareAfterCancel = false)
     }
@@ -342,6 +353,13 @@ class AutoMixController internal constructor(
             return
         }
         val nextItem = player.getMediaItemAt(nextIndex)
+        // A resolved pair with no plan and no crossfade to fall back to needs no second deck at all.
+        if (configuration.mode == AutoMixMode.Smart && smartPlanResolved && smartPlan == null &&
+            configuration.fallbackBehavior == AutoMixFallbackBehavior.Normal
+        ) {
+            if (preparedMediaId != null) clearStandby(resetRetry = true)
+            return
+        }
         updateRetryTarget(nextItem.mediaId, nextIndex)
         val hasPreparedTarget = preparedMediaId == nextItem.mediaId &&
             preparedTargetIndex == nextIndex
@@ -362,6 +380,7 @@ class AutoMixController internal constructor(
             clearStandby(resetRetry = false)
             analysisTask.reset()
             smartPlan = null
+            smartPlanResolved = false
             preparedMediaId = nextItem.mediaId
             preparedTargetIndex = nextIndex
         }
@@ -399,7 +418,10 @@ class AutoMixController internal constructor(
             }
             return
         }
-        if (configuration.mode == AutoMixMode.Smart && smartPlan == null) analysisTask.skip(attempt)
+        if (configuration.mode == AutoMixMode.Smart && smartPlan == null) {
+            analysisTask.skip(attempt)
+            smartPlanResolved = true
+        }
         preparationGeneration++
         val items = List(player.mediaItemCount, player::getMediaItemAt)
         standby.stop()
@@ -433,10 +455,15 @@ class AutoMixController internal constructor(
             ensureSmartPlan(duration)
         }
         val plan = smartPlan
-        val shouldBegin = if (configuration.mode == AutoMixMode.Smart && plan != null) {
-            player.currentPosition >= plan.outgoingStartMs
-        } else {
-            remaining in 1..configuration.durationMs
+        val shouldBegin = when {
+            configuration.mode != AutoMixMode.Smart -> remaining in 1..configuration.durationMs
+            plan != null -> player.currentPosition >= plan.outgoingStartMs
+            // The analysis has not answered yet, so the fixed crossfade still stands in for it.
+            !smartPlanResolved -> remaining in 1..configuration.durationMs
+            configuration.fallbackBehavior == AutoMixFallbackBehavior.Normal -> false
+            configuration.fallbackBehavior == AutoMixFallbackBehavior.ShortCrossfade ->
+                remaining in 1..SHORT_FALLBACK_DURATION_MS
+            else -> remaining in 1..configuration.durationMs
         }
         if (shouldBegin && standbyReadyForTransition(plan)) {
             beginTransition(plan)
@@ -445,7 +472,7 @@ class AutoMixController internal constructor(
 
     private fun ensureSmartPlan(outgoingDurationMs: Long) {
         if (!configuration.enabled || configuration.mode != AutoMixMode.Smart || !player.isPlaying ||
-            smartPlan != null || preparedTargetIndex < 0
+            smartPlan != null || smartPlanResolved || preparedTargetIndex < 0
         ) return
         val outgoing = player.currentMediaItem ?: return
         val incomingIndex = preparedTargetIndex
@@ -463,13 +490,18 @@ class AutoMixController internal constructor(
                     incomingId = incoming.mediaId,
                     incomingSource = sourceResolver(incoming),
                 )
-                val plan = BeatNetAutoMixAnalyzer.makePlan(
-                    pair = pair,
+                val plan = AutoMixTransitionPlanner.plan(
+                    options = AutoMixTransitionOptions(
+                        transitionBars = configuration.transitionBars,
+                        tailCutBars = configuration.tailCutBars,
+                        tempoMatching = configuration.tempoMatching,
+                        maximumTempoAdjustmentPercent = configuration.maximumTempoAdjustmentPercent,
+                        skipsQuietOpening = configuration.skipsQuietOpening,
+                        minimumAnalysisConfidence = configuration.minimumAnalysisConfidence,
+                    ),
                     outgoingDurationMs = outgoingDurationMs,
-                    transitionBars = configuration.transitionBars,
-                    tailCutBars = configuration.tailCutBars,
-                    tempoMatching = configuration.tempoMatching,
-                    maximumTempoAdjustmentPercent = configuration.maximumTempoAdjustmentPercent,
+                    incomingDurationMs = player.getMediaItemAtOrNull(incomingIndex)?.metadata?.duration ?: 0L,
+                    pair = pair,
                 )
                 currentCoroutineContext().ensureActive()
                 if (configuration.enabled && configuration.mode == AutoMixMode.Smart && player.isPlaying &&
@@ -482,14 +514,21 @@ class AutoMixController internal constructor(
                 ) {
                     analysisAccepted = true
                     smartPlan = plan
+                    smartPlanResolved = true
                     if (plan != null) prepareNext(force = true)
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                Timber.tag(TAG).w(error, "BeatNet analysis failed; using fixed crossfade")
+                Timber.tag(TAG).w(error, "BeatNet analysis failed; using the fallback")
             } catch (error: OutOfMemoryError) {
-                Timber.tag(TAG).w(error, "BeatNet analysis ran out of memory; using fixed crossfade")
+                Timber.tag(TAG).w(error, "BeatNet analysis ran out of memory; using the fallback")
             } finally {
+                // A failure settles the pair that is still on screen; one for a pair that moved on does not.
+                if (!analysisAccepted && generation == sourceGeneration && preparation == preparationGeneration &&
+                    preparedMediaId == incoming.mediaId && player.currentMediaItem?.mediaId == outgoing.mediaId
+                ) {
+                    smartPlanResolved = true
+                }
                 if (generation == sourceGeneration) {
                     if (!analysisAccepted && preparation != preparationGeneration &&
                         preparedMediaId == incoming.mediaId &&
@@ -528,7 +567,14 @@ class AutoMixController internal constructor(
         val outgoing = player.activeDeck
         val incoming = player.standbyDeck
         val outgoingId = outgoing.currentMediaItem?.mediaId ?: return
-        val durationMs = (plan?.durationMs ?: configuration.durationMs).coerceAtLeast(1_000L)
+        val fallbackDurationMs = if (configuration.mode == AutoMixMode.Smart && smartPlanResolved &&
+            configuration.fallbackBehavior == AutoMixFallbackBehavior.ShortCrossfade
+        ) {
+            SHORT_FALLBACK_DURATION_MS
+        } else {
+            configuration.durationMs
+        }
+        val durationMs = (plan?.durationMs ?: fallbackDurationMs).coerceAtLeast(1_000L)
         val wantsPlayback = player.playWhenReady
         endPauseRecovery.cancel()
         val transition = ActiveTransition(
@@ -787,6 +833,7 @@ class AutoMixController internal constructor(
     companion object {
         private const val TAG = "AutoMix"
         private const val ENVELOPE_INTERVAL_MS = 20L
+        private const val SHORT_FALLBACK_DURATION_MS = 3_000L
         private const val SMART_ANALYSIS_WINDOW_MS = 60_000L
         private const val MAX_STANDBY_RETRY_ATTEMPTS = 1
         private const val STANDBY_RETRY_DELAY_MS = 750L
@@ -1019,4 +1066,7 @@ internal fun Preferences.toAutoMixConfiguration() = AutoMixRuntimeConfiguration(
     maximumTempoAdjustmentPercent = (this[AutoMixMaxTempoAdjustmentKey] ?: 8f).coerceIn(0f, 8f),
     transitionBars = (this[AutoMixTransitionBarsKey] ?: 8).coerceIn(4, 16),
     tailCutBars = (this[AutoMixTailCutBarsKey] ?: 0).coerceIn(0, 8),
+    skipsQuietOpening = this[AutoMixSkipsQuietOpeningKey] ?: true,
+    minimumAnalysisConfidence = (this[AutoMixMinimumConfidenceKey] ?: 0.42f).coerceIn(0.2f, 0.8f),
+    fallbackBehavior = this[AutoMixFallbackBehaviorKey].toEnum(AutoMixFallbackBehavior.Crossfade),
 )
