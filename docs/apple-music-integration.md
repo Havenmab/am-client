@@ -331,7 +331,7 @@ interface AppleMusicSession {
 - **清晰度**：模型里的封面地址在映射时写死成 300 px（当时为列表省流量），播放器页的 `size1600()` 只对网易云地址生效，所以大封面全是放大的 300 px。现在 `AppleArtworkSizeMapper`（Coil mapper）按每个图片请求实测的显示尺寸改写地址里的 `WxH`，列表不取大图，大封面按需取大。
 - **动态封面**：`attributes.editorialVideo` 给两套 HLS（不加密、无需登录、约 8 秒）：`motionTallVideo3x4` / `motionDetailTall`（3:4）和 `motionSquareVideo1x1` / `motionDetailSquare`（1:1）。专辑和歌单请求带 `extend=editorialVideo`；歌曲只带专辑 id，播放器用 `AppleMotionArtworkResolver` 按专辑 id 查一次并记住结果。
 - **用在哪里**：专辑/歌单详情页——手机用竖版并把封面变成 3:4，平板用方版；播放器——手机竖屏用竖版（封面 3:4），其余布局用方版。播放组件是 `MotionArtwork`（ExoPlayer + TextureView，静音循环，首帧淡入，居中裁切，退后台暂停，离开即释放），首页精选卡片原有的 `SourceFeedMotionCover` 保持不变。
-- **多彩页面背景**：背景色取动态封面 `previewFrame.bgColor`——手机用竖版的，平板用方版的；没有动态封面时仍从静态封面提取。官方客户端（逆向 7.0.3）不做视频帧取色，用的就是这个字段：同一张专辑《Red》，竖版 `a1a08a`、方版 `2e2e4c`，正好是官方两张截图里手机和平板的背景色。
+- **多彩页面背景**：背景色取动态封面 `previewFrame.bgColor`——手机用竖版的，平板用方版的，整页上下同色，直接用下发值（之前经过 `detailBackgroundColor` 提亮，浅色主题下几乎变成默认灰）。只有当它和当前主题的文字色对比度不足 4.5:1 时才沿原色相推移到够用，因为页面文字色来自主题、不跟封面走。没有动态封面时仍从静态封面提取。官方客户端（逆向 7.0.3）不做视频帧取色，用的就是这个字段：同一张专辑《Red》，竖版 `a1a08a`、方版 `2e2e4c`，正好是官方两张截图里手机和平板的背景色。
 - **官方实现的其他要点**（逆向所得）：`EditorialVideo.Flavor` 有 12 个值，`title` 就是 API 键；播放器页先问 `DETAIL_TALL`（要求容器宽高比在 0.55–0.75 之间）再问 `DETAIL_SQUARE`，动效容器固定 3:4，没有动效时封面是正方形；播放用 media3，`REPEAT_MODE_ONE`、禁用音轨而不是音量置 0、按容器像素设 `setMaxVideoSize`；首帧之前显示 `previewFrame`；播放页在有视频时背景直接是纯黑；有总开关 `key_is_motion_enabled`（默认开）和播放页减弱开关。
 
 ### 7.14 歌词翻译与发音（2026-12-07 实测）

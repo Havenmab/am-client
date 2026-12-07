@@ -36,6 +36,34 @@ data class CoverBackground(
     val seedColor: Color? = null,
 )
 
+private const val MIN_TEXT_CONTRAST = 4.5f
+
+/**
+ * The source's own background colour, moved along its own hue only as far as the page's text needs to
+ * stay readable: the page's text colour comes from the theme, which does not follow a cover.
+ */
+private fun readableBackground(color: Color, isDark: Boolean): Color {
+    var candidate = color.copy(alpha = 1f)
+    repeat(24) {
+        val textLuminance = if (isDark) 1f else 0f
+        val backgroundLuminance = candidate.luminance()
+        val contrast = (maxOf(textLuminance, backgroundLuminance) + 0.05f) /
+            (minOf(textLuminance, backgroundLuminance) + 0.05f)
+        if (contrast >= MIN_TEXT_CONTRAST) return candidate
+        candidate = if (isDark) {
+            Color(candidate.red * 0.9f, candidate.green * 0.9f, candidate.blue * 0.9f, 1f)
+        } else {
+            Color(
+                candidate.red + (1f - candidate.red) * 0.1f,
+                candidate.green + (1f - candidate.green) * 0.1f,
+                candidate.blue + (1f - candidate.blue) * 0.1f,
+                1f,
+            )
+        }
+    }
+    return candidate
+}
+
 @Composable
 fun rememberCoverBackground(
     coverUrl: String,
@@ -72,14 +100,20 @@ fun rememberCoverBackground(
         }
     }
     val seedColor = motionColor ?: coverColor
-    val targetBackground = remember(seedColor, colors.isDark, colors.groupedBackground) {
-        seedColor?.let {
-            ColorExtractionUtils.detailBackgroundColor(it, colors.isDark)
-        } ?: colors.groupedBackground
+    // A moving cover's colour is the source's own and is used as it is, top to bottom. A still cover's
+    // colour is only a seed the page background is derived from.
+    val targetBackground = remember(seedColor, motionColor, colors.isDark, colors.groupedBackground) {
+        when {
+            seedColor == null -> colors.groupedBackground
+            motionColor != null -> readableBackground(motionColor, colors.isDark)
+            else -> ColorExtractionUtils.detailBackgroundColor(seedColor, colors.isDark)
+        }
     }
-    val targetBackgroundEnd = remember(targetBackground, seedColor) {
-        if (seedColor == null) targetBackground
-        else ColorExtractionUtils.detailBackgroundEndColor(targetBackground)
+    val targetBackgroundEnd = remember(targetBackground, seedColor, motionColor) {
+        when {
+            seedColor == null || motionColor != null -> targetBackground
+            else -> ColorExtractionUtils.detailBackgroundEndColor(targetBackground)
+        }
     }
     // Animate cached seeds from the neutral surface too; reset on theme changes.
     val backgroundAnimation = remember(ownerKey, coverUrl, colors.isDark) {
