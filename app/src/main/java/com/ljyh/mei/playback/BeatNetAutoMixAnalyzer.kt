@@ -22,6 +22,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.LinkedHashMap
@@ -164,6 +165,7 @@ internal class AndroidAudioDecoder(
                 val extractor = MediaExtractor()
                 var codec: MediaCodec? = null
                 var dataSource: MediaDataSource? = null
+                var streamSource: MediaDataSource? = null
                 try {
                     val uri = source.uri
                     val stream = streaming
@@ -175,8 +177,10 @@ internal class AndroidAudioDecoder(
                         }
                         // A track that is only streamed has no file to point the extractor at; it is
                         // read through the engine's data source instead.
-                        uri.scheme == AppleStreaming.SCHEME && stream != null ->
-                            extractor.setDataSource(StreamingMediaDataSource(uri, stream))
+                        uri.scheme == AppleStreaming.SCHEME && stream != null -> {
+                            streamSource = StreamingMediaDataSource(uri, stream)
+                            extractor.setDataSource(streamSource)
+                        }
                         else -> extractor.setDataSource(context, uri, emptyMap())
                     }
                     val trackIndex = (0 until extractor.trackCount).firstOrNull { index ->
@@ -193,7 +197,9 @@ internal class AndroidAudioDecoder(
                     // Many devices ship no ALAC decoder of their own (playback uses this app's), so
                     // lossless is decoded by the same decoder playback uses.
                     if (mime.equals(ALAC_MIME, ignoreCase = true)) {
-                        return@runInterruptible decodeAlac(extractor, inputFormat, startUs, endUs, durationMs, coroutineContext)
+                        return@runInterruptible decodeAlac(
+                            extractor, inputFormat, startUs, endUs, durationMs, coroutineContext, streamSource,
+                        )
                     }
                     codec = MediaCodec.createDecoderByType(mime).apply {
                         configure(inputFormat, null, null, 0)
@@ -283,8 +289,10 @@ private fun decodeAlac(
     endUs: Long,
     durationMs: Long,
     coroutineContext: kotlin.coroutines.CoroutineContext,
+    stream: MediaDataSource?,
 ): FloatArray {
-    val cookie = alacCookie(inputFormat) ?: error("ALAC track exposes no magic cookie")
+    val cookie = alacCookie(inputFormat) ?: stream?.let(::alacCookieFromStream)
+        ?: error("ALAC track exposes no magic cookie")
     // A native library that is not loaded makes this an analysis miss, never a crash.
     val session = try {
         AlacDecoderSession.open(cookie, false)
@@ -331,12 +339,50 @@ private fun alacCookie(format: MediaFormat): ByteArray? {
     return bytes.copyOfRange(bytes.size - ALAC_CONFIG_SIZE, bytes.size)
 }
 
+/**
+ * The ALAC configuration inside a stream's own header, for an extractor that exposes none. The stream
+ * is read at its start, where the clear initialisation segment carries the sample entry.
+ */
+private fun alacCookieFromStream(source: MediaDataSource): ByteArray? = try {
+    val head = ByteArray(ALAC_HEADER_SEARCH_BYTES)
+    var length = 0
+    while (length < head.size) {
+        val read = source.readAt(length.toLong(), head, length, head.size - length)
+        if (read <= 0) break
+        length += read
+    }
+    var index = 4
+    var found: ByteArray? = null
+    while (index + ALAC_ATOM_SIZE <= length) {
+        val size = ((head[index].toInt() and 0xFF) shl 24) or ((head[index + 1].toInt() and 0xFF) shl 16) or
+            ((head[index + 2].toInt() and 0xFF) shl 8) or (head[index + 3].toInt() and 0xFF)
+        val isAlac = size == ALAC_ATOM_SIZE && ALAC_ATOM_TYPE.indices.all { offset ->
+            head[index + 4 + offset] == ALAC_ATOM_TYPE[offset]
+        }
+        if (isAlac) {
+            found = head.copyOfRange(index + ALAC_ATOM_PREFIX_SIZE, index + ALAC_ATOM_SIZE)
+            break
+        }
+        index++
+    }
+    found
+} catch (_: IOException) {
+    null
+}
+
 private const val ALAC_MIME = "audio/alac"
+private val ALAC_ATOM_TYPE = byteArrayOf('a'.code.toByte(), 'l'.code.toByte(), 'a'.code.toByte(), 'c'.code.toByte())
+
+/** How far into a stream the `alac` sample entry is looked for. */
+private const val ALAC_HEADER_SEARCH_BYTES = 64 * 1024
 private const val ALAC_CODEC_SPECIFIC_DATA_KEY = "csd-0"
 
-/** Box header (size and type) plus version and flags: the most an extractor puts before the configuration. */
+/** Box header (size and type) plus version and flags: what stands before the configuration in the atom. */
 private const val ALAC_ATOM_PREFIX_SIZE = 12
 private const val ALAC_CONFIG_SIZE = 24
+
+/** The whole `alac` atom: its header, the version and flags, and the configuration. */
+private const val ALAC_ATOM_SIZE = ALAC_ATOM_PREFIX_SIZE + ALAC_CONFIG_SIZE
 private const val ALAC_PACKET_CAPACITY = 4 * 1024 * 1024
 
 /** Resamples directly into the model's bounded window without retaining source-rate PCM. */
