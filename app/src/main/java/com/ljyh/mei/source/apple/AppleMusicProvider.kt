@@ -206,7 +206,10 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
             // taken as proof that the track has no source.
             if (ref !in preparing) break
         }
-        throw SourceException(SourceErrorCode.UNAVAILABLE, "Track is not prepared yet")
+        // Nothing was prepared for this request and nothing is preparing it: a request that changed (a
+        // rendition stepped down) or a track outside the prepared window has no preparation of its own,
+        // so it is made here rather than reported as unavailable.
+        return preparePlayback(ref, requestedQuality) {}
     }
 
     override suspend fun preparePlayback(

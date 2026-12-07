@@ -1650,10 +1650,6 @@ class MusicService : MediaLibraryService(),
         prepareAppleStreamWindow()
     }
 
-    /**
-     * Declares the current, next and previous Apple Music tracks to the engine's stream cache, so the
-     * player's own open finds the playlist, the keys and the first segment already there.
-     */
     /** The cover's moving clips come from the album, which a song usually names only by title. */
     private fun resolveMotionArtwork(metadata: MediaMetadata?) {
         val song = metadata?.trackRef?.takeIf { it.providerId == ProviderIds.APPLE_MUSIC } ?: return
@@ -1666,6 +1662,10 @@ class MusicService : MediaLibraryService(),
         }
     }
 
+    /**
+     * Declares the current, next and previous Apple Music tracks to the engine's stream cache, so the
+     * player's own open finds the playlist, the keys and the first segment already there.
+     */
     private fun prepareAppleStreamWindow() {
         scope.launch {
             val chosen = chosenQualityRequest()
@@ -1949,10 +1949,29 @@ class MusicService : MediaLibraryService(),
             }
         }
 
+        if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED) {
+            // The system took the decoder away (another app, or a second decoder of our own). A fresh
+            // one usually comes back when the source is prepared again; after that the track gives up
+            // its spatial rendition through the step-down below.
+            if (scheduleSourceRecovery(preserveCache = true)) return
+        }
+
         val isSourceError = shouldRetryOnlinePlaybackSource(error.errorCode) || causes.any { it is SourceException }
 
         if (isSourceError) {
             val mediaId = player.currentMediaItem?.mediaId
+            if (mediaId != null && causes.any { it is PlaybackResolutionException } &&
+                mediaUriProvider.lowerQualityAfterUnavailable(mediaId, runBlocking { chosenQualityRequest() })
+            ) {
+                // The source had nothing for the request at all; the next rendition down may exist.
+                qualityGeneration++
+                currentStreamQuality.value = null
+                Timber.tag("MusicService").w(
+                    "No source for %s; asking for %s instead",
+                    mediaId, mediaUriProvider.requestedQuality(mediaId, ""),
+                )
+                if (scheduleSourceRecovery(qualityFallback = true)) return
+            }
             // A completed resolution already tried the configured sources and quality ladders.
             // Refresh only when an actual audio resource failed while opening or playing.
             if (mediaId != null && causes.none { it is PlaybackResolutionException }) {

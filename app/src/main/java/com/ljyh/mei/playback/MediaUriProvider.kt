@@ -155,6 +155,20 @@ class MediaUriProvider @Inject constructor(
         return true
     }
 
+    /**
+     * Records that the source had nothing at all for the track's request and steps it down to the next
+     * rendition that may exist. False when there is nothing lower to try.
+     */
+    fun lowerQualityAfterUnavailable(mediaId: String, chosen: String): Boolean {
+        val lowered = nextLowerPlaybackQualityRequest(loweredRequests[mediaId] ?: chosen) ?: return false
+        synchronized(qualityStateLock) {
+            loweredRequests[mediaId] = lowered
+            qualityStateVersion.incrementAndGet()
+        }
+        invalidate(mediaId)
+        return true
+    }
+
     /** Explicit online selections bypass an existing downloaded copy for this session. */
     internal fun preferOnlineSource(mediaId: String) = synchronized(qualityStateLock) {
         onlineSourceOverrides.add(mediaId)

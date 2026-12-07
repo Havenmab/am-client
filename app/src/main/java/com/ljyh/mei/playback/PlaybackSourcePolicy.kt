@@ -91,6 +91,22 @@ internal fun lowerPlaybackQualityRequest(served: String?, chosen: String): Strin
 }
 
 /**
+ * The next request to try when the source could not serve [requested] at all: the same rung without
+ * its spatial mix, then the next rung down. Null when nothing lower is left.
+ */
+internal fun nextLowerPlaybackQualityRequest(requested: String): String? {
+    val normalized = normalizePlaybackQuality(requested)
+    val rung = normalized.substringBefore('+')
+    val spatial = normalized.substringAfter('+', "")
+    return when {
+        spatial.isNotEmpty() -> rung
+        rung == AudioQuality.HIRES.text -> AudioQuality.LOSSLESS.text
+        rung == AudioQuality.LOSSLESS.text -> AudioQuality.HIGH.text
+        else -> null
+    }
+}
+
+/**
  * One attempt. A source serves the highest rendition at or below what was asked for, and reports the
  * one it served, so the host does not walk a ladder of its own.
  */
@@ -248,6 +264,7 @@ internal fun shouldTryLowerPlaybackQuality(errorCode: Int): Boolean = when (erro
     PlaybackException.ERROR_CODE_DECODING_FAILED,
     PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
     PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+    PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED,
     PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
     PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
     PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
