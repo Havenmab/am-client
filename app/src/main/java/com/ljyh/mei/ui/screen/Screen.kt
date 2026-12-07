@@ -22,6 +22,7 @@ sealed class Screen(val route:String) {
     data object LocalMcpSettings:Screen("setting/general/local-mcp")
     data object LyricsSettings:Screen("setting/lyrics")
     data object PlaySettings:Screen("setting/play")
+    data object AudioQualitySettings:Screen("setting/audio-quality")
     data object EqualizerSettings:Screen("setting/equalizer")
     data object DownloadSettings:Screen("setting/download")
     data object StorageManagement:Screen("setting/storage")

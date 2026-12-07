@@ -311,6 +311,21 @@ interface AppleMusicSession {
 - Apple Music 的歌有分析数据时直接用它的 BPM、节拍、小节线，不再跑本地模型；窗口信号仍然本地解码计算。
 - 和 MeloX 的差别：MeloX 分析整首，我们目前只分析出曲结尾和入曲开头各 32 s，所以入曲候选点被限制在窗口内（`latestIncomingStart` 不超过「窗口末尾 − 过渡时长」）。设置里多了「避开安静开头」「分析置信度门槛」「失败行为」。
 
+### 7.12 音质选择与空间音频（2026-12-07）
+
+- 设置里只有三档：高质量（AAC 256 kbps）、无损（ALAC，最高 24 位/48 kHz）、高解析度无损（ALAC，最高 24 位/192 kHz）。杜比全景声不在档位里，是单独的「空间音频」开关；只有带 Atmos 混音的曲目才会请求 Atmos（E-AC-3 JOC），设备不能解 E-AC-3 时请求苹果的 binaural AAC 渲染。
+- 档位是上限而不是要求：引擎从 master 里选「不高于所选档位的最高呈现」，没有就向下（高解析度无损 → 无损 → AAC 256 → 128 → HE-AAC 64）。宿主不再自己走阶梯（`playbackQualityFallbacks` 只试一次）。
+- 请求名是 `high` / `lossless` / `hires`，空间音频加后缀 `+atmos` / `+spatial`（`AppleCatalog.policy`）；旧的 `musicQuality` 键由 DataStore 迁移映射到「档位 + 空间音频开关」（`PlaybackQualityMigration`）。
+- **实际音质**：`AppleStreaming.prepare` 读一次 master，用 `WrapperKeyClient.preview` 选出呈现并把名字写进 `AudioResource.quality`（`hires:24:192000`、`lossless:16:44100`、`high:256`、`atmos:768`、`spatial:256`），master 留给流打开时复用（30 s）。进度条下的音质指示读这个值：只有无损、高解析度无损、杜比全景声（和 binaural 的「空间音频」）显示，有损不显示。
+- 之前「开了杜比后没有杜比源的歌也显示杜比全景声」的原因：资源上报的是请求的音质名，而不是引擎实际选的呈现。
+
+### 7.13 歌词翻译与发音（2026-12-07 实测）
+
+- 只有 `syllable-lyrics` 支持本地化：`?l=<语言>&l[lyrics]=<语言>&l[script]=ja-Latn&l[script]=ko-Latn&l[script]=zh-Latn&extend=ttmlLocalizations`，返回 `attributes.ttmlLocalizations`——同一份逐词 TTML，元数据里多了 `<translations><translation type="subtitle|replacement" xml:lang="…"><text for="L…">`（逐行翻译）和 `<transliterations><transliteration xml:lang="ja-Latn|ko-Latn|zh-Latn-pinyin"><text for="L…"><span …>`（逐词发音）。
+- `l[lyrics]` 用设备语言（中文按地区分 `zh-Hans-CN` / `zh-Hant-TW`），`l[script]` 必须写成 `语言-文字`（四位文字码），一次可以给多个；苹果只回歌曲实际语言的那一个。`/lyrics`（逐行）不支持 `ttmlLocalizations`，`l=zh-CN` 这种写法也拿不到翻译——参数名是 `l[lyrics]`。
+- 歌词源优先用 `ttmlLocalizations`，没有再退回 `ttml`；本地化请求被拒时退回不带参数的 `syllable-lyrics`，不会丢掉逐词。
+- 解析器本来就认 `<translations>` / `<transliterations>`（按 `itunes:key` 对行），所以「翻译歌词」「罗马音」两个开关现在有数据可显示。
+
 ## 8. 待定事项
 
 1. 项目负责人的实现放哪：**已定**——同一模块的 `source/apple/`，实现 `AppleMusicBackend`/

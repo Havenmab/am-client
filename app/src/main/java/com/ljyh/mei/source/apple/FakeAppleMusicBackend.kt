@@ -378,6 +378,6 @@ class FakeAppleMusicBackend @Inject constructor() : AppleMusicBackend {
     )
 
     private companion object {
-        val QUALITY_NAMES = listOf("standard", "lossless", "hires")
+        val QUALITY_NAMES = listOf("high", "lossless", "hires")
     }
 }

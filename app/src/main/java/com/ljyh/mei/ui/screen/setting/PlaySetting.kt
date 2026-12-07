@@ -47,8 +47,9 @@ import com.ljyh.mei.constants.AutoMixTailCutBarsKey
 import com.ljyh.mei.constants.AutoMixTempoMatchingKey
 import com.ljyh.mei.constants.AutoMixTransitionBarsKey
 import com.ljyh.mei.constants.LoopPlaybackKey
-import com.ljyh.mei.constants.MusicQuality
-import com.ljyh.mei.constants.MusicQualityKey
+import com.ljyh.mei.constants.AudioQuality
+import com.ljyh.mei.constants.AudioQualityKey
+import com.ljyh.mei.constants.SpatialAudioKey
 import com.ljyh.mei.constants.NoAudioSourceKey
 import com.ljyh.mei.constants.NotificationAction
 import com.ljyh.mei.constants.NotificationLeftActionKey
@@ -94,23 +95,31 @@ fun PlaySetting(
     val audioOutputModes = remember {
         AudioOutputMode.entries.filter { it != AudioOutputMode.UsbBitPerfect || Build.VERSION.SDK_INT >= 34 }
     }
-    val (musicQuality, onMusicQualityChange) = rememberEnumPreference(MusicQualityKey, MusicQuality.EXHIGH)
+    val (audioQuality, _) = rememberEnumPreference(AudioQualityKey, AudioQuality.HIGH)
+    val (spatialAudio, _) = rememberPreference(SpatialAudioKey, false)
     val (loopPlayback, onLoopPlaybackChange) = rememberPreference(LoopPlaybackKey, true)
     val (allowConcurrentPlayback, onAllowConcurrentPlaybackChange) = rememberPreference(AllowConcurrentPlaybackKey, false)
     val (previousPlayback, onPreviousPlaybackChange) = rememberPreference(PreviousPlaybackKey, true)
     val (restorePlaybackPosition, onRestorePlaybackPositionChange) = rememberPreference(RestorePlaybackPositionKey, true)
     val (restorePlaybackState, onRestorePlaybackStateChange) = rememberPreference(RestorePlaybackStateKey, true)
     val (notificationLeftAction, onNotificationLeftActionChange) = rememberEnumPreference(NotificationLeftActionKey, NotificationAction.PlayMode)
-    val (notificationRightAction, onNotificationRightActionChange) = rememberEnumPreference(NotificationRightActionKey, NotificationAction.Like)
+    val (notificationRightAction, onNotificationRightActionChange) = rememberEnumPreference(NotificationRightActionKey, NotificationAction.None)
+    // A source that cannot like offers no like action; a stored one then reads as none.
+    val likeAvailable = playerConnection?.notificationLikeSupported?.collectAsState()?.value ?: false
+    val notificationActions = NotificationAction.entries.filter { it != NotificationAction.Like || likeAvailable }
+    val leftAction = notificationLeftAction.takeUnless { it == NotificationAction.Like && !likeAvailable }
+        ?: NotificationAction.None
+    val rightAction = notificationRightAction.takeUnless { it == NotificationAction.Like && !likeAvailable }
+        ?: NotificationAction.None
     val (noAudioSource, onNoAudioSourceChange) = rememberPreference(NoAudioSourceKey, true)
     val (autoMixEnabled, onAutoMixEnabledChange) = rememberPreference(AutoMixEnabledKey, false)
     val (autoMixMode, onAutoMixModeChange) = rememberEnumPreference(AutoMixModeKey, AutoMixMode.Smart)
     val (storedAutoMixDuration, onAutoMixDurationChange) = rememberPreference(AutoMixDurationKey, 8f)
     val (fadeCurve, onFadeCurveChange) = rememberEnumPreference(AutoMixFadeCurveKey, AutoMixFadeCurve.EqualPower)
     val (tempoMatching, onTempoMatchingChange) = rememberPreference(AutoMixTempoMatchingKey, true)
-    val (storedMaximumTempo, onMaximumTempoChange) = rememberPreference(AutoMixMaxTempoAdjustmentKey, 5f)
+    val (storedMaximumTempo, onMaximumTempoChange) = rememberPreference(AutoMixMaxTempoAdjustmentKey, 8f)
     val (transitionBars, onTransitionBarsChange) = rememberPreference(AutoMixTransitionBarsKey, 8)
-    val (tailCutBars, onTailCutBarsChange) = rememberPreference(AutoMixTailCutBarsKey, 4)
+    val (tailCutBars, onTailCutBarsChange) = rememberPreference(AutoMixTailCutBarsKey, 0)
     val (skipsQuietOpening, onSkipsQuietOpeningChange) = rememberPreference(AutoMixSkipsQuietOpeningKey, true)
     val (storedMinimumConfidence, onMinimumConfidenceChange) = rememberPreference(AutoMixMinimumConfidenceKey, 0.42f)
     val (fallbackBehavior, onFallbackBehaviorChange) = rememberEnumPreference(AutoMixFallbackBehaviorKey, AutoMixFallbackBehavior.Crossfade)
@@ -170,21 +179,20 @@ fun PlaySetting(
                     restorePlaybackState, onRestorePlaybackStateChange,
                     description = stringResource(R.string.restore_playback_state_description),
                 )
-                ValueRow(stringResource(R.string.music_quality), "waveform") {
-                    GlasmioPopUpButton(
-                        selected = musicQuality,
-                        items = MusicQuality.entries,
-                        onSelected = { quality ->
-                            if (quality != musicQuality) {
-                                if (playerConnection != null) {
-                                    playerConnection.changeQuality(quality, preferOnlineSource = false)
-                                } else {
-                                    onMusicQualityChange(quality)
-                                }
-                            }
-                        },
-                        label = { "${it.explanation} · ${it.text}" },
-                    )
+                SettingsCard(Modifier.fillMaxWidth(), onClick = { Screen.AudioQualitySettings.navigate(navController) }) {
+                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        SfIcon("waveform", contentDescription = null)
+                        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                            Text(stringResource(R.string.audio_quality))
+                            Text(
+                                stringResource(audioQuality.labelRes) +
+                                    if (spatialAudio) " · " + stringResource(R.string.spatial_audio) else "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        SfIcon("chevron.right", contentDescription = null)
+                    }
                 }
                 ValueRow(
                     title = stringResource(R.string.audio_output),
@@ -204,10 +212,10 @@ fun PlaySetting(
         }
         item {
             SettingsGroup(stringResource(R.string.notification_controls)) {
-                ValueRow(stringResource(R.string.notification_left_action), notificationLeftAction.systemName) {
+                ValueRow(stringResource(R.string.notification_left_action), leftAction.systemName) {
                     GlasmioPopUpButton(
-                        selected = notificationLeftAction,
-                        items = NotificationAction.entries,
+                        selected = leftAction,
+                        items = notificationActions,
                         onSelected = { action ->
                             onNotificationLeftActionChange(action)
                             checkFloatingLyricsPermission(action)
@@ -215,10 +223,10 @@ fun PlaySetting(
                         label = { stringResource(it.labelRes) },
                     )
                 }
-                ValueRow(stringResource(R.string.notification_right_action), notificationRightAction.systemName) {
+                ValueRow(stringResource(R.string.notification_right_action), rightAction.systemName) {
                     GlasmioPopUpButton(
-                        selected = notificationRightAction,
-                        items = NotificationAction.entries,
+                        selected = rightAction,
+                        items = notificationActions,
                         onSelected = { action ->
                             onNotificationRightActionChange(action)
                             checkFloatingLyricsPermission(action)
@@ -226,7 +234,7 @@ fun PlaySetting(
                         label = { stringResource(it.labelRes) },
                     )
                 }
-                if (notificationLeftAction == NotificationAction.FloatingLyrics || notificationRightAction == NotificationAction.FloatingLyrics) {
+                if (leftAction == NotificationAction.FloatingLyrics || rightAction == NotificationAction.FloatingLyrics) {
                     SettingsCard(
                         Modifier.fillMaxWidth(),
                         onClick = { openFloatingLyricsPermissionSettings(context) },
@@ -270,7 +278,12 @@ fun PlaySetting(
                         modifier = Modifier.fillMaxWidth().padding(10.dp),
                     )
                     SliderRow(
-                        title = stringResource(R.string.automix_duration, autoMixDuration.roundToInt()),
+                        // In Smart mode a plan decides the length; this is what a song pair without one gets.
+                        title = stringResource(
+                            if (autoMixMode == AutoMixMode.Smart) R.string.automix_fallback_duration
+                            else R.string.automix_duration,
+                            autoMixDuration.roundToInt(),
+                        ),
                         value = autoMixDuration,
                         onValueChange = { autoMixDurationPreview = it },
                         range = 3f..20f,
@@ -286,27 +299,40 @@ fun PlaySetting(
                         ), selected = fadeCurve, onSelected = onFadeCurveChange,
                         modifier = Modifier.fillMaxWidth().padding(10.dp),
                     )
-                    GlasmioSegmentedControl(
-                        items = listOf(4, 8, 16).map { it to stringResource(R.string.automix_bars, it) },
-                        selected = transitionBars, onSelected = onTransitionBarsChange,
-                        modifier = Modifier.fillMaxWidth().padding(10.dp),
-                    )
-                    GlasmioSegmentedControl(
-                        items = listOf(0, 2, 4, 8).map { it to if (it == 0) stringResource(R.string.automix_tail_none) else stringResource(R.string.automix_tail_bars, it) },
-                        selected = tailCutBars, onSelected = onTailCutBarsChange,
-                        modifier = Modifier.fillMaxWidth().padding(10.dp),
-                    )
-                    ToggleRow(stringResource(R.string.tempo_matching), "waveform.path", tempoMatching, onTempoMatchingChange)
-                    if (tempoMatching) SliderRow(
-                        title = stringResource(R.string.maximum_tempo_adjustment, maximumTempo.roundToInt()),
-                        value = maximumTempo,
-                        onValueChange = { maximumTempoPreview = it },
-                        range = 1f..8f,
-                        onValueChangeFinished = {
-                            onMaximumTempoChange(maximumTempoPreview ?: storedMaximumTempo)
-                        },
-                    )
+                    // Everything below plans a transition from the two songs' beats, which only Smart does.
                     if (autoMixMode == AutoMixMode.Smart) {
+                        Text(
+                            stringResource(R.string.automix_transition_bars_title),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp),
+                        )
+                        GlasmioSegmentedControl(
+                            items = listOf(4, 8, 16).map { it to stringResource(R.string.automix_bars, it) },
+                            selected = transitionBars, onSelected = onTransitionBarsChange,
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                        )
+                        Text(
+                            stringResource(R.string.automix_tail_cut_title),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp),
+                        )
+                        GlasmioSegmentedControl(
+                            items = listOf(0, 2, 4, 8).map { it to if (it == 0) stringResource(R.string.automix_tail_none) else stringResource(R.string.automix_tail_bars, it) },
+                            selected = tailCutBars, onSelected = onTailCutBarsChange,
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                        )
+                        ToggleRow(stringResource(R.string.tempo_matching), "waveform.path", tempoMatching, onTempoMatchingChange)
+                        if (tempoMatching) SliderRow(
+                            title = stringResource(R.string.maximum_tempo_adjustment, maximumTempo.roundToInt()),
+                            value = maximumTempo,
+                            onValueChange = { maximumTempoPreview = it },
+                            range = 1f..8f,
+                            onValueChangeFinished = {
+                                onMaximumTempoChange(maximumTempoPreview ?: storedMaximumTempo)
+                            },
+                        )
                         ToggleRow(
                             stringResource(R.string.automix_skip_quiet_opening), "speaker.slash",
                             skipsQuietOpening, onSkipsQuietOpeningChange,
@@ -319,6 +345,12 @@ fun PlaySetting(
                             onValueChangeFinished = {
                                 onMinimumConfidenceChange(minimumConfidencePreview ?: storedMinimumConfidence)
                             },
+                        )
+                        Text(
+                            stringResource(R.string.automix_fallback_title),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp),
                         )
                         GlasmioSegmentedControl(
                             items = listOf(

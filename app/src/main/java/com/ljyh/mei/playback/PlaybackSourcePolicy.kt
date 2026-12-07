@@ -4,7 +4,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.StuckPlayerException
 import androidx.media3.datasource.HttpDataSource
-import com.ljyh.mei.constants.MusicQuality
+import com.ljyh.mei.constants.AudioQuality
 import java.util.Locale
 import java.util.Base64
 import com.ljyh.mei.source.api.PlaybackResolution
@@ -26,19 +26,49 @@ internal fun shouldInvalidatePlaybackOwner(
     previous: MusicProvider?, previousRevision: String?, current: MusicProvider?, currentRevision: String?, sameSource: Boolean,
 ): Boolean = sameSource && previous != null && (previous !== current || previousRevision != currentRevision)
 
-/** Normalizes quality values from preferences, API responses, and enum names. */
-internal fun normalizePlaybackQuality(quality: String): String =
-    when (val normalized = quality.trim().lowercase(Locale.ROOT)) {
-        "" -> MusicQuality.EXHIGH.text
-        "higher" -> MusicQuality.STANDARD.text
-        else -> normalized
+/** How spatial audio is asked for: off, the Dolby Atmos mix itself, or Apple's binaural render of it. */
+internal enum class SpatialMode(val suffix: String) {
+    Off(""),
+    Atmos("+atmos"),
+    Binaural("+spatial"),
+}
+
+/** The name a source is asked for: the chosen rung, plus how spatial audio is wanted. */
+internal fun playbackQualityRequest(quality: AudioQuality, spatial: SpatialMode): String =
+    quality.text + spatial.suffix
+
+/**
+ * Normalizes a quality name from preferences, the database or an older build onto the current
+ * vocabulary: a rung (`high`, `lossless`, `hires`) and an optional spatial suffix.
+ */
+internal fun normalizePlaybackQuality(quality: String): String {
+    val parts = quality.trim().lowercase(Locale.ROOT).split('+')
+    val rung = when (parts.first()) {
+        "", "standard", "exhigh", "higher", "aac" -> AudioQuality.HIGH.text
+        "lossless", "jyeffect", "sky" -> AudioQuality.LOSSLESS.text
+        "hires", "jymaster", "dolby", "atmos" -> AudioQuality.HIRES.text
+        else -> parts.first()
     }
+    val spatial = when {
+        parts.size < 2 -> ""
+        parts[1] == "spatial" -> SpatialMode.Binaural.suffix
+        else -> SpatialMode.Atmos.suffix
+    }
+    return rung + spatial
+}
 
-/** Only advertised player levels are supported; unknown server formats need a fallback. */
-internal fun isSupportedPlaybackQuality(quality: String?): Boolean =
-    !quality.isNullOrBlank() && MusicQuality.entries.any { it.text == normalizePlaybackQuality(quality) }
+/** A name is supported when it is a rung a source can be asked for, or a rendition it reported. */
+internal fun isSupportedPlaybackQuality(quality: String?): Boolean {
+    if (quality.isNullOrBlank()) return false
+    if (StreamQuality.parse(quality) != null) return true
+    val normalized = normalizePlaybackQuality(quality)
+    val rung = normalized.substringBefore('+')
+    val suffix = normalized.substringAfter('+', "")
+    return AudioQuality.entries.any { it.text == rung } &&
+        (suffix.isEmpty() || suffix == SpatialMode.Atmos.suffix.drop(1) || suffix == SpatialMode.Binaural.suffix.drop(1))
+}
 
-/** Uses the server-reported level when available, otherwise the attempted level. */
+/** Uses the source-reported rendition when available, otherwise the attempted name. */
 internal fun effectivePlaybackQuality(sourceQuality: String?, attemptedQuality: String): String =
     sourceQuality
         ?.takeIf(String::isNotBlank)
@@ -46,66 +76,11 @@ internal fun effectivePlaybackQuality(sourceQuality: String?, attemptedQuality: 
         ?: normalizePlaybackQuality(attemptedQuality)
 
 /**
- * Returns the requested quality followed by the progressively lower qualities
- * supported by the NetEase player endpoint.
+ * One attempt. A source serves the highest rendition at or below what was asked for, and reports the
+ * one it served, so the host does not walk a ladder of its own.
  */
-internal fun playbackQualityFallbacks(
-    requestedQuality: String,
-    allowDolby: Boolean = true,
-): List<String> {
-    val fallbacks = when (normalizePlaybackQuality(requestedQuality)) {
-        MusicQuality.STANDARD.text -> listOf(MusicQuality.STANDARD.text)
-        MusicQuality.EXHIGH.text -> listOf(
-            MusicQuality.EXHIGH.text,
-            MusicQuality.STANDARD.text,
-        )
-        MusicQuality.LOSSLESS.text -> listOf(
-            MusicQuality.LOSSLESS.text,
-            MusicQuality.EXHIGH.text,
-            MusicQuality.STANDARD.text,
-        )
-        MusicQuality.HIRES.text -> listOf(
-            MusicQuality.HIRES.text,
-            MusicQuality.LOSSLESS.text,
-            MusicQuality.EXHIGH.text,
-            MusicQuality.STANDARD.text,
-        )
-        MusicQuality.JYEFFECT.text -> listOf(
-            MusicQuality.JYEFFECT.text,
-            MusicQuality.LOSSLESS.text,
-            MusicQuality.EXHIGH.text,
-            MusicQuality.STANDARD.text,
-        )
-        MusicQuality.SKY.text -> listOf(
-            MusicQuality.SKY.text,
-            MusicQuality.JYEFFECT.text,
-            MusicQuality.LOSSLESS.text,
-            MusicQuality.EXHIGH.text,
-            MusicQuality.STANDARD.text,
-        )
-        MusicQuality.JYMASTER.text -> listOf(
-            MusicQuality.JYMASTER.text,
-            MusicQuality.HIRES.text,
-            MusicQuality.LOSSLESS.text,
-            MusicQuality.EXHIGH.text,
-            MusicQuality.STANDARD.text,
-        )
-        MusicQuality.DOLBY.text -> listOf(
-            MusicQuality.DOLBY.text,
-            MusicQuality.SKY.text,
-            MusicQuality.JYEFFECT.text,
-            MusicQuality.HIRES.text,
-            MusicQuality.LOSSLESS.text,
-            MusicQuality.EXHIGH.text,
-            MusicQuality.STANDARD.text,
-        )
-        else -> listOf(
-            MusicQuality.EXHIGH.text,
-            MusicQuality.STANDARD.text,
-        )
-    }
-    return if (allowDolby) fallbacks else fallbacks.filter { it != MusicQuality.DOLBY.text }
-}
+internal fun playbackQualityFallbacks(requestedQuality: String): List<String> =
+    listOf(normalizePlaybackQuality(requestedQuality))
 
 /** Identifies the exact media bytes returned for a logical quality. */
 internal fun playbackSourceIdentity(sourceMd5: String?, sourceSize: Long?): String =

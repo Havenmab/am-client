@@ -24,7 +24,11 @@ class DecryptingAppleMusicBackend @Inject constructor(
     private val streaming: AppleStreaming,
     private val download: CadencePlayback,
 ) : AppleMusicBackend by catalog {
-    /** Host quality names; each maps onto a rendition inside the engine. */
+    /**
+     * The rungs a person can ask for. Which of them a track really has is the master playlist's
+     * business: the engine serves the highest one at or below what was asked for, and the resource
+     * reports the rendition it chose.
+     */
     override suspend fun availableQualities(ref: TrackRef): List<String> = QUALITIES
 
     override suspend fun prepare(
@@ -49,7 +53,7 @@ class DecryptingAppleMusicBackend @Inject constructor(
                 cachePolicy = CachePolicy.NO_STORE,
             )
         }
-        val uri = try {
+        val prepared = try {
             onProgress(0f)
             streaming.prepare(ref.trackId, quality)
         } catch (failed: SourceException) {
@@ -67,8 +71,8 @@ class DecryptingAppleMusicBackend @Inject constructor(
         }
         onProgress(1f)
         return AudioResource(
-            uri = uri,
-            quality = quality,
+            uri = prepared.uri,
+            quality = prepared.quality,
             contentId = ref.trackId,
             // The container is sniffed from the bytes; a guess here would only mislead the extractor.
             mimeType = null,
@@ -98,7 +102,7 @@ class DecryptingAppleMusicBackend @Inject constructor(
          * stays as the fallback for a track the stream cache cannot open.
          */
         const val STREAMING_ENABLED = true
-        val QUALITIES = listOf("standard", "exhigh", "lossless", "hires", "dolby")
+        val QUALITIES = listOf(AppleCatalog.RUNG_HIGH, AppleCatalog.RUNG_LOSSLESS, AppleCatalog.RUNG_HIRES)
         const val SCHEME_FILE = "file"
         const val MIME_ALAC = "audio/mp4; codecs=alac"
         const val MIME_AAC = "audio/mp4; codecs=mp4a.40.2"

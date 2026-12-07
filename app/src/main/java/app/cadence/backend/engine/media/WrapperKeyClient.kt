@@ -18,8 +18,27 @@ data class FairPlayPlan(
     val kind: String = codec,
     /** The chosen rendition as a short string (`alac:24:96000`, `aac:128`, `atmos:768`, `spatial`); "" when unknown. */
     val spec: String = "",
+    /** The chosen rendition's nominal bit rate (256, 128, 64; Atmos 768, 448); 0 for lossless. */
+    val kbps: Int = 0,
     /** Why this rendition (what was wanted, what the track offers); "" for the older selection. */
     val reason: String = "",
+)
+
+/** A master playlist as read once: its renditions and the lines a key lookup may still need. */
+internal class MasterPlaylist(val variants: List<HlsVariant>, val lines: List<String>)
+
+/**
+ * What [policy] picks among a master's renditions, before any media playlist is fetched: enough to
+ * name the rendition a track will really be served.
+ */
+internal data class RenditionPreview(
+    val kind: String,
+    val codec: String,
+    val bitDepth: Int,
+    val sampleRate: Int,
+    val kbps: Int,
+    val spec: String,
+    val reason: String,
 )
 
 object WrapperKeyClient {
@@ -41,36 +60,74 @@ object WrapperKeyClient {
         val masterUrl = track.hlsUrl
             ?: throw IOException("Track has no enhancedHls URL")
         AppLog.log("API", "master=$masterUrl")
-        parseMaster(masterUrl, preferredBitDepth, maxSampleRate, codec, atmos) { variants ->
+        parseMaster(readMaster(masterUrl), masterUrl, preferredBitDepth, maxSampleRate, codec, atmos) { variants ->
             val c = HlsVariants.choose(variants, codec, atmos, preferredBitDepth, maxSampleRate)
-            Picked(c.variant, c.codec, c.kind, "", "")
+            Picked(c.variant, c.codec, c.kind, "", "", 0, "")
         }
     }
 
     /**
-     * Picks the rendition for a download from a [QualityPolicy] (the quality the person asked for or their
-     * default), falling back as described in [QualityPlanner.choose], and logs what was wanted and what the
-     * track offers (`[QUALITY]` lines), so a report says why a file is the quality it is.
+     * Picks the rendition for a download or a stream from a [QualityPolicy] (the quality the person asked
+     * for or their default), falling back as described in [QualityPlanner.choose], and logs what was
+     * wanted and what the track offers (`[QUALITY]` lines), so a report says why a stream is the quality
+     * it is.
      */
-    suspend fun resolve(track: Track, policy: QualityPolicy): FairPlayPlan = withContext(Dispatchers.IO) {
-        val masterUrl = track.hlsUrl
-            ?: throw IOException("Track has no enhancedHls URL")
-        AppLog.log("API", "master=$masterUrl")
-        parseMaster(masterUrl, 24, 0, policy.ceiling.format(), policy.atmos) { variants ->
-            val c = QualityPlanner.choose(variants, policy)
-            val spec = when (c.kind) {
-                "atmos" -> "atmos:${c.rendition?.kbps ?: 0}"
-                "spatial" -> "spatial"
-                else -> c.rendition?.spec?.format().orEmpty()
+    suspend fun resolve(track: Track, policy: QualityPolicy): FairPlayPlan = resolve(track, policy, null)
+
+    /** The same choice from a master that was already read, so the playlist is not fetched twice. */
+    internal suspend fun resolve(track: Track, policy: QualityPolicy, master: MasterPlaylist?): FairPlayPlan =
+        withContext(Dispatchers.IO) {
+            val masterUrl = track.hlsUrl
+                ?: throw IOException("Track has no enhancedHls URL")
+            AppLog.log("API", "master=$masterUrl")
+            parseMaster(master ?: readMaster(masterUrl), masterUrl, 24, 0, policy.ceiling.format(), policy.atmos) { variants ->
+                val c = QualityPlanner.choose(variants, policy)
+                AppLog.log("QUALITY", "track=${track.id} policy=${policy.cacheKey()} -> ${specOf(c).ifBlank { c.kind }}: ${c.reason}")
+                Picked(c.variant, c.codec, c.kind, specOf(c), QualityPlanner.nominalKbps(c.variant), c.reason)
             }
-            AppLog.log("QUALITY", "track=${track.id} policy=${policy.cacheKey()} -> ${spec.ifBlank { c.kind }}: ${c.reason}")
-            Picked(c.variant, c.codec, c.kind, spec, c.reason)
         }
+
+    /** Reads and parses the master playlist at [masterUrl]. Blocking; call it off the main thread. */
+    internal fun readMaster(masterUrl: String): MasterPlaylist {
+        val master = readText(URL(masterUrl))
+        return MasterPlaylist(
+            HlsVariants.parse(master, masterUrl),
+            master.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList(),
+        )
     }
 
-    private class Picked(val variant: HlsVariant, val codec: String, val kind: String, val spec: String, val reason: String)
+    /** What [policy] picks among [master]'s renditions, with nothing else fetched. */
+    internal fun preview(master: MasterPlaylist, policy: QualityPolicy): RenditionPreview {
+        val c = QualityPlanner.choose(master.variants, policy)
+        val group = c.variant.group
+        return RenditionPreview(
+            kind = c.kind,
+            codec = c.codec,
+            bitDepth = group["BIT-DEPTH"]?.toIntOrNull() ?: 0,
+            sampleRate = group["SAMPLE-RATE"]?.toIntOrNull() ?: 0,
+            kbps = QualityPlanner.nominalKbps(c.variant),
+            spec = specOf(c),
+            reason = c.reason,
+        )
+    }
+
+    private fun specOf(c: QualityChoice): String = when (c.kind) {
+        "atmos" -> "atmos:${c.rendition?.kbps ?: 0}"
+        "spatial" -> "spatial"
+        else -> c.rendition?.spec?.format().orEmpty()
+    }
+
+    private class Picked(
+        val variant: HlsVariant,
+        val codec: String,
+        val kind: String,
+        val spec: String,
+        val kbps: Int,
+        val reason: String,
+    )
 
     private fun parseMaster(
+        master: MasterPlaylist,
         masterUrl: String,
         preferredBitDepth: Int,
         maxSampleRate: Int,
@@ -78,9 +135,8 @@ object WrapperKeyClient {
         atmos: String,
         select: (List<HlsVariant>) -> Picked,
     ): FairPlayPlan {
-        val master = readText(URL(masterUrl))
-        val lines = master.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-        val variants = HlsVariants.parse(master, masterUrl)
+        val lines = master.lines
+        val variants = master.variants
         val choice = select(variants)
         val best = choice.variant
         val group = best.group
@@ -113,6 +169,7 @@ object WrapperKeyClient {
             sampleRate = group["SAMPLE-RATE"]?.toIntOrNull() ?: 0,
             kind = choice.kind,
             spec = choice.spec,
+            kbps = choice.kbps,
             reason = choice.reason,
         )
     }

@@ -7,7 +7,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.core.net.toUri
 import androidx.media3.datasource.DataSpec
-import com.ljyh.mei.constants.MusicQuality
+import com.ljyh.mei.constants.AudioQuality
 import com.ljyh.mei.data.model.toSourceTrack
 import com.ljyh.mei.data.model.room.Song
 import com.ljyh.mei.data.model.room.SourceType
@@ -85,13 +85,7 @@ class MediaUriProvider @Inject constructor(
         val accountRevision: String?,
     )
 
-    private data class AvailableQualities(
-        val qualities: List<MusicQuality>,
-        val expiresAtMs: Long,
-    )
-
     private val urlCache = ConcurrentHashMap<String, CachedUrl>()
-    private val availableQualityCache = ConcurrentHashMap<String, AvailableQualities>()
     private val resolvedSources = ConcurrentHashMap<String, ResolvedMediaSource>()
     private val trackMetadata = ConcurrentHashMap<TrackRef, Track>()
     private val contextualRefs = ConcurrentHashMap<String, TrackRef>()
@@ -138,8 +132,8 @@ class MediaUriProvider @Inject constructor(
         resolvedCacheQuality(mediaId, cacheKey) == null ||
             sourceIsRejected(mediaId, cacheKey.substringAfterLast(':'))
 
-    suspend fun resolveMediaUri(mediaId: String, quality: String, allowDolby: Boolean = true): Uri =
-        resolveMediaSource(mediaId, quality, allowDolby).uri
+    suspend fun resolveMediaUri(mediaId: String, quality: String): Uri =
+        resolveMediaSource(mediaId, quality).uri
 
     /** Explicit online selections bypass an existing downloaded copy for this session. */
     internal fun preferOnlineSource(mediaId: String) = synchronized(qualityStateLock) {
@@ -187,20 +181,15 @@ class MediaUriProvider @Inject constructor(
         }
     }
 
-    internal suspend fun resolveMediaSource(
-        mediaId: String,
-        quality: String,
-        allowDolby: Boolean = true,
-    ): ResolvedMediaSource {
+    internal suspend fun resolveMediaSource(mediaId: String, quality: String): ResolvedMediaSource {
         resolveLocalSource(mediaId)?.let { return it }
         router.registry.awaitInitialized()
-        return resolveOnlineMediaSource(mediaId, quality, allowDolby)
+        return resolveOnlineMediaSource(mediaId, normalizePlaybackQuality(quality))
     }
 
     private suspend fun resolveOnlineMediaSource(
         mediaId: String,
         quality: String,
-        allowDolby: Boolean,
     ): ResolvedMediaSource {
         val ref = trackRef(mediaId) ?: throw SourceNotFoundException("Unknown content identity")
         if (ref.providerId == ProviderIds.LOCAL) throw SourceNotFoundException("Local file is unavailable")
@@ -210,17 +199,12 @@ class MediaUriProvider @Inject constructor(
             Track(ref, song.title, song.artist.map { SourceArtist(it) }, SourceAlbum(song.album),
                 song.duration, song.cover)
         } ?: Track(ref, "", emptyList())
-        val fallbackQuality = if (!allowDolby && normalizePlaybackQuality(quality) == MusicQuality.DOLBY.text) {
-            MusicQuality.SKY.text
-        } else {
-            quality
-        }
         val resolution = try { playbackResolver.resolve(
-            track, fallbackQuality,
+            track, quality,
             excludedResources = rejectedSources[mediaId]?.mapNotNull {
                 runCatching { String(java.util.Base64.getUrlDecoder().decode(it), Charsets.UTF_8) }.getOrNull()
             }?.toSet().orEmpty(),
-            originalResolver = { resolveOriginResource(mediaId, ref, quality, stateVersion, allowDolby = allowDolby) },
+            originalResolver = { resolveOriginResource(mediaId, ref, quality, stateVersion) },
         ) } catch (error: com.ljyh.mei.source.core.PlaybackResolutionException) {
             throw SourceNotFoundException("No playable source is available", error)
         }
@@ -256,14 +240,13 @@ class MediaUriProvider @Inject constructor(
         quality: String,
         stateVersion: Long,
         forDownload: Boolean = false,
-        allowDolby: Boolean = true,
     ): AudioResource {
         val owner = router.registry.requireProvider(ref.providerId)
         val capability = owner as? PlaybackCapability ?: throw SourceException(SourceErrorCode.UNSUPPORTED)
         if (SourceCapability.PLAYBACK !in owner.capabilities) throw SourceException(SourceErrorCode.UNSUPPORTED)
         val account = (owner as? AccountRevisionCapability)?.accountRevision?.firstOrNull()
         val requestedQuality = normalizePlaybackQuality(quality)
-        val fallbacks = playbackQualityFallbacks(requestedQuality, allowDolby = forDownload || allowDolby)
+        val fallbacks = playbackQualityFallbacks(requestedQuality)
         val cacheRequestedKey = fallbacks.firstOrNull() ?: requestedQuality
         for (attemptedQuality in fallbacks) {
             val cacheKey = "$mediaId:$attemptedQuality"
@@ -310,65 +293,19 @@ class MediaUriProvider @Inject constructor(
         }
     }
 
-    /** Verifies catalog hints against full URLs for this account and device. */
-    suspend fun getAvailableMusicQualities(mediaId: String, supportDolby: Boolean): List<MusicQuality> =
-        getAvailableQualities(mediaId, supportDolby, forDownload = false)
-
-    /** Download availability depends on the account's full sources, regardless of local playback. */
-    suspend fun getAvailableDownloadQualities(mediaId: String): List<MusicQuality> =
-        getAvailableQualities(mediaId, supportDolby = true, forDownload = true)
-
-    private suspend fun getAvailableQualities(
-        mediaId: String,
-        supportDolby: Boolean,
-        forDownload: Boolean,
-    ): List<MusicQuality> {
-        val stateVersion = synchronized(qualityStateLock) { availabilityStateVersion(forDownload) }
+    /**
+     * The rungs a download may ask for. Which of them a track really has is the source's business: it
+     * serves the highest one at or below what was asked for, and the download records what it served.
+     */
+    suspend fun getAvailableDownloadQualities(mediaId: String): List<AudioQuality> {
         if (!canResolveOnline(mediaId)) return emptyList()
         val ref = trackRef(mediaId) ?: return emptyList()
-        val owner = router.registry.requireProvider(ref.providerId)
-        val account = (owner as? AccountRevisionCapability)?.accountRevision?.firstOrNull()
-        val availabilityKey = if (forDownload) "download:$mediaId" else "$mediaId:$supportDolby"
-        val now = System.currentTimeMillis()
-        availableQualityCache[availabilityKey]?.let { cached ->
-            if (cached.expiresAtMs > now) return synchronized(qualityStateLock) {
-                if (availabilityStateVersion(forDownload) == stateVersion) cached.qualities else emptyList()
-            }
-            availableQualityCache.remove(availabilityKey, cached)
-        }
-
-        val knownSource = resolvedMediaSource(mediaId).takeUnless { forDownload }
-            ?.takeIf { it.resolution.suppliesOriginalTrack(ref) && it.resolution?.instanceId == owner.instanceId }
-            ?.takeIf { it.sourceIdentity != null && !sourceIsRejected(mediaId, it.sourceIdentity) }
-        val knownQuality = MusicQuality.entries.firstOrNull { it.text == knownSource?.actualQuality }
-            ?.takeIf { supportDolby || it != MusicQuality.DOLBY }
-        val candidates = try {
-            router.availableQualities(ref).mapNotNull { value ->
-                MusicQuality.entries.firstOrNull { it.text == normalizePlaybackQuality(value) }
-            }
+        return try {
+            router.availableQualities(ref)
+                .mapNotNull { value -> AudioQuality.entries.firstOrNull { it.text == normalizePlaybackQuality(value) } }
+                .distinct()
         } catch (cancelled: CancellationException) { throw cancelled
-        } catch (error: SourceRuntimeUnavailableException) { throw error
         } catch (_: Exception) { emptyList() }
-            .distinct().filter { supportDolby || it != MusicQuality.DOLBY }
-        ensureOwner(owner, account)
-
-        val semaphore = Semaphore(QUALITY_PROBE_CONCURRENCY)
-        val verified = coroutineScope {
-            candidates.map { quality ->
-                async {
-                    semaphore.withPermit { verifyAvailableQuality(mediaId, ref, owner, account, quality, stateVersion, forDownload) }
-                }
-            }.awaitAll().filterNotNull().filter { supportDolby || it != MusicQuality.DOLBY }
-        }
-        val available = (verified + listOfNotNull(knownQuality)).distinct().sortedBy { it.ordinal }
-        return synchronized(qualityStateLock) {
-            if (availabilityStateVersion(forDownload) != stateVersion) return@synchronized emptyList()
-            availableQualityCache[availabilityKey] = AvailableQualities(
-                qualities = available,
-                expiresAtMs = System.currentTimeMillis() + AVAILABLE_QUALITY_CACHE_TTL_MS,
-            )
-            available
-        }
     }
 
     /** Rejects the exact failed bytes, including aliases returned under other requested levels. */
@@ -380,7 +317,6 @@ class MediaUriProvider @Inject constructor(
         source.resolution?.resource?.contentId?.let(rejected::add)
         qualityStateVersion.incrementAndGet()
         invalidate(mediaId)
-        invalidateAvailableQualities(mediaId)
         true
     }
 
@@ -389,9 +325,6 @@ class MediaUriProvider @Inject constructor(
         qualityStateVersion.incrementAndGet()
         rejectedSources.keys.forEach(::invalidate)
         rejectedSources.clear()
-        availableQualityCache.keys
-            .filterNot { it.startsWith("download:") }
-            .forEach(availableQualityCache::remove)
     }
 
     /** Account changes must not reuse entitlement, URL, or decoder state from the previous account. */
@@ -399,7 +332,6 @@ class MediaUriProvider @Inject constructor(
         qualityStateVersion.incrementAndGet()
         accountStateVersion.incrementAndGet()
         urlCache.clear()
-        availableQualityCache.clear()
         rejectedSources.clear()
         resolvedSources.clear()
         onlineSourceOverrides.clear()
@@ -413,37 +345,6 @@ class MediaUriProvider @Inject constructor(
         urlCache.keys
             .filter { it.startsWith(prefix) }
             .forEach(urlCache::remove)
-    }
-
-    private suspend fun verifyAvailableQuality(
-        mediaId: String,
-        ref: TrackRef,
-        owner: MusicProvider,
-        account: String?,
-        quality: MusicQuality,
-        stateVersion: Long,
-        forDownload: Boolean,
-    ): MusicQuality? {
-        val cached = urlCache["$mediaId:${quality.text}"]
-        if (cached != null && cached.expiresAtMs > System.currentTimeMillis() &&
-            cached.owner === owner && cached.ref == ref && cached.accountRevision == account && cached.hasSupportedQuality(mediaId) &&
-            cached.actualQuality == quality.text && (forDownload || !cached.isRejectedSource(mediaId))) return quality
-        return try {
-            val capability = owner as? PlaybackCapability ?: return null
-            val resource = capability.resolve(ref, quality.text)
-            ensureOwner(owner, account)
-            // Quality menus never infer a level from the requested preference.
-            if (resource.quality.isBlank() || forDownload && resource.cachePolicy == CachePolicy.NO_STORE) return null
-            val entry = resource.toCachedUrl(ref, owner, account, quality.text) ?: return null
-            synchronized(qualityStateLock) {
-                if (availabilityStateVersion(forDownload) != stateVersion ||
-                    (!forDownload && entry.isRejectedSource(mediaId))) return@synchronized null
-                if (resource.cachePolicy == CachePolicy.ALLOW) cacheEffectiveSource(mediaId, entry)
-                MusicQuality.entries.firstOrNull { it.text == entry.actualQuality }
-            }
-        } catch (cancelled: CancellationException) { throw cancelled
-        } catch (error: SourceRuntimeUnavailableException) { throw error
-        } catch (_: Exception) { null }
     }
 
     private suspend fun localSong(mediaId: String): Song? {
@@ -543,11 +444,6 @@ class MediaUriProvider @Inject constructor(
     private fun cacheEffectiveSource(mediaId: String, source: CachedUrl) {
         if (!source.hasSupportedQuality(mediaId)) return
         urlCache["$mediaId:${source.actualQuality}"] = source
-    }
-
-    private fun invalidateAvailableQualities(mediaId: String) {
-        val prefix = "$mediaId:"
-        availableQualityCache.keys.filter { it.startsWith(prefix) }.forEach(availableQualityCache::remove)
     }
 
     private fun rememberResolvedSource(mediaId: String, source: ResolvedMediaSource): ResolvedMediaSource {

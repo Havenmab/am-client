@@ -1397,7 +1397,10 @@ internal class LyricInkView(
             rightAligned: Boolean? = null, balance: Boolean = false,
         ) {
             if (text.isBlank()) return
-            val paint = lyricPaint(size, weight, customize = !writerCredit && !attribution).apply {
+            // A host that sets an annotation weight wants it for the annotation lines only; without
+            // one they keep following the main text's custom weight, as before.
+            val ownWeight = (translation || pronunciation) && typography.annotationTextWeight != null
+            val paint = lyricPaint(size, weight, customize = !writerCredit && !attribution && !ownWeight).apply {
                 if (translation || pronunciation) letterSpacing = when {
                     isStatic -> LyricMotion.staticAnnotationTrackingEm
                     backing -> LyricMotion.backgroundAnnotationTrackingEm
@@ -1444,7 +1447,7 @@ internal class LyricInkView(
             }
             val staticAnnotationMargin = if (backing) LyricMotion.staticBackgroundAnnotationMarginDp
                 else LyricMotion.staticAnnotationMarginDp
-            val annotationWeight = if (isStatic) 500 else 700
+            val annotationWeight = typography.annotationTextWeight ?: if (isStatic) 500 else 700
             if (showTranslation && voice.translation.isNotBlank() && !voice.translation.equals(plain, true)) {
                 val size = resolvedTranslationTextSize(backing)
                 val margin = when {

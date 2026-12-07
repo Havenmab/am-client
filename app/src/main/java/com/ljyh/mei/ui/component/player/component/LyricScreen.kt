@@ -40,6 +40,7 @@ import com.ljyh.mei.constants.LyricTextSize
 import com.ljyh.mei.constants.LyricTranslationEnabledKey
 import com.ljyh.mei.constants.NormalLyricTextSizeKey
 import com.ljyh.mei.constants.NormalLyricTextWeightKey
+import com.ljyh.mei.constants.TranslationLyricTextWeightKey
 import com.ljyh.mei.playback.PlayerConnection
 import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
@@ -119,16 +120,20 @@ fun LyricScreen(
     val mainTextSize = rememberEnumPreference(NormalLyricTextSizeKey, LyricTextSize.Size28).value.text
     val translationTextSize = rememberEnumPreference(AccompanimentLyricTextSizeKey, LyricTextSize.Size18).value.text
     val (mainWeight, _) = rememberPreference(NormalLyricTextWeightKey, 700)
+    val (translationWeight, _) = rememberPreference(TranslationLyricTextWeightKey, 700)
     // A host-supplied main size is layout driven; the user setting then scales it proportionally.
-    val resolvedTypography = remember(typography, mainTextSize, translationTextSize) {
+    val resolvedTypography = remember(typography, mainTextSize, translationTextSize, translationWeight) {
+        val annotationTextWeight = translationWeight.coerceIn(100, 900)
         if (typography.mainTextSizeSp == null) {
             typography.copy(
                 mainTextSizeSp = mainTextSize.toFloat(),
                 translationTextSizeSp = translationTextSize.toFloat(),
+                annotationTextWeight = annotationTextWeight,
             )
         } else {
             typography.copy(
                 textSizeOffsetSp = typography.textSizeOffsetSp + (mainTextSize - DefaultMainTextSize).toFloat(),
+                annotationTextWeight = annotationTextWeight,
             )
         }
     }

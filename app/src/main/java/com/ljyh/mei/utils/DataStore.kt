@@ -14,6 +14,10 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.sqlite.db.SimpleSQLiteQuery
 import com.ljyh.mei.constants.AccompanimentLyricTextBoldKey
+import com.ljyh.mei.constants.AudioQuality
+import com.ljyh.mei.constants.AudioQualityKey
+import com.ljyh.mei.constants.LegacyMusicQualityKey
+import com.ljyh.mei.constants.SpatialAudioKey
 import com.ljyh.mei.constants.NormalLyricTextBoldKey
 import com.ljyh.mei.constants.NormalLyricTextWeightKey
 import com.ljyh.mei.constants.TranslationLyricTextWeightKey
@@ -28,7 +32,7 @@ import kotlin.properties.ReadOnlyProperty
 
 val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
     name = "settings",
-    produceMigrations = { listOf(LyricWeightMigration) },
+    produceMigrations = { listOf(LyricWeightMigration, PlaybackQualityMigration) },
 )
 
 internal object LyricWeightMigration : DataMigration<Preferences> {
@@ -45,6 +49,31 @@ internal object LyricWeightMigration : DataMigration<Preferences> {
             if (weight !in this) this[weight] = if (bold) 700 else 400
             remove(old)
         }
+    }
+
+    override suspend fun cleanUp() = Unit
+}
+
+/**
+ * Moves the single NetEase-era quality choice onto the two settings it meant: the rung of the ladder
+ * and the spatial audio switch. The old names only described Apple Music renditions loosely, so each
+ * one maps onto the rung it used to fall back to.
+ */
+internal object PlaybackQualityMigration : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences) =
+        AudioQualityKey !in currentData && LegacyMusicQualityKey in currentData
+
+    override suspend fun migrate(currentData: Preferences): Preferences = currentData.toMutablePreferences().apply {
+        val (quality, spatial) = when (currentData[LegacyMusicQualityKey]?.uppercase()) {
+            "LOSSLESS" -> AudioQuality.LOSSLESS to false
+            "HIRES", "JYMASTER" -> AudioQuality.HIRES to false
+            "DOLBY" -> AudioQuality.HIRES to true
+            "JYEFFECT", "SKY" -> AudioQuality.LOSSLESS to false
+            else -> AudioQuality.HIGH to false
+        }
+        this[AudioQualityKey] = quality.name
+        this[SpatialAudioKey] = spatial
+        remove(LegacyMusicQualityKey)
     }
 
     override suspend fun cleanUp() = Unit

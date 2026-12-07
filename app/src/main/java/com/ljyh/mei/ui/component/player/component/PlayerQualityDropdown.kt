@@ -38,10 +38,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.ljyh.mei.R
-import com.ljyh.mei.constants.MusicQuality
 import com.ljyh.mei.playback.LocalPlaybackInfo
-import com.ljyh.mei.playback.suppliesOriginalTrack
-import com.ljyh.mei.source.api.TrackRefCodec
+import com.ljyh.mei.playback.StreamQuality
 import com.ljyh.mei.ui.local.LocalPlayerConnection
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
@@ -83,17 +81,36 @@ internal fun localPlaybackQualityTitle(
     }
 }
 
+/** What a served rendition is called: its tier, plus the numbers behind a lossless one. */
+@Composable
+internal fun streamQualityTitle(quality: StreamQuality, includeSpec: Boolean = false): String {
+    val label = stringResource(
+        when (quality.tier) {
+            StreamQuality.Tier.HIGH -> R.string.audio_quality_high
+            StreamQuality.Tier.LOSSLESS -> R.string.track_quality_lossless
+            StreamQuality.Tier.HIRES -> R.string.track_quality_hires
+            StreamQuality.Tier.ATMOS -> R.string.track_quality_dolby
+            StreamQuality.Tier.SPATIAL -> R.string.player_quality_spatial
+        }
+    )
+    if (!includeSpec || !quality.isLossless || quality.bitDepth <= 0 || quality.sampleRate <= 0) return label
+    val rate = quality.sampleRate
+    val khz = if (rate % 1_000 == 0) "${rate / 1_000}" else String.format(Locale.ROOT, "%.1f", rate / 1_000f)
+    return stringResource(R.string.player_quality_lossless_spec, label, quality.bitDepth, khz)
+}
+
+/**
+ * The badge under the progress bar. It names the rendition the source really served, so a lossless,
+ * hi-res or Dolby Atmos stream is announced and a lossy one says nothing. Tapping it shows the
+ * rendition's details, offers a downloaded copy of the track, and leads to the audio quality settings.
+ */
 @Composable
 fun PlayerQualityDropdown(
-    quality: MusicQuality?,
-    mediaId: String?,
-    availableQualities: List<MusicQuality>,
-    isLoading: Boolean,
+    quality: StreamQuality?,
     localPlaybackInfo: LocalPlaybackInfo?,
     isPlayingLocalSource: Boolean,
-    onMenuOpened: () -> Unit,
-    onQualitySelected: (MusicQuality) -> Unit,
     onLocalSourceSelected: () -> Unit,
+    onOpenQualitySettings: () -> Unit,
     style: TextStyle,
     color: Color,
     modifier: Modifier = Modifier,
@@ -141,51 +158,31 @@ fun PlayerQualityDropdown(
             if (mixStatus != null) AutoMixProgressBadge(mixStatus, style)
             return@AnimatedContent
         }
+        val onlineTitle = quality?.takeIf { it.showsBadge }?.let { streamQualityTitle(it) }
+        val title = if (isPlayingLocalSource) localPlaybackQualityTitle(localPlaybackInfo) else onlineTitle
+        // Nothing worth announcing: a lossy stream, or a source that has not resolved yet.
+        if (title == null) return@AnimatedContent
         var expanded by remember { mutableStateOf(false) }
         val menuVisibilityChanged by rememberUpdatedState(onMenuVisibilityChanged)
-        val requestQualities by rememberUpdatedState(onMenuOpened)
         LaunchedEffect(isMixing) {
             if (isMixing) expanded = false
-        }
-        LaunchedEffect(mediaId) {
-            if (expanded) requestQualities()
         }
         DisposableEffect(Unit) {
             onDispose { menuVisibilityChanged(false) }
         }
-        val pendingTitle = stringResource(R.string.player_quality_pending)
-        val hasResolvedQuality = isPlayingLocalSource || quality != null
-        val qualityTitle = when {
-            isPlayingLocalSource -> localPlaybackQualityTitle(localPlaybackInfo)
-            quality != null -> stringResource(quality.labelRes)
-            else -> pendingTitle
-        }
-        val titleAlpha = remember(qualityTitle, hasResolvedQuality) {
-            Animatable(if (hasResolvedQuality) 0f else 1f)
-        }
+        val titleAlpha = remember(title) { Animatable(0f) }
         LaunchedEffect(titleAlpha) {
             // Animatable follows the system animator duration scale, including disabled motion.
-            if (hasResolvedQuality) titleAlpha.animateTo(1f, tween(160))
+            titleAlpha.animateTo(1f, tween(160))
         }
-        val statusTitle = when {
-            isLoading -> stringResource(R.string.track_quality_loading)
-            availableQualities.isEmpty() && localPlaybackInfo == null -> stringResource(R.string.track_quality_unavailable)
-            else -> null
-        }
+        val detailTitle = quality?.takeIf { !isPlayingLocalSource }?.let { streamQualityTitle(it, includeSpec = true) }
 
         GlasmioMenu(
             expanded = expanded,
-            onExpandedChange = {
-                if (it && !expanded) {
-                    menuVisibilityChanged(true)
-                    onMenuOpened()
-                }
-                expanded = it
-            },
+            onExpandedChange = { expanded = it },
             // Keep the anchor in place until the popup has finished collapsing.
             onClosed = { menuVisibilityChanged(false) },
-            itemCount = availableQualities.size + (if (localPlaybackInfo != null) 1 else 0) +
-                (if (statusTitle != null) 1 else 0),
+            itemCount = (if (detailTitle != null) 1 else 0) + (if (localPlaybackInfo != null) 1 else 0) + 1,
             fullScreen = true,
             centerHorizontally = true,
             expandFromAnchor = Alignment.CenterHorizontally,
@@ -214,7 +211,7 @@ fun PlayerQualityDropdown(
                         modifier = Modifier.padding(end = 4.dp),
                     )
                     Text(
-                        text = qualityTitle,
+                        text = title,
                         style = style,
                         color = color,
                         modifier = Modifier.widthIn(max = 136.dp)
@@ -226,9 +223,14 @@ fun PlayerQualityDropdown(
                 }
             },
         ) { childBackdrop, close ->
-            val resolution = connection?.currentPlaybackResolution?.collectAsStateWithLifecycle()?.value
-            val trackRef = remember(mediaId) { mediaId?.let { TrackRefCodec.decode(it) } }
-            val selectOnlineQuality = !isPlayingLocalSource && resolution.suppliesOriginalTrack(trackRef)
+            detailTitle?.let {
+                GlasmioMenuItem(
+                    title = it,
+                    onClick = {},
+                    enabled = false,
+                    backdrop = childBackdrop,
+                )
+            }
             localPlaybackInfo?.let { info ->
                 GlasmioMenuItem(
                     title = localPlaybackQualityTitle(info, includeSource = true),
@@ -240,25 +242,15 @@ fun PlayerQualityDropdown(
                     backdrop = childBackdrop,
                 )
             }
-            availableQualities.forEach { option ->
-                GlasmioMenuItem(
-                    title = stringResource(option.labelRes),
-                    onClick = {
-                        onQualitySelected(option)
-                        close()
-                    },
-                    systemName = if (selectOnlineQuality && option == quality) "checkmark" else null,
-                    backdrop = childBackdrop,
-                )
-            }
-            statusTitle?.let {
-                GlasmioMenuItem(
-                    title = it,
-                    onClick = {},
-                    enabled = false,
-                    backdrop = childBackdrop,
-                )
-            }
+            GlasmioMenuItem(
+                title = stringResource(R.string.player_quality_change_in_settings),
+                onClick = {
+                    close()
+                    onOpenQualitySettings()
+                },
+                systemName = "gearshape",
+                backdrop = childBackdrop,
+            )
         }
     }
 }

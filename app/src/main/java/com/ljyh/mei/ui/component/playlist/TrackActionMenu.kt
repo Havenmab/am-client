@@ -18,7 +18,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.ljyh.mei.R
-import com.ljyh.mei.constants.MusicQuality
+import com.ljyh.mei.constants.AudioQuality
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.data.model.toMediaItem
 import io.github.neoruaa.glasmio.core.LocalGlassColors
@@ -40,7 +40,7 @@ fun TrackActionMenu(
     isCreator: Boolean = false,
     onDismiss: () -> Unit,
     onAddToPlaylist: (() -> Unit)? = null,
-    onDownloadTrack: ((MusicQuality) -> Unit)? = null,
+    onDownloadTrack: ((AudioQuality) -> Unit)? = null,
     onDelete: () -> Unit = {},
     favoriteAction: GlasmioCascadingMenuItem? = null,
     artistActions: List<Pair<String, () -> Unit>> = emptyList(),
@@ -57,7 +57,7 @@ fun TrackActionMenu(
     val canDownload = onDownloadTrack != null && !targetTrack.isLocal && !targetTrack.isPodcast
     val downloadViewModel = if (canDownload) playerViewModel ?: hiltViewModel<PlayerViewModel>() else null
     var downloadQualities by remember(targetTrack.trackRef, downloadViewModel) {
-        mutableStateOf<List<MusicQuality>?>(null)
+        mutableStateOf<List<AudioQuality>?>(null)
     }
     LaunchedEffect(targetTrack.trackRef, downloadViewModel) {
         if (downloadViewModel == null) return@LaunchedEffect

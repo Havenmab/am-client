@@ -44,17 +44,20 @@ class AutoMixTransitionPlannerTest {
     }
 
     @Test fun incomingTempoIsAlignedAcrossOctavesAndBounded() {
-        fun rates(incomingBpm: Double): SmartAutoMixPlan? = AutoMixTransitionPlanner.plan(
-            options, 200_000, 200_000,
-            BeatNetPairAnalysis(track(120.0, 200, 168_000), track(incomingBpm, 200, 0)),
-        )
+        fun rates(incomingBpm: Double, maximumTempoAdjustmentPercent: Float = 8f): SmartAutoMixPlan? =
+            AutoMixTransitionPlanner.plan(
+                options.copy(maximumTempoAdjustmentPercent = maximumTempoAdjustmentPercent), 200_000, 200_000,
+                BeatNetPairAnalysis(track(120.0, 200, 168_000), track(incomingBpm, 200, 0)),
+            )
 
         // Double time is the same tempo: nothing to correct.
         assertEquals(1f, rates(240.0)?.incomingStartRate)
         // Within the allowed adjustment the incoming track is slowed to meet the outgoing one.
         assertEquals((120.0 / 126.0).toFloat(), rates(126.0)?.incomingStartRate)
-        // Too far apart: both sides stay at their own tempo.
-        assertEquals(1f, rates(140.0)?.incomingStartRate)
+        // Too far apart: the correction stops at the ceiling instead of being abandoned.
+        assertEquals(0.92f, rates(140.0)?.incomingStartRate!!, 1e-6f)
+        // The ceiling itself is the setting.
+        assertEquals(0.97f, rates(140.0, maximumTempoAdjustmentPercent = 3f)?.incomingStartRate!!, 1e-6f)
     }
 
     @Test fun aQuietOpeningIsSkippedWhenAsked() {

@@ -7,10 +7,12 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaDataSource
 import android.net.Uri
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSink
 import androidx.media3.datasource.cache.CacheDataSource
 import com.ljyh.mei.source.api.TrackRefCodec
+import com.ljyh.mei.source.apple.engine.AppleStreaming
 import com.ljyh.mei.source.apple.web.AppleMusicAudioAnalysisSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -50,14 +52,18 @@ internal object BeatNetNative {
  *
  * [providerAnalysis] replaces the model for a track the source already analysed: its beats, bars and
  * tempo are used as they are, and only the window's signals are still measured here.
+ *
+ * [streaming] opens the engine's stream data source, so a track that is only streamed is decoded for
+ * analysis exactly like a file.
  */
 class BeatNetAutoMixAnalyzer(
     private val context: Context,
     private val providerAnalysis: AppleMusicAudioAnalysisSource? = null,
+    private val streaming: (() -> DataSource)? = null,
 ) : AutoCloseable {
     private data class CacheKey(val mediaId: String, val sourceKey: String, val startMs: Long)
 
-    private val audioDecoder = AndroidAudioDecoder(context)
+    private val audioDecoder = AndroidAudioDecoder(context, streaming = streaming)
     private val featureExtractor = BeatNetFeatureExtractor()
     private val analysisMutex = Mutex()
     private val cache = object : LinkedHashMap<CacheKey, BeatNetTrackAnalysis>(8, 0.75f, true) {
@@ -92,7 +98,13 @@ class BeatNetAutoMixAnalyzer(
         val analysis = if (provided != null) {
             BeatNetTrackAnalysis(
                 bpm = provided.bpm,
-                confidence = 1.0,
+                // Apple's own analysis is trusted, but how much it says is not the same thing: a full
+                // beat grid with bar lines is the strongest answer, a bare tempo the weakest.
+                confidence = when {
+                    provided.beatsMs.size >= MIN_TRUSTED_BEATS && provided.barsMs.isNotEmpty() -> 0.9
+                    provided.beatsMs.isNotEmpty() -> 0.7
+                    else -> 0.4
+                },
                 beatsMs = provided.beatsMs,
                 downbeatsMs = provided.barsMs,
                 signals = features.signals,
@@ -125,6 +137,7 @@ class BeatNetAutoMixAnalyzer(
 
     companion object {
         const val WINDOW_DURATION_MS = 32_000L
+        private const val MIN_TRUSTED_BEATS = 8
     }
 }
 
@@ -135,6 +148,7 @@ internal class AndroidAudioDecoder(
         // Analysis closes each bounded read itself, so no smaller sink fragments are needed.
         CacheManager.getCacheDataSourceFactory(context, it, CacheDataSink.DEFAULT_FRAGMENT_SIZE)
     },
+    private val streaming: (() -> DataSource)? = null,
 ) {
     private val sourceCache by lazy { cache ?: CacheManager.getSimpleCache(context) }
 
@@ -151,12 +165,18 @@ internal class AndroidAudioDecoder(
                 var dataSource: MediaDataSource? = null
                 try {
                     val uri = source.uri
-                    if (source.cacheKey != null || uri.scheme in setOf("http", "https", "mei-source")) {
-                        dataSource = CacheMediaDataSource(source, sourceCache, cacheDataSourceFactory,
-                            CacheManager.getUpstreamDataSourceFactory(context)) { coroutineContext.ensureActive() }
-                        extractor.setDataSource(dataSource)
-                    } else {
-                        extractor.setDataSource(context, uri, emptyMap())
+                    val stream = streaming
+                    when {
+                        source.cacheKey != null || uri.scheme in setOf("http", "https") -> {
+                            dataSource = CacheMediaDataSource(source, sourceCache, cacheDataSourceFactory,
+                                CacheManager.getUpstreamDataSourceFactory(context)) { coroutineContext.ensureActive() }
+                            extractor.setDataSource(dataSource)
+                        }
+                        // A track that is only streamed has no file to point the extractor at; it is
+                        // read through the engine's data source instead.
+                        uri.scheme == AppleStreaming.SCHEME && stream != null ->
+                            extractor.setDataSource(StreamingMediaDataSource(uri, stream))
+                        else -> extractor.setDataSource(context, uri, emptyMap())
                     }
                     val trackIndex = (0 until extractor.trackCount).firstOrNull { index ->
                         extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true

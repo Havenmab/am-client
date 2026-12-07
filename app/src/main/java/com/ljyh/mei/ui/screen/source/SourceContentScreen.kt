@@ -69,9 +69,8 @@ import coil3.compose.AsyncImage
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.DownloadPathKey
-import com.ljyh.mei.constants.DownloadQuality
 import com.ljyh.mei.constants.DownloadQualityKey
-import com.ljyh.mei.constants.MusicQuality
+import com.ljyh.mei.constants.AudioQuality
 import com.ljyh.mei.data.model.toMediaItem
 import com.ljyh.mei.data.model.toMediaMetadata
 import com.ljyh.mei.playback.queue.ListQueue
@@ -326,11 +325,11 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
             } finally { searching = false }
         }
         val downloadPath by rememberPreference(DownloadPathKey, DownloadManager.getDefaultDownloadPath())
-        val downloadQuality by rememberEnumPreference(DownloadQualityKey, DownloadQuality.EXHIGH)
+        val downloadQuality by rememberEnumPreference(DownloadQualityKey, AudioQuality.HIGH)
         DisposableEffect(ownerKey) {
             onDispose { bulkJob?.cancel(); orderJob?.cancel(); selection.finish() }
         }
-        suspend fun download(snapshot: SourceDetailTracks, quality: MusicQuality) {
+        suspend fun download(snapshot: SourceDetailTracks, quality: AudioQuality) {
             val songs = snapshot.tracks.distinctBy { it.ref }.map { track ->
                 SongDownloadInfo(songId = TrackRefCodec.storageKey(track.ref), url = null,
                     songTitle = track.title, songArtist = track.artists.map { it.name }, songAlbum = track.album.title,
@@ -342,7 +341,7 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                 playlistId = "source:${Uri.encode(ref.providerId)}:${ref.type.wireName}:${Uri.encode(ref.contentId)}", downloadPath = downloadPath)
             Toast.makeText(context, resources.getString(R.string.detail_download_queued, queued), Toast.LENGTH_SHORT).show()
         }
-        fun prepareDownload(quality: MusicQuality? = null, ids: Set<String>? = null, prepared: SourceDetailTracks? = null) {
+        fun prepareDownload(quality: AudioQuality? = null, ids: Set<String>? = null, prepared: SourceDetailTracks? = null) {
             if (bulkJob?.isActive == true) return
             bulkJob = scope.launch {
                 try {
@@ -602,7 +601,7 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
         }
         DownloadConfirmDialog(visible = pendingDownload != null, currentQuality = downloadQuality, downloadPath = downloadPath,
             onDismiss = { pendingDownload = null },
-            onConfirm = { val selected = pendingDownload; pendingDownload = null; selected?.let { prepareDownload(downloadQuality.toMusicQuality(), prepared = it) } },
+            onConfirm = { val selected = pendingDownload; pendingDownload = null; selected?.let { prepareDownload(downloadQuality, prepared = it) } },
             onGoToSettings = { pendingDownload = null; Screen.DownloadSettings.navigate(nav) },
             onGoToDownloadManage = { pendingDownload = null; Screen.DownloadManage.navigate(nav) })
     }

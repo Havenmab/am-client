@@ -138,6 +138,8 @@ import com.kyant.shapes.Capsule
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.AutoMixEnabledKey
 import com.ljyh.mei.constants.LoopPlaybackKey
+import com.ljyh.mei.constants.AudioOutputMode
+import com.ljyh.mei.constants.AudioOutputModeKey
 import com.ljyh.mei.constants.songListCoverCornerRadius
 import com.ljyh.mei.constants.songListCoverSize
 import com.ljyh.mei.ui.component.playlist.songListDividerColor
@@ -161,6 +163,7 @@ import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
 import io.github.neoruaa.glasmio.ui.GlasmioTooltip
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
 import io.github.neoruaa.glasmio.icons.SfIcon
+import com.ljyh.mei.utils.rememberEnumPreference
 import com.ljyh.mei.utils.rememberPreference
 import com.ljyh.mei.utils.smallImage
 import kotlinx.coroutines.flow.first
@@ -638,6 +641,9 @@ fun PlayerQueuePage(
     var currentIndex by remember(player) { mutableIntStateOf(player.currentMediaItemIndex) }
     val shuffleEnabled by playerConnection.shuffleModeEnabled.collectAsStateWithLifecycle()
     val (autoMixEnabled, setAutoMixEnabled) = rememberPreference(AutoMixEnabledKey, false)
+    // USB bit-perfect output bypasses the mixer, so there is nothing to crossfade into.
+    val (audioOutputMode, _) = rememberEnumPreference(AudioOutputModeKey, AudioOutputMode.AudioTrack)
+    val autoMixAvailable = audioOutputMode != AudioOutputMode.UsbBitPerfect
     val (_, setLoopPlayback) = rememberPreference(LoopPlaybackKey, true)
     var repeatMode by remember(player) { mutableIntStateOf(player.repeatMode) }
     val entries = remember(player) {
@@ -1184,7 +1190,8 @@ fun PlayerQueuePage(
                 indication = indication,
                 systemName = "circlebadge.2",
                 label = stringResource(R.string.automix),
-                selected = autoMixEnabled,
+                selected = autoMixEnabled && autoMixAvailable,
+                enabled = autoMixAvailable,
                 modifier = Modifier.weight(1f),
                 onClick = { setAutoMixEnabled(!autoMixEnabled) },
             )
@@ -1227,7 +1234,8 @@ fun PlayerQueuePage(
             continueHeading(Modifier.weight(1f).playerAdditiveBlend())
             QueueModeButton(
                 systemName = "circlebadge.2", label = stringResource(R.string.automix),
-                selected = autoMixEnabled, modifier = Modifier.width(76.dp),
+                selected = autoMixEnabled && autoMixAvailable, modifier = Modifier.width(76.dp),
+                enabled = autoMixAvailable,
                 indication = indication,
                 onClick = { setAutoMixEnabled(!autoMixEnabled) },
             )

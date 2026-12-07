@@ -12,7 +12,6 @@ sealed interface OverlayState {
     data object SleepTimer : OverlayState
     data object CreatePlaylist: OverlayState
     data class AddToPlaylist(val track: TrackRef) : OverlayState
-    data class MusicQualitySelection(val current: Int) : OverlayState
     data class AlbumArtist(
         val album: MediaMetadata.Album,
         val artists: List<MediaMetadata.Artist>,

@@ -31,7 +31,6 @@ import com.ljyh.mei.constants.TranslationLyricTextWeightKey
 import com.ljyh.mei.constants.AccentColorKey
 import com.ljyh.mei.constants.AccompanimentLyricTextSizeKey
 import com.ljyh.mei.constants.ColorfulDetailBackgroundsKey
-import com.ljyh.mei.constants.DebugKey
 import com.ljyh.mei.constants.DefaultAccentColorArgb
 import com.ljyh.mei.constants.DefaultInterfaceLetterSpacing
 import com.ljyh.mei.constants.MaxInterfaceLetterSpacing
@@ -118,7 +117,6 @@ fun AppearanceSettings(
     val (primaryWeight, setPrimaryWeight) = rememberPreference(NormalLyricTextWeightKey, 700)
     val (secondarySize, setSecondarySize) = rememberEnumPreference(AccompanimentLyricTextSizeKey, LyricTextSize.Size18)
     val (secondaryWeight, setSecondaryWeight) = rememberPreference(TranslationLyricTextWeightKey, 700)
-    val (debug, setDebug) = rememberPreference(DebugKey, false)
 
     MeiloXPinnedListPage(
         title = stringResource(R.string.appearance_settings),
@@ -267,11 +265,6 @@ fun AppearanceSettings(
                 AppearanceLyricSize(R.string.appearance_primary_size, primarySize, 16..48, setPrimarySize)
                 AppearanceLyricWeight(R.string.appearance_secondary_weight, secondaryWeight, setSecondaryWeight)
                 AppearanceLyricSize(R.string.appearance_secondary_size, secondarySize, 16..36, setSecondarySize)
-            }
-        }
-        item {
-            SettingsGroup(stringResource(R.string.appearance_diagnostics)) {
-                AppearanceToggle(R.string.appearance_player_debug, R.string.appearance_player_debug_description, "ladybug", debug, setDebug)
             }
         }
     }

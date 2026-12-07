@@ -17,7 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.ljyh.mei.R
-import com.ljyh.mei.constants.MusicQuality
+import com.ljyh.mei.constants.AudioQuality
 import com.ljyh.mei.ui.local.LocalSelectionToolbar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -93,7 +93,7 @@ fun detailMenuItems(
     downloadTitle: String,
     subscriptionTitle: String,
     subscribed: Boolean,
-    onDownload: (MusicQuality) -> Unit,
+    onDownload: (AudioQuality) -> Unit,
     onSelect: () -> Unit,
     onSubscribe: () -> Unit,
     onRefresh: () -> Unit,
@@ -101,7 +101,7 @@ fun detailMenuItems(
     showSubscriptionAction: Boolean = true,
 ): List<GlasmioCascadingMenuItem> {
     return listOfNotNull(
-        GlasmioCascadingMenuItem(downloadTitle, "arrow.down.circle", children = MusicQuality.entries.map { quality ->
+        GlasmioCascadingMenuItem(downloadTitle, "arrow.down.circle", children = AudioQuality.entries.map { quality ->
             GlasmioCascadingMenuItem(stringResource(quality.labelRes), onClick = { onDownload(quality) })
         }),
         GlasmioCascadingMenuItem(stringResource(R.string.album_multi_select), "checklist", onClick = onSelect),

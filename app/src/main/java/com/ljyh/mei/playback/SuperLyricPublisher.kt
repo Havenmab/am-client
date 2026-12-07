@@ -231,7 +231,8 @@ internal fun Song.toSuperLyric(album: String?, translation: Boolean, roma: Boole
             line.text.orEmpty(), line.begin, line.end,
             line.words?.map { Word(it.text.orEmpty(), it.begin, it.end) },
             line.translation?.takeIf { translation && it.isNotBlank() },
-            line.roma?.takeIf { roma && it.isNotBlank() } ?: line.secondary?.takeIf { it.isNotBlank() },
+            // The phonetic slot is for a pronunciation; a backing vocal is not one.
+            line.roma?.takeIf { roma && it.isNotBlank() },
         )
     }
     if (lines.isEmpty()) return null

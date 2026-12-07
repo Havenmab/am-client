@@ -6,7 +6,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.ljyh.mei.R
-import com.ljyh.mei.constants.MusicQuality
+import com.ljyh.mei.constants.AudioQuality
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.data.model.mediaId
 import com.ljyh.mei.data.model.toMediaMetadata
@@ -94,7 +94,7 @@ internal fun SourceTrackActions(
     playerViewModel: PlayerViewModel,
     onAddToPlaylist: () -> Unit,
     onShare: (() -> Unit)? = null,
-    onDownloadTrack: ((MusicQuality) -> Unit)? = null,
+    onDownloadTrack: ((AudioQuality) -> Unit)? = null,
     playlist: SourcePlaylist? = null,
     menuAnchorState: GlasmioMenuAnchorState? = null,
     onNavigate: () -> Unit = {},

@@ -12,18 +12,13 @@ import com.materialkolor.scheme.DynamicScheme
 val LastHomePageTime = longPreferencesKey("lastHomePageTime")
 val LastHomePageData_1 = stringPreferencesKey("lastHomePageData_1")
 val LastHomePageData_2 = stringPreferencesKey("lastHomePageData_2")
-val HideExplicitKey = booleanPreferencesKey("hideExplicit")
-val PauseListenHistoryKey = booleanPreferencesKey("pauseListenHistory")
 val DarkModeKey = stringPreferencesKey("darkMode")
 val PureBlackKey = booleanPreferencesKey("pureBlack")
-val PlayerTextAlignmentKey = stringPreferencesKey("playerTextAlignment")
-val SliderStyleKey = stringPreferencesKey("sliderStyle")
 
 val UserIdKey = stringPreferencesKey("userId")
 val UserNicknameKey = stringPreferencesKey("userNickname")
 val UserAvatarUrlKey = stringPreferencesKey("userAvatarUrl")
 val UserPhotoKey = stringPreferencesKey("userPhoto")
-val ShowLyricsKey = booleanPreferencesKey("showLyrics")
 val LyricTranslationEnabledKey = booleanPreferencesKey("lyrics.translationEnabled")
 val LyricRomanizationEnabledKey = booleanPreferencesKey("lyrics.romanizationEnabled")
 val LyricDistanceBlurEnabledKey = booleanPreferencesKey("lyrics.distanceBlurEnabled")
@@ -33,7 +28,15 @@ val BluetoothLyricsEnabledKey = booleanPreferencesKey("lyrics.bluetoothEnabled")
 val FloatingLyricsFontScaleKey = floatPreferencesKey("floatingLyrics.fontScale")
 
 
-val MusicQualityKey = stringPreferencesKey("musicQuality")
+/**
+ * The quality streaming asks for, and whether spatial audio is wanted. A track that lacks the chosen
+ * quality is served the next lower one, so these two say what is asked for, never what is played.
+ */
+val AudioQualityKey = stringPreferencesKey("playback.audioQuality")
+val SpatialAudioKey = booleanPreferencesKey("playback.spatialAudio")
+
+/** The single NetEase-era quality key, read once to move an existing choice onto [AudioQualityKey]. */
+val LegacyMusicQualityKey = stringPreferencesKey("musicQuality")
 
 
 val DynamicThemeKey = booleanPreferencesKey("dynamicTheme")
@@ -82,7 +85,6 @@ val EqualizerPresetKey = stringPreferencesKey("equalizer.preset")
 val EqualizerPreampKey = floatPreferencesKey("equalizer.preamp")
 val EqualizerBandGainsKey = stringPreferencesKey("equalizer.bandGains")
 
-val DebugKey = booleanPreferencesKey("debug")
 val DevModeKey = booleanPreferencesKey("dev_mode")
 
 // 原图封面
@@ -133,15 +135,6 @@ val NavigationTabOrderKey = stringPreferencesKey("navigation.tabOrder")
 val AppAppearanceKey = stringPreferencesKey("application.appearance")
 val LastSelectedTabKey = stringPreferencesKey("navigation.lastSelectedTab")
 val BetaUpdatesEnabledKey = booleanPreferencesKey("application.betaUpdatesEnabled")
-val QqTimeoutKey = stringPreferencesKey("qq_timeout")
-
-enum class QqTimeout(val seconds: Int, val label: String) {
-    Sec3(3, "3秒"),
-    Sec5(5, "5秒"),
-    Sec8(8, "8秒"),
-    Sec10(10, "10秒"),
-    Sec15(15, "15秒")
-}
 
 enum class LibraryStyle {
     AppleMusic,
@@ -162,37 +155,19 @@ enum class PlaylistCoverStyle {
     Combination
 }
 
-enum class LyricTextAlignment {
-    Left,
-    Center,
-    Right
-}
+/**
+ * The audio quality a person picks, best last. [text] is what sources are asked for; a track without
+ * that rendition is served the next lower one. Dolby Atmos is not a rung here: it is the separate
+ * spatial audio switch, and only a track mixed in Atmos is asked for it.
+ */
+enum class AudioQuality(val text: String, val labelRes: Int, val detailRes: Int) {
+    HIGH("high", R.string.audio_quality_high, R.string.audio_quality_high_detail),
+    LOSSLESS("lossless", R.string.audio_quality_lossless, R.string.audio_quality_lossless_detail),
+    HIRES("hires", R.string.audio_quality_hires, R.string.audio_quality_hires_detail);
 
-enum class MusicQuality(val text: String, val explanation: String, val labelRes: Int) {
-    STANDARD("standard", "标准", R.string.track_quality_standard),
-    EXHIGH("exhigh", "极高", R.string.track_quality_high),
-    LOSSLESS("lossless", "无损", R.string.track_quality_lossless),
-    HIRES("hires", "Hi-Res", R.string.track_quality_hires),
-    JYEFFECT("jyeffect", "高清环绕声", R.string.track_quality_surround),
-    SKY("sky", "沉浸环绕声", R.string.track_quality_spatial),
-    JYMASTER("jymaster", "超清母带", R.string.track_quality_master),
-    DOLBY("dolby", "杜比全景声", R.string.track_quality_dolby)
-}
-
-
-enum class DownloadQuality(val text: String, val label: String, val description: String) {
-    STANDARD("standard", "标准", "标准音质, 文件较小"),
-    EXHIGH("exhigh", "极高", "极高音质, 推荐"),
-    LOSSLESS("lossless", "无损", "CD级无损音质"),
-    HIRES("hires", "Hi-Res", "高解析度无损"),
-    JYMASTER("jymaster", "超清母带", "母带级音质");
-
-    fun toMusicQuality(): MusicQuality = when (this) {
-        STANDARD -> MusicQuality.STANDARD
-        EXHIGH -> MusicQuality.EXHIGH
-        LOSSLESS -> MusicQuality.LOSSLESS
-        HIRES -> MusicQuality.HIRES
-        JYMASTER -> MusicQuality.JYMASTER
+    companion object {
+        /** The stored name, or null for a value this build does not know (an older or newer one). */
+        fun fromStored(value: String?): AudioQuality? = entries.firstOrNull { it.name == value }
     }
 }
 

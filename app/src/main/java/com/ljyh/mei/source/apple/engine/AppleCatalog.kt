@@ -1,7 +1,13 @@
 package com.ljyh.mei.source.apple.engine
 
 import app.cadence.backend.engine.media.HlsVariants
+import app.cadence.backend.engine.media.MasterPlaylist
+import app.cadence.backend.engine.media.QualityFamily
+import app.cadence.backend.engine.media.QualityPolicy
+import app.cadence.backend.engine.media.RenditionPreview
+import app.cadence.backend.engine.media.RenditionSpec
 import app.cadence.backend.engine.media.Track
+import app.cadence.backend.engine.media.WrapperKeyClient
 import com.google.gson.JsonObject
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.SourceException
@@ -14,7 +20,8 @@ import com.ljyh.mei.source.apple.web.wholeNumber
 
 /**
  * The catalogue facts the audio pipeline needs, read the same way for streaming and for a download:
- * which encrypted HLS master a track has, and the rendition the host's quality name maps to.
+ * which encrypted HLS master a track has, what a host quality name asks the engine for, and what the
+ * engine's answer is called in the host's vocabulary.
  */
 internal object AppleCatalog {
     private const val SONG_PATH = "/v1/catalog/%s/songs/%s"
@@ -47,18 +54,58 @@ internal object AppleCatalog {
         hlsUrl = hlsUrl,
     )
 
-    /** Host quality name to the rendition the engine should fetch. */
-    fun codec(quality: String): String = when (quality) {
-        LOSSELESS, HIRES, DOLBY -> CODEC_ALAC
-        else -> CODEC_AAC
+    /**
+     * What a host quality name asks the engine for. The rung is a ceiling, not a demand: a track that
+     * does not offer it is served the highest rendition below it (hires -> lossless -> AAC 256 -> 128 ->
+     * HE-AAC 64). The spatial part is only honoured for a track mixed in Dolby Atmos; any other track
+     * keeps the rung.
+     */
+    fun policy(quality: String): QualityPolicy {
+        val parts = quality.trim().lowercase().split('+')
+        val ceiling = when (parts.first()) {
+            RUNG_HIGH -> RenditionSpec(QualityFamily.AAC_LC, kbps = 256)
+            RUNG_LOSSLESS -> RenditionSpec(QualityFamily.LOSSLESS, bitDepth = 24, sampleRate = 48_000)
+            else -> RenditionSpec(QualityFamily.LOSSLESS, bitDepth = 24, sampleRate = 192_000)
+        }
+        val atmos = when (parts.getOrNull(1)) {
+            "atmos" -> HlsVariants.ATMOS_DOLBY
+            "spatial" -> HlsVariants.ATMOS_SPATIAL
+            else -> HlsVariants.ATMOS_OFF
+        }
+        return QualityPolicy(ceiling, atmos)
     }
 
-    fun atmos(quality: String): String =
-        if (quality == DOLBY) HlsVariants.ATMOS_DOLBY else HlsVariants.ATMOS_OFF
+    /** The rendition [quality] picks among [master]'s renditions, with nothing else fetched. */
+    fun preview(master: MasterPlaylist, quality: String): RenditionPreview =
+        WrapperKeyClient.preview(master, policy(quality))
 
-    const val LOSSELESS = "lossless"
-    const val HIRES = "hires"
-    const val DOLBY = "dolby"
+    /**
+     * The rendition's name in the host's vocabulary, from what the engine chose: `hires:24:192000`,
+     * `lossless:16:44100`, `high:256`, `atmos:768` or `spatial:256`. This is what the player announces,
+     * so it must describe the bytes and never the request.
+     */
+    fun actual(rendition: RenditionPreview): String = when (rendition.kind) {
+        "atmos" -> "atmos:${rendition.kbps}"
+        "spatial" -> "spatial:${rendition.kbps}"
+        "alac" -> if (rendition.sampleRate > 48_000) {
+            "hires:${rendition.bitDepth}:${rendition.sampleRate}"
+        } else {
+            "lossless:${rendition.bitDepth}:${rendition.sampleRate}"
+        }
+        else -> "high:${rendition.kbps}"
+    }
+
+    /** The same name from a finished plan (the landed-file path resolves through the engine itself). */
+    fun actual(plan: app.cadence.backend.engine.media.FairPlayPlan): String = when (plan.kind) {
+        "atmos" -> "atmos:${plan.kbps}"
+        "spatial" -> "spatial:${plan.kbps}"
+        "alac" -> if (plan.sampleRate > 48_000) "hires:${plan.bitDepth}:${plan.sampleRate}" else "lossless:${plan.bitDepth}:${plan.sampleRate}"
+        else -> "high:${plan.kbps}"
+    }
+
+    const val RUNG_HIGH = "high"
+    const val RUNG_LOSSLESS = "lossless"
+    const val RUNG_HIRES = "hires"
     const val CODEC_ALAC = "alac"
     const val CODEC_AAC = "aac"
 }

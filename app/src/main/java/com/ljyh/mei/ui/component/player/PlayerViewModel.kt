@@ -10,7 +10,7 @@ import com.ljyh.mei.AppContext
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.DownloadPathKey
 import com.ljyh.mei.constants.DownloadQualityKey
-import com.ljyh.mei.constants.MusicQuality
+import com.ljyh.mei.constants.AudioQuality
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.data.model.toSourceTrack
 import com.ljyh.mei.data.model.room.Playlist
@@ -138,12 +138,12 @@ class PlayerViewModel @Inject constructor(
 
     var mediaMetadata: MediaMetadata? = null
 
-    suspend fun getAvailableDownloadQualities(mediaId: Long): List<MusicQuality> =
+    suspend fun getAvailableDownloadQualities(mediaId: Long): List<AudioQuality> =
         withContext(Dispatchers.IO) {
             mediaUriProvider.getAvailableDownloadQualities(mediaId.toString())
         }
 
-    suspend fun getAvailableDownloadQualities(metadata: MediaMetadata): List<MusicQuality> =
+    suspend fun getAvailableDownloadQualities(metadata: MediaMetadata): List<AudioQuality> =
         withContext(Dispatchers.IO) {
             mediaUriProvider.getAvailableDownloadQualities(TrackRefCodec.mediaId(metadata.trackRef))
         }
@@ -476,16 +476,12 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    fun downloadSong(metadata: MediaMetadata, context: android.content.Context, requestedQuality: MusicQuality? = null) {
+    fun downloadSong(metadata: MediaMetadata, context: android.content.Context, requestedQuality: AudioQuality? = null) {
         if (metadata.isLocal) return
         viewModelScope.launch {
-            val quality = requestedQuality ?: try {
-                val saved = AppContext.instance.dataStore[DownloadQualityKey]
-                if (saved != null) com.ljyh.mei.constants.DownloadQuality.valueOf(saved).toMusicQuality()
-                else MusicQuality.EXHIGH
-            } catch (_: Exception) {
-                MusicQuality.EXHIGH
-            }
+            val quality = requestedQuality
+                ?: AudioQuality.fromStored(AppContext.instance.dataStore[DownloadQualityKey])
+                ?: AudioQuality.HIGH
 
             try {
                 val resolution = mediaUriProvider.resolveDownloadSource(metadata.toSourceTrack(), quality.text)

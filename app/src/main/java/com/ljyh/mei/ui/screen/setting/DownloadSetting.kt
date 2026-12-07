@@ -23,7 +23,7 @@ import com.ljyh.mei.constants.AutoCacheEnabledKey
 import com.ljyh.mei.constants.AutoCachePlaybackThresholdKey
 import com.ljyh.mei.constants.AutoCacheQualityKey
 import com.ljyh.mei.constants.DownloadPathKey
-import com.ljyh.mei.constants.DownloadQuality
+import com.ljyh.mei.constants.AudioQuality
 import com.ljyh.mei.constants.DownloadQualityKey
 import io.github.neoruaa.glasmio.glass.GlassEmphasis
 import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
@@ -53,13 +53,13 @@ fun DownloadSetting(
     )
     val (downloadQuality, onDownloadQualityChange) = rememberEnumPreference(
         DownloadQualityKey,
-        DownloadQuality.EXHIGH,
+        AudioQuality.HIGH,
     )
     val (automaticCache, onAutomaticCacheChange) = rememberPreference(AutoCacheEnabledKey, false)
     val (threshold, onThresholdChange) = rememberPreference(AutoCachePlaybackThresholdKey, 5)
     val (automaticQuality, onAutomaticQualityChange) = rememberEnumPreference(
         AutoCacheQualityKey,
-        DownloadQuality.EXHIGH,
+        AudioQuality.HIGH,
     )
 
     MeiloXPinnedListPage(
@@ -81,7 +81,7 @@ fun DownloadSetting(
         }
         item {
             SettingsGroup(stringResource(R.string.download_quality)) {
-                DownloadQuality.entries.forEach { quality ->
+                AudioQuality.entries.forEach { quality ->
                     DownloadQualityCard(quality = quality, selected = quality == downloadQuality, onClick = { onDownloadQualityChange(quality) })
                 }
             }
@@ -113,7 +113,7 @@ fun DownloadSetting(
             }
             item {
                 SettingsGroup(stringResource(R.string.automatic_cache_quality)) {
-                    DownloadQuality.entries.forEach { quality ->
+                    AudioQuality.entries.forEach { quality ->
                         DownloadQualityCard(quality = quality, selected = quality == automaticQuality, onClick = { onAutomaticQualityChange(quality) })
                     }
                 }
@@ -124,7 +124,7 @@ fun DownloadSetting(
 
 @Composable
 private fun DownloadQualityCard(
-    quality: DownloadQuality,
+    quality: AudioQuality,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -138,9 +138,9 @@ private fun DownloadQualityCard(
         ) {
             SfIcon(if (selected) "checkmark.circle.fill" else "circle", null)
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(quality.label)
+                Text(stringResource(quality.labelRes))
                 Text(
-                    quality.description,
+                    stringResource(quality.detailRes),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

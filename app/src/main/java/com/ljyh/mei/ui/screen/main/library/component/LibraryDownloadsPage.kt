@@ -73,7 +73,7 @@ import com.ljyh.mei.ui.component.item.rememberTrackMenuAnchorState
 import com.ljyh.mei.ui.component.item.LandscapeMediaRow
 import com.ljyh.mei.ui.component.utils.rememberDeviceInfo
 import com.ljyh.mei.R
-import com.ljyh.mei.constants.MusicQuality
+import com.ljyh.mei.constants.AudioQuality
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.data.model.room.DownloadStatus
 import com.ljyh.mei.data.model.room.Song
@@ -314,7 +314,7 @@ internal fun LibraryDownloadsPage(
             ).toMediaMetadata()
         }
         val retryQuality = task?.quality?.trim()?.let { saved ->
-            MusicQuality.entries.firstOrNull {
+            AudioQuality.entries.firstOrNull {
                 it.text.equals(saved, ignoreCase = true) || it.name.equals(saved, ignoreCase = true)
             }
         }

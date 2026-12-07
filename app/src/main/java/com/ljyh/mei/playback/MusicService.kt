@@ -93,8 +93,9 @@ import com.ljyh.mei.constants.LoopPlaybackKey
 import com.ljyh.mei.constants.NotificationAction
 import com.ljyh.mei.constants.NotificationLeftActionKey
 import com.ljyh.mei.constants.NotificationRightActionKey
-import com.ljyh.mei.constants.MusicQuality
-import com.ljyh.mei.constants.MusicQualityKey
+import com.ljyh.mei.constants.AudioQuality
+import com.ljyh.mei.constants.AudioQualityKey
+import com.ljyh.mei.constants.SpatialAudioKey
 import com.ljyh.mei.constants.NoAudioSourceKey
 import com.ljyh.mei.constants.RepeatModeKey
 import com.ljyh.mei.constants.UserAgent
@@ -141,6 +142,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -218,13 +220,14 @@ class MusicService : MediaLibraryService(),
     private var isRestoringPlayback = true
     private var deferredRestorePrepare = false
     val currentMediaMetadata = MutableStateFlow<MediaMetadata?>(null)
-    val availableMusicQualities = MutableStateFlow<List<MusicQuality>>(emptyList())
-    val currentMusicQuality = MutableStateFlow<MusicQuality?>(null)
+    /** The rendition the current track is really being served, once its source has resolved. */
+    val currentStreamQuality = MutableStateFlow<StreamQuality?>(null)
+
+    /** Whether the playing track's source can like it; without one the notification's like button is dead. */
+    val notificationLikeSupported = MutableStateFlow(false)
     val currentPlaybackResolution = MutableStateFlow<com.ljyh.mei.source.api.PlaybackResolution?>(null)
     val localPlaybackInfo = MutableStateFlow<LocalPlaybackInfo?>(null)
     val isPlayingLocalSource = MutableStateFlow(false)
-    val isLoadingMusicQualities = MutableStateFlow(false)
-    private var availableQualitiesJob: Job? = null
     private var qualityMediaId: String? = null
     private var qualityGeneration = 0L
     private var isRefreshingPlaybackSource = false
@@ -428,12 +431,10 @@ class MusicService : MediaLibraryService(),
             scope = scope,
             sourceResolver = { item ->
                 item.metadata?.let { mediaUriProvider.rememberTrack(it, item.mediaId) }
-                val quality = context.dataStore.data.firstOrNull()?.get(MusicQualityKey)
-                    ?.lowercase(getDefault())
-                    ?: MusicQuality.EXHIGH.text
-                mediaUriProvider.resolveMediaSource(item.mediaId, quality, allowDolby = supportsDolby)
+                mediaUriProvider.resolveMediaSource(item.mediaId, currentQualityRequest())
             },
             appleAudioAnalysis = appleAudioAnalysis,
+            streaming = { appleStreaming.streamDataSource(verbose = false) },
         )
         audioPlayer = AudioPlayer(player) {
             autoMixController.isTransitioning || audioOutputMode == AudioOutputMode.UsbBitPerfect
@@ -486,7 +487,7 @@ class MusicService : MediaLibraryService(),
         scope.launch {
             context.dataStore.data.map { preferences ->
                 NotificationAction.fromPreference(preferences[NotificationLeftActionKey], NotificationAction.PlayMode) to
-                    NotificationAction.fromPreference(preferences[NotificationRightActionKey], NotificationAction.Like)
+                    NotificationAction.fromPreference(preferences[NotificationRightActionKey], NotificationAction.None)
             }.distinctUntilChanged().collect { (left, right) ->
                 notificationLeftAction = left
                 notificationRightAction = right
@@ -530,14 +531,14 @@ class MusicService : MediaLibraryService(),
                     }
                     val mediaId = player.currentMediaItem?.mediaId
                     val hasOpenedSource = player.playbackState == Player.STATE_READY
-                    val playingQuality = currentMusicQuality.value
+                    val playingQuality = currentStreamQuality.value
                     val playingLocal = isPlayingLocalSource.value
                     val localInfo = localPlaybackInfo.value
                     mediaUriProvider.clearQualityState()
                     resetCurrentQualityState(mediaId)
                     // Prepared bytes keep playing while new requests use the replacement owner.
                     if (hasOpenedSource && player.currentMediaItem?.mediaId == mediaId) {
-                        currentMusicQuality.value = playingQuality
+                        currentStreamQuality.value = playingQuality
                         isPlayingLocalSource.value = playingLocal
                         localPlaybackInfo.value = localInfo
                     }
@@ -739,7 +740,7 @@ class MusicService : MediaLibraryService(),
                         val online = getSystemService(ConnectivityManager::class.java)?.let { it.activeNetwork != null } ?: true
                         val prepare = current != null && (online || mediaUriProvider.hasLocalSource(current.mediaId) ||
                             fullyCachedPlaybackKey(CacheManager.getSimpleCache(context), current.mediaId,
-                                preferences[MusicQualityKey]?.let(::normalizePlaybackQuality) ?: MusicQuality.EXHIGH.text) != null)
+                                normalizePlaybackQuality(preferences[AudioQualityKey] ?: AudioQuality.HIGH.text)) != null)
                         Triple(snapshot, items, prepare)
                     }
                     preferences to restored
@@ -877,62 +878,35 @@ class MusicService : MediaLibraryService(),
         currentPlaybackResolution.value = source.resolution
         isPlayingLocalSource.value = isLocal
         if (isLocal) localPlaybackInfo.value = source.localPlaybackInfo ?: LocalPlaybackInfo()
-        val quality = source.actualQuality.takeIf { !isLocal }?.let { actual ->
-            MusicQuality.entries.firstOrNull { it.text == normalizePlaybackQuality(actual) }
-        }
-        currentMusicQuality.value = quality
+        // What the source reported it served, never what was asked for.
+        currentStreamQuality.value = source.actualQuality.takeIf { !isLocal }?.let(StreamQuality::parse)
     }
 
     private fun resetCurrentQualityState(mediaId: String?) {
-        availableQualitiesJob?.cancel()
-        availableQualitiesJob = null
         qualityGeneration++
         qualityMediaId = mediaId
-        availableMusicQualities.value = emptyList()
-        currentMusicQuality.value = null
+        currentStreamQuality.value = null
         currentPlaybackResolution.value = null
         localPlaybackInfo.value = null
         isPlayingLocalSource.value = false
-        isLoadingMusicQualities.value = false
         if (mediaId != null) {
             mediaUriProvider.resolvedMediaSource(mediaId)?.let(::publishResolvedQuality)
         }
     }
 
-    /** Enumerate alternative qualities only when a quality menu requests them. */
-    fun refreshAvailableMusicQualities() {
-        val mediaId = player.currentMediaItem?.mediaId ?: return
-        if (qualityMediaId != mediaId) {
-            resetCurrentQualityState(mediaId)
+    /**
+     * What playback asks sources for right now: the chosen rung, plus spatial audio when it is on. A
+     * device that cannot decode the Dolby Atmos mix itself gets Apple's binaural render of it instead.
+     */
+    private suspend fun currentQualityRequest(): String {
+        val preferences = context.dataStore.data.first()
+        val quality = AudioQuality.fromStored(preferences[AudioQualityKey]) ?: AudioQuality.HIGH
+        val mode = when {
+            preferences[SpatialAudioKey] != true -> SpatialMode.Off
+            supportsDolby -> SpatialMode.Atmos
+            else -> SpatialMode.Binaural
         }
-        if (availableQualitiesJob?.isActive == true) return
-        val generation = qualityGeneration
-        isLoadingMusicQualities.value = true
-        availableQualitiesJob = scope.launch {
-            try {
-                val localInfo = withContext(Dispatchers.IO) {
-                    mediaUriProvider.getLocalPlaybackInfo(mediaId)
-                }
-                if (generation != qualityGeneration || player.currentMediaItem?.mediaId != mediaId) return@launch
-                localPlaybackInfo.value = localInfo
-                val qualities = if (player.currentMediaItem?.metadata?.isLocal == true) emptyList() else {
-                    withContext(Dispatchers.IO) {
-                        mediaUriProvider.getAvailableMusicQualities(mediaId, supportsDolby)
-                    }
-                }
-                if (generation == qualityGeneration && player.currentMediaItem?.mediaId == mediaId) {
-                    availableMusicQualities.value = qualities
-                }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                Timber.tag("MusicService").w(error, "Unable to obtain available qualities for %s", mediaId)
-            } finally {
-                if (generation == qualityGeneration && player.currentMediaItem?.mediaId == mediaId) {
-                    isLoadingMusicQualities.value = false
-                }
-            }
-        }
+        return playbackQualityRequest(quality, mode)
     }
 
 
@@ -1270,6 +1244,7 @@ class MusicService : MediaLibraryService(),
         }
         notificationLikeRef = ref
         notificationLikeOwner = owner
+        notificationLikeSupported.value = ref != null
         val generation = ++notificationLikeGeneration
         if (owner == null || previousOwner !== owner) {
             notificationSignedIn = false
@@ -1414,16 +1389,21 @@ class MusicService : MediaLibraryService(),
         if (!::mediaSession.isInitialized) return
         val songId = notificationLikeTrack()
         val liked = notificationLiked == true
+        // A source that cannot like offers no like button at all, rather than a dead one.
+        val left = notificationLeftAction.takeUnless { it == NotificationAction.Like && songId == null }
+            ?: NotificationAction.None
+        val right = notificationRightAction.takeUnless { it == NotificationAction.Like && songId == null }
+            ?: NotificationAction.None
         val buttons = listOfNotNull(
             notificationButton(
-                this, notificationLeftAction, true, player.repeatMode, player.shuffleModeEnabled, liked,
-                if (notificationLeftAction == NotificationAction.Like) songId != null && notificationSignedIn
+                this, left, true, player.repeatMode, player.shuffleModeEnabled, liked,
+                if (left == NotificationAction.Like) notificationSignedIn
                 else player.currentMediaItem != null,
                 floatingLyricsEnabled = floatingLyricsEnabled,
             ),
             notificationButton(
-                this, notificationRightAction, false, player.repeatMode, player.shuffleModeEnabled, liked,
-                if (notificationRightAction == NotificationAction.Like) songId != null && notificationSignedIn
+                this, right, false, player.repeatMode, player.shuffleModeEnabled, liked,
+                if (right == NotificationAction.Like) notificationSignedIn
                 else player.currentMediaItem != null,
                 floatingLyricsEnabled = floatingLyricsEnabled,
             ),
@@ -1555,7 +1535,6 @@ class MusicService : MediaLibraryService(),
         NotificationManagerCompat.from(this).cancel(FLOATING_LYRICS_NOTIFICATION_ID)
         if (::systemLyricsBridge.isInitialized) systemLyricsBridge.release()
         mediaUriProvider.onSourceResolved = null
-        availableQualitiesJob?.cancel()
         sourceRecoveryJob?.cancel()
         periodicSnapshotJob?.cancel()
         playbackRestoreJob?.cancel()
@@ -1602,9 +1581,7 @@ class MusicService : MediaLibraryService(),
         val standard = CacheManager.getPlaybackDataSourceFactory(context, simpleCache)
         ResolvingDataSource.Factory(appleStreaming.route(standard)) { dataSpec ->
             val mediaId = dataSpec.key ?: error("No media key")
-            val quality = context.dataStore[MusicQualityKey]
-                ?.let(::normalizePlaybackQuality)
-                ?: MusicQuality.EXHIGH.text
+            val quality = runBlocking { currentQualityRequest() }
             val localSource = runBlocking { mediaUriProvider.resolveLocalSource(mediaId) }
             if (localSource != null) {
                 Timber.tag("ResolvingDataSource").d("Using local source for mediaId: %s", mediaId)
@@ -1613,11 +1590,10 @@ class MusicService : MediaLibraryService(),
                     .setKey(null)
                     .build()
             }
-            val effectiveQuality = effectivePlaybackCacheQuality(quality)
             val fullyCachedKey = fullyCachedPlaybackKey(simpleCache, mediaId, quality)
             if (fullyCachedKey != null) {
                 Timber.tag("ResolvingDataSource").d("Fully cached on disk: $mediaId")
-                mediaUriProvider.rememberCachedSource(mediaId, effectiveQuality, fullyCachedKey, dataSpec.uri)
+                mediaUriProvider.rememberCachedSource(mediaId, quality, fullyCachedKey, dataSpec.uri)
                 return@Factory dataSpec.buildUpon()
                     .setKey(fullyCachedKey)
                     .build()
@@ -1627,7 +1603,7 @@ class MusicService : MediaLibraryService(),
             // waits on here, so the request and the work must not serialize.
             prepareFullTrack(mediaId)
             runBlocking {
-                val resolved = mediaUriProvider.resolveMediaSource(mediaId, quality, allowDolby = supportsDolby)
+                val resolved = mediaUriProvider.resolveMediaSource(mediaId, quality)
                 resolvedMediaDataSpec(dataSpec, resolved)
             }
         }.createDataSource()
@@ -1662,8 +1638,7 @@ class MusicService : MediaLibraryService(),
      */
     private fun prepareAppleStreamWindow() {
         scope.launch {
-            val quality = context.dataStore[MusicQualityKey]?.let(::normalizePlaybackQuality)
-                ?: MusicQuality.EXHIGH.text
+            val quality = currentQualityRequest()
             val index = player.currentMediaItemIndex
             fun appleTrackAt(offset: Int): String? = (index + offset)
                 .takeIf { it in 0 until player.mediaItemCount }
@@ -1685,8 +1660,7 @@ class MusicService : MediaLibraryService(),
             oldest.value.cancel()
             preparations.remove(oldest.key)
         }
-        val quality = context.dataStore[MusicQualityKey]?.let(::normalizePlaybackQuality)
-            ?: MusicQuality.EXHIGH.text
+        val quality = runBlocking { currentQualityRequest() }
         val job = scope.launch {
             try {
                 val startedAt = System.nanoTime()
@@ -1709,11 +1683,8 @@ class MusicService : MediaLibraryService(),
         preparations[mediaId] = job
     }
 
-    private fun effectivePlaybackCacheQuality(quality: String): String =
-        if (quality == MusicQuality.DOLBY.text && !supportsDolby) MusicQuality.SKY.text else quality
-
     private fun fullyCachedPlaybackKey(cache: androidx.media3.datasource.cache.Cache, mediaId: String, quality: String): String? =
-        findFullyCachedPlaybackKey(cache, mediaId, effectivePlaybackCacheQuality(quality))
+        findFullyCachedPlaybackKey(cache, mediaId, quality)
             ?.takeUnless { mediaUriProvider.isRejectedCachedSource(mediaId, it) }
 
     private class ProfileAudioOutputProvider(
@@ -1875,7 +1846,7 @@ class MusicService : MediaLibraryService(),
                 .filterIsInstance<StuckPlayerException>().first()
             Timber.tag("PlaybackAudio").w(
                 "Playback stalled: id=%s quality=%s position=%s buffered=%s type=%s timeoutMs=%s",
-                player.currentMediaItem?.mediaId, currentMusicQuality.value,
+                player.currentMediaItem?.mediaId, currentStreamQuality.value,
                 player.currentPosition, player.bufferedPosition, stuck.stuckType, stuck.timeoutMs,
             )
         }
@@ -1905,17 +1876,10 @@ class MusicService : MediaLibraryService(),
 
         if (shouldTryLowerPlaybackQuality(error.errorCode)) {
             val mediaId = player.currentMediaItem?.mediaId
-            val failedQuality = currentMusicQuality.value.takeIf {
-                currentPlaybackResolution.value.suppliesOriginalTrack(player.currentMetadata?.trackRef)
-            }
             val failedCacheKey = mediaId?.let { mediaUriProvider.resolvedMediaSource(it)?.cacheKey }
             if (mediaId != null && mediaUriProvider.rejectCurrentSource(mediaId)) {
-                availableQualitiesJob?.cancel()
-                availableQualitiesJob = null
                 qualityGeneration++
-                currentMusicQuality.value = null
-                availableMusicQualities.value = availableMusicQualities.value - listOfNotNull(failedQuality).toSet()
-                isLoadingMusicQualities.value = false
+                currentStreamQuality.value = null
                 if (scheduleSourceRecovery(
                         qualityFallback = true,
                         failedCacheKey = failedCacheKey,
@@ -1963,10 +1927,7 @@ class MusicService : MediaLibraryService(),
     }
 
     private fun pauseFailedPlayback(message: String) {
-        availableQualitiesJob?.cancel()
-        availableQualitiesJob = null
         qualityGeneration++
-        isLoadingMusicQualities.value = false
         player.pause()
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
     }
@@ -1992,7 +1953,7 @@ class MusicService : MediaLibraryService(),
         if (sourceRecoveryJob?.isActive == true) return true
         val attemptLimit = when {
             temporaryFailure -> MAX_TEMPORARY_RECOVERY_ATTEMPTS
-            qualityFallback -> MusicQuality.entries.size
+            qualityFallback -> MAX_QUALITY_FALLBACK_ATTEMPTS
             else -> MAX_SOURCE_RECOVERY_ATTEMPTS
         }
         val attempts = when {
@@ -2092,6 +2053,9 @@ class MusicService : MediaLibraryService(),
         private const val PLAYBACK_SNAPSHOT_DEBOUNCE_MS = 500L
         private const val MAX_SOURCE_RECOVERY_ATTEMPTS = 1
         private const val MAX_TEMPORARY_RECOVERY_ATTEMPTS = 2
+
+        /** A decoder that rejected one rendition gets a few more tries before the track is given up on. */
+        private const val MAX_QUALITY_FALLBACK_ATTEMPTS = 3
         /**
          * How many tracks may be preparing at once. One was not enough: preparing the next track cancelled
          * the current one, and the player's own open then cancelled the next one, so neither ever finished

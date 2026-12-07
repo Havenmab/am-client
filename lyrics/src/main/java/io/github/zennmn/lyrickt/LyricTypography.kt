@@ -35,8 +35,13 @@ public data class LyricTypography(
     val inheritBackgroundAnnotationSizes: Boolean = true,
     val textSizeOffsetSp: Float = 0f,
     val lineSpacingOffsetDp: Float = 0f,
+    /** Font weight (100..900) for translation and pronunciation lines; null follows the main text. */
+    val annotationTextWeight: Int? = null,
 ) {
     init {
+        require(annotationTextWeight == null || annotationTextWeight in 100..900) {
+            "Lyric annotation weight must be between 100 and 900"
+        }
         require(listOfNotNull(mainTextSizeSp, backgroundTextSizeSp, translationTextSizeSp,
             pronunciationTextSizeSp, backgroundTranslationTextSizeSp, backgroundPronunciationTextSizeSp)
             .all { it.isFinite() && it > 0f }) { "Lyric text sizes must be finite and positive" }

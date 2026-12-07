@@ -3,7 +3,7 @@ package com.ljyh.mei.ui.screen.playlist.component
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import com.ljyh.mei.constants.MusicQuality
+import com.ljyh.mei.constants.AudioQuality
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.data.model.room.Playlist
 import com.ljyh.mei.ui.component.SystemShareSheet
@@ -24,7 +24,7 @@ fun PlaylistActionOverlay(
     allMePlaylist: List<Playlist>, // 用户拥有的歌单列表
     onDismiss: () -> Unit,
     onUpdateOverlay: (OverlayState) -> Unit, // 用于切换状态（如从菜单跳到收藏页）
-    onDownloadTrack: ((MediaMetadata, MusicQuality) -> Unit)? = null,
+    onDownloadTrack: ((MediaMetadata, AudioQuality) -> Unit)? = null,
     playerViewModel: PlayerViewModel = hiltViewModel(),
     sourceViewModel: SourceContentViewModel = hiltViewModel(),
 ) {

@@ -54,11 +54,6 @@ class CadencePlayback @Inject constructor(
     suspend fun prepare(trackId: String, quality: String, onProgress: (Float) -> Unit): Prepared =
         withContext(Dispatchers.IO) {
             val landed = outputFile(trackId, quality)
-            // A previous preparation of the same track and quality is already playable.
-            if (landed.isFile && landed.length() > 0L) {
-                onProgress(1f)
-                return@withContext Prepared(landed.absolutePath, quality, AppleCatalog.codec(quality))
-            }
             if (!engine.ensureStarted()) {
                 throw SourceException(SourceErrorCode.UNAVAILABLE, "The Apple Music engine did not start")
             }
@@ -66,15 +61,17 @@ class CadencePlayback @Inject constructor(
             val hlsUrl = AppleCatalog.enhancedHls(attributes)
                 ?: throw SourceException(SourceErrorCode.UNAVAILABLE, "Track has no encrypted HLS asset")
             val track = AppleCatalog.track(attributes, trackId, hlsUrl)
-            // The master lists the AAC variant before the lossless one, so the rendition is chosen
-            // explicitly instead of letting the downloader take the first variant it sees.
-            val plan = WrapperKeyClient.resolve(
-                track,
-                codec = AppleCatalog.codec(quality),
-                atmos = AppleCatalog.atmos(quality),
-            )
+            // The rendition is chosen from the master by the quality that was asked for, so the landed
+            // file is named for what it really is and not for the request.
+            val plan = WrapperKeyClient.resolve(track, AppleCatalog.policy(quality))
+            val actual = AppleCatalog.actual(plan)
+            // A previous preparation of the same track and quality is already playable.
+            if (landed.isFile && landed.length() > 0L) {
+                onProgress(1f)
+                return@withContext Prepared(landed.absolutePath, actual, plan.codec)
+            }
             Timber.tag(TAG).d(
-                "resolved %s -> %s (%s %dbit %dHz) for %s",
+                "resolved %s -> %s (%s %dbit %dHz) asked for %s",
                 trackId, plan.kind, plan.codec, plan.bitDepth, plan.sampleRate, quality,
             )
             onProgress(PROGRESS_PLANNED)
@@ -114,7 +111,7 @@ class CadencePlayback @Inject constructor(
                 }
                 onProgress(1f)
                 Timber.tag(TAG).d("landed %s (%d bytes, %s)", landed.name, landed.length(), plan.codec)
-                Prepared(landed.absolutePath, quality, plan.codec)
+                Prepared(landed.absolutePath, actual, plan.codec)
             } catch (cancelled: CancellationException) {
                 landed.delete()
                 throw cancelled
@@ -144,12 +141,6 @@ class CadencePlayback @Inject constructor(
     private companion object {
         const val TAG = "AppleMusicEngine"
         const val PLAYBACK_DIR = "apple-playback"
-        const val SONG_PATH = "/v1/catalog/%s/songs/%s"
-        const val LOSSELESS = "lossless"
-        const val HIRES = "hires"
-        const val DOLBY = "dolby"
-        const val CODEC_ALAC = "alac"
-        const val CODEC_AAC = "aac"
         const val KEY_TIMEOUT_MS = 45_000L
         const val PROGRESS_PLANNED = 0.02f
         const val PROGRESS_DOWNLOADED = 0.75f

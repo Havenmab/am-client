@@ -15,8 +15,9 @@ import androidx.media3.common.Player.STATE_ENDED
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import com.ljyh.mei.constants.LoopPlaybackKey
-import com.ljyh.mei.constants.MusicQuality
-import com.ljyh.mei.constants.MusicQualityKey
+import com.ljyh.mei.constants.AudioQuality
+import com.ljyh.mei.constants.AudioQualityKey
+import com.ljyh.mei.constants.SpatialAudioKey
 import com.ljyh.mei.constants.PreviousPlaybackKey
 import com.ljyh.mei.data.model.metadata
 import com.ljyh.mei.data.model.toMediaItem
@@ -96,12 +97,11 @@ class PlayerConnection(
     val canSkipNext = MutableStateFlow(true)
 
     val error = MutableStateFlow<PlaybackException?>(null)
-    val availableMusicQualities = service.availableMusicQualities
-    val currentMusicQuality = service.currentMusicQuality
+    val currentStreamQuality = service.currentStreamQuality
+    val notificationLikeSupported = service.notificationLikeSupported
     val currentPlaybackResolution = service.currentPlaybackResolution
     val localPlaybackInfo = service.localPlaybackInfo
     val isPlayingLocalSource = service.isPlayingLocalSource
-    val isLoadingMusicQualities = service.isLoadingMusicQualities
 
     private var qualityChangeJob: Job? = null
     private val previousPlayback = MutableStateFlow<Boolean?>(null)
@@ -174,16 +174,21 @@ class PlayerConnection(
         service.addToQueue(items)
     }
 
-    fun refreshAvailableMusicQualities() = service.refreshAvailableMusicQualities()
-
-    fun changeQuality(quality: MusicQuality, preferOnlineSource: Boolean = true) {
+    /**
+     * Applies a new audio quality choice (the rung, and whether spatial audio is wanted) to the track
+     * that is playing. The source is asked again, so the track is served at the new choice.
+     */
+    fun changePlaybackQuality(quality: AudioQuality, spatialAudio: Boolean) {
         qualityChangeJob?.cancel()
         val selectedItem = player.currentMediaItem
         val mediaId = selectedItem?.mediaId
         val entryId = selectedItem?.queueEntryId
         val index = player.currentMediaItemIndex
         qualityChangeJob = scope.launch {
-            service.dataStore.edit { it[MusicQualityKey] = quality.name }
+            service.dataStore.edit {
+                it[AudioQualityKey] = quality.name
+                it[SpatialAudioKey] = spatialAudio
+            }
             currentCoroutineContext().ensureActive()
 
             val currentItem = player.currentMediaItem
@@ -195,7 +200,7 @@ class PlayerConnection(
 
             // Keep the playlist intact, but force every source that may have been
             // prepared at the previous quality to be discarded.
-            if (preferOnlineSource) service.mediaUriProvider.preferOnlineSource(mediaId)
+            service.mediaUriProvider.preferOnlineSource(mediaId)
             service.resetRejectedPlaybackSources()
             service.refreshPlaybackSource(index, position, shouldPlay, refreshQueuedSources = true)
         }

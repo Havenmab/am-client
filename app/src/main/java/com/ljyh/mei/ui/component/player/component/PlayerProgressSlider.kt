@@ -51,7 +51,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ljyh.mei.source.api.TrackRefCodec
+import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.local.LocalPlayerConnection
+import com.ljyh.mei.ui.screen.Screen
 import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
 import com.ljyh.mei.ui.component.utils.rememberLifecycleStarted
 import com.ljyh.mei.utils.TimeUtils.makeTimeString
@@ -78,11 +80,10 @@ fun PlayerProgressSlider(
     viewportBounds: Rect? = null,
 ) {
     val playerConnection = LocalPlayerConnection.current
+    val navController = LocalNavController.current
     val qualityMediaId = playerConnection?.mediaMetadata?.collectAsStateWithLifecycle()?.value?.trackRef
         ?.let(TrackRefCodec::mediaId)
-    val musicQuality = playerConnection?.currentMusicQuality?.collectAsStateWithLifecycle()?.value
-    val availableQualities = playerConnection?.availableMusicQualities?.collectAsStateWithLifecycle()?.value.orEmpty()
-    val isLoadingQualities = playerConnection?.isLoadingMusicQualities?.collectAsStateWithLifecycle()?.value ?: false
+    val streamQuality = playerConnection?.currentStreamQuality?.collectAsStateWithLifecycle()?.value
     val localPlaybackInfo = playerConnection?.localPlaybackInfo?.collectAsStateWithLifecycle()?.value
     val isPlayingLocalSource = playerConnection?.isPlayingLocalSource?.collectAsStateWithLifecycle()?.value ?: false
     val rail = playerRailClock(position, duration, qualityMediaId)
@@ -291,15 +292,11 @@ fun PlayerProgressSlider(
             )
 
             PlayerQualityDropdown(
-                quality = musicQuality,
-                mediaId = qualityMediaId,
-                availableQualities = availableQualities,
-                isLoading = isLoadingQualities,
+                quality = streamQuality,
                 localPlaybackInfo = localPlaybackInfo,
                 isPlayingLocalSource = isPlayingLocalSource,
-                onMenuOpened = { playerConnection?.refreshAvailableMusicQualities() },
-                onQualitySelected = { playerConnection?.changeQuality(it) },
                 onLocalSourceSelected = { playerConnection?.useLocalSource() },
+                onOpenQualitySettings = { Screen.AudioQualitySettings.navigate(navController) },
                 onMenuVisibilityChanged = onQualityMenuVisibilityChanged,
                 viewportBounds = viewportBounds,
                 style = timeTextStyle,

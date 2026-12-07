@@ -155,19 +155,21 @@ internal object AutoMixTransitionPlanner {
     }
 
     private fun tempoRates(outgoingBpm: Double, incomingBpm: Double, options: AutoMixTransitionOptions): TempoRates {
-        val alignedIncomingBpm = listOf(incomingBpm / 2, incomingBpm, incomingBpm * 2)
+        val nearest = listOf(incomingBpm / 2, incomingBpm, incomingBpm * 2)
             .minByOrNull { abs(it - outgoingBpm) } ?: incomingBpm
-        if (!options.tempoMatching) return TempoRates(alignedIncomingBpm, 1.0, 1.0)
-        val incomingStartRate = outgoingBpm / alignedIncomingBpm
-        if (abs(incomingStartRate - 1) * 100 > options.maximumTempoAdjustmentPercent) {
-            return TempoRates(alignedIncomingBpm, 1.0, 1.0)
-        }
-        return TempoRates(
-            alignedIncomingBpm = alignedIncomingBpm,
-            outgoingEnd = (alignedIncomingBpm / outgoingBpm).coerceIn(0.92, 1.08),
-            incomingStart = incomingStartRate.coerceIn(0.92, 1.08),
-        )
+        if (!options.tempoMatching) return TempoRates(nearest, 1.0, 1.0)
+        // The percentage is a ceiling, not a cut-off: the incoming track starts no further from its own
+        // tempo than that, and the outgoing one ends at exactly the tempo the incoming starts at, so the
+        // two stay matched for the whole overlap.
+        val limit = (options.maximumTempoAdjustmentPercent / 100.0).coerceIn(0.0, MAXIMUM_TEMPO_ADJUSTMENT)
+        if (limit <= 0.0) return TempoRates(nearest, 1.0, 1.0)
+        val incomingStart = (outgoingBpm / nearest).coerceIn(1 - limit, 1 + limit)
+        val aligned = outgoingBpm / incomingStart
+        return TempoRates(alignedIncomingBpm = aligned, outgoingEnd = incomingStart, incomingStart = incomingStart)
     }
+
+    /** The widest tempo change a transition may make, whatever the setting asks for. */
+    private const val MAXIMUM_TEMPO_ADJUSTMENT = 0.08
 }
 
 internal data class AutoMixTransitionCandidate(

@@ -8,7 +8,7 @@ import com.ljyh.mei.constants.AutoCacheEnabledKey
 import com.ljyh.mei.constants.AutoCachePlaybackThresholdKey
 import com.ljyh.mei.constants.AutoCacheQualityKey
 import com.ljyh.mei.constants.DownloadPathKey
-import com.ljyh.mei.constants.DownloadQuality
+import com.ljyh.mei.constants.AudioQuality
 import com.ljyh.mei.source.api.*
 import com.ljyh.mei.data.model.metadata
 import kotlinx.coroutines.CancellationException
@@ -66,13 +66,10 @@ class AutomaticCacheController @Inject constructor(
         database.downloadDao().recordPlayback(songId)
         val count = database.downloadDao().playbackCount(songId) ?: return
         if (context.dataStore[AutoCacheEnabledKey] != true) return
-        val threshold = (context.dataStore[AutoCachePlaybackThresholdKey] ?: 5)
-            .takeIf { it in setOf(3, 5, 10, 20) } ?: 5
+        val threshold = (context.dataStore[AutoCachePlaybackThresholdKey] ?: 5).coerceIn(1, 100)
         if (count < threshold || hasLocalCopy(songId) || isActive(songId)) return
 
-        val quality = runCatching {
-            DownloadQuality.valueOf(context.dataStore[AutoCacheQualityKey] ?: DownloadQuality.EXHIGH.name)
-        }.getOrDefault(DownloadQuality.EXHIGH)
+        val quality = AudioQuality.fromStored(context.dataStore[AutoCacheQualityKey]) ?: AudioQuality.HIGH
         val metadata = mediaItem.mediaMetadata
         val trackRef = mediaItem.metadata?.trackRef ?: TrackRefCodec.decode(songId) ?: return
         val resolution = try {
@@ -80,7 +77,7 @@ class AutomaticCacheController @Inject constructor(
                 metadata.title?.toString().orEmpty(),
                 mediaItem.metadata?.artists?.map { SourceArtist(it.name, it.ref) }.orEmpty(),
                 SourceAlbum(metadata.albumTitle?.toString().orEmpty()),
-                mediaItem.metadata?.duration ?: 0L, metadata.artworkUri?.toString().orEmpty()), quality.toMusicQuality().text)
+                mediaItem.metadata?.duration ?: 0L, metadata.artworkUri?.toString().orEmpty()), quality.text)
         } catch (cancelled: CancellationException) { throw cancelled
         } catch (_: Exception) {
             Timber.w("Automatic cache could not resolve source")
@@ -104,7 +101,7 @@ class AutomaticCacheController @Inject constructor(
                     songCover = metadata.artworkUri?.toString().orEmpty(),
                     duration = metadata.durationMs ?: 0,
                     fileType = "",
-                    quality = quality.toMusicQuality().text,
+                    quality = quality.text,
                     originTrackRef = trackRef,
                     resolution = resolution,
                 ),

@@ -103,13 +103,6 @@ class PlayerOverlayHandler(
     }
 
     /**
-     * 显示音质选择弹窗
-     */
-    fun showMusicQualitySelection(current: Int) {
-        _currentOverlay.value = OverlayState.MusicQualitySelection(current)
-    }
-
-    /**
      * 显示轨道操作菜单
      */
     fun showShare(metadata: MediaMetadata) {

@@ -91,6 +91,8 @@ class AutoMixController internal constructor(
     private val scope: CoroutineScope,
     private val sourceResolver: suspend (MediaItem) -> ResolvedMediaSource,
     appleAudioAnalysis: com.ljyh.mei.source.apple.web.AppleMusicAudioAnalysisSource? = null,
+    /** Opens the engine's stream data source, so Smart mode can analyse a track that is only streamed. */
+    streaming: (() -> androidx.media3.datasource.DataSource)? = null,
 ) : Player.Listener {
     private data class ActiveTransition(
         val outgoingDeck: ExoPlayer,
@@ -146,7 +148,7 @@ class AutoMixController internal constructor(
     private var retryAttempts = 0
     private var isPromotingDeck = false
     private var released = false
-    private val analyzer = BeatNetAutoMixAnalyzer(context.applicationContext, appleAudioAnalysis)
+    private val analyzer = BeatNetAutoMixAnalyzer(context.applicationContext, appleAudioAnalysis, streaming)
 
     private val deckListeners = player.deckPlayers.associateWith { deck ->
         object : Player.Listener {
@@ -458,8 +460,10 @@ class AutoMixController internal constructor(
         val shouldBegin = when {
             configuration.mode != AutoMixMode.Smart -> remaining in 1..configuration.durationMs
             plan != null -> player.currentPosition >= plan.outgoingStartMs
-            // The analysis has not answered yet, so the fixed crossfade still stands in for it.
-            !smartPlanResolved -> remaining in 1..configuration.durationMs
+            // The analysis has not answered yet, so the fixed crossfade still stands in for it —
+            // unless the fallback says no transition at all, which must hold while waiting too.
+            !smartPlanResolved && configuration.fallbackBehavior != AutoMixFallbackBehavior.Normal ->
+                remaining in 1..configuration.durationMs
             configuration.fallbackBehavior == AutoMixFallbackBehavior.Normal -> false
             configuration.fallbackBehavior == AutoMixFallbackBehavior.ShortCrossfade ->
                 remaining in 1..SHORT_FALLBACK_DURATION_MS

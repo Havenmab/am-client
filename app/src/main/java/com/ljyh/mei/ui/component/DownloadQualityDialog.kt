@@ -8,7 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.ljyh.mei.R
-import com.ljyh.mei.constants.DownloadQuality
+import com.ljyh.mei.constants.AudioQuality
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButton
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
 import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
@@ -17,7 +17,7 @@ import io.github.neoruaa.glasmio.ui.GlasmioListRow
 
 @Composable
 fun DownloadConfirmDialog(
-    currentQuality: DownloadQuality,
+    currentQuality: AudioQuality,
     downloadPath: String,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
@@ -33,8 +33,8 @@ fun DownloadConfirmDialog(
         GlasmioGroupedList {
             GlasmioListRow(
                 title = stringResource(R.string.download_current_quality),
-                subtitle = currentQuality.description,
-                detail = currentQuality.label,
+                subtitle = stringResource(currentQuality.detailRes),
+                detail = stringResource(currentQuality.labelRes),
                 showTopSeparator = false,
             )
             GlasmioListRow(

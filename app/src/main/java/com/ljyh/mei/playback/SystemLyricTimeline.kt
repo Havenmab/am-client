@@ -22,8 +22,10 @@ internal fun MediaMetadata.toSystemLyricSong(song: LyricSong?): Song {
             ?: lines.getOrNull(index + 1)?.begin?.takeIf { it > begin }
             ?: duration.takeIf { it > begin }
             ?: (begin + 3_000L)
+        // A line-timed song has no word times; inventing one-millisecond words for it would only
+        // make every consumer announce a word that never moves.
         val words = line.main.tokens.mapNotNull { token ->
-            if (token.text.isEmpty()) return@mapNotNull null
+            if (token.text.isEmpty() || !token.isTimed) return@mapNotNull null
             val wordBegin = token.begin.coerceIn(begin, end - 1L)
             val wordEnd = token.end.coerceIn(wordBegin + 1L, end)
             LyricWord(
