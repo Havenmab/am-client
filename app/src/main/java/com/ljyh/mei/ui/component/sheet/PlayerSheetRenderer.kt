@@ -127,6 +127,13 @@ internal class PlayerSheetLayers(
     private val motionPath = PlayerSheetMotionPath(state.isExpanded)
     var coverSwipeEnabled by mutableStateOf(false)
     var metadataSwipeActive by mutableStateOf(false)
+
+    /**
+     * True while a finger rests on the lyrics view. The lyrics scroll themselves, and an embedded
+     * view hands its drag to a Compose gesture that claims it, so the player's own drag has to stand
+     * back or it would collapse the player instead of letting the lyrics move.
+     */
+    @Volatile var lyricsGestureActive: Boolean = false
     private var hostDensity by mutableStateOf(1f)
     private var closingDrag by mutableStateOf(false)
     private val release = PlayerSheetRelease()
@@ -609,8 +616,11 @@ private fun Modifier.sheetGestures(
                     layers.targetArtworkClipBounds, layers.targetArtworkOpacity,
                 )) return@awaitEachGesture
             val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ ->
-                if (!layers.metadataSwipeActive && !layers.isTransitioning) change.consume()
+                if (!layers.metadataSwipeActive && !layers.isTransitioning && !layers.lyricsGestureActive) {
+                    change.consume()
+                }
             } ?: return@awaitEachGesture
+            if (layers.lyricsGestureActive) return@awaitEachGesture
             val metadata = connection.mediaMetadata.value ?: return@awaitEachGesture
             val width = layers.targetArtwork.width.roundToInt().coerceAtLeast(1)
             val tracker = VelocityTracker()
@@ -658,11 +668,13 @@ private fun Modifier.sheetGestures(
         val start = awaitVerticalTouchSlopOrCancellation(down.id) { change, overSlop ->
             // A horizontal child keeps events available to native glass feedback.
             // Claim vertical slop only while the sheet still owns this gesture.
-            if (!layers.metadataSwipeActive && !layers.isTransitioning) {
+            if (!layers.metadataSwipeActive && !layers.isTransitioning && !layers.lyricsGestureActive) {
                 firstDelta = overSlop
                 change.consume()
             }
         } ?: return@awaitEachGesture
+        // The finger went down on the lyrics: they scroll, the player stays where it is.
+        if (layers.lyricsGestureActive) return@awaitEachGesture
         val tracker = VelocityTracker()
         tracker.addPointerInputChange(start)
         layers.prepareTransition()

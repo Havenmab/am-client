@@ -310,6 +310,12 @@ fun AppleMusicPlayer(
         )
         val recoveredControlSpace = if (isCompactControls) 0f else (defaultControlGap - controlGap) * 2f
         val measuredControlsHeight = baselineControlsHeight - recoveredControlSpace
+        // The lyrics give way as the controls slide in and take the space back when they leave.
+        val lyricBottomObstruction by animateFloatAsState(
+            if (stateContainer.controlsVisible) measuredControlsHeight else 0f,
+            spring(stiffness = Spring.StiffnessMediumLow),
+            label = "LyricBottomObstruction",
+        )
         val albumTop = appleMusicAlbumInfoTop(
             maxHeightPx, measuredControlsHeight, albumInformationHeight,
             with(density) { AppleMusicDimensions.albumInfoBottomGap.toPx() }, topSafeArea,
@@ -617,7 +623,7 @@ fun AppleMusicPlayer(
                                     seekPreviewMs = stateContainer.seekPreviewMs,
                                     // The controls cover the bottom of the lyrics only while they are
                                     // shown; hidden, the lyrics run to the bottom of the screen.
-                                    bottomObstructionPx = if (stateContainer.controlsVisible) measuredControlsHeight else 0f,
+                                    bottomObstructionPx = lyricBottomObstruction,
                                     typography = LyricTypography(
                                         leftContentInsetDp = AppleMusicDimensions.lyricTextInset.value,
                                         rightContentInsetDp = AppleMusicDimensions.lyricTextInset.value,

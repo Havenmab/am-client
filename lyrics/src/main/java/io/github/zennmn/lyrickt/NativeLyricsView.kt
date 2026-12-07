@@ -65,6 +65,9 @@ open class NativeLyricsView @JvmOverloads constructor(
          */
         private const val RESUME_FOLLOW_IDLE_MS = 5_000L
 
+        /** How far above a covered bottom edge the rows fade out. */
+        private const val BOTTOM_FADE_HEIGHT_DP = 64f
+
         /** Aligns voices and compiles the timeline without measuring a view or accessing the UI thread. */
         fun prepareSong(song: LyricSong): PreparedSong =
             traced("LyricKt.prepare") { prepareDisplayedSong(displayedSong(song)) }
@@ -253,6 +256,8 @@ open class NativeLyricsView @JvmOverloads constructor(
     private var frameWork: MutableFrameWorkCounters? = null
     private val verticalFade = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
     private val horizontalFade = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
+    private val bottomFade = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
+    private var bottomFadeShaderHeight = -1f
     private var blurRenderCache: BlurRenderCache? = null
     private val animateFrame = Runnable { framePosted = false; updateFrame() }
     private val expireClickPreview = Runnable {
@@ -1339,21 +1344,44 @@ open class NativeLyricsView @JvmOverloads constructor(
     }
 
     private fun dispatchDrawBody(canvas: Canvas, bottom: Float) {
-        if (verticalFade.shader == null || !fadeOverlapsVisibleContent()) {
+        val fade = bottomFadeHeight(bottom)
+        val topFade = verticalFade.shader != null && fadeOverlapsVisibleContent()
+        if (!topFade && fade <= 0f) {
             drawRowsAndDots(canvas)
             return
         }
         frameWork?.let { it.fadeLayers++ }
         val layer = canvas.saveLayer(0f, 0f, width.toFloat(), bottom, null)
         drawRowsAndDots(canvas)
-        if (horizontalFadeWidth > 0f) {
-            canvas.drawRect(0f, 0f, horizontalFadeWidth, bottom, horizontalFade)
-            canvas.drawRect(width - horizontalFadeWidth, 0f, width.toFloat(), bottom, horizontalFade)
-        } else {
-            canvas.drawRect(0f, 0f, width.toFloat(), topFadeEnd, verticalFade)
+        if (topFade) {
+            if (horizontalFadeWidth > 0f) {
+                canvas.drawRect(0f, 0f, horizontalFadeWidth, bottom, horizontalFade)
+                canvas.drawRect(width - horizontalFadeWidth, 0f, width.toFloat(), bottom, horizontalFade)
+            } else {
+                canvas.drawRect(0f, 0f, width.toFloat(), topFadeEnd, verticalFade)
+            }
+        }
+        if (fade > 0f) {
+            // The rows end where a host overlay begins; fading them out there reads as a soft edge
+            // instead of a cut.
+            if (bottomFadeShaderHeight != fade) {
+                bottomFade.shader = LinearGradient(
+                    0f, 0f, 0f, fade,
+                    intArrayOf(Color.BLACK, Color.TRANSPARENT), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP,
+                )
+                bottomFadeShaderHeight = fade
+            }
+            val moved = canvas.save()
+            canvas.translate(0f, bottom - fade)
+            canvas.drawRect(0f, 0f, width.toFloat(), fade, bottomFade)
+            canvas.restoreToCount(moved)
         }
         canvas.restoreToCount(layer)
     }
+
+    /** How tall the fade above the covered bottom edge is; nothing is covered while the host says so. */
+    private fun bottomFadeHeight(bottom: Float): Float =
+        if (bottomObstruction <= 0f) 0f else minOf(dp(BOTTOM_FADE_HEIGHT_DP).toFloat(), bottom * .2f)
 
     private fun drawRowsAndDots(canvas: Canvas) {
         super.dispatchDraw(canvas)

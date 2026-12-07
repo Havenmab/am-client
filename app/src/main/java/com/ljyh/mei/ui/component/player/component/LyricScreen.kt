@@ -180,31 +180,39 @@ fun LyricScreen(
 
     val currentTapContainer by rememberUpdatedState(controlsTapContainer)
     val currentControlsHeightPx by rememberUpdatedState(controlsHeightPx)
+    val sheetLayers = LocalPlayerSheet.current
     val controlsGesture = if (active && onToggleControls != null) {
-        Modifier.pointerInput(controlsVisible, onToggleControls) {
+        Modifier.pointerInput(controlsVisible, onToggleControls, sheetLayers) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                val container = currentTapContainer()?.takeIf { it.isAttached } ?: return@awaitEachGesture
-                val host = hostCoordinates?.takeIf { it.isAttached } ?: return@awaitEachGesture
-                val downY = container.localPositionOf(host, down.position).y
-                val tapAreaTop = (container.size.height - currentControlsHeightPx).coerceAtLeast(0f)
-                val inControlsArea = downY >= tapAreaTop
-                var moved = false
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val change = event.changes.singleOrNull() ?: break
-                    if (change.id != down.id) break
-                    // A drag belongs to the lyrics: it scrolls them to show the surrounding lines and
-                    // never shows or hides the controls. Only a tap on the controls area toggles them.
-                    if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
-                    val held = change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis
-                    if (change.changedToUpIgnoreConsumed()) {
-                        if (inControlsArea && !moved && !held && !change.isConsumed) {
-                            onToggleControls(!controlsVisible)
+                // From here until the finger lifts the gesture belongs to the lyrics. The player's
+                // sheet watches this and leaves the drag alone instead of collapsing itself.
+                sheetLayers?.lyricsGestureActive = true
+                try {
+                    val container = currentTapContainer()?.takeIf { it.isAttached } ?: return@awaitEachGesture
+                    val host = hostCoordinates?.takeIf { it.isAttached } ?: return@awaitEachGesture
+                    val downY = container.localPositionOf(host, down.position).y
+                    val tapAreaTop = (container.size.height - currentControlsHeightPx).coerceAtLeast(0f)
+                    val inControlsArea = downY >= tapAreaTop
+                    var moved = false
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.singleOrNull() ?: break
+                        if (change.id != down.id) break
+                        // A drag scrolls the lyrics to show the surrounding lines and never shows or
+                        // hides the controls. Only a tap on the controls area toggles them.
+                        if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
+                        val held = change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis
+                        if (change.changedToUpIgnoreConsumed()) {
+                            if (inControlsArea && !moved && !held && !change.isConsumed) {
+                                onToggleControls(!controlsVisible)
+                            }
+                            break
                         }
-                        break
+                        if (held && !moved) break
                     }
-                    if (held && !moved) break
+                } finally {
+                    sheetLayers?.lyricsGestureActive = false
                 }
             }
         }
