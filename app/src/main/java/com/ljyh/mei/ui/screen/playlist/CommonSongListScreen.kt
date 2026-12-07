@@ -186,6 +186,12 @@ fun SongListDetailScreen(
             cancelLabel = "关闭搜索",
         )
     }
+    // A phone page is tall, so it takes the tall clip; a tablet page is square and takes the square one.
+    val tallMotion = !device.isLandscape && !device.isTablet
+    val motion = uiData.motion
+    val motionUrl = motion?.let { if (tallMotion) it.tallUrl ?: it.squareUrl else it.squareUrl ?: it.tallUrl }
+    // A moving cover tints the page from its own colour, read from the clip.
+    var motionColor by remember(motionUrl) { mutableStateOf<Color?>(null) }
     val coverStyle by rememberEnumPreference(PlaylistCoverStyleKey, PlaylistCoverStyle.Combination)
     val backgroundCover =
         if (useCoverBackground) {
@@ -202,12 +208,6 @@ fun SongListDetailScreen(
             ownerKey = artwork,
             motionColor = motionColor,
         )
-    // A phone page is tall, so it takes the tall clip; a tablet page is square and takes the square one.
-    val tallMotion = !device.isLandscape && !device.isTablet
-    val motion = uiData.motion
-    val motionUrl = motion?.let { if (tallMotion) it.tallUrl ?: it.squareUrl else it.squareUrl ?: it.tallUrl }
-    // A moving cover tints the page from its own bottom edge, which is what meets the content below it.
-    var motionColor by remember(motionUrl) { mutableStateOf<Color?>(null) }
     val headerBackdropBrush = rememberUpdatedState(coverBackground.brush)
     val headerBackdrop =
         if (useCoverBackground) {
