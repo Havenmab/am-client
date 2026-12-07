@@ -1652,8 +1652,13 @@ class MusicService : MediaLibraryService(),
             fun appleTrackAt(offset: Int): Pair<String, String>? = (index + offset)
                 .takeIf { it in 0 until player.mediaItemCount }
                 ?.let { player.getMediaItemAt(it)?.mediaId }
-                ?.let { mediaId -> TrackRefCodec.decode(mediaId)?.let { mediaId to it } }
-                ?.takeIf { (_, ref) -> ref.providerId == ProviderIds.APPLE_MUSIC && ref.trackId.all { it in '0'..'9' } }
+                ?.let { mediaId ->
+                    TrackRefCodec.decode(mediaId)
+                        ?.takeIf { ref ->
+                            ref.providerId == ProviderIds.APPLE_MUSIC && ref.trackId.all { it in '0'..'9' }
+                        }
+                        ?.let { ref -> mediaId to ref.trackId }
+                }
             // A track whose request was stepped down after a decode failure is not prefetched in a
             // rendition it will not play; it is fetched when the player asks for it.
             fun inWindow(offset: Int): String? = appleTrackAt(offset)
