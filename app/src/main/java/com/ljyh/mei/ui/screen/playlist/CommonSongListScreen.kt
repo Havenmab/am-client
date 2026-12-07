@@ -203,6 +203,7 @@ fun SongListDetailScreen(
         )
     // A phone page is tall, so it takes the tall clip; a tablet page is square and takes the square one.
     val tallMotion = !device.isLandscape && !device.isTablet
+    val motion = uiData.motion
     val motionUrl = motion?.let { if (tallMotion) it.tallUrl ?: it.squareUrl else it.squareUrl ?: it.tallUrl }
     val headerBackdropBrush = rememberUpdatedState(coverBackground.brush)
     val headerBackdrop =
