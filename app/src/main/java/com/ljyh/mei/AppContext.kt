@@ -4,6 +4,9 @@ import android.app.Application
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
+import coil3.map.Mapper
+import coil3.request.Options
+import coil3.size.pxOrElse
 import coil3.disk.DiskCache
 import coil3.disk.directory
 import coil3.memory.MemoryCache
@@ -33,6 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import javax.inject.Inject
+import kotlin.math.roundToInt
 import timber.log.Timber
 
 @HiltAndroidApp
@@ -101,6 +105,7 @@ class AppContext : Application(), SingletonImageLoader.Factory {
 
         return ImageLoader.Builder(this)
             .crossfade(true)
+            .components { add(AppleArtworkSizeMapper) }
             .memoryCache {
                 MemoryCache.Builder()
                     .maxSizePercent(this, 0.1)

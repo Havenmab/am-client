@@ -1,6 +1,7 @@
 package com.ljyh.mei.ui.screen.playlist.component
 
 import com.ljyh.mei.ui.component.MeiloXProgressIndicator
+import com.ljyh.mei.ui.component.MotionArtwork
 import com.ljyh.mei.ui.component.home.homeArtworkBorder
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -106,6 +107,10 @@ fun PlaylistHeader(
     copyTitle: Boolean = false,
     titleModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
+    /** A moving clip to draw over the still cover; null keeps the cover still. */
+    motionUrl: String? = null,
+    /** The clip is the tall one, so the cover takes its shape. */
+    tallMotion: Boolean = false,
 ) {
     val colors = LocalGlassColors.current
     val actionHeight = if (horizontal) 54.dp else 44.dp
@@ -162,6 +167,8 @@ fun PlaylistHeader(
                     else -> null
                 },
                 isLoading = isLoading,
+                motionUrl = motionUrl,
+                tallMotion = tallMotion,
             )
         }
         val information: @Composable () -> Unit = {
@@ -456,6 +463,8 @@ private fun PlaylistCover(
     coverList: List<String>,
     size: Dp? = null,
     isLoading: Boolean = false,
+    motionUrl: String? = null,
+    tallMotion: Boolean = false,
 ) {
     val shape = ContinuousRoundedRectangle(if (portrait) 12.dp else 14.dp)
     androidx.compose.foundation.layout.Box(
@@ -465,7 +474,7 @@ private fun PlaylistCover(
                     if (size != null) Modifier.width(size)
                     else Modifier.fillMaxWidth(if (portrait) 0.8f else 0.68f).widthIn(max = 300.dp)
                 )
-                .aspectRatio(1f)
+                .aspectRatio(if (tallMotion && motionUrl != null) 3f / 4f else 1f)
                 .dropShadow(
                     shape = shape,
                     shadow =
@@ -517,6 +526,8 @@ private fun PlaylistCover(
                     }
                 }
             }
+        // The still cover stays underneath until the first frame of the clip is drawn.
+        MotionArtwork(motionUrl, Modifier.matchParentSize())
     }
 }
 

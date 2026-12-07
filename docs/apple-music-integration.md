@@ -326,7 +326,14 @@ interface AppleMusicSession {
 - **流 URI 里的音质名要百分号编码**（`Uri.encode`）：`Uri.getQueryParameter` 会把裸的 `+` 读成空格，`hires+atmos` 变成 `hires atmos` 后引擎按「不带空间音频」解析，播放器和窗口预取于是打开两份不同的呈现；两者在流缓存里落到同一个目录（变体名清洗后都是 `hires_atmos`），互相覆盖分片文件，ALAC 解到一半报 `ALAC decode failed (code=-3)`。
 - **解码失败要降一档**：解码器拒绝某个呈现后，宿主把该曲目的请求降一级（Atmos → 同档立体声 → 无损 → 高质量），并丢弃旧请求的准备结果；`AppleMusicProvider.resolve` 只认按请求名准备好的资源，不再拿别的音质的资源顶替。准备还在进行时 `resolve` 继续等（上限 15 s），由解析器自己的超时决定重试，而不是提前判「无音源」跳歌。
 
-### 7.13 歌词翻译与发音（2026-12-07 实测）
+### 7.13 封面清晰度与动态封面（2026-12-07）
+
+- **清晰度**：模型里的封面地址在映射时写死成 300 px（当时为列表省流量），播放器页的 `size1600()` 只对网易云地址生效，所以大封面全是放大的 300 px。现在 `AppleArtworkSizeMapper`（Coil mapper）按每个图片请求实测的显示尺寸改写地址里的 `WxH`，列表不取大图，大封面按需取大。
+- **动态封面**：`attributes.editorialVideo` 给两套 HLS（不加密、无需登录、约 8 秒）：`motionTallVideo3x4` / `motionDetailTall`（3:4）和 `motionSquareVideo1x1` / `motionDetailSquare`（1:1）。专辑和歌单请求带 `extend=editorialVideo`；歌曲只带专辑 id，播放器用 `AppleMotionArtworkResolver` 按专辑 id 查一次并记住结果。
+- **用在哪里**：专辑/歌单详情页——手机用竖版并把封面变成 3:4，平板用方版；播放器——手机竖屏用竖版（封面 3:4），其余布局用方版。播放组件是 `MotionArtwork`（ExoPlayer + TextureView，静音循环，首帧淡入，居中裁切，退后台暂停，离开即释放），首页精选卡片原有的 `SourceFeedMotionCover` 保持不变。
+- **多彩页面背景**：背景色仍然从静态封面提取（`rememberCoverBackground`），动态封面只是盖在静态封面之上，所以取色路径不变，不会因为换成视频而失效。
+
+### 7.14 歌词翻译与发音（2026-12-07 实测）
 
 - 只有 `syllable-lyrics` 支持本地化：`?l=<语言>&l[lyrics]=<语言>&l[script]=ja-Latn&l[script]=ko-Latn&l[script]=zh-Latn&extend=ttmlLocalizations`，返回 `attributes.ttmlLocalizations`——同一份逐词 TTML，元数据里多了 `<translations><translation type="subtitle|replacement" xml:lang="…"><text for="L…">`（逐行翻译）和 `<transliterations><transliteration xml:lang="ja-Latn|ko-Latn|zh-Latn-pinyin"><text for="L…"><span …>`（逐词发音）。
 - `l[lyrics]` 用设备语言（中文按地区分 `zh-Hans-CN` / `zh-Hant-TW`），`l[script]` 必须写成 `语言-文字`（四位文字码），一次可以给多个；苹果只回歌曲实际语言的那一个。`/lyrics`（逐行）不支持 `ttmlLocalizations`，`l=zh-CN` 这种写法也拿不到翻译——参数名是 `l[lyrics]`。

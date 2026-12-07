@@ -249,6 +249,14 @@ class MusicService : MediaLibraryService(),
     @Inject
     lateinit var appleAudioAnalysis: com.ljyh.mei.source.apple.web.AppleMusicAudioAnalysisSource
 
+    /** Looks up the moving clips of the playing track's album cover. */
+    @Inject
+    lateinit var motionArtworkResolver: com.ljyh.mei.source.apple.web.AppleMotionArtworkResolver
+
+    /** The moving clips of the playing track's cover, once they have been looked up. */
+    val currentMotionArtwork = MutableStateFlow<com.ljyh.mei.source.api.SourceMotionArtwork?>(null)
+    private var motionArtworkAlbumId: String? = null
+
     private val playbackFailures = PlaybackFailureTracker()
     private var failureProgressJob: Job? = null
     private var sourceRecoveryJob: Job? = null
@@ -1091,6 +1099,7 @@ class MusicService : MediaLibraryService(),
         }
         if (events.containsAny(EVENT_TIMELINE_CHANGED, EVENT_POSITION_DISCONTINUITY)) {
             currentMediaMetadata.value = player.currentMetadata
+            resolveMotionArtwork(player.currentMetadata)
         }
         if (events.containsAny(
                 EVENT_TIMELINE_CHANGED,
@@ -1645,6 +1654,19 @@ class MusicService : MediaLibraryService(),
      * Declares the current, next and previous Apple Music tracks to the engine's stream cache, so the
      * player's own open finds the playlist, the keys and the first segment already there.
      */
+    /** The cover's moving clips come from the album, which a song only names. */
+    private fun resolveMotionArtwork(metadata: MediaMetadata?) {
+        val album = metadata?.album?.ref?.takeIf { it.providerId == ProviderIds.APPLE_MUSIC }
+        // A timeline change reports the same album again; the clips already looked up stay on screen.
+        if (album?.albumId == motionArtworkAlbumId) return
+        motionArtworkAlbumId = album?.albumId
+        currentMotionArtwork.value = null
+        if (album == null) return
+        scope.launch {
+            currentMotionArtwork.value = motionArtworkResolver.resolve(album.albumId)
+        }
+    }
+
     private fun prepareAppleStreamWindow() {
         scope.launch {
             val chosen = chosenQualityRequest()
@@ -2064,6 +2086,7 @@ class MusicService : MediaLibraryService(),
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         if (isRefreshingPlaybackSource) return
         mediaItem?.metadata?.let { mediaUriProvider.rememberTrack(it, mediaItem.mediaId) }
+        resolveMotionArtwork(mediaItem?.metadata)
         startFullTrackPreparation(mediaItem)
         playbackFailures.onMediaItemTransition(mediaItem?.queueEntryId ?: mediaItem?.mediaId, reason)
         if (mediaItem?.mediaId != qualityMediaId) resetCurrentQualityState(mediaItem?.mediaId)

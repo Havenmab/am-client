@@ -3,6 +3,7 @@ package com.ljyh.mei.source.apple.web
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import com.ljyh.mei.source.api.SourceMotionArtwork
 
 /**
  * Tolerant readers for amp-api payloads.
@@ -103,6 +104,20 @@ internal fun artworkTemplate(url: String?, edgePx: Int = DEFAULT_ARTWORK_EDGE): 
     val edge = edgePx.coerceIn(MIN_ARTWORK_EDGE, MAX_ARTWORK_EDGE).toString()
     return template.replace("{w}", edge).replace("{h}", edge).replace("{f}", "jpg")
 }
+
+/**
+ * The editorial motion clips of a cover, read from a resource's `attributes.editorialVideo`. Apple
+ * publishes the same clip under two names for each shape; the tall 3:4 one and the square one are
+ * what a page uses by its size.
+ */
+internal fun JsonObject?.motionArtwork(): SourceMotionArtwork? {
+    val video = this?.child("editorialVideo") ?: return null
+    val tall = (video.child("motionTallVideo3x4") ?: video.child("motionDetailTall")).motionClip()
+    val square = (video.child("motionSquareVideo1x1") ?: video.child("motionDetailSquare")).motionClip()
+    return SourceMotionArtwork(tall, square).takeUnless(SourceMotionArtwork::isEmpty)
+}
+
+private fun JsonObject?.motionClip(): String? = this?.text("video")?.takeIf { it.startsWith("https://") }
 
 /** Callers pass a resource's `attributes` object, which carries `artwork` directly. */
 internal fun JsonObject?.artworkUrl(edgePx: Int = DEFAULT_ARTWORK_EDGE): String =

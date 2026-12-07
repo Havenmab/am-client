@@ -145,7 +145,8 @@ class AppleMusicCatalogApi @Inject constructor(
 
     private suspend fun catalogAlbum(id: String): JsonObject {
         val storefront = http.storefront()
-        return single(http.get("/v1/catalog/$storefront/albums/$id", mapOf("include" to "tracks,artists")))
+        return single(http.get("/v1/catalog/$storefront/albums/$id",
+            mapOf("include" to "tracks,artists", "extend" to "editorialVideo")))
     }
 
     suspend fun artist(ref: ArtistRef): SourceArtistInfo {
@@ -176,7 +177,7 @@ class AppleMusicCatalogApi @Inject constructor(
             return mapper.playlist(row)?.copy(ref = ref) ?: throw unmappable("playlist")
         }
         val storefront = http.storefront()
-        val body = http.get("/v1/catalog/$storefront/playlists/$id")
+        val body = http.get("/v1/catalog/$storefront/playlists/$id", mapOf("extend" to "editorialVideo"))
         return mapper.playlist(single(body)) ?: throw unmappable("playlist")
     }
 

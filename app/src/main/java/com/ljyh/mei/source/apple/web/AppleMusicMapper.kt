@@ -60,6 +60,7 @@ class AppleMusicMapper @Inject constructor() {
             trackCount = attributes.integerNumber("trackCount") ?: resource.relationshipTotal("tracks") ?: 0,
             description = attributes.child("editorialNotes").text("standard"),
             publishedAtMs = releaseDateEpochMs(attributes.text("releaseDate")),
+            motion = attributes.motionArtwork(),
         )
     }
 
@@ -91,6 +92,7 @@ class AppleMusicMapper @Inject constructor() {
             creatorName = attributes.text("curatorName").orEmpty(),
             trackCount = attributes.integerNumber("trackCount") ?: resource.relationshipTotal("tracks") ?: 0,
             description = attributes.child("description").text("standard"),
+            motion = attributes.motionArtwork(),
         )
     }
 

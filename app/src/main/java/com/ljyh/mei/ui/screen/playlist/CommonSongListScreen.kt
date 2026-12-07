@@ -1,5 +1,6 @@
 package com.ljyh.mei.ui.screen.playlist
 
+import com.ljyh.mei.source.api.SourceMotionArtwork
 import com.ljyh.mei.ui.component.item.TrackMenuAnchorState
 import com.ljyh.mei.ui.component.item.trackPressViewport
 import androidx.compose.foundation.background
@@ -101,6 +102,8 @@ data class SongListDetailData(
     val tracks: List<MediaMetadata> = emptyList(),
     val playCount: Long? = null,
     val isSubscribed: Boolean = false,
+    /** The moving clips of the cover, when the source published any. */
+    val motion: SourceMotionArtwork? = null,
 )
 
 @dagger.hilt.android.lifecycle.HiltViewModel
@@ -198,6 +201,9 @@ fun SongListDetailScreen(
             getOrExtractColor = artwork::getOrExtractColor,
             ownerKey = artwork,
         )
+    // A phone page is tall, so it takes the tall clip; a tablet page is square and takes the square one.
+    val tallMotion = !device.isLandscape && !device.isTablet
+    val motionUrl = motion?.let { if (tallMotion) it.tallUrl ?: it.squareUrl else it.squareUrl ?: it.tallUrl }
     val headerBackdropBrush = rememberUpdatedState(coverBackground.brush)
     val headerBackdrop =
         if (useCoverBackground) {
@@ -243,6 +249,8 @@ fun SongListDetailScreen(
                         topPadding = if (!device.isLandscape) 12.dp else if (adaptiveLandscape && landscapeLayout == SongListLandscapeLayout.Split) 0.dp else 16.dp,
                         portrait = !device.isLandscape,
                         playlistPortrait = usePlaylistPortraitHeader && !device.isLandscape,
+                        motionUrl = motionUrl,
+                        tallMotion = tallMotion && motion?.tallUrl != null,
                     )
                 }
                 if (isLoading) {

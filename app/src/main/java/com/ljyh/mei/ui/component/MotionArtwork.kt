@@ -1,0 +1,108 @@
+package com.ljyh.mei.ui.component
+
+import android.graphics.Matrix
+import android.view.TextureView
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.exoplayer.ExoPlayer
+import kotlin.math.max
+
+/**
+ * A moving cover: a muted, looping clip drawn over the still artwork.
+ *
+ * The still artwork stays underneath until the first frame is drawn, so the cover never flashes black.
+ * The clip is drawn into a TextureView (a SurfaceView would be composited above everything the page
+ * draws over it) and is centre-cropped to the space it is given, whatever shape that is. The player
+ * is released the moment the composable leaves, and pauses while the app is in the background.
+ */
+@Composable
+fun MotionArtwork(url: String?, modifier: Modifier = Modifier) {
+    if (url.isNullOrBlank()) return
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val player = remember(url) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).build())
+            repeatMode = Player.REPEAT_MODE_ALL
+            // The clip is decoration: it never takes audio focus and never makes a sound.
+            volume = 0f
+            playWhenReady = true
+            prepare()
+        }
+    }
+    var rendered by remember(url) { mutableStateOf(false) }
+    val videoSize = remember(url) { mutableStateOf(IntSize.Zero) }
+    DisposableEffect(player, lifecycleOwner) {
+        val listener = object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                rendered = true
+            }
+
+            override fun onVideoSizeChanged(size: VideoSize) {
+                videoSize.value = IntSize(size.width, size.height)
+            }
+        }
+        player.addListener(listener)
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> player.pause()
+                Lifecycle.Event.ON_RESUME -> player.play()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            player.removeListener(listener)
+            player.release()
+        }
+    }
+    AndroidView(
+        factory = { viewContext ->
+            TextureView(viewContext).also { view ->
+                player.setVideoTextureView(view)
+                view.addOnLayoutChangeListener { changed, _, _, _, _, _, _, _, _ ->
+                    centerCrop(changed as TextureView, videoSize.value)
+                }
+            }
+        },
+        update = { view -> centerCrop(view, videoSize.value) },
+        onRelease = { player.clearVideoTextureView(it) },
+        modifier = modifier.alpha(if (rendered) 1f else 0f),
+    )
+}
+
+/**
+ * A TextureView stretches its video to its own bounds; this scales that stretched picture about the
+ * centre so the video's own proportions are kept and the space is filled.
+ */
+private fun centerCrop(view: TextureView, video: IntSize) {
+    val viewWidth = view.width.toFloat()
+    val viewHeight = view.height.toFloat()
+    if (viewWidth <= 0f || viewHeight <= 0f || video.width <= 0 || video.height <= 0) return
+    val scale = max(viewWidth / video.width, viewHeight / video.height)
+    view.setTransform(Matrix().apply {
+        setScale(
+            scale * video.width / viewWidth,
+            scale * video.height / viewHeight,
+            viewWidth / 2f,
+            viewHeight / 2f,
+        )
+    })
+}

@@ -1,6 +1,7 @@
 package com.ljyh.mei.ui.component.player.component.applemusic
 
 import androidx.annotation.OptIn
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -48,7 +49,9 @@ import com.ljyh.mei.constants.OriginalCoverKey
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.playback.PlayerConnection
 import com.ljyh.mei.source.api.TrackRef
+import com.ljyh.mei.ui.component.MotionArtwork
 import com.ljyh.mei.ui.component.player.PlayerArtworkTransition
+import com.ljyh.mei.ui.component.utils.rememberDeviceInfo
 import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
 import com.ljyh.mei.ui.component.sheet.playerArtwork
 import com.ljyh.mei.utils.image.saveImageToGallery
@@ -80,6 +83,12 @@ fun Cover(
         defaultValue = false
     )
 
+    // A phone shows the tall clip in a tall frame; every other layout is square and takes the square clip.
+    val motion by playerConnection.service.currentMotionArtwork.collectAsStateWithLifecycle()
+    val device = rememberDeviceInfo()
+    val tallMotion = !device.isLandscape && !device.isTablet && motion?.tallUrl != null
+    val motionUrl = motion?.let { if (tallMotion) it.tallUrl else it.squareUrl ?: it.tallUrl }
+
     val coverShape = ContinuousRoundedRectangle(12.dp)
     val animatedCoverScale by rememberAppleMusicPlaybackScale(isPlaying, sheetExpanded, pausedScale)
     val coverScale = rememberUpdatedState(
@@ -103,7 +112,7 @@ fun Cover(
                 backgroundColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                 playbackScale = { coverScale.value },
             ).fillMaxSize()
-                .aspectRatio(1f)
+                .aspectRatio(if (tallMotion) 3f / 4f else 1f)
                 .shadow(12.dp, coverShape)
                 .pointerInput(onClick != null) {
                     detectTapGestures(
@@ -135,6 +144,8 @@ fun Cover(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+            // The still cover stays underneath until the first frame of the clip is drawn.
+            MotionArtwork(motionUrl, Modifier.fillMaxSize())
         }
 
         if (showFullImage) {

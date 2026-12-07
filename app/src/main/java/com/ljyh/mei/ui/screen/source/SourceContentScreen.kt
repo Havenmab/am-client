@@ -199,6 +199,13 @@ internal fun LazyListScope.sourceContentItems(
     }
 }
 
+/** The moving clips of a page's cover, when the source published any. */
+internal fun sourceItemMotion(item: SourceItem): SourceMotionArtwork? = when (item) {
+    is SourceItem.AlbumItem -> item.album.motion
+    is SourceItem.PlaylistItem -> item.playlist.motion
+    else -> null
+}
+
 internal fun sourceItemSubtitle(item: SourceItem): String = when (item) {
     is SourceItem.TrackItem -> item.track.artists.joinToString(" / ") { it.name }
     is SourceItem.PlaylistItem -> item.playlist.creatorName
@@ -481,7 +488,8 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
         SongListDetailScreen(
             uiData = SongListDetailData(title = title, count = count,
                 cover = state.artworkUrl, creatorName = state.detail?.let(::sourceItemSubtitle).orEmpty(),
-                tracks = displayedMetadata, isSubscribed = saved == true, playCount = playlist?.playCount),
+                tracks = displayedMetadata, isSubscribed = saved == true, playCount = playlist?.playCount,
+                motion = state.detail?.let(::sourceItemMotion)),
             isLoading = state.loading && state.detail == null,
             onPlayAll = {
                 val selectedQuery = query

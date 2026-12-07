@@ -15,6 +15,14 @@ val ContentRef.type: ContentType get() = when (this) {
     is PlaylistRef -> ContentType.PLAYLIST
 }
 
+/**
+ * The moving clips a cover can come with: a tall 3:4 one for a phone-sized page and a square one for a
+ * tablet-sized page. Either may be missing; a source that publishes none has no motion cover.
+ */
+data class SourceMotionArtwork(val tallUrl: String? = null, val squareUrl: String? = null) {
+    val isEmpty: Boolean get() = tallUrl == null && squareUrl == null
+}
+
 data class SourcePlaylist(
     val ref: PlaylistRef,
     val title: String,
@@ -26,6 +34,7 @@ data class SourcePlaylist(
     val playCount: Long? = null,
     val subtitle: String? = null,
     val supportsComments: Boolean = false,
+    val motion: SourceMotionArtwork? = null,
 )
 
 data class SourceAlbumInfo(
@@ -37,6 +46,7 @@ data class SourceAlbumInfo(
     val description: String? = null,
     val publishedAtMs: Long? = null,
     val supportsComments: Boolean = false,
+    val motion: SourceMotionArtwork? = null,
 )
 
 data class SourceArtistInfo(
