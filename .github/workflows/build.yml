@@ -62,8 +62,10 @@ jobs:
       - name: Stage the Cadence engine libraries
         run: scripts/fetch-cadence-native.sh
 
+      # --build-cache: the local build cache lives in the Gradle User Home that setup-gradle saves, so
+      # modules nobody touched (Glasmio, lyrics, resources) come from it instead of compiling again.
       - name: Build debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon
+        run: ./gradlew :app:assembleDebug --no-daemon --build-cache
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
