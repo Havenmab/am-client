@@ -200,11 +200,14 @@ fun SongListDetailScreen(
             getCachedColor = artwork::getCachedColor,
             getOrExtractColor = artwork::getOrExtractColor,
             ownerKey = artwork,
+            motionColor = motionColor,
         )
     // A phone page is tall, so it takes the tall clip; a tablet page is square and takes the square one.
     val tallMotion = !device.isLandscape && !device.isTablet
     val motion = uiData.motion
     val motionUrl = motion?.let { if (tallMotion) it.tallUrl ?: it.squareUrl else it.squareUrl ?: it.tallUrl }
+    // A moving cover tints the page from its own bottom edge, which is what meets the content below it.
+    var motionColor by remember(motionUrl) { mutableStateOf<Color?>(null) }
     val headerBackdropBrush = rememberUpdatedState(coverBackground.brush)
     val headerBackdrop =
         if (useCoverBackground) {
@@ -252,6 +255,8 @@ fun SongListDetailScreen(
                         playlistPortrait = usePlaylistPortraitHeader && !device.isLandscape,
                         motionUrl = motionUrl,
                         tallMotion = tallMotion && motion?.tallUrl != null,
+                        onMotionColor = { motionColor = it },
+                        sampleMotionBottom = tallMotion && motion?.tallUrl != null,
                     )
                 }
                 if (isLoading) {

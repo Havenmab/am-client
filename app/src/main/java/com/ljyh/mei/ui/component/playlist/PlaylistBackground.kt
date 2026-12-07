@@ -42,6 +42,8 @@ fun rememberCoverBackground(
     getCachedColor: (String) -> Color?,
     getOrExtractColor: suspend (String) -> Color,
     ownerKey: Any? = Unit,
+    /** The colour a moving cover shows at its bottom edge; it wins over the still cover's own colour. */
+    motionColor: Color? = null,
 ): CoverBackground {
     val colors = LocalGlassColors.current
     val colorfulBackgrounds = LocalColorfulPageBackgrounds.current
@@ -69,13 +71,14 @@ fun rememberCoverBackground(
             // Keep the cached seed or the regular page background if extraction fails.
         }
     }
-    val targetBackground = remember(coverColor, colors.isDark, colors.groupedBackground) {
-        coverColor?.let {
+    val seedColor = motionColor ?: coverColor
+    val targetBackground = remember(seedColor, colors.isDark, colors.groupedBackground) {
+        seedColor?.let {
             ColorExtractionUtils.detailBackgroundColor(it, colors.isDark)
         } ?: colors.groupedBackground
     }
-    val targetBackgroundEnd = remember(targetBackground, coverColor) {
-        if (coverColor == null) targetBackground
+    val targetBackgroundEnd = remember(targetBackground, seedColor) {
+        if (seedColor == null) targetBackground
         else ColorExtractionUtils.detailBackgroundEndColor(targetBackground)
     }
     // Animate cached seeds from the neutral surface too; reset on theme changes.
@@ -101,7 +104,7 @@ fun rememberCoverBackground(
     val brush = remember(pageBackground, pageBackgroundEnd) {
         Brush.verticalGradient(listOf(pageBackground, pageBackgroundEnd))
     }
-    return CoverBackground(pageBackground, pageBackgroundEnd, brush, coverColor)
+    return CoverBackground(pageBackground, pageBackgroundEnd, brush, seedColor)
 }
 
 @Composable
