@@ -259,6 +259,7 @@ fun SongListDetailScreen(
                         playlistPortrait = usePlaylistPortraitHeader && !device.isLandscape,
                         motionUrl = motionUrl,
                         tallMotion = tallMotion && motion?.tallUrl != null,
+                        motionBackground = coverBackground.color.takeIf { motionColor != null },
                     )
                 }
                 if (isLoading) {

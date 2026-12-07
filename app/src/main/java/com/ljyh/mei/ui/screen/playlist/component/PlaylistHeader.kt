@@ -111,8 +111,12 @@ fun PlaylistHeader(
     motionUrl: String? = null,
     /** The clip is the tall one, so the cover takes its shape. */
     tallMotion: Boolean = false,
+    /** The page's own colour, which a full-bleed tall cover dissolves into at its lower edge. */
+    motionBackground: Color? = null,
 ) {
     val colors = LocalGlassColors.current
+    // A tall moving cover on a phone is a hero: full-bleed, titled on the cover, with no card around it.
+    val motionHero = !horizontal && tallMotion && motionUrl != null && motionBackground != null
     val actionHeight = if (horizontal) 54.dp else 44.dp
     val actionSpacing = if (portrait) 12.dp else if (horizontal) 16.dp else 14.dp
     val canScrollActions = horizontal || allowActionScroll
@@ -133,8 +137,8 @@ fun PlaylistHeader(
 
     BoxWithConstraints(
         modifier.fillMaxWidth()
-            .padding(horizontal = if (detailAction) 0.dp else 4.dp)
-            .padding(top = topPadding, bottom = when {
+            .padding(horizontal = if (detailAction || motionHero) 0.dp else 4.dp)
+            .padding(top = if (motionHero) 0.dp else topPadding, bottom = when {
                 horizontal -> 40.dp
                 playlistPortrait || (detailAction && !allowActionScroll) -> 24.dp
                 else -> 16.dp
@@ -157,7 +161,17 @@ fun PlaylistHeader(
             }
         } else preferredPlayWidth
         val coverContent: @Composable () -> Unit = {
-            PlaylistCover(
+            if (motionHero) {
+                MotionHeroCover(
+                    cover = cover,
+                    motionUrl = motionUrl!!,
+                    background = motionBackground!!,
+                    title = title,
+                    creator = creator,
+                    copyTitle = copyTitle,
+                    titleModifier = titleModifier,
+                )
+            } else PlaylistCover(
                 style = playlistCoverStyle,
                 portrait = portrait,
                 cover = cover,
@@ -171,17 +185,17 @@ fun PlaylistHeader(
                 tallMotion = tallMotion,
             )
         }
-        val information: @Composable () -> Unit = {
+        val information: @Composable (Boolean) -> Unit = { showTitle ->
             Column(
                 modifier =
-                    (if (horizontal) Modifier.heightIn(min = coverSize) else Modifier).testTag(
-                        "DetailHeaderInformation"
-                    ),
+                    (if (horizontal) Modifier.heightIn(min = coverSize) else Modifier)
+                        .then(if (motionHero) Modifier.padding(horizontal = 20.dp) else Modifier)
+                        .testTag("DetailHeaderInformation"),
                 horizontalAlignment =
                     if (horizontal) Alignment.Start else Alignment.CenterHorizontally,
                 verticalArrangement = if (horizontal) Arrangement.SpaceBetween else Arrangement.Top,
             ) {
-                Column(
+                if (showTitle) Column(
                     modifier = Modifier.padding(top = if (horizontal) coverSize * 0.30f else 0.dp),
                     horizontalAlignment =
                         if (horizontal) Alignment.Start else Alignment.CenterHorizontally,
@@ -392,12 +406,12 @@ fun PlaylistHeader(
                 horizontalArrangement = Arrangement.spacedBy(coverSpacing),
             ) {
                 coverContent()
-                Box(Modifier.weight(1f)) { information() }
+                Box(Modifier.weight(1f)) { information(true) }
             }
         } else {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 coverContent()
-                information()
+                information(!motionHero)
             }
         }
     }
@@ -451,6 +465,90 @@ private fun FlatDetailIconButton(
                 size = 23.dp,
                 weight = FontWeight.Medium,
             )
+        }
+    }
+}
+
+/**
+ * A tall moving cover as a hero: it spans the page, the title and the artist sit on its lower part in
+ * white, and its lower edge dissolves into the page's own colour so the clip has no visible bottom.
+ */
+@Composable
+private fun MotionHeroCover(
+    cover: String,
+    motionUrl: String,
+    background: Color,
+    title: String,
+    creator: String,
+    copyTitle: Boolean,
+    titleModifier: Modifier,
+) {
+    Box(
+        modifier = Modifier.fillMaxWidth().aspectRatio(3f / 4f),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        AsyncImage(
+            model = cover,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.matchParentSize(),
+        )
+        // The still cover stays underneath until the first frame of the clip is drawn.
+        MotionArtwork(motionUrl, Modifier.matchParentSize())
+        Box(
+            Modifier.matchParentSize().background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.74f to Color.Transparent,
+                    0.92f to background,
+                    1f to background,
+                )
+            )
+        )
+        Column(
+            modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 44.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            val textShadow = androidx.compose.ui.graphics.Shadow(
+                color = Color.Black.copy(alpha = 0.45f),
+                offset = androidx.compose.ui.geometry.Offset(0f, 1f),
+                blurRadius = 8.dp,
+            )
+            CopyNamePopover(
+                name = title,
+                actionLabel = R.string.album_action_copy_name,
+                enabled = copyTitle,
+                modifier = titleModifier,
+            ) { copyModifier, _ ->
+                Text(
+                    text = title,
+                    style = IosTypography.title2.copy(
+                        fontSize = 28.sp,
+                        lineHeight = 32.sp,
+                        fontWeight = FontWeight.Bold,
+                        shadow = textShadow,
+                    ),
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = copyModifier,
+                )
+            }
+            if (creator.isNotBlank()) {
+                Text(
+                    text = creator,
+                    style = IosTypography.title2.copy(
+                        fontWeight = FontWeight.W300,
+                        fontSize = 20.sp,
+                        lineHeight = 24.sp,
+                        shadow = textShadow,
+                    ),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
