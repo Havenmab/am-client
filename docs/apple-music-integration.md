@@ -318,6 +318,8 @@ interface AppleMusicSession {
 - 请求名是 `high` / `lossless` / `hires`，空间音频加后缀 `+atmos` / `+spatial`（`AppleCatalog.policy`）；旧的 `musicQuality` 键由 DataStore 迁移映射到「档位 + 空间音频开关」（`PlaybackQualityMigration`）。
 - **实际音质**：`AppleStreaming.prepare` 读一次 master，用 `WrapperKeyClient.preview` 选出呈现并把名字写进 `AudioResource.quality`（`hires:24:192000`、`lossless:16:44100`、`high:256`、`atmos:768`、`spatial:256`），master 留给流打开时复用（30 s）。进度条下的音质指示读这个值：只有无损、高解析度无损、杜比全景声（和 binaural 的「空间音频」）显示，有损不显示。
 - 之前「开了杜比后没有杜比源的歌也显示杜比全景声」的原因：资源上报的是请求的音质名，而不是引擎实际选的呈现。
+- **流 URI 里的音质名要百分号编码**（`Uri.encode`）：`Uri.getQueryParameter` 会把裸的 `+` 读成空格，`hires+atmos` 变成 `hires atmos` 后引擎按「不带空间音频」解析，播放器和窗口预取于是打开两份不同的呈现；两者在流缓存里落到同一个目录（变体名清洗后都是 `hires_atmos`），互相覆盖分片文件，ALAC 解到一半报 `ALAC decode failed (code=-3)`。
+- **解码失败要降一档**：解码器拒绝某个呈现后，宿主把该曲目的请求降一级（Atmos → 同档立体声 → 无损 → 高质量），并丢弃旧请求的准备结果；`AppleMusicProvider.resolve` 只认按请求名准备好的资源，不再拿别的音质的资源顶替。准备还在进行时 `resolve` 继续等（上限 15 s），由解析器自己的超时决定重试，而不是提前判「无音源」跳歌。
 
 ### 7.13 歌词翻译与发音（2026-12-07 实测）
 

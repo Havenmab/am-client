@@ -76,6 +76,21 @@ internal fun effectivePlaybackQuality(sourceQuality: String?, attemptedQuality: 
         ?: normalizePlaybackQuality(attemptedQuality)
 
 /**
+ * What to ask for after the rendition [served] could not be decoded: the chosen rung's stereo mix for a
+ * spatial rendition, the next rung down for a lossless one. Null when there is nothing lower to try.
+ */
+internal fun lowerPlaybackQualityRequest(served: String?, chosen: String): String? {
+    val quality = StreamQuality.parse(served) ?: return null
+    return when (quality.tier) {
+        StreamQuality.Tier.ATMOS, StreamQuality.Tier.SPATIAL ->
+            normalizePlaybackQuality(chosen).substringBefore('+')
+        StreamQuality.Tier.HIRES -> AudioQuality.LOSSLESS.text
+        StreamQuality.Tier.LOSSLESS -> AudioQuality.HIGH.text
+        StreamQuality.Tier.HIGH -> null
+    }
+}
+
+/**
  * One attempt. A source serves the highest rendition at or below what was asked for, and reports the
  * one it served, so the host does not walk a ladder of its own.
  */

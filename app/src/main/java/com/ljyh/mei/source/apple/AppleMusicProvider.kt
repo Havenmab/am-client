@@ -189,7 +189,9 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
     override suspend fun resolve(ref: TrackRef, requestedQuality: String): AudioResource {
         syncSession()
         requireOwnRef(ref)
-        readyAny(ref, requestedQuality)?.let { return it }
+        // Only what was prepared for this request answers. A resource prepared for another request is
+        // another rendition: handing it over here would play bytes nobody asked for.
+        readyExact(ref, requestedQuality)?.let { return it }
         // Preparation starts as the data source asks for the track, so the resource can land moments after
         // this call. Failing immediately would make the host skip the track ("unavailable"), and the skip
         // would race the next preparation into another skip, so wait here instead — nothing is downloaded
@@ -198,7 +200,11 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
         while (waited < PREPARE_WAIT_MS) {
             delay(PREPARE_POLL_MS)
             waited += PREPARE_POLL_MS
-            readyAny(ref, requestedQuality)?.let { return it }
+            readyExact(ref, requestedQuality)?.let { return it }
+            // Nothing is being prepared any more: waiting cannot make a resource appear. While one is
+            // still running, the caller's own timeout decides, and a timeout is retried rather than
+            // taken as proof that the track has no source.
+            if (ref !in preparing) break
         }
         throw SourceException(SourceErrorCode.UNAVAILABLE, "Track is not prepared yet")
     }
@@ -244,11 +250,6 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
     }
 
     private fun readyExact(ref: TrackRef, quality: String): AudioResource? = ready[ref]?.get(quality)
-
-    private fun readyAny(ref: TrackRef, quality: String): AudioResource? {
-        val byQuality = ready[ref] ?: return null
-        return byQuality[quality] ?: byQuality.values.firstOrNull()
-    }
 
     /** The lock only guards map bookkeeping, so a cancelled preparation can still release its gate. */
     private fun enterPreparation(key: PreparationKey): PreparationGate = synchronized(preparationGatesLock) {
@@ -331,7 +332,7 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
         const val DISPLAY_NAME = "Apple Music"
 
         /** How long a resolve may wait for a preparation that is already running. */
-        const val PREPARE_WAIT_MS = 10_000L
+        const val PREPARE_WAIT_MS = 15_000L
         const val PREPARE_POLL_MS = 100L
     }
 }

@@ -431,7 +431,7 @@ class MusicService : MediaLibraryService(),
             scope = scope,
             sourceResolver = { item ->
                 item.metadata?.let { mediaUriProvider.rememberTrack(it, item.mediaId) }
-                mediaUriProvider.resolveMediaSource(item.mediaId, currentQualityRequest())
+                mediaUriProvider.resolveMediaSource(item.mediaId, qualityRequestFor(item.mediaId))
             },
             appleAudioAnalysis = appleAudioAnalysis,
             streaming = { appleStreaming.streamDataSource(verbose = false) },
@@ -900,7 +900,7 @@ class MusicService : MediaLibraryService(),
      * What playback asks sources for right now: the chosen rung, plus spatial audio when it is on. A
      * device that cannot decode the Dolby Atmos mix itself gets Apple's binaural render of it instead.
      */
-    private suspend fun currentQualityRequest(): String {
+    private suspend fun chosenQualityRequest(): String {
         val preferences = context.dataStore.data.first()
         val quality = AudioQuality.fromStored(preferences[AudioQualityKey]) ?: AudioQuality.HIGH
         val mode = when {
@@ -910,6 +910,10 @@ class MusicService : MediaLibraryService(),
         }
         return playbackQualityRequest(quality, mode)
     }
+
+    /** The request for one track: what was chosen, or what it was stepped down to after a decode failure. */
+    private suspend fun qualityRequestFor(mediaId: String): String =
+        mediaUriProvider.requestedQuality(mediaId, chosenQualityRequest())
 
 
     private fun openAudioEffectSession() {
@@ -1583,7 +1587,7 @@ class MusicService : MediaLibraryService(),
         val standard = CacheManager.getPlaybackDataSourceFactory(context, simpleCache)
         ResolvingDataSource.Factory(appleStreaming.route(standard)) { dataSpec ->
             val mediaId = dataSpec.key ?: error("No media key")
-            val quality = runBlocking { currentQualityRequest() }
+            val quality = runBlocking { qualityRequestFor(mediaId) }
             val localSource = runBlocking { mediaUriProvider.resolveLocalSource(mediaId) }
             if (localSource != null) {
                 Timber.tag("ResolvingDataSource").d("Using local source for mediaId: %s", mediaId)
@@ -1618,6 +1622,9 @@ class MusicService : MediaLibraryService(),
      */
     private val preparations = LinkedHashMap<String, Job>()
 
+    /** The request each preparation was started for, so a changed one replaces it. */
+    private val preparationQualities = HashMap<String, String>()
+
     /**
      * Full-track playback is a download plus a decrypt, which neither the resolver's attempt timeout nor
      * the media data source may hold (integration doc §7.1), so it starts as soon as a track becomes
@@ -1640,29 +1647,41 @@ class MusicService : MediaLibraryService(),
      */
     private fun prepareAppleStreamWindow() {
         scope.launch {
-            val quality = currentQualityRequest()
+            val chosen = chosenQualityRequest()
             val index = player.currentMediaItemIndex
-            fun appleTrackAt(offset: Int): String? = (index + offset)
+            fun appleTrackAt(offset: Int): Pair<String, String>? = (index + offset)
                 .takeIf { it in 0 until player.mediaItemCount }
                 ?.let { player.getMediaItemAt(it)?.mediaId }
-                ?.let { mediaId -> TrackRefCodec.decode(mediaId) }
-                ?.takeIf { ref -> ref.providerId == ProviderIds.APPLE_MUSIC && ref.trackId.all { it in '0'..'9' } }
-                ?.trackId
-            appleStreaming.setWindow(appleTrackAt(0), appleTrackAt(1), appleTrackAt(-1), quality)
+                ?.let { mediaId -> TrackRefCodec.decode(mediaId)?.let { mediaId to it } }
+                ?.takeIf { (_, ref) -> ref.providerId == ProviderIds.APPLE_MUSIC && ref.trackId.all { it in '0'..'9' } }
+            // A track whose request was stepped down after a decode failure is not prefetched in a
+            // rendition it will not play; it is fetched when the player asks for it.
+            fun inWindow(offset: Int): String? = appleTrackAt(offset)
+                ?.takeIf { (mediaId, _) -> mediaUriProvider.requestedQuality(mediaId, chosen) == chosen }
+                ?.second
+            appleStreaming.setWindow(inWindow(0), inWindow(1), inWindow(-1), chosen)
         }
     }
 
     private fun prepareFullTrack(mediaId: String) {
-        if (preparations.containsKey(mediaId)) return
         val ref = TrackRefCodec.decode(mediaId) ?: return
         val owner = sourceRouter.registry.provider(ref.providerId) ?: return
         val capability = owner as? PreparedPlaybackCapability ?: return
+        val quality = runBlocking { qualityRequestFor(mediaId) }
+        val existing = preparations[mediaId]
+        if (existing != null) {
+            if (preparationQualities[mediaId] == quality) return
+            // The request changed (a rendition the device could not decode was stepped down), so the
+            // preparation still running for the old one is no longer what this track is waiting for.
+            existing.cancel()
+            preparations.remove(mediaId)
+        }
         while (preparations.size >= MAX_PREPARATIONS) {
             val oldest = preparations.entries.firstOrNull() ?: break
             oldest.value.cancel()
             preparations.remove(oldest.key)
         }
-        val quality = runBlocking { currentQualityRequest() }
+        preparationQualities[mediaId] = quality
         val job = scope.launch {
             try {
                 val startedAt = System.nanoTime()
@@ -1679,7 +1698,11 @@ class MusicService : MediaLibraryService(),
             } catch (failed: Exception) {
                 Timber.tag("MusicService").d(failed, "full-track preparation failed for %s", ref.trackId)
             } finally {
-                preparations.remove(mediaId)
+                // A replaced preparation must not take the entry of the one that replaced it.
+                if (preparations[mediaId] === coroutineContext[Job]) {
+                    preparations.remove(mediaId)
+                    preparationQualities.remove(mediaId)
+                }
             }
         }
         preparations[mediaId] = job
@@ -1878,10 +1901,20 @@ class MusicService : MediaLibraryService(),
 
         if (shouldTryLowerPlaybackQuality(error.errorCode)) {
             val mediaId = player.currentMediaItem?.mediaId
-            val failedCacheKey = mediaId?.let { mediaUriProvider.resolvedMediaSource(it)?.cacheKey }
+            val failedSource = mediaId?.let { mediaUriProvider.resolvedMediaSource(it) }
+            val failedCacheKey = failedSource?.cacheKey
             if (mediaId != null && mediaUriProvider.rejectCurrentSource(mediaId)) {
                 qualityGeneration++
                 currentStreamQuality.value = null
+                // The device could not decode what it was served, and asking for the same bytes again
+                // would fail the same way. The track is stepped down to the next rendition instead.
+                mediaUriProvider.lowerQualityAfterDecodeFailure(
+                    mediaId, failedSource?.actualQuality, runBlocking { chosenQualityRequest() },
+                )
+                Timber.tag("MusicService").w(
+                    "Decoder rejected %s for %s; asking for %s instead",
+                    failedSource?.actualQuality, mediaId, mediaUriProvider.requestedQuality(mediaId, ""),
+                )
                 if (scheduleSourceRecovery(
                         qualityFallback = true,
                         failedCacheKey = failedCacheKey,

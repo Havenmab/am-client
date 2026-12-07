@@ -97,6 +97,9 @@ class MediaUriProvider @Inject constructor(
         trackMetadata[metadata.trackRef] = metadata.toSourceTrack()
     }
     private val rejectedSources = ConcurrentHashMap<String, MutableSet<String>>()
+
+    /** What a track is asked for after the device could not decode the rendition it was served. */
+    private val loweredRequests = ConcurrentHashMap<String, String>()
     private val onlineSourceOverrides = ConcurrentHashMap.newKeySet<String>()
     private val qualityStateVersion = AtomicLong()
     private val accountStateVersion = AtomicLong()
@@ -134,6 +137,23 @@ class MediaUriProvider @Inject constructor(
 
     suspend fun resolveMediaUri(mediaId: String, quality: String): Uri =
         resolveMediaSource(mediaId, quality).uri
+
+    /** The request for [mediaId]: the chosen quality, or the one it was stepped down to. */
+    fun requestedQuality(mediaId: String, chosen: String): String = loweredRequests[mediaId] ?: chosen
+
+    /**
+     * Records that the rendition [served] could not be decoded and steps the track's request down to
+     * the next rendition that might decode. False when there is nothing lower to try.
+     */
+    fun lowerQualityAfterDecodeFailure(mediaId: String, served: String?, chosen: String): Boolean {
+        val lowered = lowerPlaybackQualityRequest(served, chosen) ?: return false
+        synchronized(qualityStateLock) {
+            loweredRequests[mediaId] = lowered
+            qualityStateVersion.incrementAndGet()
+        }
+        invalidate(mediaId)
+        return true
+    }
 
     /** Explicit online selections bypass an existing downloaded copy for this session. */
     internal fun preferOnlineSource(mediaId: String) = synchronized(qualityStateLock) {
@@ -325,6 +345,8 @@ class MediaUriProvider @Inject constructor(
         qualityStateVersion.incrementAndGet()
         rejectedSources.keys.forEach(::invalidate)
         rejectedSources.clear()
+        // An explicit quality change starts the track again at what was chosen.
+        loweredRequests.clear()
     }
 
     /** Account changes must not reuse entitlement, URL, or decoder state from the previous account. */
@@ -333,6 +355,7 @@ class MediaUriProvider @Inject constructor(
         accountStateVersion.incrementAndGet()
         urlCache.clear()
         rejectedSources.clear()
+        loweredRequests.clear()
         resolvedSources.clear()
         onlineSourceOverrides.clear()
         playbackResolver.invalidate()

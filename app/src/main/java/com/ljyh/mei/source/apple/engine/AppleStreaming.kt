@@ -190,8 +190,12 @@ class AppleStreaming @Inject constructor(
         private const val MASTER_TTL_MS = 30_000L
         private const val MAX_CATALOG_ENTRIES = 16
 
+        /**
+         * The quality is percent-encoded: `Uri.getQueryParameter` reads a bare `+` as a space, and a
+         * request that comes back changed resolves a different rendition than the one that was prepared.
+         */
         fun uriFor(trackId: String, quality: String): String =
-            "$PREFIX$trackId?$QUALITY_PARAM=$quality"
+            "$PREFIX$trackId?$QUALITY_PARAM=" + Uri.encode(quality)
 
         fun trackIdOf(uri: String): String? {
             if (!uri.startsWith(PREFIX)) return null
