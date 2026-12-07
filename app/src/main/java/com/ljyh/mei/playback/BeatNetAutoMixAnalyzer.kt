@@ -318,25 +318,25 @@ private fun decodeAlac(
 }
 
 /**
- * The ALAC magic cookie the extractor exposes for an MP4 track. Some extractors hand over the whole
- * `alac` atom; the decoder wants the configuration after its four byte header.
+ * The ALAC magic cookie the extractor exposes for an MP4 track: the 24 byte ALACSpecificConfig. An
+ * extractor may hand over just that, the atom payload behind its version and flags, or the whole
+ * `alac` atom; in every case the configuration is what the bytes end with.
  */
 private fun alacCookie(format: MediaFormat): ByteArray? {
     val specific = format.getByteBuffer(ALAC_CODEC_SPECIFIC_DATA_KEY) ?: return null
     val bytes = ByteArray(specific.remaining())
     specific.duplicate().get(bytes)
-    return when (bytes.size) {
-        ALAC_ATOM_SIZE -> bytes.copyOfRange(ALAC_ATOM_HEADER_SIZE, bytes.size)
-        ALAC_CONFIG_SIZE -> bytes
-        else -> null
-    }
+    if (bytes.size == ALAC_CONFIG_SIZE) return bytes
+    if (bytes.size < ALAC_CONFIG_SIZE + ALAC_ATOM_PREFIX_SIZE) return null
+    return bytes.copyOfRange(bytes.size - ALAC_CONFIG_SIZE, bytes.size)
 }
 
 private const val ALAC_MIME = "audio/alac"
 private const val ALAC_CODEC_SPECIFIC_DATA_KEY = "csd-0"
-private const val ALAC_ATOM_HEADER_SIZE = 4
+
+/** Box header (size and type) plus version and flags: the most an extractor puts before the configuration. */
+private const val ALAC_ATOM_PREFIX_SIZE = 12
 private const val ALAC_CONFIG_SIZE = 24
-private const val ALAC_ATOM_SIZE = ALAC_ATOM_HEADER_SIZE + ALAC_CONFIG_SIZE
 private const val ALAC_PACKET_CAPACITY = 4 * 1024 * 1024
 
 /** Resamples directly into the model's bounded window without retaining source-rate PCM. */
