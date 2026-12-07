@@ -286,6 +286,7 @@ interface AppleMusicSession {
 - 资料库页、歌单和专辑详情：首次进入先显示磁盘快照再后台刷新（复用离线恢复的那份快照），下拉刷新和编辑后的重载不显示旧内容。
 - 封面：图片客户端用 `PreferredEdgeDns` 按实测握手耗时给 mzstatic 节点排序（好节点在前，坏节点超时后换下一个地址），连接池保留更久。
 - 接口客户端打开 `retryOnConnectionFailure`，连接或握手超时会换下一个地址。
+- **developer token 不能每次请求都重新抓**（2026-12-07 修）：苹果网页 token 的有效期是两个多月，而 `jwtExpiryMs` 把「超过 30 天」当成不可信退回 30 分钟兜底，小于 1 小时刷新余量，于是 `token()` 每次调用都重新下载 music.apple.com 首页和 bundle（诊断日志里 3 小时 191 次「developer token refreshed」），所有请求都排在它后面。现在按 token 自己的 `exp` 判断（上限放宽到 366 天），兜底有效期 6 小时，并且两次抓取至少间隔 5 分钟。
 
 ### 7.9 歌词（2026-12-06 实测）
 

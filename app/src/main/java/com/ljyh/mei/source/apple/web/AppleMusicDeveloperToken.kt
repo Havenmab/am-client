@@ -36,9 +36,11 @@ import timber.log.Timber
  * bundle, so it is scraped from the page's own script (integration plan §2) and cached like a session
  * cookie: in memory for fast reads and on disk so a cold launch does not re-download the bundle.
  *
- * The token is short lived (Apple keeps it around a day). It is refreshed ahead of expiry, one caller
- * at a time: the mutex is deliberately held across the download so a fan-out of hundred requests
- * turns into a single fetch instead of a stampede.
+ * The token is refreshed ahead of expiry, one caller at a time: the mutex is deliberately held across
+ * the download so a fan-out of hundred requests turns into a single fetch instead of a stampede. Its
+ * lifetime is read from the token itself (Apple's current web token is good for weeks), and a fetch is
+ * never repeated within [MIN_REFRESH_INTERVAL_MS] even when the token looks expiring, so a wrong guess
+ * about the lifetime cannot turn every request into a page download.
  */
 @Singleton
 class AppleMusicDeveloperToken @Inject constructor(
@@ -79,14 +81,15 @@ class AppleMusicDeveloperToken @Inject constructor(
     /** Forces one download; used when amp-api rejects the cached token with 401. */
     suspend fun refresh(): String = mutex.withLock { fetch().value }
 
-    private fun usable(now: Long): String? = cached?.takeIf { !it.isExpiring(now) }?.value
+    private fun usable(now: Long): String? =
+        cached?.takeIf { !it.isExpiring(now) || now - it.fetchedAt < MIN_REFRESH_INTERVAL_MS }?.value
 
     private suspend fun fetch(): CachedToken {
         val previous = cached
         return try {
             val value = download()
             val now = System.currentTimeMillis()
-            val token = CachedToken(value, jwtExpiryMs(value) ?: (now + FALLBACK_TTL_MS))
+            val token = CachedToken(value, jwtExpiryMs(value) ?: (now + FALLBACK_TTL_MS), now)
             cached = token
             persist(token)
             Timber.tag(TAG).d("Apple developer token refreshed (%s)", tokenPresence(value))
@@ -230,7 +233,7 @@ class AppleMusicDeveloperToken @Inject constructor(
         val preferences = context.appleDeveloperTokenStore.data.first()
         val token = preferences[TOKEN_KEY]?.takeIf { TOKEN_SHAPE.matches(it) }
         val expiresAt = preferences[EXPIRES_AT_KEY] ?: 0L
-        token?.let { CachedToken(it, expiresAt) }
+        token?.let { CachedToken(it, expiresAt, fetchedAt = 0L) }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (error: IOException) {
@@ -258,7 +261,7 @@ class AppleMusicDeveloperToken @Inject constructor(
     }
 }
 
-private data class CachedToken(val value: String, val expiresAt: Long) {
+private data class CachedToken(val value: String, val expiresAt: Long, val fetchedAt: Long) {
     fun isExpiring(now: Long): Boolean = expiresAt - now <= REFRESH_SKEW_MS
 }
 
@@ -267,8 +270,15 @@ private val Context.appleDeveloperTokenStore by preferencesDataStore(name = "app
 private const val CONNECT_TIMEOUT_SECONDS = 10L
 private const val READ_TIMEOUT_SECONDS = 20L
 private const val REFRESH_SKEW_MS = 60L * 60L * 1000L
-private const val FALLBACK_TTL_MS = 30L * 60L * 1000L
-private const val MAX_TTL_MS = 30L * 24L * 60L * 60L * 1000L
+
+/** Used when the token carries no readable expiry; comfortably longer than the skew, so it is not refetched at once. */
+private const val FALLBACK_TTL_MS = 6L * 60L * 60L * 1000L
+
+/** An expiry further away than this is not believed; Apple's own token is good for a couple of months. */
+private const val MAX_TTL_MS = 366L * 24L * 60L * 60L * 1000L
+
+/** The shortest time between two downloads, whatever the expiry says. */
+private const val MIN_REFRESH_INTERVAL_MS = 5L * 60L * 1000L
 private const val HTML_BYTE_LIMIT = 8L * 1024L * 1024L
 private const val SCRIPT_BYTE_LIMIT = 16L * 1024L * 1024L
 private val SCRIPT_PATHS = listOf(
