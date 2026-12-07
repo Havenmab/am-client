@@ -513,7 +513,7 @@ private fun MotionHeroCover(
             val textShadow = androidx.compose.ui.graphics.Shadow(
                 color = Color.Black.copy(alpha = 0.45f),
                 offset = androidx.compose.ui.geometry.Offset(0f, 1f),
-                blurRadius = 8.dp,
+                blurRadius = with(LocalDensity.current) { 8.dp.toPx() },
             )
             CopyNamePopover(
                 name = title,
