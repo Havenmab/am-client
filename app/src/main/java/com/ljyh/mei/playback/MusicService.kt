@@ -255,7 +255,7 @@ class MusicService : MediaLibraryService(),
 
     /** The moving clips of the playing track's cover, once they have been looked up. */
     val currentMotionArtwork = MutableStateFlow<com.ljyh.mei.source.api.SourceMotionArtwork?>(null)
-    private var motionArtworkAlbumId: String? = null
+    private var motionArtworkSongId: String? = null
 
     private val playbackFailures = PlaybackFailureTracker()
     private var failureProgressJob: Job? = null
@@ -1654,16 +1654,15 @@ class MusicService : MediaLibraryService(),
      * Declares the current, next and previous Apple Music tracks to the engine's stream cache, so the
      * player's own open finds the playlist, the keys and the first segment already there.
      */
-    /** The cover's moving clips come from the album, which a song only names. */
+    /** The cover's moving clips come from the album, which a song usually names only by title. */
     private fun resolveMotionArtwork(metadata: MediaMetadata?) {
-        val album = metadata?.album?.ref?.takeIf { it.providerId == ProviderIds.APPLE_MUSIC }
-        // A timeline change reports the same album again; the clips already looked up stay on screen.
-        if (album?.albumId == motionArtworkAlbumId) return
-        motionArtworkAlbumId = album?.albumId
+        val song = metadata?.trackRef?.takeIf { it.providerId == ProviderIds.APPLE_MUSIC } ?: return
+        // A timeline change reports the same song again; the clips already looked up stay on screen.
+        if (song.trackId == motionArtworkSongId) return
+        motionArtworkSongId = song.trackId
         currentMotionArtwork.value = null
-        if (album == null) return
         scope.launch {
-            currentMotionArtwork.value = motionArtworkResolver.resolve(album.albumId)
+            currentMotionArtwork.value = motionArtworkResolver.resolveSong(song.trackId)
         }
     }
 

@@ -64,7 +64,12 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.foundation.Image
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Brush
+import coil3.compose.AsyncImage
+import com.ljyh.mei.ui.component.MotionArtwork
 import com.ljyh.mei.ui.component.player.LocalPlayerArtwork
+import com.ljyh.mei.ui.component.utils.rememberDeviceInfo
 import com.ljyh.mei.ui.component.player.LocalPlayerLyricsRequest
 import com.ljyh.mei.ui.component.player.PlayerArtworkTransition
 import com.ljyh.mei.ui.component.sheet.playerArtwork
@@ -161,6 +166,14 @@ fun AppleMusicPlayer(
     // A track the source says has no lyrics closes the page on its own.
     LaunchedEffect(lyricsAvailable) {
         if (!lyricsAvailable && page == AppleMusicPlayerPage.Lyrics) page = AppleMusicPlayerPage.Artwork
+    }
+    // A phone in portrait shows a tall moving cover as a wallpaper behind the controls, as the
+    // official player does; every other layout keeps the cover card.
+    val playerMotion by stateContainer.playerConnection.service.currentMotionArtwork.collectAsStateWithLifecycle()
+    val tallMotionWallpaper = configuration.orientation != Configuration.ORIENTATION_LANDSCAPE &&
+        !rememberDeviceInfo().isTablet && playerMotion?.tallUrl != null && page == AppleMusicPlayerPage.Artwork
+    val motionBackground = remember(playerMotion) {
+        playerMotion?.tallBgColor?.let { Color(android.graphics.Color.parseColor("#$it")) }
     }
     val showQueue = page == AppleMusicPlayerPage.Queue
     val showDetail = page != AppleMusicPlayerPage.Artwork
@@ -441,7 +454,32 @@ fun AppleMusicPlayer(
                 }
             },
             backgroundContent = {
-                FluidBackground(
+                if (tallMotionWallpaper) {
+                    val pageColor = motionBackground ?: Color.Black
+                    Box(Modifier.fillMaxSize().background(pageColor)) {
+                        coverUrl?.let { url ->
+                            AsyncImage(
+                                model = url,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        // The still cover stays underneath until the first frame of the clip is drawn.
+                        MotionArtwork(playerMotion?.tallUrl, Modifier.fillMaxSize())
+                        // The lower part dissolves into the page colour, where the title and controls sit.
+                        Box(
+                            Modifier.fillMaxSize().background(
+                                Brush.verticalGradient(
+                                    0f to Color.Transparent,
+                                    0.5f to Color.Transparent,
+                                    0.85f to pageColor,
+                                    1f to pageColor,
+                                )
+                            )
+                        )
+                    }
+                } else FluidBackground(
                     imageUrl = coverUrl,
                     trackRef = mediaMetadata?.trackRef,
                     beatMeter = stateContainer.playerConnection.service.beatMeter,
@@ -869,6 +907,8 @@ fun AppleMusicPlayer(
                             else Modifier.clearAndSetSemantics { },
                         )
                         .background(MaterialTheme.colorScheme.surfaceVariant)
+                        // The wallpaper behind the controls replaces the card while it is shown.
+                        .then(if (tallMotionWallpaper) Modifier.alpha(0f) else Modifier)
                 ) { currentCoverUrl ->
                     Box(Modifier.fillMaxSize()) {
                         if (currentCoverUrl != null) {

@@ -17,6 +17,33 @@ class AppleMotionArtworkResolver @Inject constructor(
     private val http: AppleMusicHttp,
 ) {
     private val cache = ConcurrentHashMap<String, SourceMotionArtwork?>()
+    private val songCache = ConcurrentHashMap<String, SourceMotionArtwork?>()
+
+    /**
+     * The clips of the album a song belongs to. A song resource on its own names its album only by
+     * title, so the album is asked for along with the song and its clips in the same response.
+     */
+    suspend fun resolveSong(songId: String): SourceMotionArtwork? {
+        if (songId.isBlank()) return null
+        songCache[songId]?.let { return it }
+        val motion = try {
+            http.get(
+                "/v1/catalog/%s/songs/%s".format(http.storefront(), songId),
+                mapOf("include" to "albums", "extend[albums]" to "editorialVideo"),
+            )
+                .children("data").firstOrNull()
+                ?.child("relationships")?.child("albums")
+                ?.children("data")?.firstOrNull()
+                ?.child("attributes")
+                ?.motionArtwork()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A lookup that failed may succeed later, so it is not remembered.
+            return null
+        }
+        return motion.also { songCache[songId] = it }
+    }
 
     suspend fun resolve(albumId: String): SourceMotionArtwork? {
         if (albumId.isBlank()) return null
