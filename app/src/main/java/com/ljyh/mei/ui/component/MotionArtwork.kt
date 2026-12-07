@@ -10,8 +10,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -84,8 +91,16 @@ fun MotionArtwork(url: String?, modifier: Modifier = Modifier) {
         },
         update = { view -> centerCrop(view, videoSize.value) },
         onRelease = { player.clearVideoTextureView(it) },
-        modifier = modifier.alpha(if (rendered) 1f else 0f),
+        // The clip is a picture, not a control: its view is left out of pointer hit testing so a drag
+        // that starts on it still reaches the page's own scrolling and gestures.
+        modifier = modifier.graphicsLayer { shape = NotHit }.alpha(if (rendered) 1f else 0f),
     )
+}
+
+/** An outline no pointer is inside: a layer that carries it is skipped by hit testing. */
+private val NotHit = object : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
+        Outline.Rectangle(Rect.Zero)
 }
 
 /**

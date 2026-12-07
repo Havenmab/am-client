@@ -456,7 +456,9 @@ fun AppleMusicPlayer(
                 }
             },
             backgroundContent = {
-                if (tallMotionWallpaper) {
+                // Only while the player is on screen: a hidden full-screen video layer would sit in the
+                // pointer path of everything behind the sheet.
+                if (tallMotionWallpaper && sheetContentVisible) {
                     val pageColor = motionBackground ?: Color.Black
                     Box(Modifier.fillMaxSize().background(pageColor)) {
                         coverUrl?.let { url ->
