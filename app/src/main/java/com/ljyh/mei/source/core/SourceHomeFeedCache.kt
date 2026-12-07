@@ -70,19 +70,36 @@ class SourceHomeFeedCache internal constructor(
             currentCoroutineContext().ensureActive()
             try {
                 val target = file(owner, snapshot)
-                val root = readRecord(target) ?: return@withLock null
-                val fetchedAt = root.get("fetchedAt")?.asLong ?: return@withLock null
+                val root = readRecord(target)
+                if (root == null) {
+                    timber.log.Timber.tag(TAG).d("no snapshot %s", target.name)
+                    return@withLock null
+                }
+                val fetchedAt = root.get("fetchedAt")?.asLong
                 val currentTime = now()
-                if (root.get("version")?.asInt != 1 || root.get("owner")?.asString != owner.cacheKey(snapshot) ||
-                    fetchedAt !in 0..currentTime || !allowStale && !isFresh(fetchedAt, currentTime)) return@withLock null
-                if (provider.id != owner.providerId || provider.instanceId != owner.instanceId || provider.version != owner.version) return@withLock null
+                val reason = when {
+                    fetchedAt == null -> "no timestamp"
+                    root.get("version")?.asInt != 1 || root.get("owner")?.asString != owner.cacheKey(snapshot) -> "another owner"
+                    fetchedAt !in 0..currentTime -> "timestamp in the future"
+                    !allowStale && !isFresh(fetchedAt, currentTime) -> "older than today"
+                    provider.id != owner.providerId || provider.instanceId != owner.instanceId || provider.version != owner.version -> "another provider"
+                    else -> null
+                }
+                if (reason != null) {
+                    timber.log.Timber.tag(TAG).d("snapshot %s rejected: %s", target.name, reason)
+                    return@withLock null
+                }
                 val page = decode(root.getAsJsonObject("feed"), owner, provider)
                 ensureCurrent()
                 currentCoroutineContext().ensureActive()
                 target.setLastModified(currentTime)
+                timber.log.Timber.tag(TAG).d("snapshot %s read (%d sections)", target.name, page.sections.size)
                 page
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { null }
+            catch (error: Exception) {
+                timber.log.Timber.tag(TAG).w("snapshot unreadable (%s): %s", error.javaClass.simpleName, error.message)
+                null
+            }
         }
     }
 
@@ -100,7 +117,9 @@ class SourceHomeFeedCache internal constructor(
         mutex.withLock {
             ensureCurrent()
             currentCoroutineContext().ensureActive()
-            if (page.hasMore) return@withLock false
+            // A library or detail page is stored only whole. A feed may be stored with its cursor, so a
+            // restored first page can still load the rest.
+            if (page.hasMore && snapshot?.startsWith(FEED_SNAPSHOT_PREFIX) != true) return@withLock false
             var temporary: File? = null
             try {
                 val target = file(owner, snapshot)
@@ -116,7 +135,10 @@ class SourceHomeFeedCache internal constructor(
                     add("feed", encode(page, owner.providerId))
                 }
                 val bytes = gson.toJson(root).toByteArray(Charsets.UTF_8)
-                if (bytes.size > MAX_BYTES) return@withLock false
+                if (bytes.size > MAX_BYTES) {
+                    timber.log.Timber.tag(TAG).w("snapshot too large to store (%d bytes)", bytes.size)
+                    return@withLock false
+                }
                 val parent = checkNotNull(target.parentFile)
                 check(parent.isDirectory || parent.mkdirs())
                 temporary = File(parent, ".$key-${UUID.randomUUID()}.tmp")
@@ -125,9 +147,13 @@ class SourceHomeFeedCache internal constructor(
                 currentCoroutineContext().ensureActive()
                 Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
                 prune(parent, target)
+                timber.log.Timber.tag(TAG).d("snapshot %s stored (%d bytes)", target.name, bytes.size)
                 true
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { false }
+            catch (error: Exception) {
+                timber.log.Timber.tag(TAG).w("snapshot not stored (%s): %s", error.javaClass.simpleName, error.message)
+                false
+            }
             finally { temporary?.delete() }
         }
     }
@@ -176,9 +202,16 @@ class SourceHomeFeedCache internal constructor(
         val parser = SourceContentParser(owner.providerId, (provider as? PlaylistEditCapability)?.playlistEditActions.orEmpty(),
             (provider as? SourceFeatureCapability)?.features.orEmpty(), (provider as? FeatureContribution)?.featureRoutes.orEmpty()) { artwork ->
             val uri = URI(artwork)
-            require(uri.scheme == "file" && uri.rawAuthority.isNullOrEmpty() && uri.rawQuery == null && uri.rawFragment == null)
-            val path = File(uri).canonicalFile.toPath()
-            require(artworkRoots.any { path.startsWith(it.canonicalFile.toPath()) })
+            // A mirrored cover is a local file and has to stay inside the cache; a catalog cover is an
+            // https URL and is kept as it is. (Requiring every cover to be a local file made every
+            // snapshot with a remote cover unreadable.)
+            if (uri.scheme == "file") {
+                require(uri.rawAuthority.isNullOrEmpty() && uri.rawQuery == null && uri.rawFragment == null)
+                val path = File(uri).canonicalFile.toPath()
+                require(artworkRoots.any { path.startsWith(it.canonicalFile.toPath()) })
+            } else {
+                require(uri.scheme == "https" && !uri.host.isNullOrEmpty())
+            }
             artwork
         }
         val decoded = sections.map { record ->
@@ -210,7 +243,10 @@ class SourceHomeFeedCache internal constructor(
                 category.get("title").asString.also { require(it.isNotBlank() && it.length <= 1000) })
         }
         require(categories.map { it.id }.distinct().size == categories.size)
-        return SourceFeedPage(decoded, categories, hasMore = false)
+        // A feed that has more pages keeps its cursor, so a restored page can still load the rest.
+        val hasMore = value.get("hasMore")?.takeIf { it.isJsonPrimitive }?.asBoolean ?: false
+        val cursor = value.get("nextCursor")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotEmpty() }
+        return SourceFeedPage(decoded, categories, hasMore, cursor)
     }
 
     private fun encode(page: SourceFeedPage, providerId: String): JsonObject {
@@ -285,7 +321,10 @@ class SourceHomeFeedCache internal constructor(
                         "coverCaptions" to strings(card.coverCaptions), "detail" to card.detail, "titleMaxLines" to card.titleMaxLines,
                         "eyebrow" to card.eyebrow, "tagline" to card.tagline, "artworkAspect" to card.artworkAspect, "motionUrl" to card.motionUrl)
                 })
-        }, "categories" to array(page.categories) { obj("id" to it.id, "title" to it.title) })
+        }, "categories" to array(page.categories) { obj("id" to it.id, "title" to it.title) }).apply {
+            addProperty("hasMore", page.hasMore)
+            page.nextCursor?.let { addProperty("nextCursor", it) }
+        }
     }
 
     private class Budget {
@@ -315,6 +354,10 @@ class SourceHomeFeedCache internal constructor(
         }
     }
     companion object {
+        private const val TAG = "SourceCache"
+
+        /** Snapshot keys of paged feeds; they are the only records that may be stored with a cursor. */
+        internal const val FEED_SNAPSHOT_PREFIX = "feed:"
         private const val MAX_BYTES = 8 * 1024 * 1024
         private val ZONE = ZoneId.of("Asia/Shanghai")
         internal fun isFresh(fetchedAt: Long, current: Long): Boolean {

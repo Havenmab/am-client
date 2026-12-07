@@ -137,7 +137,10 @@ class SourceContentViewModel @Inject constructor(
                     requested, preferred, registryRevision, contentRevision, refresh ->
                 val catalog = requested is SourceContentRequest.ArtistInformation ||
                     requested is SourceContentRequest.Detail && requested.ref is ArtistRef
-                PageSelection(requested, requested.providerId(preferred), registryRevision, if (catalog) 0L else contentRevision, refresh)
+                // A like or a saved collection changes no feed, so a feed does not reload for one.
+                val feed = requested is SourceContentRequest.Feed
+                PageSelection(requested, requested.providerId(preferred), registryRevision,
+                    if (catalog || feed) 0L else contentRevision, refresh)
             }.distinctUntilChanged().collectLatest { selection ->
                 val explicitRefresh = selection.refresh > consumedRefreshVersion
                 consumedRefreshVersion = maxOf(consumedRefreshVersion, selection.refresh)
@@ -171,16 +174,21 @@ class SourceContentViewModel @Inject constructor(
                         displayedRequest = requested
                         displayedProvider = provider
                         val home = requested is SourceContentRequest.Feed && requested.kind == FeedKind.HOME && requested.categoryId == null
-                        val owner = provider?.takeIf { home }?.let { SourceHomeCacheOwner(id, it.instanceId, it.version, accountRevision) }
+                        val owner = provider?.takeIf { requested.canCacheSnapshot() }
+                            ?.let { SourceHomeCacheOwner(id, it.instanceId, it.version, accountRevision) }
                         val cacheGuard: suspend () -> Unit = {
                             currentCoroutineContext().ensureActive()
                             if (token != generation || provider == null || !sameOwner(provider, state.value)) throw CancellationException("Home cache owner changed")
                         }
-                        val cached = if (home && !refreshing && owner != null && provider != null)
-                            homeCache?.read(owner, provider, cacheGuard) else null
+                        // A feed snapshot written today needs no request at all; an older one is shown
+                        // first and refreshed underneath.
+                        val cached = if (requested is SourceContentRequest.Feed && !refreshing && owner != null && provider != null)
+                            homeCache?.readSnapshot(owner, provider, allowStale = false,
+                                snapshot = requested.librarySnapshotKey(), ensureCurrent = cacheGuard) else null
                         if (cached != null) {
                             mutableState.value = state.value.copy(sections = cached.sections, categories = cached.categories, loading = false,
-                                hasMore = false, nextCursor = null, error = null, cachedSnapshot = false, hasSnapshotContent = true)
+                                hasMore = cached.hasMore, nextCursor = cached.nextCursor, error = null, cachedSnapshot = false,
+                                hasSnapshotContent = true)
                             return@account
                         }
                         if (requested.canCacheSnapshot() && provider?.status == SourceStatus.READY &&
@@ -612,22 +620,28 @@ class SourceContentViewModel @Inject constructor(
             }
             else -> return false
         }
-        mutableState.value = restored.copy(loading = false, refreshing = false, cachedSnapshot = true, hasMore = false,
-            hasSnapshotContent = true, error = null, nextCursor = null, nextOffset = restored.items.size)
+        val feed = requested is SourceContentRequest.Feed
+        mutableState.value = restored.copy(loading = false, refreshing = false, cachedSnapshot = true,
+            hasMore = if (feed) cached.hasMore else false,
+            nextCursor = if (feed) cached.nextCursor else null,
+            hasSnapshotContent = true, error = null, nextOffset = restored.items.size)
         return true
     }
 
     private suspend fun cacheLibraryContent(requested: SourceContentRequest, provider: MusicProvider, token: Long,
         state: SourceContentState) {
         val cache = homeCache ?: return
-        val key = requested.librarySnapshotKey() ?: return
+        val key = requested.librarySnapshotKey()
+        if (key == null && requested !is SourceContentRequest.Feed) return
         if (SourceCapability.ACCOUNT in provider.capabilities && state.accountRevision == null) return
-        val sections = listOfNotNull(
+        val page = if (requested is SourceContentRequest.Feed) {
+            SourceFeedPage(state.sections, state.categories, state.hasMore, state.nextCursor)
+        } else SourceFeedPage(listOfNotNull(
             state.detail?.let { SourceFeedSection("playlist", it.title, SourceFeedLayout.PLAYLISTS, listOf(it)) },
             SourceFeedSection("items", "Library", SourceFeedLayout.GRID, state.items.take(1000)),
-        )
+        ))
         val owner = SourceHomeCacheOwner(provider.id, provider.instanceId, provider.version, state.accountRevision)
-        cache.writeSnapshot(owner, SourceFeedPage(sections), snapshot = key, keepLarger = state.hasMore) {
+        cache.writeSnapshot(owner, page, snapshot = key, keepLarger = state.hasMore) {
             ensureSnapshotOwner(requested, provider, token, state)
         }
     }
@@ -1203,6 +1217,10 @@ private fun SourceContentRequest?.providerId(preferred: String): String = when (
 }
 
 private fun SourceContentRequest.librarySnapshotKey(): String? = when (this) {
+    // Home keeps the unkeyed record its artwork lookup reads; every other feed has its own.
+    is SourceContentRequest.Feed ->
+        if (kind == FeedKind.HOME && categoryId == null) null
+        else SourceHomeFeedCache.FEED_SNAPSHOT_PREFIX + "${kind.name}:${categoryId.orEmpty()}"
     is SourceContentRequest.Library -> collection.operation
     is SourceContentRequest.Detail -> when (val ref = ref) {
         is PlaylistRef -> "playlist:${ref.playlistId}"
@@ -1213,7 +1231,7 @@ private fun SourceContentRequest.librarySnapshotKey(): String? = when (this) {
 }
 
 private fun SourceContentRequest.canCacheSnapshot(): Boolean =
-    this is SourceContentRequest.Feed && kind == FeedKind.HOME && categoryId == null || librarySnapshotKey() != null
+    this is SourceContentRequest.Feed || librarySnapshotKey() != null
 
 private fun SourceErrorCode.isSnapshotTransportFailure(): Boolean =
     this == SourceErrorCode.NETWORK || this == SourceErrorCode.TIMEOUT || this == SourceErrorCode.UNAVAILABLE
