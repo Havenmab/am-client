@@ -186,14 +186,19 @@ fun LyricScreen(
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 // From here until the finger lifts the gesture belongs to the lyrics. The player's
-                // sheet watches this and leaves the drag alone instead of collapsing itself.
+                // sheet watches this and leaves the drag alone instead of collapsing itself, so the
+                // flag must stay set for the whole touch: never leave this block early.
                 sheetLayers?.lyricsGestureActive = true
                 try {
-                    val container = currentTapContainer()?.takeIf { it.isAttached } ?: return@awaitEachGesture
-                    val host = hostCoordinates?.takeIf { it.isAttached } ?: return@awaitEachGesture
-                    val downY = container.localPositionOf(host, down.position).y
-                    val tapAreaTop = (container.size.height - currentControlsHeightPx).coerceAtLeast(0f)
-                    val inControlsArea = downY >= tapAreaTop
+                    val container = currentTapContainer()?.takeIf { it.isAttached }
+                    val host = hostCoordinates?.takeIf { it.isAttached }
+                    val tapAreaTop = container?.let { (it.size.height - currentControlsHeightPx).coerceAtLeast(0f) }
+                    val downY = if (container != null && host != null) {
+                        container.localPositionOf(host, down.position).y
+                    } else {
+                        Float.NEGATIVE_INFINITY
+                    }
+                    val inControlsArea = tapAreaTop != null && downY >= tapAreaTop
                     var moved = false
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -209,7 +214,6 @@ fun LyricScreen(
                             }
                             break
                         }
-                        if (held && !moved) break
                     }
                 } finally {
                     sheetLayers?.lyricsGestureActive = false
@@ -218,7 +222,30 @@ fun LyricScreen(
         }
     } else Modifier
 
-    Box(modifier.fillMaxSize().onGloballyPositioned { hostCoordinates = it }.then(controlsGesture)) {
+    // A layout without a controls toggle (the tablet panes) still has to keep the player's sheet
+    // from claiming a drag that started on the lyrics.
+    val lyricsOwnership = if (active && onToggleControls == null) {
+        Modifier.pointerInput(sheetLayers) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                sheetLayers?.lyricsGestureActive = true
+                try {
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                    } while (event.changes.any { it.pressed })
+                } finally {
+                    sheetLayers?.lyricsGestureActive = false
+                }
+            }
+        }
+    } else Modifier
+
+    Box(
+        modifier.fillMaxSize()
+            .onGloballyPositioned { hostCoordinates = it }
+            .then(lyricsOwnership)
+            .then(controlsGesture),
+    ) {
         AndroidView(
             factory = { viewContext -> NativeLyricsView(viewContext, AppLyricInkTheme) },
             modifier = Modifier.fillMaxSize(),
