@@ -42,7 +42,8 @@ class AppleMotionArtworkResolver @Inject constructor(
             // A lookup that failed may succeed later, so it is not remembered.
             return null
         }
-        return motion.also { songCache[songId] = it }
+        // A ConcurrentHashMap holds no null, and most songs have no moving cover.
+        return motion?.also { songCache[songId] = it }
     }
 
     suspend fun resolve(albumId: String): SourceMotionArtwork? {
@@ -59,6 +60,6 @@ class AppleMotionArtworkResolver @Inject constructor(
             // A lookup that failed may succeed later, so it is not remembered.
             return null
         }
-        return motion.also { cache[albumId] = it }
+        return motion?.also { cache[albumId] = it }
     }
 }

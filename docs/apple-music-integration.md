@@ -335,7 +335,13 @@ interface AppleMusicSession {
 - **多彩页面背景**：背景色取动态封面 `previewFrame.bgColor`——手机用竖版的，平板用方版的，整页上下同色，直接用下发值（之前经过 `detailBackgroundColor` 提亮，浅色主题下几乎变成默认灰）。只有当它和当前主题的文字色对比度不足 4.5:1 时才沿原色相推移到够用，因为页面文字色来自主题、不跟封面走。没有动态封面时仍从静态封面提取。官方客户端（逆向 7.0.3）不做视频帧取色，用的就是这个字段：同一张专辑《Red》，竖版 `a1a08a`、方版 `2e2e4c`，正好是官方两张截图里手机和平板的背景色。
 - **官方实现的其他要点**（逆向所得）：`EditorialVideo.Flavor` 有 12 个值，`title` 就是 API 键；播放器页先问 `DETAIL_TALL`（要求容器宽高比在 0.55–0.75 之间）再问 `DETAIL_SQUARE`，动效容器固定 3:4，没有动效时封面是正方形；播放用 media3，`REPEAT_MODE_ONE`、禁用音轨而不是音量置 0、按容器像素设 `setMaxVideoSize`；首帧之前显示 `previewFrame`；播放页在有视频时背景直接是纯黑；有总开关 `key_is_motion_enabled`（默认开）和播放页减弱开关。
 
-### 7.14 歌词翻译与发音（2026-12-07 实测）
+### 7.14 只有有损音源的歌曲（2026-12-07）
+
+- 有些歌曲苹果只提供有损立体声（`audioTraits: ["lossy-stereo"]`），`extendedAssetUrls` 里没有 `enhancedHls`（加密母带）。引擎原来只走加密 HLS，准备时报"Track has no encrypted HLS asset"，歌曲被直接跳过。
+- 现在 `CadencePlayback.prepare` 在没有加密母带时改为下载 `extendedAssetUrls.plus`（256 kbps AAC，完整长度、无需登录），落地成本地文件按普通 `high:256` 播放；`lightweightPlus`、`lightweight` 依次兜底。
+- 音源对请求完全没有内容时，主机按阶梯降档重试（先去掉空间音频，再 hires → lossless → high），降到底才跳歌；解析时若既没准备好也没人在准备该请求，会自己准备一次。
+
+### 7.15 歌词翻译与发音（2026-12-07 实测）
 
 - 只有 `syllable-lyrics` 支持本地化：`?l=<语言>&l[lyrics]=<语言>&l[script]=ja-Latn&l[script]=ko-Latn&l[script]=zh-Latn&extend=ttmlLocalizations`，返回 `attributes.ttmlLocalizations`——同一份逐词 TTML，元数据里多了 `<translations><translation type="subtitle|replacement" xml:lang="…"><text for="L…">`（逐行翻译）和 `<transliterations><transliteration xml:lang="ja-Latn|ko-Latn|zh-Latn-pinyin"><text for="L…"><span …>`（逐词发音）。
 - `l[lyrics]` 用设备语言（中文按地区分 `zh-Hans-CN` / `zh-Hant-TW`），`l[script]` 必须写成 `语言-文字`（四位文字码），一次可以给多个；苹果只回歌曲实际语言的那一个。`/lyrics`（逐行）不支持 `ttmlLocalizations`，`l=zh-CN` 这种写法也拿不到翻译——参数名是 `l[lyrics]`。

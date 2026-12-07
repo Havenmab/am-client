@@ -26,6 +26,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 
@@ -59,7 +61,11 @@ class CadencePlayback @Inject constructor(
             }
             val attributes = AppleCatalog.attributes(http, trackId)
             val hlsUrl = AppleCatalog.enhancedHls(attributes)
-                ?: throw SourceException(SourceErrorCode.UNAVAILABLE, "Track has no encrypted HLS asset")
+            if (hlsUrl == null) {
+                // A track Apple serves as lossy stereo only has no encrypted master; its plain AAC
+                // rendition is downloaded and played as it is.
+                return@withContext prepareLossy(trackId, quality, attributes, landed, onProgress)
+            }
             val track = AppleCatalog.track(attributes, trackId, hlsUrl)
             // The rendition is chosen from the master by the quality that was asked for, so the landed
             // file is named for what it really is and not for the request.
@@ -125,6 +131,63 @@ class CadencePlayback @Inject constructor(
             }
         }
 
+    private suspend fun prepareLossy(
+        trackId: String,
+        quality: String,
+        attributes: JsonObject,
+        landed: File,
+        onProgress: (Float) -> Unit,
+    ): Prepared {
+        val url = AppleCatalog.lossyUrl(attributes)
+            ?: throw SourceException(SourceErrorCode.UNAVAILABLE, "Track has no encrypted HLS asset and no lossy asset")
+        if (landed.isFile && landed.length() > 0L) {
+            onProgress(1f)
+            return Prepared(landed.absolutePath, LOSSY_QUALITY, "aac")
+        }
+        Timber.tag(TAG).d("resolved %s -> lossy AAC (asked for %s)", trackId, quality)
+        val partial = File(landed.absolutePath + ".part")
+        partial.delete()
+        try {
+            val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", BROWSER_USER_AGENT)
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+            }
+            if (connection.responseCode !in 200..299) {
+                throw SourceException(SourceErrorCode.UNAVAILABLE, "The lossy asset answered ${connection.responseCode}")
+            }
+            val total = connection.contentLengthLong
+            connection.inputStream.use { input ->
+                partial.outputStream().use { output ->
+                    val buffer = ByteArray(DOWNLOAD_BUFFER_BYTES)
+                    var copied = 0L
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        copied += read
+                        if (total > 0L) onProgress((copied.toFloat() / total).coerceIn(0f, 1f))
+                    }
+                }
+            }
+            if (!partial.renameTo(landed)) {
+                partial.copyTo(landed, overwrite = true)
+                partial.delete()
+            }
+        } catch (cancelled: CancellationException) {
+            partial.delete()
+            throw cancelled
+        } catch (failed: Exception) {
+            partial.delete()
+            throw failed
+        }
+        onProgress(1f)
+        Timber.tag(TAG).d("landed %s (%d bytes, aac)", landed.name, landed.length())
+        return Prepared(landed.absolutePath, LOSSY_QUALITY, "aac")
+    }
+
     /** Only files this class landed in its own directory are valid playback resources (§7.2). */
     fun owns(path: String): Boolean {
         val file = File(path)
@@ -142,6 +205,12 @@ class CadencePlayback @Inject constructor(
         const val TAG = "AppleMusicEngine"
         const val PLAYBACK_DIR = "apple-playback"
         const val KEY_TIMEOUT_MS = 45_000L
+        const val LOSSY_QUALITY = "high:256"
+        const val BROWSER_USER_AGENT =
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15"
+        const val CONNECT_TIMEOUT_MS = 15_000
+        const val READ_TIMEOUT_MS = 60_000
+        const val DOWNLOAD_BUFFER_BYTES = 64 * 1024
         const val PROGRESS_PLANNED = 0.02f
         const val PROGRESS_DOWNLOADED = 0.75f
         const val PROGRESS_KEYS = 0.8f

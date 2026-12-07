@@ -43,6 +43,17 @@ internal object AppleCatalog {
     fun enhancedHls(attributes: JsonObject): String? =
         attributes.child("extendedAssetUrls")?.text("enhancedHls")
 
+    /**
+     * The plain AAC rendition of a track Apple serves as lossy stereo only: such a track has no
+     * encrypted master, and this is the best it offers. Null when the track offers none.
+     */
+    fun lossyUrl(attributes: JsonObject): String? {
+        val assets = attributes.child("extendedAssetUrls") ?: return null
+        return sequenceOf("plus", "lightweightPlus", "lightweight")
+            .mapNotNull { assets.text(it) }
+            .firstOrNull { it.startsWith("https://") }
+    }
+
     /** The track as the engine's key client wants it: identity, labels and the master URL. */
     fun track(attributes: JsonObject, trackId: String, hlsUrl: String): Track = Track(
         id = trackId,
