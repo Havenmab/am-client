@@ -56,7 +56,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.drawWithContent
@@ -143,11 +142,8 @@ private val ArtistLogoMaxWidth = 288.dp
 private val ArtistLogoMaxHeight = 96.dp
 /** The wide hero is a banner, not a 16:9 frame: the client's hero block is about a third of its width tall. */
 private const val ArtistWideHeroRatio = 0.32f
-/** How much of the hero the mirrored reflection repeats below it. */
-private const val ArtistHeroReflectionRatio = 0.55f
-private val ArtistHeroReflectionAlpha = 0.38f
-/** The client asks for its reflection through a blur transform (FLIP_BLUR_HERO). */
-private val ArtistHeroReflectionBlur = 24.dp
+/** How much of the hero the fade to the page colour covers. */
+private const val ArtistHeroFadeRatio = 0.30f
 private val ArtistHeroAvatarRing = Color.White.copy(alpha = 0.55f)
 
 /** The artist detail layout: the phone sheet and the regular page share the chrome, not the body. */
@@ -233,6 +229,14 @@ internal fun ArtistDetailPageLayout(
                         ArtistPortraitCover(cover = coverUrl, modifier = coverTransform)
                         // The same clip the tablet plays fills the phone sheet's cover.
                         MotionArtwork(motion?.squareUrl, Modifier.matchParentSize().then(coverTransform))
+                        // The cover's bottom edge fades into the page colour instead of ending abruptly.
+                        Box(Modifier.fillMaxWidth().height(maxWidth).then(coverTransform)) {
+                            ArtistHeroBottomFade(
+                                background = background.color,
+                                height = maxWidth * ArtistHeroFadeRatio,
+                                modifier = Modifier.align(Alignment.BottomCenter),
+                            )
+                        }
                     }
                 }
                 LazyColumn(
@@ -783,9 +787,15 @@ private fun ArtistHeroLayout(
                         modifier = Modifier.matchParentSize(),
                     )
                     MotionArtwork(motion?.wideUrl, Modifier.matchParentSize())
-                    ArtistCircleAvatar(avatarUrl, avatarSize, Modifier.align(Alignment.Center))
+                    // The circle plays the square clip, so the ring reads as a window onto the artist.
+                    ArtistCircleAvatar(avatarUrl, avatarSize, motion?.squareUrl,
+                        Modifier.align(Alignment.Center))
+                    ArtistHeroBottomFade(
+                        background = background,
+                        height = heroWidth * ArtistWideHeroRatio * ArtistHeroFadeRatio,
+                        modifier = Modifier.align(Alignment.BottomStart),
+                    )
                 }
-                ArtistHeroReflection(wideStill, background, heroWidth * ArtistWideHeroRatio * ArtistHeroReflectionRatio)
                 Box(Modifier.fillMaxWidth()) { information(heroWidth) }
             }
         } else if (landscape) {
@@ -798,12 +808,9 @@ private fun ArtistHeroLayout(
                 information(heroWidth)
             }
         } else {
-            // The page draws the portrait cover behind this block; the ring sits over its middle and the
-            // title/actions keep overlapping the cover's bottom.
+            // The page draws the portrait cover behind this block; the title/actions overlap its bottom.
             Box(Modifier.fillMaxWidth()) {
-                Box(Modifier.fillMaxWidth().height(heroWidth)) {
-                    ArtistCircleAvatar(avatarUrl, avatarSize, Modifier.align(Alignment.Center))
-                }
+                Spacer(Modifier.fillMaxWidth().height(heroWidth))
                 Box(Modifier.fillMaxWidth().padding(top = (heroWidth - 64.dp).coerceAtLeast(0.dp))) {
                     information(heroWidth)
                 }
@@ -812,9 +819,14 @@ private fun ArtistHeroLayout(
     }
 }
 
-/** The artist portrait inside a thin ring, the way the client frames it on the hero. */
+/** The artist portrait inside a thin ring; a moving artist plays the square clip there. */
 @Composable
-private fun ArtistCircleAvatar(url: String, size: Dp, modifier: Modifier = Modifier) {
+private fun ArtistCircleAvatar(
+    url: String,
+    size: Dp,
+    motionUrl: String? = null,
+    modifier: Modifier = Modifier,
+) {
     Box(
         modifier.size(size).clip(CircleShape)
             .background(Color.Black.copy(alpha = 0.22f))
@@ -826,33 +838,23 @@ private fun ArtistCircleAvatar(url: String, size: Dp, modifier: Modifier = Modif
             contentScale = ContentScale.Crop,
             modifier = Modifier.matchParentSize(),
         )
+        MotionArtwork(motionUrl, Modifier.matchParentSize())
     }
 }
 
-/** The mirrored still under the hero, faded into the page colour. */
+/** The hero's bottom edge fades straight into the page colour. */
 @Composable
-private fun ArtistHeroReflection(url: String, background: Color, height: Dp) {
-    if (url.isBlank() || height <= 0.dp) return
-    Box(Modifier.fillMaxWidth().height(height).clipToBounds()) {
-        AsyncImage(
-            model = url,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize().blur(ArtistHeroReflectionBlur).graphicsLayer {
-                scaleY = -1f
-                alpha = ArtistHeroReflectionAlpha
-            },
-        )
-        Box(
-            Modifier.matchParentSize().background(
-                Brush.verticalGradient(
-                    0f to background.copy(alpha = 0.12f),
-                    0.55f to background.copy(alpha = 0.78f),
-                    1f to background,
-                ),
+private fun ArtistHeroBottomFade(background: Color, height: Dp, modifier: Modifier = Modifier) {
+    if (height <= 0.dp) return
+    Box(
+        modifier.fillMaxWidth().height(height).background(
+            Brush.verticalGradient(
+                0f to Color.Transparent,
+                0.45f to background.copy(alpha = 0.55f),
+                1f to background,
             ),
-        )
-    }
+        ),
+    )
 }
 
 
