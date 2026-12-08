@@ -373,6 +373,8 @@ interface AppleMusicSession {
 
 **我们的播放器动效（2026-12-08 用户要求改成简单做法）**：动效帧铺满播放器整页（不做 3:4 顶块、不做镜像倒影、不用纯黑底），底部用 `BlendMode.DstIn` 的纵向渐变把视频淡出（0→45% 不透明，90% 之后全透明），直接露出下面照常绘制的 `FluidBackground`；静态帧 `previewFrame` 垫在视频下面，首帧后 300ms 淡入；视频层仍不参与触摸命中。
 
+**出现时机（对照官方展开连拍）**：`wallpaperShown = 有竖版动效 && (展开态 || 拖动中 || 过渡中 || progress > 0.02)`——面板一开始升起，动效就在面板里、被 `BottomSheet` 的 `clipPlayerBackground` 裁成面板的圆角矩形并随面板长高（官方连拍第 3→6 张即此过程），不再"过渡期显示封面卡、展开完成才换成动效"。期间封面卡的所有痕迹（内容 alpha、底色、两个原生阴影、共享封面层的占位与封面图）全部关闭：`playerArtwork(shared = !wallpaperShown)` 让共享层的 `sharesArtwork` 变假、整层不画，`PlayerSheetArtworkOverlay` 另有 `targetArtworkOpacity ≤ 0 → alpha 0` 的兜底；动效本身 120ms 淡入。收起回到胶囊后 `wallpaperShown` 变假，迷你播放器照常显示自己的小封面（`MiniPlayer` 在 `!sharesArtwork` 时本来就自己画缩略图）。
+
 官方播放器把动效层做成 `view_motion_container`（这里保留逆向记录，供以后想再贴近官方时参考）：3:4 框顶对齐、宽=屏宽，框下垫一条 `motion_barrier`（`player_motion_barrier_margin = -150dp`）驱动的镜像层 `motion_blur`（`scaleY=-1`）+ `motion_color_gradient_overlay`（`#59000000`），有视频时播放器底色为纯黑。我们的 `AppleMusicPlayer` 用「3:4 框 + 镜像模糊（静态帧，`graphicsLayer{scaleY=-1}` + `Modifier.blur`，区域从框底一直铺到 sheet 底，对应官方 `motion_blur` 从 -150dp barrier 到 parent 底）+ 从框底透明→35% 黑→纯黑的渐变 + 纯黑底」近似实现；圆角 progress 联动（`(collapsed-expanded)*progress+expanded`）与平板版式未实现。
 
 ## 8. 待定事项

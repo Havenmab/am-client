@@ -134,6 +134,9 @@ import kotlinx.coroutines.launch
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+/** How far the sheet has to be open before the clip counts as on screen (dragging included). */
+private const val WALLPAPER_OPEN_PROGRESS = 0.02f
+
 internal enum class AppleMusicPlayerPage { Artwork, Lyrics, Queue }
 
 @OptIn(UnstableApi::class)
@@ -223,16 +226,22 @@ fun AppleMusicPlayer(
     val sheetContentVisible by remember(state, sheetLayers) {
         derivedStateOf { state.isContentVisible || sheetLayers?.isTransitioning == true }
     }
-    // The wallpaper only takes over once the sheet has finished expanding (sheetExpanded excludes the
-    // transition), so the cover card is the only artwork during the gesture and the two never overlap.
-    // While it stands in for the cover, every trace of the card has to go: its image, its placeholder
-    // colour, its native shadow and the shadow/placeholder the sheet's shared overlay paints at the same
-    // rect. The mini player, a plain cover and both transitions keep the card (false in each of those).
-    val wallpaperShown = tallMotionWallpaper && sheetExpanded
-    // Fade the wallpaper in over ~180ms from the moment the card goes away.
+    // The wallpaper is on screen from the first pixel of the opening gesture, exactly like the official
+    // burst: the panel itself rises, and the sheet clips its background content to the panel's rounded
+    // bounds, so the clip grows with the panel and ends up full-bleed. It only switches off again when the
+    // sheet is back to the collapsed capsule, where the mini player keeps showing its own small cover.
+    val wallpaperShown by remember(state, sheetLayers, tallMotionWallpaper) {
+        derivedStateOf {
+            tallMotionWallpaper && (
+                state.isExpanded || state.isDragging || state.isTransitioning ||
+                    state.progress > WALLPAPER_OPEN_PROGRESS
+                )
+        }
+    }
+    // A very short fade so the first visible frame is not a hard cut.
     val wallpaperAlpha = remember { Animatable(0f) }
     LaunchedEffect(wallpaperShown) {
-        if (wallpaperShown) wallpaperAlpha.animateTo(1f, tween(180)) else wallpaperAlpha.snapTo(0f)
+        if (wallpaperShown) wallpaperAlpha.animateTo(1f, tween(120)) else wallpaperAlpha.snapTo(0f)
     }
 
     // --- Apple Music 特定的 LaunchedEffect ---
@@ -907,6 +916,11 @@ fun AppleMusicPlayer(
                         .playerArtworkMotion(artworkFrame)
                         .size(with(density) { artworkLayoutSize.toDp() })
                         .playerArtwork(
+                            // While the clip is on screen the sheet's shared artwork layer must not draw the
+                            // card at all (it would paint the cover and its placeholder over the clip during
+                            // the whole transition). With sharing off its overlay skips every layer; the mini
+                            // player draws its own thumbnail instead, which is what it does when collapsed.
+                            shared = !wallpaperShown,
                             // The shared overlay fills this colour at the card's rect; with the wallpaper up
                             // that would be a translucent light square over the clip.
                             backgroundColor =
