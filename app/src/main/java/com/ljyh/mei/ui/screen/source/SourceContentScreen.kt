@@ -788,7 +788,7 @@ private fun SourceArtistDetail(
         val sheetCover = artist?.heroArtworkUrl?.takeIf(String::isNotBlank) ?: state.artworkUrl
         ArtistDetailPageLayout(title = state.title, background = background, scrollState = scroll,
             coverUrl = sheetCover.takeUnless { showHeaderShimmer }.orEmpty(),
-            mode = mode, onBack = nav::navigateUp,
+            mode = mode, motion = artist?.motion, onBack = nav::navigateUp,
             header = { titleModifier ->
                 if (showHeaderShimmer) ArtistHeaderShimmer(wide, titleModifier) else ArtistDetailHeader(
                     name = state.title, subtitle = subtitle, cover = state.artworkUrl, accent = accent,
@@ -801,6 +801,7 @@ private fun SourceArtistDetail(
                     artistLogo = state.artistLogo.takeIf { artist?.ref == ref },
                     heroArtwork = artist?.heroArtworkUrl.orEmpty(),
                     motion = artist?.motion,
+                    heroBackground = background.color,
                     titleModifier = titleModifier)
             },
             body = {

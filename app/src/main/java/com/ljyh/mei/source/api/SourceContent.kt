@@ -76,6 +76,8 @@ data class SourceArtistInfo(
     val heroArtworkUrl: String = "",
     /** The colour the source publishes for this artist's page, as six hex digits. */
     val backgroundRgb: String? = null,
+    /** The colour of the still artwork, which the page keeps underneath a moving hero. */
+    val artworkBackgroundRgb: String? = null,
     /** The source's recommended text colour over that background, most prominent first. */
     val textColorRgb: String? = null,
     /** Present only for artists that publish a moving portrait. */
@@ -92,6 +94,9 @@ data class SourceArtistMotion(
     val squareUrl: String? = null,
     val squarePreviewUrl: String? = null,
     val squareBgColor: String? = null,
+    /** The 16:9 clip the tablet hero fills the width with. */
+    val wideUrl: String? = null,
+    val wideBgColor: String? = null,
 )
 
 sealed interface SourceItem {

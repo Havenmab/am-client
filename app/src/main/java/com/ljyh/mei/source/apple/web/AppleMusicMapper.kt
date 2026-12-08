@@ -76,6 +76,7 @@ class AppleMusicMapper @Inject constructor() {
         val attributes = resource.child("attributes")
         val name = attributes.text("name")?.takeIf(String::isNotBlank) ?: return null
         val artwork = attributes.child("artwork")
+        val motion = artistMotion(attributes)
         return SourceArtistInfo(
             ref = ArtistRef(ProviderIds.APPLE_MUSIC, id),
             name = name,
@@ -85,9 +86,12 @@ class AppleMusicMapper @Inject constructor() {
             // The header draws the portrait at print size, so it uses the hero art rather than the
             // thumbnail-sized artwork address the rest of the page shares.
             heroArtworkUrl = artistHeroArtwork(attributes).ifBlank { attributes.artworkUrl(HERO_ARTWORK_EDGE) },
-            backgroundRgb = hexColor(artwork.text("bgColor")),
+            // A moving hero states the page's colour in its own preview frame; the still artwork's
+            // colour is what the page keeps underneath it.
+            backgroundRgb = motion?.wideBgColor ?: motion?.squareBgColor ?: hexColor(artwork.text("bgColor")),
+            artworkBackgroundRgb = hexColor(artwork.text("bgColor")),
             textColorRgb = hexColor(artwork.text("textColor1")),
-            motion = artistMotion(attributes),
+            motion = motion,
         )
     }
 
@@ -102,13 +106,20 @@ class AppleMusicMapper @Inject constructor() {
      * Most artists publish only a still, so an absent clip is the normal case.
      */
     private fun artistMotion(attributes: JsonObject?): SourceArtistMotion? {
-        val square = attributes.child("editorialVideo").child("motionArtistSquare1x1") ?: return null
-        val video = square.text("video")?.takeIf { it.startsWith("https://") } ?: return null
-        val frame = square.child("previewFrame")
+        val editorial = attributes.child("editorialVideo")
+        val square = editorial.child("motionArtistSquare1x1")
+        val wide = editorial.child("motionArtistFullscreen16x9") ?: editorial.child("motionArtistWide16x9")
+        val squareVideo = square.text("video")?.takeIf { it.startsWith("https://") }
+        val wideVideo = wide.text("video")?.takeIf { it.startsWith("https://") }
+        if (squareVideo == null && wideVideo == null) return null
+        val squareFrame = square.child("previewFrame")
+        val wideFrame = wide.child("previewFrame")
         return SourceArtistMotion(
-            squareUrl = video,
-            squarePreviewUrl = artworkTemplate(frame.text("url"), HERO_ARTWORK_EDGE),
-            squareBgColor = hexColor(frame.text("bgColor")),
+            squareUrl = squareVideo,
+            squarePreviewUrl = artworkTemplate(squareFrame.text("url"), HERO_ARTWORK_EDGE),
+            squareBgColor = hexColor(squareFrame.text("bgColor")),
+            wideUrl = wideVideo,
+            wideBgColor = hexColor(wideFrame.text("bgColor")),
         )
     }
 
