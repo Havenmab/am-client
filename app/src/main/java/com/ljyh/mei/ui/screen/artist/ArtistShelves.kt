@@ -146,10 +146,14 @@ internal fun ArtistSectionLabel(title: String, onClick: (() -> Unit)? = null, to
     }
 }
 
-private fun albumCaption(album: SourceAlbumInfo, year: String): String {
-    val artists = album.artists.joinToString(" / ") { it.name }
-    return listOf(artists, year).filter(String::isNotBlank).joinToString(" · ")
-}
+/** What an album card says under its cover: the release year, or the artist on a mixed shelf. */
+internal enum class ArtistAlbumCaption { YEAR, ARTIST }
+
+private fun albumCaption(album: SourceAlbumInfo, year: String, caption: ArtistAlbumCaption): String =
+    when (caption) {
+        ArtistAlbumCaption.YEAR -> year
+        ArtistAlbumCaption.ARTIST -> album.artists.joinToString(" / ") { it.name }
+    }
 
 private fun durationLabel(durationMs: Long): String {
     if (durationMs <= 0) return ""
@@ -201,10 +205,15 @@ private fun ArtistCoverCard(
 
 /** Cover, title, artist and year: the unit an album shelf is made of. */
 @Composable
-private fun ArtistAlbumCard(album: SourceAlbumInfo, width: Dp, onClick: () -> Unit) {
+private fun ArtistAlbumCard(
+    album: SourceAlbumInfo,
+    width: Dp,
+    caption: ArtistAlbumCaption,
+    onClick: () -> Unit,
+) {
     ArtistCoverCard(
         title = album.title,
-        subtitle = albumCaption(album, albumReleaseYear(album)),
+        subtitle = albumCaption(album, albumReleaseYear(album), caption),
         artworkUrl = album.artworkUrl,
         width = width,
         onClick = onClick,
@@ -261,11 +270,12 @@ internal fun ArtistEssentialShelf(
 internal fun ArtistAlbumShelf(
     albums: List<SourceAlbumInfo>,
     mode: ArtistPageMode,
+    caption: ArtistAlbumCaption = ArtistAlbumCaption.YEAR,
     onOpen: (SourceAlbumInfo) -> Unit,
 ) {
     ArtistShelfRow(mode) { cardWidth ->
         items(albums, key = { it.ref.albumId }) { album ->
-            ArtistAlbumCard(album, cardWidth) { onOpen(album) }
+            ArtistAlbumCard(album, cardWidth, caption) { onOpen(album) }
         }
     }
 }
@@ -395,7 +405,7 @@ internal fun ArtistLatestReleaseCard(album: SourceAlbumInfo, paneWidth: Dp, onOp
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = albumCaption(album, year),
+                text = albumCaption(album, year, ArtistAlbumCaption.YEAR),
                 style = IosTypography.caption,
                 color = colors.secondaryContent,
                 maxLines = 2,

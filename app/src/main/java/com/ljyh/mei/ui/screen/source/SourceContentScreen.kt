@@ -574,7 +574,8 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                     if (versions.isNotEmpty()) item(key = "album-other-versions") {
                         SectionTitle(stringResource(R.string.album_other_versions),
                             landscape = detailPageMode.wide, topPadding = 28.dp)
-                        ArtistAlbumShelf(versions, detailPageMode) { navigateSourceContent(nav, it.ref) }
+                        ArtistAlbumShelf(versions, detailPageMode,
+                            caption = ArtistAlbumCaption.YEAR) { navigateSourceContent(nav, it.ref) }
                     }
                 }
                 if (query.isBlank()) sourceDetailPagingStatus(
@@ -773,7 +774,9 @@ private fun SourceArtistDetail(
                 SectionTitle(stringResource(title), landscape = wide,
                     onClick = if (canSeeAll) { { navigateSourceArtistWorks(nav, ref, kind) } } else null,
                     topPadding = ArtistShelfSectionSpacing)
-                ArtistAlbumShelf(list.take(ArtistSquareShelfShown), mode) {
+                ArtistAlbumShelf(list.take(ArtistSquareShelfShown), mode,
+                    caption = if (kind == ArtistShelfKind.APPEARS_ON) ArtistAlbumCaption.ARTIST
+                    else ArtistAlbumCaption.YEAR) {
                     navigateSourceContent(nav, it.ref)
                 }
             }

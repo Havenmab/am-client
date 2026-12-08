@@ -258,10 +258,8 @@ private fun ArtistWorkVideoCard(item: SourceItem.TrackItem, onClick: () -> Unit)
     }
 }
 
-private fun workSubtitle(album: SourceAlbumInfo): String {
-    val year = album.publishedAtMs?.takeIf { it > 0 }
+/** Album cards in the client caption a work with its release year. */
+private fun workSubtitle(album: SourceAlbumInfo): String =
+    album.publishedAtMs?.takeIf { it > 0 }
         ?.let { java.text.SimpleDateFormat("yyyy", java.util.Locale.getDefault()).format(java.util.Date(it)) }
         .orEmpty()
-    val artists = album.artists.joinToString(" / ") { it.name }
-    return listOf(artists, year).filter(String::isNotBlank).joinToString(" · ")
-}
