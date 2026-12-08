@@ -144,7 +144,6 @@ private val ArtistLogoMaxHeight = 96.dp
 private const val ArtistWideHeroRatio = 0.32f
 /** How much of the hero the fade to the page colour covers. */
 private const val ArtistHeroFadeRatio = 0.30f
-private val ArtistHeroAvatarRing = Color.White.copy(alpha = 0.55f)
 
 /** The artist detail layout: the phone sheet and the regular page share the chrome, not the body. */
 @Composable
@@ -827,11 +826,8 @@ private fun ArtistCircleAvatar(
     motionUrl: String? = null,
     modifier: Modifier = Modifier,
 ) {
-    Box(
-        modifier.size(size).clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.22f))
-            .border(1.dp, ArtistHeroAvatarRing, CircleShape),
-    ) {
+    // The client frames the portrait with the circle alone: no stroke, no plate.
+    Box(modifier.size(size).clip(CircleShape)) {
         AsyncImage(
             model = url,
             contentDescription = null,
