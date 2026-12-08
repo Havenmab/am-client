@@ -149,6 +149,8 @@ fun SongListDetailScreen(
     headerMetadata: String? = null,
     copyTitle: Boolean = false,
     footer: (androidx.compose.foundation.lazy.LazyListScope.() -> Unit)? = null,
+    /** Items that belong under the header but above the first track, such as an album's note. */
+    aboveTracks: (androidx.compose.foundation.lazy.LazyListScope.() -> Unit)? = null,
     loadingTrackCount: Int = 0,
     searchResultsLoading: Boolean = false,
     useCoverBackground: Boolean = false,
@@ -491,6 +493,7 @@ internal fun SongListDetailPage(
             actions = actions,
         ) {
             if (hero != null) item(key = "playlist-hero") { hero(titleModifier) }
+            aboveTracks?.invoke(this)
             content()
         }
         return
@@ -551,6 +554,7 @@ internal fun SongListDetailPage(
             ) {
                 // Preserve the hero slot so list indices survive orientation changes.
                 item(key = "playlist-hero") {}
+                aboveTracks?.invoke(this)
                 content()
             }
         }

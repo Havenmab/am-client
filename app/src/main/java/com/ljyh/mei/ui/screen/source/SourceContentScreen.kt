@@ -18,6 +18,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import com.ljyh.mei.data.model.mediaId
 import com.ljyh.mei.ui.screen.playlist.SongListDetailData
@@ -293,6 +294,9 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
     }
     val playlist = (state.detail as? SourceItem.PlaylistItem)?.playlist
     val album = (state.detail as? SourceItem.AlbumItem)?.album
+    // The client captions an album with its genre, year and shipping qualities, above the tracks.
+    val albumHeaderMetadata = if (ref is AlbumRef) albumHeaderCaption(album) else null
+    val albumNotes = if (ref is AlbumRef) album?.description?.let(::plainEditorialText) else null
     val tracks = state.items.filterIsInstance<SourceItem.TrackItem>().map { it.track }
     val actions = state.playlistEditActions(ref, provider)
     val canReorder = PlaylistEditAction.REORDER_TRACKS in actions
@@ -559,6 +563,12 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
             playlistSearchQuery = query, isPlaylistSearchActive = searchActive,
             onPlaylistSearchQueryChange = { query = it }, onPlaylistSearchActiveChange = { searchActive = it; if (!it) query = "" },
             copyTitle = ref is AlbumRef && state.title.isNotBlank(),
+            headerMetadata = if (ref is AlbumRef) albumHeaderMetadata else null,
+            aboveTracks = if (ref is AlbumRef && !albumNotes.isNullOrBlank()) {
+                {
+                    item(key = "album-notes") { AlbumNotes(albumNotes.orEmpty()) }
+                }
+            } else null,
             useCoverBackground = true, usePlaylistPortraitHeader = ref is PlaylistRef,
             landscapeLayout = if (ref is PlaylistRef) SongListLandscapeLayout.Split else SongListLandscapeLayout.AlbumHeader,
             showTrackArtwork = ref !is AlbumRef, hasLoadedContent = state.detail != null,
@@ -576,6 +586,35 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                             landscape = detailPageMode.wide, topPadding = 28.dp)
                         ArtistAlbumShelf(versions, detailPageMode,
                             caption = ArtistAlbumCaption.YEAR) { navigateSourceContent(nav, it.ref) }
+                    }
+                }
+                if (ref is AlbumRef && query.isBlank()) {
+                    val shelves = state.albumShelves
+                    fun shelfAlbums(kind: AlbumShelfKind) = shelves.firstOrNull { it.kind == kind }
+                        ?.items?.filterIsInstance<SourceItem.AlbumItem>()?.map { it.album }.orEmpty()
+                    fun shelfPlaylists(kind: AlbumShelfKind) = shelves.firstOrNull { it.kind == kind }
+                        ?.items?.filterIsInstance<SourceItem.PlaylistItem>()?.map { it.playlist }.orEmpty()
+                    val albumArtist = (state.detail as? SourceItem.AlbumItem)?.album?.artists
+                        ?.joinToString(" / ") { it.name }.orEmpty()
+                    val moreBy = shelfAlbums(AlbumShelfKind.MORE_BY_ARTIST)
+                    if (moreBy.isNotEmpty()) item(key = "album-more-by") {
+                        SectionTitle(stringResource(R.string.album_shelf_more_by, albumArtist),
+                            landscape = detailPageMode.wide, topPadding = 28.dp)
+                        ArtistAlbumShelf(moreBy.take(13), detailPageMode) { navigateSourceContent(nav, it.ref) }
+                    }
+                    val featuredOn = shelfPlaylists(AlbumShelfKind.FEATURED_ON)
+                    if (featuredOn.isNotEmpty()) item(key = "album-featured-on") {
+                        SectionTitle(stringResource(R.string.album_shelf_featured_on),
+                            landscape = detailPageMode.wide, topPadding = 28.dp)
+                        ArtistPlaylistShelf(featuredOn.take(13), detailPageMode) {
+                            navigateSourceContent(nav, it.ref)
+                        }
+                    }
+                    val related = shelfAlbums(AlbumShelfKind.YOU_MIGHT_ALSO_LIKE)
+                    if (related.isNotEmpty()) item(key = "album-related") {
+                        SectionTitle(stringResource(R.string.album_shelf_you_might_also_like),
+                            landscape = detailPageMode.wide, topPadding = 28.dp)
+                        ArtistAlbumShelf(related.take(13), detailPageMode) { navigateSourceContent(nav, it.ref) }
                     }
                 }
                 if (query.isBlank()) sourceDetailPagingStatus(
@@ -892,6 +931,55 @@ private fun SourceArtistDetail(
 }
 
 private val ArtistPhoneFeaturedArtworkHeight = 88.dp
+
+/** "Pop · 2014 · Dolby Atmos · 无损", the line the client puts under an album's artist. */
+@Composable
+private fun albumHeaderCaption(album: SourceAlbumInfo?): String? {
+    if (album == null) return null
+    val lossless = stringResource(R.string.album_lossless_quality)
+    val parts = buildList {
+        album.genreNames.firstOrNull { it != "Music" }?.let { add(it) }
+        album.publishedAtMs?.takeIf { it > 0 }?.let {
+            add(java.text.SimpleDateFormat("yyyy", java.util.Locale.getDefault()).format(java.util.Date(it)))
+        }
+        if ("atmos" in album.audioTraits) add("Dolby Atmos")
+        if ("lossless" in album.audioTraits) add(lossless)
+    }
+    return parts.joinToString(" · ").takeIf { it.isNotBlank() }
+}
+
+/** Editorial notes arrive as HTML; the page shows them as plain paragraphs. */
+private fun plainEditorialText(html: String): String = html
+    .replace(Regex("<[^>]+>"), "")
+    .replace("&amp;", "&")
+    .replace("&quot;", "\"")
+    .replace("&#39;", "'")
+    .replace("&lt;", "<")
+    .replace("&gt;", ">")
+    .replace("&nbsp;", " ")
+    .trim()
+
+@Composable
+private fun AlbumNotes(text: String) {
+    var expanded by remember(text) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
+        Text(
+            text = text,
+            style = IosTypography.body,
+            color = LocalGlassColors.current.content,
+            maxLines = if (expanded) Int.MAX_VALUE else 4,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = stringResource(if (expanded) R.string.album_notes_less else R.string.album_notes_more),
+            style = IosTypography.caption,
+            color = LocalGlassColors.current.secondaryContent,
+            modifier = Modifier.padding(top = 6.dp).clickable(
+                interactionSource = null, indication = null,
+            ) { expanded = !expanded },
+        )
+    }
+}
 
 /** Space above every shelf: the client separates sections a little more than our first pass did. */
 private val ArtistShelfSectionSpacing = 28.dp

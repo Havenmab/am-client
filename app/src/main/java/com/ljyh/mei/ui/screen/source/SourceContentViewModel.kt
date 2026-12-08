@@ -85,6 +85,8 @@ data class SourceContentState(
     val artistLogo: AppleArtistLogo? = null,
     /** The artist page's editorial shelves, in the order the page shows them. */
     val artistShelves: List<SourceArtistShelf> = emptyList(),
+    /** The shelves under the album being viewed (more by the artist, featured on, related). */
+    val albumShelves: List<SourceAlbumShelf> = emptyList(),
     /** Other editions of the album being viewed, for its "Other Versions" shelf. */
     val albumVersions: List<SourceAlbumInfo> = emptyList(),
     val artistShelvesLoading: Boolean = false,
@@ -132,6 +134,7 @@ class SourceContentViewModel @Inject constructor(
     private var albumPagination: Job? = null
     private var artistLogoJob: Job? = null
     private var artistShelvesJob: Job? = null
+    private var albumShelvesJob: Job? = null
     private var albumVersionsJob: Job? = null
     private var artistSearchJob: Job? = null
     private var artistSearchPage: Job? = null
@@ -272,6 +275,8 @@ class SourceContentViewModel @Inject constructor(
         artistLogoJob = null
         artistShelvesJob?.cancel()
         artistShelvesJob = null
+        albumShelvesJob?.cancel()
+        albumShelvesJob = null
         albumVersionsJob?.cancel()
         albumVersionsJob = null
         artistSearchJob?.cancel()
@@ -466,6 +471,7 @@ class SourceContentViewModel @Inject constructor(
                             return@coroutineScope previous
                         }
                         if (!append) loadAlbumVersions(ref, boundProvider, previous, token)
+                        if (!append) loadAlbumShelves(ref, boundProvider, previous, token)
                         if (!append) mutableState.value = state.value.copy(title = info.title, artworkUrl = info.artworkUrl,
                             description = info.description, detail = SourceItem.AlbumItem(info))
                         val tracks = pendingTracks.await()
@@ -739,6 +745,24 @@ class SourceContentViewModel @Inject constructor(
             currentCoroutineContext().ensureActive()
             if (token != generation || !sameOwner(provider, snapshot)) return@launch
             mutableState.value = state.value.copy(albumVersions = list)
+        }
+    }
+
+    /** The shelves under an album: one request, never gating the track list. */
+    private fun loadAlbumShelves(ref: AlbumRef, provider: MusicProvider, snapshot: SourceContentState, token: Long) {
+        albumShelvesJob?.cancel()
+        val shelves = provider as? AlbumShelvesCapability ?: return
+        albumShelvesJob = viewModelScope.launch {
+            val list = try {
+                shelves.albumShelves(ref)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptyList()
+            }
+            currentCoroutineContext().ensureActive()
+            if (token != generation || !sameOwner(provider, snapshot)) return@launch
+            mutableState.value = state.value.copy(albumShelves = list)
         }
     }
 

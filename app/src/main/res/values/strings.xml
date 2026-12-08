@@ -15,6 +15,12 @@
     <string name="artist_shelf_similar_artists">Similar Artists</string>
     <string name="artist_works_empty">Nothing here yet</string>
     <string name="album_other_versions">Other Versions</string>
+    <string name="album_shelf_more_by">More by %1$s</string>
+    <string name="album_shelf_featured_on">Featured On</string>
+    <string name="album_shelf_you_might_also_like">You Might Also Like</string>
+    <string name="album_lossless_quality">Lossless</string>
+    <string name="album_notes_more">More</string>
+    <string name="album_notes_less">Less</string>
     <string name="artist_info_works">Discography</string>
     <string name="artist_info_songs">Songs</string>
     <string name="artist_info_albums">Albums</string>

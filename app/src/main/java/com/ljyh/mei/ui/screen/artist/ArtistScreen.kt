@@ -877,7 +877,8 @@ internal fun ArtistPopularSongs(
 fun SectionTitle(
     title: String,
     onClick: (() -> Unit)? = null,
-    bottomPadding: Dp = if (onClick != null) 12.dp else 4.dp,
+    // A shelf without a chevron used to leave only 4dp between its title and its cards.
+    bottomPadding: Dp = 12.dp,
     landscape: Boolean = false,
     topPadding: Dp = 20.dp,
 ) {

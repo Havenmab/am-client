@@ -12,6 +12,7 @@ import com.ljyh.mei.source.api.PageRequest
 import com.ljyh.mei.source.api.PlaylistRef
 import com.ljyh.mei.source.api.SourceAccount
 import com.ljyh.mei.source.api.SourceAlbumInfo
+import com.ljyh.mei.source.api.SourceAlbumShelf
 import com.ljyh.mei.source.api.SourceArtistInfo
 import com.ljyh.mei.source.api.SourceArtistShelf
 import com.ljyh.mei.source.api.SourceErrorCode
@@ -47,6 +48,9 @@ interface AppleMusicBackend {
     /** The artist page's editorial shelves; a backend without them keeps this default. */
     suspend fun artistShelves(ref: ArtistRef): List<SourceArtistShelf> =
         throw SourceException(SourceErrorCode.UNSUPPORTED, "Artist shelves are not available")
+
+    /** The shelves under an album; a backend without them answers an empty list. */
+    suspend fun albumShelves(ref: AlbumRef): List<SourceAlbumShelf> = emptyList()
 
     /** The album's other editions; an album with none answers an empty list. */
     suspend fun albumVersions(ref: AlbumRef): List<SourceAlbumInfo> = emptyList()
