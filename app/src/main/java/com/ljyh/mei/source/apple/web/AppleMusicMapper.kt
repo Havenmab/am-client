@@ -92,7 +92,7 @@ class AppleMusicMapper @Inject constructor() {
     }
 
     /** The client's artist header art, when the resource publishes one. */
-    private fun artistHeroArtwork(attributes: JsonObject): String {
+    private fun artistHeroArtwork(attributes: JsonObject?): String {
         val content = attributes.child("hero").children("content").firstOrNull()
         return artworkTemplate(content.child("artwork").text("url"), HERO_ARTWORK_EDGE)
     }
@@ -101,7 +101,7 @@ class AppleMusicMapper @Inject constructor() {
      * The moving portrait of an artist: a square HLS clip plus the still frame shown until it renders.
      * Most artists publish only a still, so an absent clip is the normal case.
      */
-    private fun artistMotion(attributes: JsonObject): SourceArtistMotion? {
+    private fun artistMotion(attributes: JsonObject?): SourceArtistMotion? {
         val square = attributes.child("editorialVideo").child("motionArtistSquare1x1") ?: return null
         val video = square.text("video")?.takeIf { it.startsWith("https://") } ?: return null
         val frame = square.child("previewFrame")
