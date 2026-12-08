@@ -271,7 +271,9 @@ internal fun ArtistDetailTheme(
     artwork: com.ljyh.mei.ui.screen.playlist.DetailArtworkViewModel = hiltViewModel(),
     content: @Composable (CoverBackground) -> Unit,
 ) {
-    val serverBackground = remember(backgroundRgb) { artistServerBackground(backgroundRgb) }
+    val serverBase = remember(backgroundRgb) { artistServerBackground(backgroundRgb) }
+    // The client paints the hero area with the hero colour and the page below it darker (see the docs).
+    val serverBackground = remember(serverBase) { serverBase?.let(::artistPageBackground) }
     val colorfulBackgrounds = LocalColorfulPageBackgrounds.current
     var coverIsDark by remember(artwork, coverUrl) {
         mutableStateOf(artwork.getCachedCoverIsDark(coverUrl))
@@ -287,8 +289,8 @@ internal fun ArtistDetailTheme(
         }
     }
 
-    // A published page colour states its own brightness, so it decides the page appearance too.
-    val isDark = serverBackground?.let { it.luminance() < 0.5f }
+    // A published page colour states its own brightness (the client switches at 0.43).
+    val isDark = serverBackground?.let { it.luminance() < 0.43f }
         ?: (if (colorfulBackgrounds) coverIsDark else null) ?: LocalGlassColors.current.isDark
     val setPageAppearance = LocalPageAppearance.current
     val appearanceOwner = remember(artwork, route) { Any() }
@@ -304,13 +306,15 @@ internal fun ArtistDetailTheme(
             val background = if (serverBackground != null) {
                 // The source's own page colour wins over cover extraction; it is only moved along its
                 // own hue as far as the theme's text colour needs to stay readable.
-                remember(serverBackground, isDark) {
-                    val color = readableBackground(serverBackground, isDark)
+                remember(serverBase, serverBackground, isDark) {
+                    val page = serverBackground
+                    val base = serverBase ?: page
                     CoverBackground(
-                        color = color,
-                        endColor = color,
-                        brush = Brush.verticalGradient(listOf(color, color)),
-                        seedColor = color,
+                        color = page,
+                        endColor = page,
+                        // The hero area keeps the published colour; the page below runs to its darker form.
+                        brush = Brush.verticalGradient(listOf(base, page)),
+                        seedColor = page,
                     )
                 }
             } else rememberCoverBackground(
@@ -379,6 +383,17 @@ internal fun artistServerBackground(rgb: String?): Color? {
     val value = rgb?.trim()?.takeIf { it.length == 6 } ?: return null
     val packed = value.toIntOrNull(16) ?: return null
     return Color(packed or 0xFF000000.toInt())
+}
+
+/**
+ * The page colour under a hero: the client keeps very dark colours as they are and otherwise takes
+ * 60% of their brightness, which is what makes the scrolled page read one shade darker than the hero.
+ */
+internal fun artistPageBackground(base: Color): Color {
+    if (base.luminance() <= 0.1f) return base
+    // sRGB channels are non-linear: a 0.78 scale lands near 0.6 of the linear luminance.
+    val scale = 0.78f
+    return Color(base.red * scale, base.green * scale, base.blue * scale, 1f)
 }
 
 // ─── Artist Hero ─────────────────────────────────────────────────────────────

@@ -482,24 +482,33 @@ GET /v1/catalog/{sf}/artists/{id}?views=latest-release,top-songs,…&limit[view.
   另外还有 `motionArtistFullscreen16x9`/`motionArtistWide16x9`。**必须显式 `extend=editorialVideo`** 才会下发；
   实测 BTS / Billie Eilish / NewJeans 有，Taylor Swift / Sabrina Carpenter / Bad Bunny 没有（所以是逐艺人可选）。
   宿主把方形 clip 放进 `SourceArtistMotion`，圆头像用 `MotionArtwork` 叠在静帧上淡入。
-### 7.20 艺人头图（uber header）与两段背景色（2026-12-08 下午）
+### 7.20 艺人头图（uber header）与两段背景色（2026-12-08 下午，逆向实测）
 
-官方艺人页的头图是「uber header」，逆向到两条关键实现：
+**头图用动态帧**：`ArtistEpoxyController.getUberHeaderArtworkUrl()` 先取 `editorialVideo`，有动态视频就用
+`getPreviewFrameImageUrl()`（`SPECIFIC_RECTANGLE` 裁切），没有才退回 artist 的 artwork。所以有 motionArtist 的艺人
+（BTS / Billie / Dua Lipa …）头图铺的是动态帧，其余艺人是静态圆头像。
 
-- **头图用的是动态帧，不是静态头像**：`ArtistEpoxyController.getUberHeaderArtworkUrl()` 先取 `artist.getEditorialVideo()`，
-  有动态视频时返回 `editorialVideo.getPreviewFrameImageUrl()`（按 `SPECIFIC_RECTANGLE` 裁切）；没有才退回 `artist` 自己的 artwork。
-  也就是说有 motionArtist 的艺人（BTS、Billie、Dua Lipa…）头图铺的是动态帧，其余艺人是静态圆头像。
-- **镜像反射是「同一张头图 + 模糊 + 翻转」**：`p028j8/F.java` 把 `hero.getUrl()` 配上 `FLIP_BLUR_HERO`（`AMRply.TAI02`）请求，
-  即对头图做模糊变换后再上下翻转铺在头图下方，向下渐隐到页面底色。
-- **页面底色**：`GenericProfileViewModel` 取 `attributes.artwork.bgColor` 并算 `isHeroImageDark`；动态头图那一层自己的
-  `previewFrame.bgColor` 是另一种颜色（Dua Lipa：artwork `835739` 棕、wide 动态帧 `2d8095` 青、square 动态帧 `0f6b88` 青），
-  这就是「同一位艺人看到两种底色」的来源。两者的切换条件仍在核对（见 `agent-notes/artist-hero-official.md`）。
+**背景色不是 `artwork.bgColor`**。`controller/mediaapi/controller/b.java:849-905` 的优先级：
+① `editorialVideo`（手机 `motionArtistSquare1x1` / 平板 `motionArtistWide16x9`）的 `previewFrame.bgColor`；
+② `editorialArtwork`（手机 `vipSquare` / 平板 `centeredFullscreenBackground`）的 `bgColor`；③ `attributes.hero.bgColor`。
+宽窄用 `res/values-sw600dp/bools.xml:is_tablet` 判定。实测 Dua Lipa：artwork/hero=`835739`（棕）、wide 动态帧=`2d8095`（青）、
+square 动态帧=`0f6b88`（青）——官方那一页的青就是视频预览帧色。
 
-我们的实现：
-- 有动态视频的艺人：平板头图铺满宽高比 3.1:1 的横幅（静帧 + 方形/宽版 HLS），圆环头像叠在中间，横幅下方是静帧的
-  模糊镜像（`graphicsLayer{scaleY=-1}` + `alpha`）并渐隐到页面色；手机竖屏的通栏封面也播同一段方形 clip。
-- 没有动态视频的艺人：保持原来的圆头像版式（与官方一致）。
-- 页面底色优先取动态帧的 `previewFrame.bgColor`，没有动态时取仍图 `artwork.bgColor`（`artworkBackgroundRgb` 留作切换用）。
+**「两种背景色」= base 与 adjustedBg 两段**（`la/C1227a.java:16-45`、`p036m7/b.java:56-70`）：头图区/顶栏用 base（头图色），
+整页底用 adjustedBg = 亮度 > 0.1 时压到 **0.6 倍亮度**，中间竖向渐变；`isDark` 阈值 **0.43**。滚动时颜色切换走
+`ValueAnimator.ofArgb` + **250ms** + DecelerateInterpolator，所以看起来像「滑到某处突然换了一种底色」。
+
+**镜像反射**（`la/R0.java:33-50`、`la/p2.java:29`）：`mirrorHeightRatio = 3.0`，`mirrorHeight = 3 × artworkHeight`，
+总高 = artwork + mirror = 4×；遮罩（`la/n2.java`）在 0/0.4 处全透明（倒影从 40% 才开始出现），向下渐隐。
+头图静帧先画，视频叠在同一层之上（`Rb.X2.a(... "EditorialHero", PlainTexture)`），圆头像与标题是独立的一层、不参与缩放模糊。
+滚动：视差系数 0.4、缩放 1.0→1.05 封顶、超过 100dp 后模糊半径 `(offset-100)*100/600`（clamp 0..100px）。
+头图高 520/572dp；折叠高 = 顶栏 + 18 + 96 + 16 + 72。
+翻转本身所在的类（`ArtistHeaderBackgroundKt$ArtistHeaderArtwork`）在 jadx 产物里缺失，`scaleY=-1` 常量在已反编译的类里没出现，
+所以「怎么翻」只能确认到 `FLIP_BLUR_HERO` 变换与几何，具体 API 仍待补该类。
+
+我们的实现：有动态视频的艺人，平板头图铺满宽高比 3.1:1 的横幅（动态帧静图 + 宽版 HLS），圆环头像叠在中间，
+横幅下方是同一静帧的模糊镜像（`graphicsLayer{scaleY=-1}` + `Modifier.blur`）并渐隐到页面色；手机竖屏的通栏封面也播方形 clip。
+没有动态视频的艺人保持圆头像版式。页面底色按上面的优先级取头图色，并按 0.6 倍亮度生成整页色、`0.43` 判明暗。
 **仍然缺口**：「艺人信息」页依赖的 identities / expertise / translatedNames 在 amp-api 里没有对应字段；
 本机无法逐像素核对版式，平板版式的间距以真机反馈为准。
 ## 8. 待定事项
