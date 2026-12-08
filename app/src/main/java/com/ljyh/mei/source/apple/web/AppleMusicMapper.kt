@@ -9,6 +9,7 @@ import com.ljyh.mei.source.api.SourceAlbum
 import com.ljyh.mei.source.api.SourceAlbumInfo
 import com.ljyh.mei.source.api.SourceArtist
 import com.ljyh.mei.source.api.SourceArtistInfo
+import com.ljyh.mei.source.api.SourceArtistMotion
 import com.ljyh.mei.source.api.SourceItem
 import com.ljyh.mei.source.api.SourcePlaylist
 import com.ljyh.mei.source.api.Track
@@ -74,14 +75,45 @@ class AppleMusicMapper @Inject constructor() {
         val id = resource.contentId() ?: return null
         val attributes = resource.child("attributes")
         val name = attributes.text("name")?.takeIf(String::isNotBlank) ?: return null
+        val artwork = attributes.child("artwork")
         return SourceArtistInfo(
             ref = ArtistRef(ProviderIds.APPLE_MUSIC, id),
             name = name,
             artworkUrl = attributes.artworkUrl(),
             description = attributes.child("editorialNotes").text("standard"),
             albumCount = resource.relationshipTotal("albums"),
+            // The header draws the portrait at print size, so it uses the hero art rather than the
+            // thumbnail-sized artwork address the rest of the page shares.
+            heroArtworkUrl = artistHeroArtwork(attributes).ifBlank { attributes.artworkUrl(HERO_ARTWORK_EDGE) },
+            backgroundRgb = hexColor(artwork.text("bgColor")),
+            textColorRgb = hexColor(artwork.text("textColor1")),
+            motion = artistMotion(attributes),
         )
     }
+
+    /** The client's artist header art, when the resource publishes one. */
+    private fun artistHeroArtwork(attributes: JsonObject): String {
+        val content = attributes.child("hero").children("content").firstOrNull()
+        return artworkTemplate(content.child("artwork").text("url"), HERO_ARTWORK_EDGE)
+    }
+
+    /**
+     * The moving portrait of an artist: a square HLS clip plus the still frame shown until it renders.
+     * Most artists publish only a still, so an absent clip is the normal case.
+     */
+    private fun artistMotion(attributes: JsonObject): SourceArtistMotion? {
+        val square = attributes.child("editorialVideo").child("motionArtistSquare1x1") ?: return null
+        val video = square.text("video")?.takeIf { it.startsWith("https://") } ?: return null
+        val frame = square.child("previewFrame")
+        return SourceArtistMotion(
+            squareUrl = video,
+            squarePreviewUrl = artworkTemplate(frame.text("url"), HERO_ARTWORK_EDGE),
+            squareBgColor = hexColor(frame.text("bgColor")),
+        )
+    }
+
+    private fun hexColor(value: String?): String? =
+        value?.takeIf { HEX_COLOR.matches(it) }?.lowercase(java.util.Locale.ROOT)
 
     fun artists(resources: List<JsonObject>): List<SourceArtistInfo> = resources.mapNotNull(::artist)
 
@@ -141,5 +173,8 @@ class AppleMusicMapper @Inject constructor() {
     private companion object {
         const val EXPLICIT = "explicit"
         const val MUSIC_VIDEO_TYPE = "music-videos"
+        /** Artist hero art is print sized (1600+ px on the long edge); 1200 covers a 2x header. */
+        const val HERO_ARTWORK_EDGE = 1200
+        val HEX_COLOR = Regex("[0-9a-fA-F]{6}")
     }
 }

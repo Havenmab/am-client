@@ -42,7 +42,7 @@ private const val MIN_TEXT_CONTRAST = 4.5f
  * The source's own background colour, moved along its own hue only as far as the page's text needs to
  * stay readable: the page's text colour comes from the theme, which does not follow a cover.
  */
-private fun readableBackground(color: Color, isDark: Boolean): Color {
+internal fun readableBackground(color: Color, isDark: Boolean): Color {
     var candidate = color.copy(alpha = 1f)
     repeat(24) {
         val textLuminance = if (isDark) 1f else 0f

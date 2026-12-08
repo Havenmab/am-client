@@ -62,6 +62,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.TransformOrigin
@@ -100,10 +101,13 @@ import com.kyant.shapes.Capsule
 import com.ljyh.mei.AppContext
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.DetailPageHorizontalPadding
+import com.ljyh.mei.source.api.SourceArtistMotion
 import com.ljyh.mei.source.core.AppleArtistLogo
 import com.ljyh.mei.source.core.displayUrl
 import com.ljyh.mei.ui.component.CopyNamePopover
+import com.ljyh.mei.ui.component.MotionArtwork
 import com.ljyh.mei.ui.component.playlist.CoverBackground
+import com.ljyh.mei.ui.component.playlist.readableBackground
 import com.ljyh.mei.ui.component.playlist.FavoriteTrackStar
 import com.ljyh.mei.ui.component.playlist.rememberCoverBackground
 import com.ljyh.mei.ui.component.shimmer.ShimmerHost
@@ -251,9 +255,12 @@ internal fun ArtistDetailPageLayout(
 internal fun ArtistDetailTheme(
     route: String,
     coverUrl: String,
+    /** The colour the source publishes for this artist's page, if it publishes one. */
+    backgroundRgb: String? = null,
     artwork: com.ljyh.mei.ui.screen.playlist.DetailArtworkViewModel = hiltViewModel(),
     content: @Composable (CoverBackground) -> Unit,
 ) {
+    val serverBackground = remember(backgroundRgb) { artistServerBackground(backgroundRgb) }
     val colorfulBackgrounds = LocalColorfulPageBackgrounds.current
     var coverIsDark by remember(artwork, coverUrl) {
         mutableStateOf(artwork.getCachedCoverIsDark(coverUrl))
@@ -269,7 +276,9 @@ internal fun ArtistDetailTheme(
         }
     }
 
-    val isDark = (if (colorfulBackgrounds) coverIsDark else null) ?: LocalGlassColors.current.isDark
+    // A published page colour states its own brightness, so it decides the page appearance too.
+    val isDark = serverBackground?.let { it.luminance() < 0.5f }
+        ?: (if (colorfulBackgrounds) coverIsDark else null) ?: LocalGlassColors.current.isDark
     val setPageAppearance = LocalPageAppearance.current
     val appearanceOwner = remember(artwork, route) { Any() }
     DisposableEffect(route, appearanceOwner, isDark, setPageAppearance) {
@@ -281,7 +290,19 @@ internal fun ArtistDetailTheme(
     MusicTheme(seedColor = accentSeed, isDark = isDark) {
         val colors = defaultGlassColors(isDark, MaterialTheme.colorScheme.primary)
         CompositionLocalProvider(LocalGlassColors provides colors) {
-            val background = rememberCoverBackground(
+            val background = if (serverBackground != null) {
+                // The source's own page colour wins over cover extraction; it is only moved along its
+                // own hue as far as the theme's text colour needs to stay readable.
+                remember(serverBackground, isDark) {
+                    val color = readableBackground(serverBackground, isDark)
+                    CoverBackground(
+                        color = color,
+                        endColor = color,
+                        brush = Brush.verticalGradient(listOf(color, color)),
+                        seedColor = color,
+                    )
+                }
+            } else rememberCoverBackground(
                 coverUrl = coverUrl,
                 getCachedColor = artwork::getCachedColor,
                 getOrExtractColor = artwork::getOrExtractColor,
@@ -342,6 +363,13 @@ private fun ArtistUnavailableState(
     }
 }
 
+/** Parses a source-published six-digit colour; anything else leaves the page on its cover colour. */
+internal fun artistServerBackground(rgb: String?): Color? {
+    val value = rgb?.trim()?.takeIf { it.length == 6 } ?: return null
+    val packed = value.toIntOrNull(16) ?: return null
+    return Color(packed or 0xFF000000.toInt())
+}
+
 // ─── Artist Hero ─────────────────────────────────────────────────────────────
 
 @Composable
@@ -384,6 +412,10 @@ internal fun ArtistDetailHeader(
     landscape: Boolean = false,
     canFollow: Boolean = true,
     artistLogo: AppleArtistLogo? = null,
+    /** Print-sized header art; the phone sheet keeps using the square cover. */
+    heroArtwork: String = "",
+    /** The artist's moving portrait, when the source publishes one. */
+    motion: SourceArtistMotion? = null,
     titleModifier: Modifier = Modifier,
 ) {
     val colors = LocalGlassColors.current
@@ -393,12 +425,17 @@ internal fun ArtistDetailHeader(
         landscape = landscape,
         image = { imageModifier ->
             if (landscape) {
-                AsyncImage(
-                    model = cover,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = imageModifier,
-                )
+                Box(imageModifier) {
+                    AsyncImage(
+                        // Print-sized art, so the circle is not filled from a 300 px thumbnail.
+                        model = heroArtwork.ifBlank { cover },
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                    // Some artists publish a looping portrait; it fades in over that still.
+                    MotionArtwork(motion?.squareUrl, Modifier.matchParentSize())
+                }
             } else {
                 Spacer(imageModifier.fillMaxWidth().aspectRatio(1f))
             }

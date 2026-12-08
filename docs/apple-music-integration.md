@@ -459,6 +459,29 @@ GET /v1/catalog/{sf}/artists/{id}?views=latest-release,top-songs,…&limit[view.
 - **热门单曲**：三行一列、横向滑动，箭头进「全部歌曲」。平板/横屏下「最新发行 + 热门单曲」放在**同一个横向滚动行**里
   （照原版 MeiloX 的做法）：右滑看更多单曲时最新发行跟着一起移出屏幕，两个块的标题行顶对齐；手机竖屏仍是
   「最新发行卡片（圆角面板）+ 下面的单曲货架」，面板只在手机竖屏出现，平板版式不带面板背景。
+### 7.19 艺人页的头图、背景色与动态头像（2026-12-08）
+
+官方 ArtistViewModel 的艺人请求（逆向 7.0.3 `profiles/ArtistViewModel.java:361`）带这些参数：
+`extend=hero,bornOrFormed,artistBio,isGroup,editorialArtwork,origin`、`extend[artists]=editorialVideo`、
+`extend[albums]=editorialVideo`、`art[artists:url]=c`、`views=<各栏目>`、`limit[artists:view.top-songs]=24`、
+`relate[songs]=artists`、`include[songs]=albums`、`omit[resource]=autos`、`include[concerts]=artists,venues`。
+
+- **头像太糊**：艺人 `attributes.artwork` 本来就是 1600–7000 px 的模板（我们这边 Taylor 1640、SZA 7108），
+  但宿主模型里固定成了 300 px（列表行够用，圆头像/通栏头图不够）。现在 `artist()` 带 `extend=hero`，
+  用 `attributes.hero[0].content[0].artwork` 解析到 1200 px 作为 `heroArtworkUrl`；平板圆头像与手机通栏头图都用它，
+  列表缩略图仍用 300 px。
+- **页面背景色**：`attributes.artwork.bgColor`（六位 hex）就是官方那一页的底色（Taylor `070706`、Coldplay `0090d5`）。
+  `ArtistDetailTheme(backgroundRgb=…)` 现在直接用这个颜色铺整页，并且**用它的亮度决定页面明暗**；仍保留
+  「对比度不足 4.5:1 时沿原色相推移」这条兜底，因为文字色来自主题而不是苹果的配色。
+- **`textColor1`–`textColor4` 是什么**：artwork 字典里的四档**推荐文字色**，按重要性递减——1 标题、2 副标题/艺人、
+  3 三级信息（时间、计数）、4 最弱（角标）。苹果为每张图挑好了一套 `bgColor + textColor1..4`，官方在图上直接叠字时用它们
+  （例如 artist hero 标题取 `textColor1`）。我们已经把 `textColor1` 存进模型（`textColorRgb`），但暂未替换主题文字色：
+  整页文字（栏目标题、歌曲行）都来自 Glasmio 主题，单点替换会让同一页出现两套字色。要完全贴近官方，得让这一页的
+  `LocalGlassColors` 也按 `textColor1/2` 生成，这是下一步。
+- **动态头像**：`attributes.editorialVideo` 里的 `motionArtistSquare1x1`（`video` = HLS，`previewFrame` 给静帧与 bgColor），
+  另外还有 `motionArtistFullscreen16x9`/`motionArtistWide16x9`。**必须显式 `extend=editorialVideo`** 才会下发；
+  实测 BTS / Billie Eilish / NewJeans 有，Taylor Swift / Sabrina Carpenter / Bad Bunny 没有（所以是逐艺人可选）。
+  宿主把方形 clip 放进 `SourceArtistMotion`，圆头像用 `MotionArtwork` 叠在静帧上淡入。
 **仍然缺口**：「艺人信息」页依赖的 identities / expertise / translatedNames 在 amp-api 里没有对应字段；
 本机无法逐像素核对版式，平板版式的间距以真机反馈为准。
 ## 8. 待定事项
