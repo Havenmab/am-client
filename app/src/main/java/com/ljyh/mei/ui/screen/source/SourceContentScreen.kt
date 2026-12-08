@@ -591,8 +591,14 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                     }
                 }
                 // The album's other editions live here, the same shelf the client draws under the tracks.
+                // The editions also arrive in the same request as the other shelves, so that copy is the
+                // fallback when the dedicated read comes back empty.
                 if (ref is AlbumRef && query.isBlank()) {
-                    val versions = state.albumVersions.filterNot { it.ref == ref }
+                    val versions = state.albumShelves
+                        .firstOrNull { it.kind == AlbumShelfKind.OTHER_VERSIONS }
+                        ?.items?.filterIsInstance<SourceItem.AlbumItem>()?.map { it.album }.orEmpty()
+                        .ifEmpty { state.albumVersions }
+                        .filterNot { it.ref == ref }
                     if (versions.isNotEmpty()) item(key = "album-other-versions") {
                         SectionTitle(stringResource(R.string.album_other_versions),
                             landscape = detailPageMode.wide, topPadding = 28.dp, horizontalPadding = 0.dp)
