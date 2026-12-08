@@ -488,15 +488,18 @@ fun AppleMusicPlayer(
                             // The lower part is erased, so the player's own background shows where the
                             // title and controls sit.
                             Box(
-                                Modifier.fillMaxSize().background(
-                                    Brush.verticalGradient(
-                                        0f to Color.Black,
-                                        0.5f to Color.Black,
-                                        0.9f to Color.Transparent,
-                                        1f to Color.Transparent,
-                                    ),
-                                    blendMode = BlendMode.DstIn,
-                                )
+                                Modifier.fillMaxSize().drawWithContent {
+                                    drawContent()
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            0f to Color.Black,
+                                            0.5f to Color.Black,
+                                            0.9f to Color.Transparent,
+                                            1f to Color.Transparent,
+                                        ),
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                }
                             )
                         }
                     }
