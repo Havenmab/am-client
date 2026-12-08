@@ -33,6 +33,7 @@ scripts/ci.sh watch      # 盯某次运行
 - 不使用第三方音乐服务的私有组件。
 - 代码风格见 [docs/CODE_STYLE.md](docs/CODE_STYLE.md)。
 - 艺人页与动态头像的接口、逆向参数与复刻步骤见 [docs/artist-page.md](docs/artist-page.md)。
+- 专辑页的元信息与栏目接口见 [docs/album-page.md](docs/album-page.md)。
 
 ## 许可证
 
