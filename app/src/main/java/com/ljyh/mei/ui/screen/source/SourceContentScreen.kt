@@ -297,6 +297,9 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
     // The client captions an album with its genre, year and shipping qualities, above the tracks.
     val albumHeaderMetadata = if (ref is AlbumRef) albumHeaderCaption(album) else null
     val albumNotes = if (ref is AlbumRef) album?.description?.let(::plainEditorialText) else null
+    var notesExpanded by rememberSaveable(ref) { mutableStateOf(false) }
+    val albumArtistRef = album?.artists?.firstNotNullOfOrNull { it.ref }
+    val albumCreatorClick: (() -> Unit)? = albumArtistRef?.let { artist -> { navigateSourceContent(nav, artist) } }
     val tracks = state.items.filterIsInstance<SourceItem.TrackItem>().map { it.track }
     val actions = state.playlistEditActions(ref, provider)
     val canReorder = PlaylistEditAction.REORDER_TRACKS in actions
@@ -564,10 +567,10 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
             onPlaylistSearchQueryChange = { query = it }, onPlaylistSearchActiveChange = { searchActive = it; if (!it) query = "" },
             copyTitle = ref is AlbumRef && state.title.isNotBlank(),
             headerMetadata = if (ref is AlbumRef) albumHeaderMetadata else null,
-            aboveTracks = if (ref is AlbumRef && !albumNotes.isNullOrBlank()) {
-                {
-                    item(key = "album-notes") { AlbumNotes(albumNotes.orEmpty()) }
-                }
+            onCreatorClick = if (ref is AlbumRef) albumCreatorClick else null,
+            albumDescription = if (ref is AlbumRef) albumNotes else null,
+            onAlbumDescriptionMore = if (ref is AlbumRef && !albumNotes.isNullOrBlank()) {
+                { notesExpanded = true }
             } else null,
             useCoverBackground = true, usePlaylistPortraitHeader = ref is PlaylistRef,
             landscapeLayout = if (ref is PlaylistRef) SongListLandscapeLayout.Split else SongListLandscapeLayout.AlbumHeader,
@@ -578,13 +581,19 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
             searchResultsLoading = searchResultsLoading,
             trackNumber = { _, index -> (displayed.getOrNull(index)?.index ?: index) + 1 },
             footer = {
+                // The label line the client prints under the tracks, before its shelves.
+                if (ref is AlbumRef && query.isBlank()) {
+                    item(key = "album-credits") {
+                        AlbumCredits(album, tracks.sumOf { it.durationMs })
+                    }
+                }
                 // The album's other editions live here, the same shelf the client draws under the tracks.
                 if (ref is AlbumRef && query.isBlank()) {
                     val versions = state.albumVersions.filterNot { it.ref == ref }
                     if (versions.isNotEmpty()) item(key = "album-other-versions") {
                         SectionTitle(stringResource(R.string.album_other_versions),
-                            landscape = detailPageMode.wide, topPadding = 28.dp)
-                        ArtistAlbumShelf(versions, detailPageMode,
+                            landscape = detailPageMode.wide, topPadding = 28.dp, horizontalPadding = 0.dp)
+                        ArtistAlbumShelf(versions, detailPageMode, horizontalPadding = 0.dp,
                             caption = ArtistAlbumCaption.TRACKS) { navigateSourceContent(nav, it.ref) }
                     }
                 }
@@ -599,22 +608,26 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                     val moreBy = shelfAlbums(AlbumShelfKind.MORE_BY_ARTIST)
                     if (moreBy.isNotEmpty()) item(key = "album-more-by") {
                         SectionTitle(stringResource(R.string.album_shelf_more_by, albumArtist),
-                            landscape = detailPageMode.wide, topPadding = 28.dp)
-                        ArtistAlbumShelf(moreBy.take(13), detailPageMode) { navigateSourceContent(nav, it.ref) }
+                            landscape = detailPageMode.wide, topPadding = 28.dp, horizontalPadding = 0.dp)
+                        ArtistAlbumShelf(moreBy.take(13), detailPageMode, horizontalPadding = 0.dp) {
+                            navigateSourceContent(nav, it.ref)
+                        }
                     }
                     val featuredOn = shelfPlaylists(AlbumShelfKind.FEATURED_ON)
                     if (featuredOn.isNotEmpty()) item(key = "album-featured-on") {
                         SectionTitle(stringResource(R.string.album_shelf_featured_on),
-                            landscape = detailPageMode.wide, topPadding = 28.dp)
-                        ArtistPlaylistShelf(featuredOn.take(13), detailPageMode) {
+                            landscape = detailPageMode.wide, topPadding = 28.dp, horizontalPadding = 0.dp)
+                        ArtistPlaylistShelf(featuredOn.take(13), detailPageMode, horizontalPadding = 0.dp) {
                             navigateSourceContent(nav, it.ref)
                         }
                     }
                     val related = shelfAlbums(AlbumShelfKind.YOU_MIGHT_ALSO_LIKE)
                     if (related.isNotEmpty()) item(key = "album-related") {
                         SectionTitle(stringResource(R.string.album_shelf_you_might_also_like),
-                            landscape = detailPageMode.wide, topPadding = 28.dp)
-                        ArtistAlbumShelf(related.take(13), detailPageMode) { navigateSourceContent(nav, it.ref) }
+                            landscape = detailPageMode.wide, topPadding = 28.dp, horizontalPadding = 0.dp)
+                        ArtistAlbumShelf(related.take(13), detailPageMode, horizontalPadding = 0.dp) {
+                            navigateSourceContent(nav, it.ref)
+                        }
                     }
                 }
                 if (query.isBlank()) sourceDetailPagingStatus(
@@ -640,6 +653,18 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                 SourceTrackActions(menu, { menu = null }, viewModel, playlist = playlist, menuAnchorState = trackMenuAnchor)
             },
         )
+        if (ref is AlbumRef && notesExpanded) {
+            GlasmioAlertDialog(
+                visible = true,
+                onDismissRequest = { notesExpanded = false },
+                title = state.title,
+                message = albumNotes.orEmpty(),
+                buttons = listOf(
+                    GlasmioAlertButtonSpec(stringResource(R.string.album_notes_less),
+                        { notesExpanded = false }, GlasmioAlertButtonRole.Cancel),
+                ),
+            )
+        }
         if (ref is PlaylistRef) {
             GlasmioAlertDialog(
                 visible = confirmDelete && PlaylistEditAction.DELETE in actions,
@@ -958,6 +983,43 @@ private fun plainEditorialText(html: String): String = html
     .replace("&gt;", ">")
     .replace("&nbsp;", " ")
     .trim()
+
+/** The label block the client prints under an album's tracks. */
+@Composable
+private fun AlbumCredits(album: SourceAlbumInfo?, totalDurationMs: Long) {
+    if (album == null) return
+    val colors = LocalGlassColors.current
+    val minutes = (totalDurationMs / 60_000L).toInt()
+    val date = album.publishedAtMs?.takeIf { it > 0 }?.let {
+        java.text.DateFormat.getDateInstance(java.text.DateFormat.LONG)
+            .format(java.util.Date(it))
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 14.dp)) {
+        if (album.isMasteredForItunes) {
+            Text(
+                text = stringResource(R.string.album_digital_master),
+                style = IosTypography.caption,
+                color = colors.secondaryContent,
+            )
+            Spacer(Modifier.height(8.dp))
+        }
+        date?.let {
+            Text(it, style = IosTypography.subheadline, color = colors.secondaryContent)
+            Spacer(Modifier.height(4.dp))
+        }
+        if (album.trackCount > 0 && minutes > 0) {
+            Text(
+                text = stringResource(R.string.album_songs_minutes, album.trackCount, minutes),
+                style = IosTypography.subheadline,
+                color = colors.secondaryContent,
+            )
+            Spacer(Modifier.height(4.dp))
+        }
+        album.copyright?.takeIf(String::isNotBlank)?.let {
+            Text(it, style = IosTypography.subheadline, color = colors.secondaryContent)
+        }
+    }
+}
 
 @Composable
 private fun AlbumNotes(text: String) {

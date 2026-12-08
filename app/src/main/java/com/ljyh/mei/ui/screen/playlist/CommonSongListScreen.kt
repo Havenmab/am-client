@@ -151,6 +151,12 @@ fun SongListDetailScreen(
     footer: (androidx.compose.foundation.lazy.LazyListScope.() -> Unit)? = null,
     /** Items that belong under the header but above the first track, such as an album's note. */
     aboveTracks: (androidx.compose.foundation.lazy.LazyListScope.() -> Unit)? = null,
+    /** Opens the creator's page (an album's artist). */
+    onCreatorClick: (() -> Unit)? = null,
+    /** The album's editorial note, shown above the action row. */
+    albumDescription: String? = null,
+    /** Opens the full note. */
+    onAlbumDescriptionMore: (() -> Unit)? = null,
     loadingTrackCount: Int = 0,
     searchResultsLoading: Boolean = false,
     useCoverBackground: Boolean = false,
@@ -253,6 +259,9 @@ fun SongListDetailScreen(
                         cover = uiData.cover,
                         coverList = uiData.coverList,
                         creator = uiData.creatorName,
+                        onCreatorClick = onCreatorClick,
+                        description = albumDescription,
+                        onDescriptionMore = onAlbumDescriptionMore,
                         onPlayAll = onPlayAll,
                         onShufflePlay = onShufflePlay,
                         onDownload = onDownload,

@@ -103,6 +103,12 @@ fun PlaylistHeader(
     cover: String,
     coverList: List<String>,
     creator: String,
+    /** Opens the artist page when the creator is a catalogue artist. */
+    onCreatorClick: (() -> Unit)? = null,
+    /** The album's editorial note, shown above the action row like the client does. */
+    description: String? = null,
+    /** Opens the full note in a sheet. */
+    onDescriptionMore: (() -> Unit)? = null,
     isSubscribed: Boolean,
     onPlayAll: () -> Unit,
     onSubscribed: (Boolean) -> Unit,
@@ -240,7 +246,13 @@ fun PlaylistHeader(
                             color = colors.content,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = if (horizontal) 0.dp else if (portrait) 2.dp else 7.dp).headerPlaceholder(isLoading),
+                            modifier = Modifier.padding(top = if (horizontal) 0.dp else if (portrait) 2.dp else 7.dp)
+                                .headerPlaceholder(isLoading)
+                                .then(
+                                    if (onCreatorClick != null) Modifier.clickable(
+                                        interactionSource = null, indication = null, onClick = onCreatorClick,
+                                    ) else Modifier,
+                                ),
                         )
                     }
 
@@ -253,6 +265,33 @@ fun PlaylistHeader(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = if (horizontal) 0.dp else if (portrait) 2.dp else 7.dp).headerPlaceholder(isLoading),
                     )
+                }
+
+                if (!description.isNullOrBlank() && !isLoading) {
+                    Row(
+                        Modifier.padding(top = if (portrait) 8.dp else 12.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Text(
+                            text = description.orEmpty(),
+                            style = if (portrait) IosTypography.subheadline.copy(fontSize = 13.sp, lineHeight = 18.sp)
+                                else IosTypography.body.copy(fontSize = 15.sp, lineHeight = 20.sp),
+                            color = colors.secondaryContent,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (onDescriptionMore != null) {
+                            Text(
+                                text = stringResource(com.ljyh.mei.R.string.album_notes_more),
+                                style = IosTypography.subheadline,
+                                color = colors.accent,
+                                modifier = Modifier.padding(start = 8.dp).clickable(
+                                    interactionSource = null, indication = null, onClick = onDescriptionMore,
+                                ),
+                            )
+                        }
+                    }
                 }
 
                 Row(

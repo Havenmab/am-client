@@ -21,6 +21,8 @@
     <string name="album_lossless_quality">Lossless</string>
     <string name="album_notes_more">More</string>
     <string name="album_notes_less">Less</string>
+    <string name="album_digital_master">Apple Digital Master</string>
+    <string name="album_songs_minutes">%1$d songs, %2$d min</string>
     <string name="artist_info_works">Discography</string>
     <string name="artist_info_songs">Songs</string>
     <string name="artist_info_albums">Albums</string>

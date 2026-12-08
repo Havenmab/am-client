@@ -881,11 +881,14 @@ fun SectionTitle(
     bottomPadding: Dp = 12.dp,
     landscape: Boolean = false,
     topPadding: Dp = 20.dp,
+    /** Overrides the shelf inset, for pages whose list already carries its own padding. */
+    horizontalPadding: Dp? = null,
 ) {
+    val inset = horizontalPadding ?: if (landscape) DetailPageHorizontalPadding else 20.dp
     Box(
         Modifier.fillMaxWidth().padding(
-            start = if (landscape) DetailPageHorizontalPadding else 20.dp,
-            end = if (landscape) DetailPageHorizontalPadding else 20.dp,
+            start = inset,
+            end = inset,
             top = topPadding,
             bottom = bottomPadding,
         ),

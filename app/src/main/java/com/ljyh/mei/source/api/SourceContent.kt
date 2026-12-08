@@ -61,6 +61,10 @@ data class SourceAlbumInfo(
     val genreNames: List<String> = emptyList(),
     /** What the album ships as (atmos / lossless / lossy-stereo / spatial), for the header caption. */
     val audioTraits: List<String> = emptyList(),
+    /** The line the label publishes, shown at the bottom of the page ("℗ 2023 Taylor Swift"). */
+    val copyright: String? = null,
+    /** Apple's own badge: the album was mastered for iTunes / Apple Digital Masters. */
+    val isMasteredForItunes: Boolean = false,
 )
 
 data class SourceArtistInfo(

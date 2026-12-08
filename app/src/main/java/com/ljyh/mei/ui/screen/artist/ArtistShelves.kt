@@ -171,14 +171,17 @@ private fun durationLabel(durationMs: Long): String {
 private fun ArtistShelfRow(
     mode: ArtistPageMode,
     minCard: Dp = ArtistShelfMinCard,
+    /** Overrides the shelf inset, for pages whose list already carries its own padding. */
+    horizontalPadding: Dp? = null,
     content: LazyListScope.(cardWidth: Dp) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val inset = horizontalPadding ?: artistShelfPadding(mode)
         val cardWidth = shelfCardWidth(maxWidth, mode, shelfColumns(maxWidth, mode, minCard))
         LazyRow(
             modifier = Modifier.fillMaxWidth().glasmioHorizontalEdgeToEdge().swipeBackExcluded(),
             contentPadding = glasmioHorizontalContentPadding(
-                PaddingValues(horizontal = artistShelfPadding(mode)),
+                PaddingValues(horizontal = inset),
             ),
             horizontalArrangement = Arrangement.spacedBy(artistShelfGap(mode)),
         ) {
@@ -256,7 +259,7 @@ internal fun ArtistEssentialShelf(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                album.description?.takeIf(String::isNotBlank)?.let { note ->
+                (album.summary ?: album.description)?.takeIf(String::isNotBlank)?.let { note ->
                     Spacer(Modifier.height(3.dp))
                     Text(
                         text = note,
@@ -276,9 +279,10 @@ internal fun ArtistAlbumShelf(
     albums: List<SourceAlbumInfo>,
     mode: ArtistPageMode,
     caption: ArtistAlbumCaption = ArtistAlbumCaption.YEAR,
+    horizontalPadding: Dp? = null,
     onOpen: (SourceAlbumInfo) -> Unit,
 ) {
-    ArtistShelfRow(mode) { cardWidth ->
+    ArtistShelfRow(mode, horizontalPadding = horizontalPadding) { cardWidth ->
         items(albums, key = { it.ref.albumId }) { album ->
             ArtistAlbumCard(album, cardWidth, caption) { onOpen(album) }
         }
@@ -289,9 +293,10 @@ internal fun ArtistAlbumShelf(
 internal fun ArtistPlaylistShelf(
     playlists: List<SourcePlaylist>,
     mode: ArtistPageMode,
+    horizontalPadding: Dp? = null,
     onOpen: (SourcePlaylist) -> Unit,
 ) {
-    ArtistShelfRow(mode, minCard = 150.dp) { cardWidth ->
+    ArtistShelfRow(mode, minCard = 150.dp, horizontalPadding = horizontalPadding) { cardWidth ->
         items(playlists, key = { it.ref.playlistId }) { playlist ->
             ArtistCoverCard(
                 title = playlist.title,

@@ -67,6 +67,9 @@ class AppleMusicMapper @Inject constructor() {
             summary = attributes.child("editorialNotes").text("short"),
             genreNames = attributes.strings("genreNames"),
             audioTraits = attributes.strings("audioTraits"),
+            copyright = attributes.text("copyright"),
+            isMasteredForItunes = attributes.flag("isMasteredForItunes") == true ||
+                attributes.flag("isAppleDigitalMaster") == true,
         )
     }
 
