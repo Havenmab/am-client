@@ -637,7 +637,16 @@ class SourceContentViewModel @Inject constructor(
         val page = if (requested is SourceContentRequest.Feed) {
             SourceFeedPage(state.sections, state.categories, state.hasMore, state.nextCursor)
         } else SourceFeedPage(listOfNotNull(
-            state.detail?.let { SourceFeedSection("playlist", it.title, SourceFeedLayout.PLAYLISTS, listOf(it)) },
+            // A shelf is read back with the item type its layout names, so an album's header shelf is an
+            // album shelf; a playlist's is a playlist shelf.
+            state.detail?.let { detail ->
+                val layout = when (detail) {
+                    is SourceItem.AlbumItem -> SourceFeedLayout.ALBUMS
+                    is SourceItem.PlaylistItem -> SourceFeedLayout.PLAYLISTS
+                    else -> SourceFeedLayout.GRID
+                }
+                SourceFeedSection("playlist", detail.title, layout, listOf(detail))
+            },
             SourceFeedSection("items", "Library", SourceFeedLayout.GRID, state.items.take(1000)),
         ))
         val owner = SourceHomeCacheOwner(provider.id, provider.instanceId, provider.version, state.accountRevision)
