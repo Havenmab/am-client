@@ -14,9 +14,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 
 /**
@@ -33,14 +35,23 @@ internal fun SourceFeedMotionCover(url: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val player = remember(url) {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).build())
-            repeatMode = Player.REPEAT_MODE_ALL
-            // The clip is decoration: it never takes audio focus and never makes a sound.
-            volume = 0f
-            playWhenReady = true
-            prepare()
-        }
+        // A clip is a few seconds long and loops: a few seconds of buffer is all it needs, and its audio
+        // track is switched off, so a decorative clip costs next to nothing in memory.
+        ExoPlayer.Builder(context)
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(1_500, 4_000, 500, 1_000)
+                    .build()
+            )
+            .build().apply {
+                setMediaItem(MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).build())
+                repeatMode = Player.REPEAT_MODE_ALL
+                trackSelectionParameters = trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+                    .build()
+                playWhenReady = true
+                prepare()
+            }
     }
     var rendered by remember(url) { mutableStateOf(false) }
     DisposableEffect(player, lifecycleOwner) {

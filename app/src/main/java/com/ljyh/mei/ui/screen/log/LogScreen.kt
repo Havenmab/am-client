@@ -82,12 +82,7 @@ fun LogScreen(
             content = content!!,
             fileName = "日志详情",
             onDismiss = { viewModel.closeContent() },
-            onShare = {
-                val currentFile = fileList.find { it.readText() == content }
-                if (currentFile != null) {
-                    viewModel.shareCurrentFile()
-                }
-            },
+            onShare = { viewModel.shareCurrentFile() },
             logBackgroundColor = logBackgroundColor
         )
     }

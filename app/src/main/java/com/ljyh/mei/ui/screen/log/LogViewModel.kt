@@ -74,11 +74,24 @@ class LogViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 // 读取文件文本，如果文件太大建议限制读取长度，防止OOM
-                val text = file.readText()
-                _currentFileContent.value = text
+                // 只读文件的末尾一段：日志可能有几十 MB，整份读进内存会把应用撑爆。
+                _currentFileContent.value = readTail(file)
             } catch (e: Exception) {
                 _currentFileContent.value = "读取文件失败: ${e.message}"
             }
+        }
+    }
+
+    /** The last [TAIL_BYTES] of the file, with a note when the head was left out. */
+    private fun readTail(file: File): String {
+        val length = file.length()
+        if (length <= TAIL_BYTES) return file.readText()
+        val head = "... 只显示最后 ${TAIL_BYTES / 1024} KB（共 ${length / 1024} KB）...\n\n"
+        return head + java.io.RandomAccessFile(file, "r").use { handle ->
+            handle.seek(length - TAIL_BYTES)
+            val buffer = ByteArray(TAIL_BYTES)
+            val read = handle.read(buffer)
+            if (read <= 0) "" else String(buffer, 0, read, Charsets.UTF_8)
         }
     }
 
@@ -133,5 +146,10 @@ class LogViewModel @Inject constructor(
             }
             loadLogFiles() // 刷新列表
         }
+    }
+
+    private companion object {
+        /** How much of a log file the viewer shows. */
+        const val TAIL_BYTES = 512 * 1024
     }
 }

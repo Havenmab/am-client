@@ -176,8 +176,13 @@ class SourceHomeFeedCache internal constructor(
 
     private fun readRecord(file: File): JsonObject? {
         if (!file.isFile || file.length() !in 1..MAX_BYTES.toLong()) return null
-        val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(file.readBytes())).toString()
+        // The whole record is held in memory twice over (bytes, then text) before it is parsed, so the
+        // read goes through a stream and the bytes are not kept.
+        val text = file.inputStream().use { stream ->
+            Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(stream.readBytes())).toString()
+        }
         checkJsonDepth(text)
         return JsonParser.parseString(text).asJsonObject
     }
@@ -358,7 +363,7 @@ class SourceHomeFeedCache internal constructor(
 
         /** Snapshot keys of paged feeds; they are the only records that may be stored with a cursor. */
         internal const val FEED_SNAPSHOT_PREFIX = "feed:"
-        private const val MAX_BYTES = 8 * 1024 * 1024
+        private const val MAX_BYTES = 2 * 1024 * 1024
         private val ZONE = ZoneId.of("Asia/Shanghai")
         internal fun isFresh(fetchedAt: Long, current: Long): Boolean {
             val local = Instant.ofEpochMilli(current).atZone(ZONE)
