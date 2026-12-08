@@ -97,6 +97,8 @@ data class SourceArtistMotion(
     /** The 16:9 clip the tablet hero fills the width with. */
     val wideUrl: String? = null,
     val wideBgColor: String? = null,
+    /** The wide clip's still frame; the client paints the hero with it before the video starts. */
+    val widePreviewUrl: String? = null,
 )
 
 sealed interface SourceItem {

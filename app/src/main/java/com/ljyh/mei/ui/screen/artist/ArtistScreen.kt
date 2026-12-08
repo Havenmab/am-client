@@ -56,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.drawWithContent
@@ -145,6 +146,8 @@ private const val ArtistWideHeroRatio = 0.32f
 /** How much of the hero the mirrored reflection repeats below it. */
 private const val ArtistHeroReflectionRatio = 0.55f
 private val ArtistHeroReflectionAlpha = 0.38f
+/** The client asks for its reflection through a blur transform (FLIP_BLUR_HERO). */
+private val ArtistHeroReflectionBlur = 24.dp
 private val ArtistHeroAvatarRing = Color.White.copy(alpha = 0.55f)
 
 /** The artist detail layout: the phone sheet and the regular page share the chrome, not the body. */
@@ -755,9 +758,11 @@ private fun ArtistHeroLayout(
                 Modifier.fillMaxWidth().padding(top = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                // The client paints the hero with the clip's own still frame, not the artist portrait.
+                val wideStill = motion?.widePreviewUrl?.takeIf(String::isNotBlank) ?: stillUrl
                 Box(Modifier.fillMaxWidth().height(heroWidth * ArtistWideHeroRatio).clipToBounds()) {
                     AsyncImage(
-                        model = stillUrl,
+                        model = wideStill,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.matchParentSize(),
@@ -765,7 +770,7 @@ private fun ArtistHeroLayout(
                     MotionArtwork(motion?.wideUrl, Modifier.matchParentSize())
                     ArtistCircleAvatar(avatarUrl, avatarSize, Modifier.align(Alignment.Center))
                 }
-                ArtistHeroReflection(stillUrl, background, heroWidth * ArtistWideHeroRatio * ArtistHeroReflectionRatio)
+                ArtistHeroReflection(wideStill, background, heroWidth * ArtistWideHeroRatio * ArtistHeroReflectionRatio)
                 Box(Modifier.fillMaxWidth()) { information(heroWidth) }
             }
         } else if (landscape) {
@@ -818,7 +823,7 @@ private fun ArtistHeroReflection(url: String, background: Color, height: Dp) {
             model = url,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize().graphicsLayer {
+            modifier = Modifier.fillMaxSize().blur(ArtistHeroReflectionBlur).graphicsLayer {
                 scaleY = -1f
                 alpha = ArtistHeroReflectionAlpha
             },

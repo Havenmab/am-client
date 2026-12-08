@@ -120,6 +120,7 @@ class AppleMusicMapper @Inject constructor() {
             squareBgColor = hexColor(squareFrame.text("bgColor")),
             wideUrl = wideVideo,
             wideBgColor = hexColor(wideFrame.text("bgColor")),
+            widePreviewUrl = artworkTemplate(wideFrame.text("url"), HERO_ARTWORK_EDGE),
         )
     }
 
