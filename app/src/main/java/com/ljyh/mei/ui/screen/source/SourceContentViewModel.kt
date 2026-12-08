@@ -559,6 +559,9 @@ class SourceContentViewModel @Inject constructor(
                 albumsNextOffset = latest.albumsNextOffset, albumsLoading = latest.albumsLoading, albumsError = latest.albumsError,
                 artistLogo = latest.artistLogo, artistShelves = latest.artistShelves,
                 artistShelvesLoading = latest.artistShelvesLoading, artistShelvesError = latest.artistShelvesError,
+            ) else if (requested is SourceContentRequest.Detail && requested.ref is AlbumRef) progressed.copy(
+                // The album's shelves load alongside this page, so the page publish must not drop them.
+                albumVersions = latest.albumVersions, albumShelves = latest.albumShelves,
             ) else progressed
             val published = updated.copy(providerId = id, loading = false, error = null, cachedSnapshot = false,
                 hasSnapshotContent = requested.canCacheSnapshot(), nextOffset = page.offset + received)
