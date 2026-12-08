@@ -356,7 +356,7 @@ interface AppleMusicSession {
 
 | 项 | 官方值 | 我们的对应 |
 | --- | --- | --- |
-| 图片/视频框 | 3:4，通栏，顶到屏幕顶（under status bar）；**不按屏高截断** | `PlaylistHeader.MotionHeroCover`：`frameHeight = coverWidth * 4/3`，帧层 `clipToBounds()` |
+| 图片/视频框 | 3:4，通栏，顶到屏幕顶（under status bar）；**不按屏高截断** | `PlaylistHeader.MotionHeroCover`：`frameWidth = 列表槽宽 + 2×heroBleed`（= 屏幕宽）、`requiredWidth(frameWidth)` 让帧撑出列表的 `horizontalContentPadding`，`frameHeight = frameWidth * 4/3`，帧层 `clipToBounds()` |
 | 裁切 | 居中裁切 | `MotionArtwork(alignTop = false)`；静态帧 `ContentScale.Crop` |
 | 底部渐变 | `extend_color_gradient`，**固定 250dp**、贴底、透明→页面底色 | `HERO_BOTTOM_FADE = 250.dp` |
 | 顶部 scrim | `collection_header_uber_toolbar_gradient`，**120dp**，`#40000000`→透明 | `HERO_TOP_SCRIM = 120.dp` + `Color(0x40000000)` |

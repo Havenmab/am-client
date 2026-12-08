@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -126,6 +127,11 @@ fun PlaylistHeader(
     motionBackground: Color? = null,
     /** The still frame of the tall clip, shown until the clip's first frame is drawn. */
     motionPreviewUrl: String? = null,
+    /**
+     * How far the full-bleed hero has to grow past the slot it is given to reach the screen's edges:
+     * the page's horizontal content padding plus any side inset the header itself would apply.
+     */
+    heroBleed: Dp = 0.dp,
 ) {
     val colors = LocalGlassColors.current
     // A tall moving cover on a phone is a hero: full-bleed, titled on the cover, with no card around it.
@@ -404,6 +410,7 @@ fun PlaylistHeader(
                     creator = creator,
                     metadata = metadataText,
                     coverWidth = maxWidth,
+                    bleed = heroBleed,
                     copyTitle = copyTitle,
                     titleModifier = titleModifier,
                     actions = { information(false) },
@@ -507,6 +514,8 @@ private fun MotionHeroCover(
     creator: String,
     metadata: String,
     coverWidth: Dp,
+    /** Extra width to add on each side so the frame reaches the screen's edges. */
+    bleed: Dp,
     copyTitle: Boolean,
     titleModifier: Modifier,
     /** The action row (shuffle / play / download); official keeps it inside the frame under the caption. */
@@ -516,15 +525,19 @@ private fun MotionHeroCover(
     // the first layout says how far below the screen top that is. The measure is taken once, so the
     // cover does not move with the page's scrolling.
     var topInsetPx by remember { mutableFloatStateOf(0f) }
+    // The frame is the screen's width. The list hands this item a slot narrowed by the page's horizontal
+    // content padding, so the frame is measured [bleed] wider on each side; the centre-aligned parent
+    // Column places the extra width equally outside, which is what makes the clip reach both edges.
+    val frameWidth = coverWidth + bleed * 2
     // Official uber frame: exactly 3:4 at the screen's width, with no screen-height cap — the header is
     // allowed to grow, the caption block and the actions flow inside the frame and past it if needed.
-    val frameHeight = coverWidth * 4f / 3f
+    val frameHeight = frameWidth * 4f / 3f
     // Official text anchor: one 1:1 cover-height plus 15dp below the frame's top, i.e. the block starts
     // inside the frame's lower quarter where the 250dp band already carries the page colour up.
-    val textTop = coverWidth + HERO_TEXT_TOP_GAP
+    val textTop = frameWidth + HERO_TEXT_TOP_GAP
     Box(
         modifier = Modifier
-            .fillMaxWidth()
+            .requiredWidth(frameWidth)
             .onGloballyPositioned { if (topInsetPx == 0f) topInsetPx = it.positionInWindow().y.coerceAtLeast(0f) }
             // The frame is drawn [inset] higher than the page content starts, and the space it takes in
             // the page is only what it shows: the content below it follows its visible bottom edge.

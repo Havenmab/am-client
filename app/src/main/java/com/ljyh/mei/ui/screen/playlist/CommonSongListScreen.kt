@@ -227,6 +227,14 @@ fun SongListDetailScreen(
     val layoutState =
         rememberSongListLayoutState(listState, isContentReady = !isLoading && hasLoadedContent)
 
+    // The page's horizontal content padding. The list applies it to every item, so a full-bleed hero has
+    // to grow past exactly this much on both sides to reach the screen's edges.
+    val horizontalContentPadding =
+        if (horizontalHeader) 32.dp
+        else if (usePlaylistTrackStyle) {
+            if (device.isLandscape) DetailPageHorizontalPadding else 20.dp
+        } else 16.dp
+
     CompositionLocalProvider(LocalGroupedListBackgroundAlpha provides listBackgroundAlpha) {
         Box(Modifier.fillMaxSize()) {
             val hero: @Composable (Modifier) -> Unit = { titleModifier ->
@@ -266,6 +274,7 @@ fun SongListDetailScreen(
                         tallMotion = tallMotion && motion?.tallUrl != null,
                         motionBackground = coverBackground.color.takeIf { motionColor != null },
                         motionPreviewUrl = motion?.tallPreviewUrl,
+                        heroBleed = horizontalContentPadding,
                     )
                 }
                 if (isLoading) {
@@ -285,9 +294,7 @@ fun SongListDetailScreen(
                 backgroundColor = coverBackground.color,
                 backgroundBrush = coverBackground.brush.takeIf { useCoverBackground },
                 bottomPadding = if (selectionMode) 84.dp else bottomPadding,
-                horizontalContentPadding =
-                    if (horizontalHeader) 32.dp
-                    else if (usePlaylistTrackStyle) { if (device.isLandscape) DetailPageHorizontalPadding else 20.dp } else 16.dp,
+                horizontalContentPadding = horizontalContentPadding,
                 splitHeader = adaptiveLandscape && landscapeLayout == SongListLandscapeLayout.Split,
                 heroTitleBelowCover = !horizontalHeader,
                 hero = hero,
