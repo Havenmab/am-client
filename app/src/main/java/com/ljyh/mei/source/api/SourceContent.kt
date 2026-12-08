@@ -25,6 +25,8 @@ data class SourceMotionArtwork(
     /** The colour the source publishes for each clip's preview frame, as six hex digits ("a1a08a"). */
     val tallBgColor: String? = null,
     val squareBgColor: String? = null,
+    /** The still frame of the tall clip, shown until the clip's first frame is drawn. */
+    val tallPreviewUrl: String? = null,
 ) {
     val isEmpty: Boolean get() = tallUrl == null && squareUrl == null
 }

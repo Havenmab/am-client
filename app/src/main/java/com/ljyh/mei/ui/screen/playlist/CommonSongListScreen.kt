@@ -260,6 +260,7 @@ fun SongListDetailScreen(
                         motionUrl = motionUrl,
                         tallMotion = tallMotion && motion?.tallUrl != null,
                         motionBackground = coverBackground.color.takeIf { motionColor != null },
+                        motionPreviewUrl = motion?.tallPreviewUrl,
                     )
                 }
                 if (isLoading) {

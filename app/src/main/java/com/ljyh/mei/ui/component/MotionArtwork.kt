@@ -39,7 +39,7 @@ import kotlin.math.max
  * is released the moment the composable leaves, and pauses while the app is in the background.
  */
 @Composable
-fun MotionArtwork(url: String?, modifier: Modifier = Modifier) {
+fun MotionArtwork(url: String?, modifier: Modifier = Modifier, alignTop: Boolean = false) {
     if (url.isNullOrBlank()) return
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -85,11 +85,11 @@ fun MotionArtwork(url: String?, modifier: Modifier = Modifier) {
             TextureView(viewContext).also { view ->
                 player.setVideoTextureView(view)
                 view.addOnLayoutChangeListener { changed, _, _, _, _, _, _, _, _ ->
-                    centerCrop(changed as TextureView, videoSize.value)
+                    centerCrop(changed as TextureView, videoSize.value, alignTop)
                 }
             }
         },
-        update = { view -> centerCrop(view, videoSize.value) },
+        update = { view -> centerCrop(view, videoSize.value, alignTop) },
         onRelease = { player.clearVideoTextureView(it) },
         // The clip is a picture, not a control: its view is left out of pointer hit testing so a drag
         // that starts on it still reaches the page's own scrolling and gestures.
@@ -107,11 +107,13 @@ private val NotHit = object : Shape {
  * A TextureView stretches its video to its own bounds; this scales that stretched picture about the
  * centre so the video's own proportions are kept and the space is filled.
  */
-private fun centerCrop(view: TextureView, video: IntSize) {
+private fun centerCrop(view: TextureView, video: IntSize, alignTop: Boolean) {
     val viewWidth = view.width.toFloat()
     val viewHeight = view.height.toFloat()
     if (viewWidth <= 0f || viewHeight <= 0f || video.width <= 0 || video.height <= 0) return
     val scale = max(viewWidth / video.width, viewHeight / video.height)
+    // A clip taller than its space is cropped at the bottom when the top is what should stay in view.
+    val overflow = (video.height * scale - viewHeight).coerceAtLeast(0f)
     view.setTransform(Matrix().apply {
         setScale(
             scale * video.width / viewWidth,
@@ -119,5 +121,6 @@ private fun centerCrop(view: TextureView, video: IntSize) {
             viewWidth / 2f,
             viewHeight / 2f,
         )
+        if (alignTop && overflow > 0f) postTranslate(0f, -overflow / 2f)
     })
 }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,8 +28,12 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.dropShadow
@@ -54,8 +59,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import coil3.compose.AsyncImage
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.shapes.Capsule
@@ -115,6 +122,8 @@ fun PlaylistHeader(
     tallMotion: Boolean = false,
     /** The page's own colour, which a full-bleed tall cover dissolves into at its lower edge. */
     motionBackground: Color? = null,
+    /** The still frame of the tall clip, shown until the clip's first frame is drawn. */
+    motionPreviewUrl: String? = null,
 ) {
     val colors = LocalGlassColors.current
     // A tall moving cover on a phone is a hero: full-bleed, titled on the cover, with no card around it.
@@ -165,7 +174,7 @@ fun PlaylistHeader(
         val coverContent: @Composable () -> Unit = {
             if (motionHero) {
                 MotionHeroCover(
-                    cover = cover,
+                    cover = motionPreviewUrl ?: cover.appleArtworkEdge(HERO_COVER_EDGE),
                     motionUrl = motionUrl!!,
                     background = motionBackground!!,
                     title = title,
@@ -185,6 +194,7 @@ fun PlaylistHeader(
                 isLoading = isLoading,
                 motionUrl = motionUrl,
                 tallMotion = tallMotion,
+                motionPreviewUrl = motionPreviewUrl,
             )
         }
         val information: @Composable (Boolean) -> Unit = { showTitle ->
@@ -485,25 +495,35 @@ private fun MotionHeroCover(
     copyTitle: Boolean,
     titleModifier: Modifier,
 ) {
-    // The clip is 3:4, but the page only shows as much of it as leaves room for the play button and
-    // the rest of the header above the mini player; the clip is cropped to that window.
+    // The clip reaches the screen's top and both sides: it starts where the page content starts, and
+    // the first layout says how far below the screen top that is. The measure is taken once, so the
+    // cover does not move with the page's scrolling.
+    var topInsetPx by remember { mutableFloatStateOf(0f) }
     val configuration = LocalConfiguration.current
+    val density = LocalDensity.current
+    // The clip is 3:4 and is shown at the screen's width; a shorter screen shows less of its height,
+    // which leaves room for the play button and the rest of the header above the mini player.
     val heroHeight = minOf(
         configuration.screenWidthDp * 4f / 3f,
         configuration.screenHeightDp * HERO_HEIGHT_FRACTION,
     ).dp
     Box(
-        modifier = Modifier.fillMaxWidth().height(heroHeight),
+        modifier = Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { if (topInsetPx == 0f) topInsetPx = it.positionInWindow().y.coerceAtLeast(0f) }
+            .offset { IntOffset(0, -topInsetPx.roundToInt()) }
+            .height(heroHeight),
         contentAlignment = Alignment.BottomCenter,
     ) {
         AsyncImage(
-            model = cover.appleArtworkEdge(HERO_COVER_EDGE),
+            model = cover,
             contentDescription = null,
-            contentScale = ContentScale.Crop,
+            contentScale = ContentScale.FillWidth,
+            alignment = Alignment.TopCenter,
             modifier = Modifier.matchParentSize(),
         )
         // The still cover stays underneath until the first frame of the clip is drawn.
-        MotionArtwork(motionUrl, Modifier.matchParentSize())
+        MotionArtwork(motionUrl, Modifier.matchParentSize(), alignTop = true)
         Box(
             Modifier.matchParentSize().background(
                 androidx.compose.ui.graphics.Brush.verticalGradient(
@@ -642,7 +662,7 @@ private fun PlaylistCover(
 private const val HERO_COVER_EDGE = 1600
 
 /** How much of the screen's height a full-bleed hero may take before the header below it is pushed away. */
-private const val HERO_HEIGHT_FRACTION = 0.5f
+private const val HERO_HEIGHT_FRACTION = 0.62f
 private const val DETAIL_COVER_EDGE = 1200
 
 @Composable

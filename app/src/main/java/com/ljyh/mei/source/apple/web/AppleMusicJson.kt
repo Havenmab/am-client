@@ -114,11 +114,21 @@ internal fun JsonObject?.motionArtwork(): SourceMotionArtwork? {
     val video = this?.child("editorialVideo") ?: return null
     val tall = video.child("motionTallVideo3x4") ?: video.child("motionDetailTall")
     val square = video.child("motionSquareVideo1x1") ?: video.child("motionDetailSquare")
-    return SourceMotionArtwork(tall.motionClip(), square.motionClip(), tall.motionBackground(), square.motionBackground())
-        .takeUnless(SourceMotionArtwork::isEmpty)
+    return SourceMotionArtwork(
+        tallUrl = tall.motionClip(),
+        squareUrl = square.motionClip(),
+        tallBgColor = tall.motionBackground(),
+        squareBgColor = square.motionBackground(),
+        tallPreviewUrl = tall.motionPreview(),
+    ).takeUnless(SourceMotionArtwork::isEmpty)
 }
 
 private fun JsonObject?.motionClip(): String? = this?.text("video")?.takeIf { it.startsWith("https://") }
+
+/** The clip's still frame at the size a full-screen cover is shown at. */
+private fun JsonObject?.motionPreview(): String? = this?.child("previewFrame")?.text("url")
+    ?.takeIf { it.startsWith("https://") }
+    ?.let { artworkTemplate(it, 1600) }
 
 /** The colour a page tints its background from; Apple publishes it beside the clip's preview frame. */
 private fun JsonObject?.motionBackground(): String? = this?.child("previewFrame")?.text("bgColor")

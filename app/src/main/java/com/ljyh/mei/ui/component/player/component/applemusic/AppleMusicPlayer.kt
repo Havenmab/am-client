@@ -461,16 +461,18 @@ fun AppleMusicPlayer(
                 if (tallMotionWallpaper && sheetContentVisible) {
                     val pageColor = motionBackground ?: Color.Black
                     Box(Modifier.fillMaxSize().background(pageColor)) {
-                        coverUrl?.let { url ->
+                        val still = playerMotion?.tallPreviewUrl ?: coverUrl?.appleArtworkEdge(1600)
+                        still?.let { url ->
                             AsyncImage(
-                                model = url.appleArtworkEdge(1600),
+                                model = url,
                                 contentDescription = null,
-                                contentScale = ContentScale.Crop,
+                                contentScale = ContentScale.FillWidth,
+                                alignment = Alignment.TopCenter,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
                         // The still cover stays underneath until the first frame of the clip is drawn.
-                        MotionArtwork(playerMotion?.tallUrl, Modifier.fillMaxSize())
+                        MotionArtwork(playerMotion?.tallUrl, Modifier.fillMaxSize(), alignTop = true)
                         // The lower part dissolves into the page colour, where the title and controls sit.
                         Box(
                             Modifier.fillMaxSize().background(
