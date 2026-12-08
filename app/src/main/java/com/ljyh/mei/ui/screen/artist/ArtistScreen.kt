@@ -175,6 +175,8 @@ internal fun ArtistDetailPageLayout(
         } }
         // Only the phone sheet keeps a cover behind the title; the regular page starts with its header.
         val showPortraitCover = !wide && coverUrl.isNotBlank() && !isArtistUnavailable
+        // Captured here: inside the nested Box scopes the constraint receiver is no longer implicit.
+        val coverWidth = maxWidth
         var viewportTop by remember { mutableIntStateOf(0) }
         var headerTop by remember { mutableIntStateOf(0) }
         MeiloXPinnedPage(
@@ -229,10 +231,10 @@ internal fun ArtistDetailPageLayout(
                         // The same clip the tablet plays fills the phone sheet's cover.
                         MotionArtwork(motion?.squareUrl, Modifier.matchParentSize().then(coverTransform))
                         // The cover's bottom edge fades into the page colour instead of ending abruptly.
-                        Box(Modifier.fillMaxWidth().height(maxWidth).then(coverTransform)) {
+                        Box(Modifier.fillMaxWidth().height(coverWidth).then(coverTransform)) {
                             ArtistHeroBottomFade(
                                 background = background.color,
-                                height = maxWidth * ArtistHeroFadeRatio,
+                                height = coverWidth * ArtistHeroFadeRatio,
                                 modifier = Modifier.align(Alignment.BottomCenter),
                             )
                         }
