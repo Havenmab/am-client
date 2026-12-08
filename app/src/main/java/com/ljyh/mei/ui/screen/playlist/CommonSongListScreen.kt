@@ -196,6 +196,8 @@ fun SongListDetailScreen(
         (if (tallMotion) motion?.tallBgColor else motion?.squareBgColor)
             ?.let { Color(android.graphics.Color.parseColor("#$it")) }
     }
+    // The same condition the header lays a full-bleed hero out with.
+    val motionHero = tallMotion && motion?.tallUrl != null && motionColor != null
     val coverStyle by rememberEnumPreference(PlaylistCoverStyleKey, PlaylistCoverStyle.Combination)
     val backgroundCover =
         if (useCoverBackground) {
@@ -230,7 +232,10 @@ fun SongListDetailScreen(
             val hero: @Composable (Modifier) -> Unit = { titleModifier ->
                 val headerContent: @Composable () -> Unit = {
                     PlaylistHeader(
-                        modifier = Modifier.padding(horizontal = if (!device.isLandscape && usePlaylistTrackStyle) 4.dp else 0.dp),
+                        // A full-bleed hero reaches the screen's edges, so it takes no side inset.
+                        modifier = Modifier.padding(
+                            horizontal = if (!device.isLandscape && usePlaylistTrackStyle && !motionHero) 4.dp else 0.dp
+                        ),
                         title = uiData.title,
                         titleModifier = titleModifier,
                         copyTitle = copyTitle,

@@ -2,6 +2,8 @@ package com.ljyh.mei.ui.component
 
 import android.graphics.Matrix
 import android.view.TextureView
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -55,6 +57,13 @@ fun MotionArtwork(url: String?, modifier: Modifier = Modifier, alignTop: Boolean
     }
     var rendered by remember(url) { mutableStateOf(false) }
     val videoSize = remember(url) { mutableStateOf(IntSize.Zero) }
+    // The clip fades in over the still artwork once its first frame is ready (official: the preview
+    // frame fades out while the clip fades in, ~300ms).
+    val clipAlpha by animateFloatAsState(
+        targetValue = if (rendered) 1f else 0f,
+        animationSpec = tween(durationMillis = MOTION_FADE_MILLIS),
+        label = "motionArtworkFade",
+    )
     DisposableEffect(player, lifecycleOwner) {
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() {
@@ -93,9 +102,12 @@ fun MotionArtwork(url: String?, modifier: Modifier = Modifier, alignTop: Boolean
         onRelease = { player.clearVideoTextureView(it) },
         // The clip is a picture, not a control: its view is left out of pointer hit testing so a drag
         // that starts on it still reaches the page's own scrolling and gestures.
-        modifier = modifier.graphicsLayer { shape = NotHit }.alpha(if (rendered) 1f else 0f),
+        modifier = modifier.graphicsLayer { shape = NotHit }.alpha(clipAlpha),
     )
 }
+
+/** Cross-fade length from the still artwork to the first frame of the clip. */
+private const val MOTION_FADE_MILLIS = 300
 
 /** An outline no pointer is inside: a layer that carries it is skipped by hit testing. */
 private val NotHit = object : Shape {

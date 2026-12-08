@@ -23,6 +23,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -59,6 +60,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.AbsoluteAlignment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -66,7 +68,6 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.foundation.Image
 import androidx.compose.ui.draw.alpha
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import coil3.compose.AsyncImage
 import com.ljyh.mei.ui.component.MotionArtwork
@@ -133,6 +134,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+/** Official view_motion_container: the clip is a 3:4 frame at the screen's width. */
+private const val MOTION_FRAME_RATIO = 3f / 4f
+
+/** Official player_motion_barrier_margin (-150dp): the mirrored echo of the frame's bottom edge. */
+private val MOTION_ECHO_HEIGHT = 150.dp
+
+/** The echo is a blurred reflection, not a second picture. */
+private val MOTION_ECHO_BLUR = 24.dp
+private const val MOTION_ECHO_ALPHA = 0.55f
+
+/** Official player_motion_color_overlay_black_scrim: #59000000. */
+private val MOTION_SCRIM_COLOR = Color(0x59000000)
 
 internal enum class AppleMusicPlayerPage { Artwork, Lyrics, Queue }
 
@@ -467,38 +481,64 @@ fun AppleMusicPlayer(
                     // Only while the player is on screen: a hidden full-screen video layer would sit in the
                     // pointer path of everything behind the sheet.
                     if (tallMotionWallpaper && sheetContentVisible) {
-                        Box(
-                            Modifier.fillMaxSize().graphicsLayer {
-                                // The clip is drawn into its own layer so the bottom of it can be erased.
-                                compositingStrategy = CompositingStrategy.Offscreen
-                            }
-                        ) {
+                        // Official motion wallpaper (view_motion_container): a 3:4 frame at the screen's
+                        // width, top aligned, with the frame's bottom 150dp mirrored and blurred under it,
+                        // and a fixed scrim from the frame's bottom edge down to black.
+                        Box(Modifier.fillMaxSize().background(Color.Black)) {
                             val still = playerMotion?.tallPreviewUrl ?: coverUrl?.appleArtworkEdge(1600)
-                            still?.let { url ->
-                                AsyncImage(
-                                    model = url,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.FillWidth,
-                                    alignment = Alignment.TopCenter,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
+                            Column(Modifier.fillMaxSize()) {
+                                Box(Modifier.fillMaxWidth().aspectRatio(MOTION_FRAME_RATIO)) {
+                                    still?.let { url ->
+                                        AsyncImage(
+                                            model = url,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.matchParentSize(),
+                                        )
+                                    }
+                                    // The still frame stays underneath until the clip's first frame is drawn.
+                                    MotionArtwork(playerMotion?.tallUrl, Modifier.matchParentSize())
+                                }
+                                // Official motion_blur: the frame's bottom edge, flipped and blurred.
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(MOTION_ECHO_HEIGHT)
+                                        .graphicsLayer {
+                                            scaleY = -1f
+                                            alpha = MOTION_ECHO_ALPHA
+                                        }
+                                        .blur(MOTION_ECHO_BLUR)
+                                ) {
+                                    still?.let { url ->
+                                        AsyncImage(
+                                            model = url,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            alignment = Alignment.BottomCenter,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                }
                             }
-                            // The still cover stays underneath until the first frame of the clip is drawn.
-                            MotionArtwork(playerMotion?.tallUrl, Modifier.fillMaxSize(), alignTop = true)
-                            // The lower part is erased, so the player's own background shows where the
-                            // title and controls sit.
+                            // Official motion_color_gradient_overlay: 35% black at the frame's bottom edge,
+                            // fading into the player's black backdrop.
                             Box(
                                 Modifier.fillMaxSize().drawWithContent {
                                     drawContent()
-                                    drawRect(
-                                        brush = Brush.verticalGradient(
-                                            0f to Color.Black,
-                                            0.5f to Color.Black,
-                                            0.9f to Color.Transparent,
-                                            1f to Color.Transparent,
-                                        ),
-                                        blendMode = BlendMode.DstIn,
-                                    )
+                                    val frameBottom = size.width / MOTION_FRAME_RATIO
+                                    if (frameBottom < size.height) {
+                                        drawRect(
+                                            brush = Brush.verticalGradient(
+                                                0f to MOTION_SCRIM_COLOR,
+                                                1f to Color.Black,
+                                                startY = frameBottom,
+                                                endY = size.height,
+                                            ),
+                                            topLeft = Offset(0f, frameBottom),
+                                            size = Size(size.width, size.height - frameBottom),
+                                        )
+                                    }
                                 }
                             )
                         }

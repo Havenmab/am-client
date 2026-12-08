@@ -348,6 +348,27 @@ interface AppleMusicSession {
 - 歌词源优先用 `ttmlLocalizations`，没有再退回 `ttml`；本地化请求被拒时退回不带参数的 `syllable-lyrics`，不会丢掉逐词。
 - 解析器本来就认 `<translations>` / `<transliterations>`（按 `itunes:key` 对行），所以「翻译歌词」「罗马音」两个开关现在有数据可显示。
 
+### 7.16 动态封面的页面呈现：官方 7.0.3 实测参数（2026-12-08）
+
+逆向自 `Apple-Music-7.0.3-1626.apks`（resources.arsc + layout AXML + dex）。官方详情页有**两套**版式，我们只对齐了「uber」那套（通栏 3:4），非 uber 的 1:1 卡片版式没做。
+
+**详情页 uber 版式**（`res/layout/epoxy_layout_collection_page_uber_header.xml`）
+
+| 项 | 官方值 | 我们的对应 |
+| --- | --- | --- |
+| 图片/视频框 | 3:4，通栏，顶到屏幕顶（under status bar） | `PlaylistHeader.MotionHeroCover`：`heroHeight = min(coverWidth*4/3, screenHeight*0.62)` |
+| 裁切 | 居中裁切 | `MotionArtwork(alignTop = false)`；静态帧 `ContentScale.Crop` |
+| 底部渐变 | `extend_color_gradient`，**固定 250dp**、贴底、透明→页面底色 | `HERO_BOTTOM_FADE = 250.dp` |
+| 顶部 scrim | `collection_header_uber_toolbar_gradient`，**120dp**，`#40000000`→透明 | `HERO_TOP_SCRIM = 120.dp` + `Color(0x40000000)` |
+| 文字块位置 | 从「1:1 结束线 + 15dp」开始（`header_non_uber_title_margin_top = 15dp`） | `textTop = coverWidth + 15.dp`（夹在框内） |
+| 标题 | `Title2Medium`：20sp、medium、`label_color`、无阴影 | 20sp / `FontWeight.Medium` / `colors.content` |
+| 艺人 | `Title3`：20sp、regular、`label_color` | 20sp / `FontWeight.Normal` |
+| 元信息行 | `Caption2Emphasized`：11sp、medium、上边距 **4dp** | 11sp / `Medium` / `padding(top = 4.dp)` |
+| 文字左右边距 | `default_padding = 16dp` | `HERO_TEXT_PADDING = 16.dp` |
+| 播放按钮 | 上下各 **16dp** | `HERO_ACTION_GAP = 16.dp`（下边距沿用页面既有值） |
+
+官方播放器把动效层做成 `view_motion_container`：3:4 框顶对齐、宽=屏宽，框下垫一条 `motion_barrier`（`player_motion_barrier_margin = -150dp`）驱动的镜像层 `motion_blur`（`scaleY=-1`）+ `motion_color_gradient_overlay`（`#59000000`），有视频时播放器底色为纯黑。我们的 `AppleMusicPlayer` 用「3:4 框 + 150dp 镜像模糊（静态帧，`Modifier.blur`）+ 从框底到屏幕底的 35% 黑渐变 + 纯黑底」近似实现；圆角 progress 联动（`(collapsed-expanded)*progress+expanded`）与平板版式未实现。
+
 ## 8. 待定事项
 
 1. 项目负责人的实现放哪：**已定**——同一模块的 `source/apple/`，实现 `AppleMusicBackend`/

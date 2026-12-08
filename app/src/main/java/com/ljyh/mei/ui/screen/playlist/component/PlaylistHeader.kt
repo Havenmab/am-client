@@ -138,6 +138,8 @@ fun PlaylistHeader(
         else IosTypography.headline
     val playIconSize = if (horizontal) 18.dp else 16.dp
     val playIconSpacing = 6.dp
+    // One place for the caption line: the hero renders it on the cover, the card header below.
+    val metadataText = metadata ?: buildPlaylistMetadata(count, playCount, subscribeCount)
     val groupedListBackgroundAlpha = LocalGroupedListBackgroundAlpha.current.coerceIn(0f, 1f)
     val useGroupedListButtonBackground = groupedListBackgroundAlpha < 1f
     val regularButtonBackground =
@@ -180,6 +182,8 @@ fun PlaylistHeader(
                     background = motionBackground!!,
                     title = title,
                     creator = creator,
+                    metadata = metadataText,
+                    coverWidth = maxWidth,
                     copyTitle = copyTitle,
                     titleModifier = titleModifier,
                 )
@@ -253,10 +257,7 @@ fun PlaylistHeader(
                     }
 
                     Text(
-                        text =
-                            if (isLoading) "MMMMMMMMMMMMMM"
-                            else
-                                metadata ?: buildPlaylistMetadata(count, playCount, subscribeCount),
+                        text = if (isLoading) "MMMMMMMMMMMMMM" else metadataText,
                         style = if (portrait) IosTypography.subheadline.copy(fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold)
                             else IosTypography.subheadline.copy(fontWeight = FontWeight.Medium),
                         color = colors.secondaryContent,
@@ -268,7 +269,13 @@ fun PlaylistHeader(
 
                 Row(
                     modifier =
-                        Modifier.padding(top = if (portrait) 12.dp else 18.dp)
+                        Modifier.padding(
+                            top = when {
+                                motionHero -> HERO_ACTION_GAP
+                                portrait -> 12.dp
+                                else -> 18.dp
+                            }
+                        )
                             .testTag("DetailHeaderActions")
                             .then(
                                 if (canScrollActions) Modifier.horizontalScroll(rememberScrollState())
@@ -482,8 +489,10 @@ private fun FlatDetailIconButton(
 }
 
 /**
- * A tall moving cover as a hero: it spans the page, the title and the artist sit on its lower part in
- * white, and its lower edge dissolves into the page's own colour so the clip has no visible bottom.
+ * A tall moving cover laid out like the official "uber" header: a full-bleed 3:4 frame that starts at
+ * the screen's top, a 120dp scrim under the status bar, a fixed 250dp band that carries the page's own
+ * colour up into the frame, and the title / artist / caption block sitting one 1:1 cover-height plus
+ * 15dp below the frame's top — i.e. on the frame's lower quarter, not glued to its bottom edge.
  */
 @Composable
 private fun MotionHeroCover(
@@ -492,72 +501,91 @@ private fun MotionHeroCover(
     background: Color,
     title: String,
     creator: String,
+    metadata: String,
+    coverWidth: Dp,
     copyTitle: Boolean,
     titleModifier: Modifier,
 ) {
+    val colors = LocalGlassColors.current
     // The clip reaches the screen's top and both sides: it starts where the page content starts, and
     // the first layout says how far below the screen top that is. The measure is taken once, so the
     // cover does not move with the page's scrolling.
     var topInsetPx by remember { mutableFloatStateOf(0f) }
     val configuration = LocalConfiguration.current
-    val density = LocalDensity.current
-    // The clip is 3:4 and is shown at the screen's width; a shorter screen shows less of its height,
-    // which leaves room for the play button and the rest of the header above the mini player.
+    // Official 7.0.3 uber header: a 3:4 frame at the screen's width. A short screen caps its height so
+    // the action row below still fits above the mini player.
     val heroHeight = minOf(
-        configuration.screenWidthDp * 4f / 3f,
-        configuration.screenHeightDp * HERO_HEIGHT_FRACTION,
-    ).dp
+        coverWidth * 4f / 3f,
+        configuration.screenHeightDp.dp * HERO_HEIGHT_FRACTION,
+    )
+    // Official places the text block one 1:1 cover-height plus 15dp below the frame's top, so the block
+    // sits on the frame's lower quarter. It is kept inside the frame so it cannot overlap the actions.
+    val textTop = (coverWidth + HERO_TEXT_TOP_GAP)
+        .coerceAtMost((heroHeight - HERO_TEXT_RESERVE).coerceAtLeast(0.dp))
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .onGloballyPositioned { if (topInsetPx == 0f) topInsetPx = it.positionInWindow().y.coerceAtLeast(0f) }
             .offset { IntOffset(0, -topInsetPx.roundToInt()) }
             .height(heroHeight),
-        contentAlignment = Alignment.BottomCenter,
     ) {
         AsyncImage(
             model = cover,
             contentDescription = null,
-            contentScale = ContentScale.FillWidth,
-            alignment = Alignment.TopCenter,
+            contentScale = ContentScale.Crop,
             modifier = Modifier.matchParentSize(),
         )
         // The still cover stays underneath until the first frame of the clip is drawn.
-        MotionArtwork(motionUrl, Modifier.matchParentSize(), alignTop = true)
+        MotionArtwork(motionUrl, Modifier.matchParentSize())
+        // Official extend_color_gradient: a fixed 250dp band at the bottom edge, carrying the page's own
+        // colour into the frame so the clip has no visible bottom edge.
         Box(
-            Modifier.matchParentSize().background(
-                androidx.compose.ui.graphics.Brush.verticalGradient(
-                    0f to Color.Transparent,
-                    0.62f to Color.Transparent,
-                    0.9f to background,
-                    1f to background,
+            Modifier
+                .fillMaxWidth()
+                .height(HERO_BOTTOM_FADE)
+                .align(Alignment.BottomCenter)
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        1f to background,
+                    )
                 )
-            )
+        )
+        // Official collection_header_uber_toolbar_gradient: 120dp of 25% black under the status bar.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(HERO_TOP_SCRIM)
+                .align(Alignment.TopCenter)
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        0f to Color(0x40000000),
+                        1f to Color.Transparent,
+                    )
+                )
         )
         Column(
-            modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 28.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(0, textTop.roundToPx()) }
+                .padding(horizontal = HERO_TEXT_PADDING),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            val textShadow = androidx.compose.ui.graphics.Shadow(
-                color = Color.Black.copy(alpha = 0.45f),
-                offset = androidx.compose.ui.geometry.Offset(0f, 1f),
-                blurRadius = with(LocalDensity.current) { 8.dp.toPx() },
-            )
             CopyNamePopover(
                 name = title,
                 actionLabel = R.string.album_action_copy_name,
                 enabled = copyTitle,
                 modifier = titleModifier,
             ) { copyModifier, _ ->
+                // Official Title2Medium: 20sp, medium weight, label colour, no shadow.
                 Text(
                     text = title,
                     style = IosTypography.title2.copy(
-                        fontSize = 28.sp,
-                        lineHeight = 32.sp,
-                        fontWeight = FontWeight.Bold,
-                        shadow = textShadow,
+                        fontSize = 20.sp,
+                        lineHeight = 25.sp,
+                        fontWeight = FontWeight.Medium,
                     ),
-                    color = Color.White,
+                    color = colors.content,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
@@ -565,17 +593,34 @@ private fun MotionHeroCover(
                 )
             }
             if (creator.isNotBlank()) {
+                // Official Title3: 20sp, regular weight, label colour.
                 Text(
                     text = creator,
                     style = IosTypography.title2.copy(
-                        fontWeight = FontWeight.W300,
                         fontSize = 20.sp,
-                        lineHeight = 24.sp,
-                        shadow = textShadow,
+                        lineHeight = 25.sp,
+                        fontWeight = FontWeight.Normal,
                     ),
-                    color = Color.White,
+                    color = colors.content,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            if (metadata.isNotBlank()) {
+                // Official Caption2Emphasized: 11sp medium, 4dp above.
+                Text(
+                    text = metadata,
+                    style = IosTypography.subheadline.copy(
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = colors.secondaryContent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 4.dp),
                 )
             }
         }
@@ -657,6 +702,24 @@ private fun PlaylistCover(
         MotionArtwork(motionUrl, Modifier.matchParentSize())
     }
 }
+
+/** Official uber header: the text block starts one 1:1 cover-height plus 15dp below the frame's top. */
+private val HERO_TEXT_TOP_GAP = 15.dp
+
+/** Room kept for the title / artist / caption block so it never spills into the action row. */
+private val HERO_TEXT_RESERVE = 100.dp
+
+/** Official text column inset (default_padding). */
+private val HERO_TEXT_PADDING = 16.dp
+
+/** Official extend_color_gradient height: a fixed 250dp band at the frame's bottom edge. */
+private val HERO_BOTTOM_FADE = 250.dp
+
+/** Official collection_header_uber_toolbar_gradient height: 120dp under the status bar. */
+private val HERO_TOP_SCRIM = 120.dp
+
+/** Official playback_buttons_uber margin: 16dp above and below. */
+private val HERO_ACTION_GAP = 16.dp
 
 /** A full-bleed hero is fetched at this many pixels on its long side; a card cover at a little less. */
 private const val HERO_COVER_EDGE = 1600
