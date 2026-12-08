@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -484,8 +485,15 @@ private fun MotionHeroCover(
     copyTitle: Boolean,
     titleModifier: Modifier,
 ) {
+    // The clip is 3:4, but the page only shows as much of it as leaves room for the play button and
+    // the rest of the header above the mini player; the clip is cropped to that window.
+    val configuration = LocalConfiguration.current
+    val heroHeight = minOf(
+        configuration.screenWidthDp * 4f / 3f,
+        configuration.screenHeightDp * HERO_HEIGHT_FRACTION,
+    ).dp
     Box(
-        modifier = Modifier.fillMaxWidth().aspectRatio(3f / 4f),
+        modifier = Modifier.fillMaxWidth().height(heroHeight),
         contentAlignment = Alignment.BottomCenter,
     ) {
         AsyncImage(
@@ -500,14 +508,14 @@ private fun MotionHeroCover(
             Modifier.matchParentSize().background(
                 androidx.compose.ui.graphics.Brush.verticalGradient(
                     0f to Color.Transparent,
-                    0.74f to Color.Transparent,
-                    0.92f to background,
+                    0.62f to Color.Transparent,
+                    0.9f to background,
                     1f to background,
                 )
             )
         )
         Column(
-            modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 44.dp),
+            modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             val textShadow = androidx.compose.ui.graphics.Shadow(
@@ -632,6 +640,9 @@ private fun PlaylistCover(
 
 /** A full-bleed hero is fetched at this many pixels on its long side; a card cover at a little less. */
 private const val HERO_COVER_EDGE = 1600
+
+/** How much of the screen's height a full-bleed hero may take before the header below it is pushed away. */
+private const val HERO_HEIGHT_FRACTION = 0.5f
 private const val DETAIL_COVER_EDGE = 1200
 
 @Composable

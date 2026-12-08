@@ -884,7 +884,9 @@ fun AppleMusicPlayer(
                                 PlayerArtworkGeometry(
                                     artworkFrame().bounds,
                                     IntSize(artworkLayoutSize, artworkLayoutSize),
-                                    opacity = artworkOpacity(),
+                                    // The wallpaper replaces the card while it is shown, and the sheet's
+                                    // shared overlay draws that card, so it is faded out as well.
+                                    opacity = if (tallMotionWallpaper && sheetContentVisible) 0f else artworkOpacity(),
                                     clipBounds = if (queueHeaderFraction.value > 0f) {
                                         val clipProgress = lyricAnimFraction.value * queueHeaderFraction.value
                                         Rect(
