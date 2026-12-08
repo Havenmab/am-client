@@ -479,6 +479,11 @@ fun MeiloXPinnedListPage(
     bottomPaddingValues: PaddingValues? = null,
     isRefreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
+    /**
+     * Drawn under the list, inside the page's content box: a page-level layer the list's own overscroll
+     * clip cannot reach, for artwork that has to stretch past the pulled-down edge.
+     */
+    underlay: (@Composable BoxScope.() -> Unit)? = null,
     content: LazyListScope.() -> Unit,
 ) {
     registerMeiloXNavigationViewport(listState)
@@ -497,6 +502,7 @@ fun MeiloXPinnedListPage(
         collapseProgressProvider = collapseProgressProvider ?: collapseProvider, topBarBlurProgressProvider = edgeProvider,
         backgroundColor = backgroundColor, backgroundBrush = backgroundBrush,
     ) { padding ->
+        underlay?.invoke(this)
         val listPadding = remember(padding, horizontalContentPadding, bottomPaddingValues, topContentPaddingAdjustment) {
             object : PaddingValues by padding {
                 override fun calculateTopPadding() = padding.calculateTopPadding() + topContentPaddingAdjustment

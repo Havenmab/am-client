@@ -64,6 +64,8 @@ import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
 import com.ljyh.mei.ui.navigation.MeiloXPinnedPage
 import com.ljyh.mei.ui.navigation.meiloxHeaderAction
 import com.ljyh.mei.ui.navigation.rememberMeiloXDetailTitleProgress
+import com.ljyh.mei.ui.screen.playlist.component.MotionHeroFrameState
+import com.ljyh.mei.ui.screen.playlist.component.MotionHeroFrameUnderlay
 import com.ljyh.mei.ui.screen.playlist.component.PlaylistHeader
 import com.ljyh.mei.ui.screen.playlist.component.TrackItemShimmer
 import com.ljyh.mei.ui.screen.playlist.component.playlistTrackItems
@@ -206,6 +208,9 @@ fun SongListDetailScreen(
     }
     // The same condition the header lays a full-bleed hero out with.
     val motionHero = tallMotion && motion?.tallUrl != null && motionColor != null
+    // The full-bleed frame is drawn by the page rather than the list: the list's overscroll layer clips
+    // to its own moved bounds, which would cut the stretch at the pulled-down edge.
+    val motionHeroFrame = remember { MotionHeroFrameState() }
     val coverStyle by rememberEnumPreference(PlaylistCoverStyleKey, PlaylistCoverStyle.Combination)
     val backgroundCover =
         if (useCoverBackground) {
@@ -287,6 +292,7 @@ fun SongListDetailScreen(
                         motionPreviewUrl = motion?.tallPreviewUrl,
                         heroBleed = horizontalContentPadding,
                         heroListState = layoutState,
+                        heroFrameState = motionHeroFrame,
                     )
                 }
                 if (isLoading) {
@@ -311,6 +317,11 @@ fun SongListDetailScreen(
                 splitHeader = adaptiveLandscape && landscapeLayout == SongListLandscapeLayout.Split,
                 heroTitleBelowCover = !horizontalHeader,
                 hero = hero,
+                // The full-bleed frame is drawn by the page, under the list: the list's overscroll layer
+                // clips to its own moved bounds, which would cut the stretch at the pulled-down edge.
+                underlay = {
+                    MotionHeroFrameUnderlay(motionHeroFrame, Modifier.matchParentSize())
+                },
                 onNavigateBack = if (selectionMode) onSelectionDone else onBack,
                 actionSearch = actionSearch,
                 actions = {
@@ -470,6 +481,8 @@ internal fun SongListDetailPage(
     horizontalContentPadding: Dp,
     splitHeader: Boolean,
     hero: (@Composable (Modifier) -> Unit)?,
+    /** Drawn under the list, for a full-bleed hero that has to stretch past the pulled-down edge. */
+    underlay: (@Composable BoxScope.() -> Unit)? = null,
     onNavigateBack: () -> Unit,
     heroTitleBelowCover: Boolean = true,
     actionSearch: GlasmioHeaderSearchState? = null,
@@ -498,6 +511,7 @@ internal fun SongListDetailPage(
             horizontalContentPadding = horizontalContentPadding,
             showsLargeTitle = false,
             modifier = pageModifier,
+            underlay = underlay,
             collapseProgressProvider = titleProgressProvider,
             verticalArrangement = Arrangement.spacedBy(0.dp),
             onNavigateBack = onNavigateBack,
