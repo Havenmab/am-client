@@ -275,6 +275,7 @@ fun SongListDetailScreen(
                         motionBackground = coverBackground.color.takeIf { motionColor != null },
                         motionPreviewUrl = motion?.tallPreviewUrl,
                         heroBleed = horizontalContentPadding,
+                        heroListState = layoutState,
                     )
                 }
                 if (isLoading) {

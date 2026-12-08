@@ -23,7 +23,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -60,7 +59,6 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.AbsoluteAlignment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -82,6 +80,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.LayerOutsets
@@ -134,16 +133,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.min
 import kotlin.math.roundToInt
-
-/** Official view_motion_container: the clip is a 3:4 frame at the screen's width. */
-private const val MOTION_FRAME_RATIO = 3f / 4f
-
-/** The echo is a blurred reflection, not a second picture (official motion_blur, barrier -150dp). */
-private val MOTION_ECHO_BLUR = 28.dp
-private const val MOTION_ECHO_ALPHA = 0.6f
-
-/** Official player_motion_color_overlay_black_scrim: #59000000. */
-private val MOTION_SCRIM_COLOR = Color(0x59000000)
 
 internal enum class AppleMusicPlayerPage { Artwork, Lyrics, Queue }
 
@@ -234,11 +223,17 @@ fun AppleMusicPlayer(
     val sheetContentVisible by remember(state, sheetLayers) {
         derivedStateOf { state.isContentVisible || sheetLayers?.isTransitioning == true }
     }
-    // While the wallpaper stands in for the cover, every trace of the cover card has to go: its image,
-    // its placeholder colour, its native shadow and the shadow/placeholder the sheet's shared overlay
-    // paints at the same rect. The mini player, a plain cover and the expand/collapse transition all
-    // keep the card (this is false in each of those states).
-    val wallpaperShown = tallMotionWallpaper && sheetContentVisible
+    // The wallpaper only takes over once the sheet has finished expanding (sheetExpanded excludes the
+    // transition), so the cover card is the only artwork during the gesture and the two never overlap.
+    // While it stands in for the cover, every trace of the card has to go: its image, its placeholder
+    // colour, its native shadow and the shadow/placeholder the sheet's shared overlay paints at the same
+    // rect. The mini player, a plain cover and both transitions keep the card (false in each of those).
+    val wallpaperShown = tallMotionWallpaper && sheetExpanded
+    // Fade the wallpaper in over ~180ms from the moment the card goes away.
+    val wallpaperAlpha = remember { Animatable(0f) }
+    LaunchedEffect(wallpaperShown) {
+        if (wallpaperShown) wallpaperAlpha.animateTo(1f, tween(180)) else wallpaperAlpha.snapTo(0f)
+    }
 
     // --- Apple Music 特定的 LaunchedEffect ---
     BackHandler(enabled = sheetExpanded && showDetail) {
@@ -480,76 +475,45 @@ fun AppleMusicPlayer(
                         backdrop = playerBackgroundBackdrop,
                         behindLyrics = showLyrics,
                     )
-                    // Only while the player is on screen: a hidden full-screen video layer would sit in the
-                    // pointer path of everything behind the sheet.
+                    // Only after the sheet has finished expanding: during the expand gesture the cover card
+                    // is the only artwork on screen, so the two can never be visible at the same time.
                     if (wallpaperShown) {
-                        // Official motion wallpaper (view_motion_container): a 3:4 frame at the screen's
-                        // width, top aligned, with the frame's bottom 150dp mirrored and blurred under it,
-                        // and a fixed scrim from the frame's bottom edge down to black.
-                        Box(Modifier.fillMaxSize().background(Color.Black)) {
-                            val still = playerMotion?.tallPreviewUrl ?: coverUrl?.appleArtworkEdge(1600)
-                            Column(Modifier.fillMaxSize()) {
-                                Box(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(MOTION_FRAME_RATIO)
-                                        .clipToBounds()
-                                ) {
-                                    still?.let { url ->
-                                        AsyncImage(
-                                            model = url,
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.matchParentSize(),
-                                        )
-                                    }
-                                    // The still frame stays underneath until the clip's first frame is drawn.
-                                    MotionArtwork(playerMotion?.tallUrl, Modifier.matchParentSize())
+                        // The clip fills the player; its lower part is erased by a vertical gradient so the
+                        // player's own background (the fluid background drawn above) shows through. No black
+                        // plate and no mirrored echo — the simple treatment the user asked for.
+                        val still = playerMotion?.tallPreviewUrl ?: coverUrl?.appleArtworkEdge(1600)
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    alpha = wallpaperAlpha.value
+                                    compositingStrategy = CompositingStrategy.Offscreen
                                 }
-                                // Official motion_blur: the frame's bottom edge, flipped and blurred. It
-                                // spans from the frame's bottom down to the sheet's bottom (official: the
-                                // -150dp barrier down to the parent), so the clip continues softly instead
-                                // of stopping at a hard edge.
-                                Box(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .weight(1f)
-                                        .graphicsLayer {
-                                            scaleY = -1f
-                                            alpha = MOTION_ECHO_ALPHA
-                                        }
-                                        .blur(MOTION_ECHO_BLUR)
-                                ) {
-                                    still?.let { url ->
-                                        AsyncImage(
-                                            model = url,
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            alignment = Alignment.BottomCenter,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                    }
-                                }
+                        ) {
+                            still?.let { url ->
+                                AsyncImage(
+                                    model = url,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
                             }
-                            // Official motion_color_gradient_overlay: 35% black at the frame's bottom edge,
-                            // fading into the player's black backdrop.
+                            // The still frame stays underneath until the clip's first frame is drawn.
+                            MotionArtwork(playerMotion?.tallUrl, Modifier.fillMaxSize())
+                            // Bottom fade: opaque clip on top, fully erased below ~90% so the player's own
+                            // background takes over where the title and the controls sit.
                             Box(
                                 Modifier.fillMaxSize().drawWithContent {
                                     drawContent()
-                                    val frameBottom = size.width / MOTION_FRAME_RATIO
-                                    if (frameBottom < size.height) {
-                                        drawRect(
-                                            brush = Brush.verticalGradient(
-                                                0f to Color.Transparent,
-                                                0.35f to MOTION_SCRIM_COLOR,
-                                                1f to Color.Black,
-                                                startY = frameBottom,
-                                                endY = size.height,
-                                            ),
-                                            topLeft = Offset(0f, frameBottom),
-                                            size = Size(size.width, size.height - frameBottom),
-                                        )
-                                    }
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            0f to Color.Black,
+                                            0.45f to Color.Black,
+                                            0.9f to Color.Transparent,
+                                            1f to Color.Transparent,
+                                        ),
+                                        blendMode = BlendMode.DstIn,
+                                    )
                                 }
                             )
                         }
@@ -996,8 +960,10 @@ fun AppleMusicPlayer(
                             if (wallpaperShown) Color.Transparent
                             else MaterialTheme.colorScheme.surfaceVariant
                         )
-                        // The wallpaper behind the controls replaces the card while it is shown.
-                        .then(if (tallMotionWallpaper) Modifier.alpha(0f) else Modifier)
+                        // The wallpaper replaces the card only once the sheet has settled, so the card is
+                        // fully visible during the expand gesture and disappears in the same frame the
+                        // wallpaper fades in.
+                        .then(if (wallpaperShown) Modifier.alpha(0f) else Modifier)
                 ) { currentCoverUrl ->
                     Box(Modifier.fillMaxSize()) {
                         if (currentCoverUrl != null) {

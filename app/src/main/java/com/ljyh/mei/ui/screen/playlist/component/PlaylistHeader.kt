@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +27,7 @@ import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
@@ -132,6 +136,11 @@ fun PlaylistHeader(
      * the page's horizontal content padding plus any side inset the header itself would apply.
      */
     heroBleed: Dp = 0.dp,
+    /**
+     * The list that hosts the hero, when it is the list's first item. It only exists so the hero can turn
+     * its first layout into a scroll-independent top inset instead of trusting a single measurement.
+     */
+    heroListState: LazyListState? = null,
 ) {
     val colors = LocalGlassColors.current
     // A tall moving cover on a phone is a hero: full-bleed, titled on the cover, with no card around it.
@@ -411,6 +420,7 @@ fun PlaylistHeader(
                     metadata = metadataText,
                     coverWidth = maxWidth,
                     bleed = heroBleed,
+                    listState = heroListState,
                     copyTitle = copyTitle,
                     titleModifier = titleModifier,
                     actions = { information(false) },
@@ -516,15 +526,23 @@ private fun MotionHeroCover(
     coverWidth: Dp,
     /** Extra width to add on each side so the frame reaches the screen's edges. */
     bleed: Dp,
+    /** The list that hosts this hero, used to keep the measured top inset independent of scrolling. */
+    listState: LazyListState?,
     copyTitle: Boolean,
     titleModifier: Modifier,
     /** The action row (shuffle / play / download); official keeps it inside the frame under the caption. */
     actions: @Composable () -> Unit,
 ) {
-    // The clip reaches the screen's top and both sides: it starts where the page content starts, and
-    // the first layout says how far below the screen top that is. The measure is taken once, so the
-    // cover does not move with the page's scrolling.
-    var topInsetPx by remember { mutableFloatStateOf(0f) }
+    // How far below the window's top the hero's slot starts, i.e. how far the frame has to be drawn
+    // upward to sit against the screen's top edge. It is seeded from the status bar (deterministic) and
+    // then kept exact from the layout: the hero is the list's first item, so its window position plus the
+    // list's scroll offset is constant — the value cannot latch on a bad first measurement and does not
+    // move while the page scrolls.
+    val density = LocalDensity.current
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val statusBarTopPx = with(density) { statusBarTop.toPx() }
+    var topInsetPx by remember(statusBarTopPx) { mutableFloatStateOf(statusBarTopPx) }
+    val maxTopInsetPx = statusBarTopPx + with(density) { HERO_MAX_TOP_INSET.toPx() }
     // The frame is the screen's width. The list hands this item a slot narrowed by the page's horizontal
     // content padding, so the frame is measured [bleed] wider on each side; the centre-aligned parent
     // Column places the extra width equally outside, which is what makes the clip reach both edges.
@@ -538,7 +556,20 @@ private fun MotionHeroCover(
     Box(
         modifier = Modifier
             .requiredWidth(frameWidth)
-            .onGloballyPositioned { if (topInsetPx == 0f) topInsetPx = it.positionInWindow().y.coerceAtLeast(0f) }
+            .onGloballyPositioned { coordinates ->
+                // Only while the hero is still the list's first visible item: its window position plus the
+                // list's own scroll offset is then the slot's unscrolled top, whatever the scroll position.
+                val scrollPx = if (listState == null || listState.firstVisibleItemIndex == 0) {
+                    listState?.firstVisibleItemScrollOffset?.toFloat() ?: 0f
+                } else {
+                    null
+                }
+                if (scrollPx != null) {
+                    val measured = coordinates.positionInWindow().y + scrollPx
+                    // An overscroll stretch must not be mistaken for the page's top padding.
+                    if (measured > 0f && measured <= maxTopInsetPx) topInsetPx = measured
+                }
+            }
             // The frame is drawn [inset] higher than the page content starts, and the space it takes in
             // the page is only what it shows: the content below it follows its visible bottom edge.
             .layout { measurable, constraints ->
@@ -735,6 +766,9 @@ private fun PlaylistCover(
         MotionArtwork(motionUrl, Modifier.matchParentSize())
     }
 }
+
+/** Upper bound for the hero's top inset, so an overscroll stretch cannot inflate it. */
+private val HERO_MAX_TOP_INSET = 96.dp
 
 /** Official uber header: the text block starts one 1:1 cover-height plus 15dp below the frame's top. */
 private val HERO_TEXT_TOP_GAP = 15.dp
