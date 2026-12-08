@@ -52,11 +52,11 @@ data class SourceAlbumInfo(
     val artists: List<SourceArtist> = emptyList(),
     val trackCount: Int = 0,
     val description: String? = null,
-    /** The one-line editorial summary; the client captions a featured album with it. */
-    val summary: String? = null,
     val publishedAtMs: Long? = null,
     val supportsComments: Boolean = false,
     val motion: SourceMotionArtwork? = null,
+    /** The one-line editorial summary; the client captions a featured album with it. */
+    val summary: String? = null,
 )
 
 data class SourceArtistInfo(
