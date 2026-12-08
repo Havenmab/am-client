@@ -78,7 +78,7 @@ private val ArtistShelfShape: Shape = ContinuousRoundedRectangle(8.dp)
 private val ArtistShelfCardGap = 12.dp
 private val ArtistWideCardGap = 16.dp
 private val ArtistShelfMinCard = 132.dp
-private val ArtistShelfMaxCard = 200.dp
+private val ArtistShelfMaxCard = 240.dp
 private const val ArtistShelfMaxColumns = 6
 private val ArtistShelfStrokeWidth = 0.5.dp
 
@@ -147,9 +147,13 @@ private fun durationLabel(durationMs: Long): String {
 
 /** A shelf row that shares its width among the cards, and scrolls when there are more than fit. */
 @Composable
-private fun ArtistShelfRow(mode: ArtistPageMode, content: LazyListScope.(cardWidth: Dp) -> Unit) {
+private fun ArtistShelfRow(
+    mode: ArtistPageMode,
+    minCard: Dp = ArtistShelfMinCard,
+    content: LazyListScope.(cardWidth: Dp) -> Unit,
+) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val cardWidth = shelfCardWidth(maxWidth, mode, shelfColumns(maxWidth, mode))
+        val cardWidth = shelfCardWidth(maxWidth, mode, shelfColumns(maxWidth, mode, minCard))
         LazyRow(
             modifier = Modifier.fillMaxWidth().glasmioHorizontalEdgeToEdge().swipeBackExcluded(),
             contentPadding = glasmioHorizontalContentPadding(
@@ -202,7 +206,8 @@ internal fun ArtistEssentialShelf(
     mode: ArtistPageMode,
     onOpen: (SourceAlbumInfo) -> Unit,
 ) {
-    ArtistShelfRow(mode) { cardWidth ->
+    // Four across on a tablet, matching the client's grid, rather than as many as would fit.
+    ArtistShelfRow(mode, minCard = 200.dp) { cardWidth ->
         items(albums, key = { it.ref.albumId }) { album ->
             Column(
                 Modifier.width(cardWidth).clickable(interactionSource = null, indication = null) {
@@ -259,7 +264,7 @@ internal fun ArtistPlaylistShelf(
     mode: ArtistPageMode,
     onOpen: (SourcePlaylist) -> Unit,
 ) {
-    ArtistShelfRow(mode) { cardWidth ->
+    ArtistShelfRow(mode, minCard = 150.dp) { cardWidth ->
         items(playlists, key = { it.ref.playlistId }) { playlist ->
             ArtistCoverCard(
                 title = playlist.title,
@@ -278,7 +283,7 @@ internal fun ArtistVideoShelf(
     mode: ArtistPageMode,
     onOpen: (Track) -> Unit,
 ) {
-    ArtistShelfRow(mode) { cardWidth ->
+    ArtistShelfRow(mode, minCard = 200.dp) { cardWidth ->
         items(videos, key = { it.ref.trackId }) { video ->
             Column(
                 Modifier.width(cardWidth).clickable(interactionSource = null, indication = null) {
@@ -311,7 +316,7 @@ internal fun ArtistSimilarShelf(
     mode: ArtistPageMode,
     onOpen: (SourceArtistInfo) -> Unit,
 ) {
-    ArtistShelfRow(mode) { cardWidth ->
+    ArtistShelfRow(mode, minCard = 108.dp) { cardWidth ->
         items(artists, key = { it.ref.artistId }) { similar ->
             Column(
                 Modifier.width(cardWidth).clickable(interactionSource = null, indication = null) {

@@ -430,9 +430,12 @@ GET /v1/catalog/{sf}/artists/{id}?views=latest-release,top-songs,…&limit[view.
 平板竖屏同样是 `WIDE`。卡片宽度用 `BoxWithConstraints` 的实测宽度按 `columns = (w - 2*24 + gap)/(minCard + gap)` 计算，
 货架滑到屏幕边缘（`glasmioHorizontalEdgeToEdge` + `glasmioHorizontalContentPadding`）。
 
-**仍然缺口**：资料库艺人（`r.…` key）没有目录回退，`/v1/catalog/artists/{key}` 会 404；
-「艺人信息」页依赖的 identities / expertise / translatedNames 在 amp-api 里没有对应字段；本机无法逐像素核对版式，
-平板版式的间距以真机反馈为准。
+**资料库艺人**：资料库里关注的艺人行是 `r.…` 这种 library key，目录路径对它一律 404。现在
+`catalogArtistId()` 先读 `/v1/me/library/artists/{key}` 再按行上的目录身份取 Adam id，艺人信息、单曲、专辑、
+栏目四条路径都走它；没有目录孪生的行仍旧是「无相关艺人」。
+
+**仍然缺口**：「艺人信息」页依赖的 identities / expertise / translatedNames 在 amp-api 里没有对应字段；
+本机无法逐像素核对版式，平板版式的间距以真机反馈为准。
 ## 8. 待定事项
 
 1. 项目负责人的实现放哪：**已定**——同一模块的 `source/apple/`，实现 `AppleMusicBackend`/

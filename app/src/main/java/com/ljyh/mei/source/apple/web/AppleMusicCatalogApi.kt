@@ -145,6 +145,17 @@ class AppleMusicCatalogApi @Inject constructor(
         return flatPage(body) { mapper.tracks(it) }
     }
 
+    /**
+     * An artist row the account follows is keyed by a library id, while every catalog path needs the
+     * Adam id; the library row carries that identity. A row without a catalog twin has no artist page.
+     */
+    private suspend fun catalogArtistId(ref: ArtistRef): String {
+        val id = resourceId(ref)
+        if (!isAppleLibraryKey(id)) return id
+        return libraryRow("/v1/me/library/artists/$id").appleCatalogId()
+            ?: throw SourceException(SourceErrorCode.NOT_FOUND)
+    }
+
     private suspend fun catalogAlbum(id: String): JsonObject {
         val storefront = http.storefront()
         return single(http.get("/v1/catalog/$storefront/albums/$id",
@@ -152,24 +163,25 @@ class AppleMusicCatalogApi @Inject constructor(
     }
 
     suspend fun artist(ref: ArtistRef): SourceArtistInfo {
-        val id = resourceId(ref)
+        val id = catalogArtistId(ref)
         val storefront = http.storefront()
         // No relationship is worth its ~80 KiB here: the artist page asks for shelves separately, and
         // amp-api never publishes a relationship total for a relationship to count rows by.
         val body = http.get("/v1/catalog/$storefront/artists/$id")
-        return mapper.artist(single(body)) ?: throw unmappable("artist")
+        // The ref stays the one that was asked for: a library row opens under its own key.
+        return mapper.artist(single(body))?.copy(ref = ref) ?: throw unmappable("artist")
     }
 
     /** amp-api answers 400 above ARTIST_SONGS_LIMIT; asking for the host page size fails the request. */
     suspend fun artistTracks(ref: ArtistRef, page: PageRequest): SourcePage<Track> {
-        val id = resourceId(ref)
+        val id = catalogArtistId(ref)
         val storefront = http.storefront()
         val body = fetchPaged("/v1/catalog/$storefront/artists/$id/songs", page, maxLimit = ARTIST_SONGS_LIMIT)
         return flatPage(body) { mapper.tracks(it) }
     }
 
     suspend fun artistAlbums(ref: ArtistRef, page: PageRequest): SourcePage<SourceAlbumInfo> {
-        val id = resourceId(ref)
+        val id = catalogArtistId(ref)
         val storefront = http.storefront()
         val body = fetchPaged("/v1/catalog/$storefront/artists/$id/albums", page, maxLimit = ARTIST_ALBUMS_LIMIT)
         return flatPage(body) { mapper.albums(it) }
@@ -184,7 +196,7 @@ class AppleMusicCatalogApi @Inject constructor(
      * The page size has to be given per view, because a bare `limit` is rejected on this request.
      */
     suspend fun artistShelves(ref: ArtistRef): List<SourceArtistShelf> {
-        val id = resourceId(ref)
+        val id = catalogArtistId(ref)
         val storefront = http.storefront()
         val params = buildMap {
             put("views", ARTIST_SHELF_VIEWS.joinToString(",") { it.second })
