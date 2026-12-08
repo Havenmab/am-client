@@ -670,20 +670,17 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                 onDismissRequest = notesDismissal::onDismissed,
                 sheetState = notesDismissal.state,
                 title = state.title,
-                topBar = {
-                    GlasmioSheetTopToolbar(
-                        title = state.title,
-                        actions = {
-                            GlasmioSheetToolbarButton(onClick = { notesDismissal.requestDismiss() }) {
-                                Text(stringResource(R.string.album_notes_less), style = IosTypography.subheadline)
-                            }
-                        },
-                    )
-                },
+                topBar = { GlasmioSheetTopToolbar(title = state.title) },
             ) {
+                // The sheet's own top inset keeps the scrollable text clear of the title above it.
+                val sheetPadding = LocalGlasmioSheetContentPadding.current
                 Column(
-                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(
+                        start = 20.dp,
+                        end = 20.dp,
+                        top = sheetPadding.calculateTopPadding() + 8.dp,
+                        bottom = sheetPadding.calculateBottomPadding() + 16.dp,
+                    ),
                 ) {
                     Text(
                         text = albumNotes.orEmpty(),
