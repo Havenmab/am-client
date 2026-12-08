@@ -386,6 +386,81 @@ interface AppleMusicSession {
 - **`AppleMotionArtworkResolver` 不能把 null 放进 `ConcurrentHashMap`**：没有动态封面的歌曲占多数，之前每次切歌都在主线程抛 NPE 导致应用闪退；现在只有非空结果才写缓存。
 - 崩溃特征：堆上限约 288 MB，`OutOfMemoryError` 的触发点各不相同（ExoPlayer、日志页、协程、Compose 无障碍），根因都是内存而不是触发点本身。
 
+### 7.18 艺人页（2026-12-08）
+
+**为什么整页不可用**：热门单曲走 `GET /v1/catalog/{sf}/artists/{id}/songs?limit=30`，而 amp-api 这个端点
+的 limit 上限是 **20**（`limit=25/30/50` 一律 `400 40005 Invalid Parameter Value`）。400 在
+`AppleMusicHttp` 里映射成 `UNAVAILABLE`，UI 又把它显示成「没有可用的音频资源」，于是热门单曲整块消失、
+专辑货架下面多出一行重试。同一个上限还打断三处：艺人 logo 解析（靠曲目做证据）、「全部歌曲」翻页
+（`MAX_PAGE_SIZE=100`）、播放器侧的 logo 预取（`PageRequest()` 默认 30）。现在分页在
+`AppleMusicCatalogApi.fetchPaged(maxLimit=…)` 里夹到上限；宿主继续按 `received` 累加 offset，翻页不受影响。
+
+**栏目数据（官方客户端的 11 块）**：官方网页客户端把艺人页当作 artist 资源的 `views` 来取，一条请求带全部栏目：
+
+```
+GET /v1/catalog/{sf}/artists/{id}?views=latest-release,top-songs,…&limit[view.top-songs]=10&…
+```
+
+| 栏目 | view | 说明 |
+| --- | --- | --- |
+| 最新发行 | `latest-release` | 只能取 1 条：`limit>1` 会让整条请求 400 |
+| 热门单曲 | `top-songs` | 详情页取 10 条，「全部歌曲」每页 20 |
+| 代表专辑 | `featured-albums` | 带 `editorialNotes`（卡片下的编辑文案） |
+| 专辑 | `full-albums` | 与代表专辑有重叠，官方不去重 |
+| 单曲与 EP | `singles` | |
+| 音乐视频 | `music-videos` | 16:9 |
+| 现场专辑 | `live-albums` | |
+| 合辑 | `compilation-albums` | |
+| 参与作品 | `appears-on-albums` | |
+| 更多内容 | `playlists` | 同名 view `more-to-see` 在 us 是上传视频与影片，宿主无法渲染，故用歌单 |
+| 类似艺人 | `similar-artists` | **cn 门店没有这个栏目**（`views` 里根本不出现），us 有 |
+
+- `with=attributes` 实测无效（带不带字段一致），`include[albums|songs|music-videos]=artists,composers` 只影响随带
+  relationships；封面、`editorialNotes`、`trackCount`、`releaseDate`、`genreNames`、`isSingle`、`isCompilation` 默认就有。
+- 门店/艺人没有某栏目时 `views` 里没有该键（单发该 view 是 404），所以「缺失」是正常答案而不是错误；分页用 offset，
+  `next` 只带 offset，其它参数要自己补。
+- 宿主侧：`AppleMusicCatalogApi.artistShelves` 一次请求取回全部栏目并映射成 `SourceArtistShelf`；
+  窄能力 `ArtistShelvesCapability`（不加 `SourceCapability` 枚举值，用现有 `ARTIST` 门控）只给能出栏目的音源声明。
+  `Track.isMusicVideo` 区分视频条目（视频不可播，点击进详情）。
+- 艺人单资源去掉了 `include=albums`：amp-api 不发布 relationship 的 `total`，那份 80 KiB 的数据只换来一个永远为 null 的计数。
+
+**版式**：`ArtistPageMode` 两档——`PHONE`（手机竖屏）保持原样（通栏 1:1 封面 + 最新发行卡 + 10 行热门单曲 + 货架）；
+`WIDE`（平板任意方向、手机横屏）按官方平板版式：圆形头像 + 最新发行（带日期/编辑文案）与热门单曲（2 列 × 5 行）
+并排，代表专辑带编辑文案的 4 列卡片，其余栏目为单行货架（音乐视频 16:9、类似艺人圆形）。分支开关是窗口而不是旋转：
+平板竖屏同样是 `WIDE`。卡片宽度用 `BoxWithConstraints` 的实测宽度按 `columns = (w - 2*24 + gap)/(minCard + gap)` 计算，
+货架滑到屏幕边缘（`glasmioHorizontalEdgeToEdge` + `glasmioHorizontalContentPadding`）。
+
+**资料库艺人**：资料库里关注的艺人行是 `r.…` 这种 library key，目录路径对它一律 404。现在
+`catalogArtistId()` 先读 `/v1/me/library/artists/{key}` 再按行上的目录身份取 Adam id，艺人信息、单曲、专辑、
+栏目四条路径都走它；没有目录孪生的行仍旧是「无相关艺人」。
+
+
+**栏目页（2026-12-08 下午补）**：
+
+- **每个栏目的箭头**：专辑 / 单曲与 EP / 现场专辑 / 合辑 / 参与作品 / 更多内容（歌单）/ 音乐视频都有「进入全部」页；
+  规则是「栏目返回的条目多于页面展示的数量」才给箭头（官方实现是 `view.next != null` 才显示 chevron，
+  我们按 `items.size > 13（视频 10） || view.next != null` 判断，避免请求量大于展示量时的误判）。
+- **页面展示数量**：正方形卡片栏目 13 个，音乐视频 10 个；数据按 `releaseDate` 从新到旧（amp-api 的 view 已排好序）。
+  为了在合并版本后仍够 13 个，`full-albums`/`singles` 一次取 40 条，其余 24 条，视频 12 条。
+- **全部作品页**：`/v1/catalog/{sf}/artists/{id}/view/{view}?offset=&limit=100`，卡片网格（手机 2–4 列、平板 3–6 列），
+  自动翻页；`next` 只带 offset，所以分页用宿主自己的 offset 而不是回放 cursor；该艺人没有这一栏或 offset 越界时
+  amp-api 一律 404，宿主把它当成空页；`latest-release` 这类单条栏目没有列表页（limit 上限 1）。
+- **版本归组**（重要）：**不要按名字归一化去重**。艺人 view 由苹果服务端按「版本组」归好，一个组只出一张，
+  但同一个艺人的 view 里同时存在 `1989` 与 `1989 (Taylor's Version) [Deluxe]`、`Red` 与 `Red (Taylor's Version)`、
+  `Fearless` 与 `Fearless (Taylor's Version)`、`Speak Now (Deluxe Edition)` 与 `Speak Now (Taylor's Version)` ——
+  名字归一化会把这 8 张并成 4 张。实测 `/artists/{id}/albums` 这个关系端点反而会返回 100 行（含单曲、合辑、卡拉 OK、
+  混音），**艺人页的「专辑」栏目必须用 `full-albums` view，不能用这个关系端点**。
+- **保留哪一版**：由苹果服务端决定，客户端照单渲染。实测 12 个组里只有 8 个的 view 代表是组内最新发行，
+  所以「取最新/取曲目最多」这类启发式都对不上；归组键也不存在于专辑属性里（upc/trackCount/name/releaseDate 全不同），
+  唯一稳定键就是 `other-versions` 关系本身（完全图）。
+- **其他版本**：`GET /v1/catalog/{sf}/albums/{id}?views=other-versions&limit[view.other-versions]=100`，
+  结果**不含请求的那张自己**，没有兄弟版本时是 404 而不是空数组；该 view 的 offset 分页是坏的（会重复），
+  必须一次取全。专辑详情页在曲目列表下方按「其他版本」货架展示，副标题用曲目数（官方同口径）。
+- **热门单曲**：三行一列、横向滑动，箭头进「全部歌曲」。平板/横屏下「最新发行 + 热门单曲」放在**同一个横向滚动行**里
+  （照原版 MeiloX 的做法）：右滑看更多单曲时最新发行跟着一起移出屏幕，两个块的标题行顶对齐；手机竖屏仍是
+  「最新发行卡片（圆角面板）+ 下面的单曲货架」，面板只在手机竖屏出现，平板版式不带面板背景。
+**仍然缺口**：「艺人信息」页依赖的 identities / expertise / translatedNames 在 amp-api 里没有对应字段；
+本机无法逐像素核对版式，平板版式的间距以真机反馈为准。
 ## 8. 待定事项
 
 1. 项目负责人的实现放哪：**已定**——同一模块的 `source/apple/`，实现 `AppleMusicBackend`/

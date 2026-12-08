@@ -24,6 +24,7 @@ import com.ljyh.mei.data.network.Resource
 import com.ljyh.mei.source.api.*
 import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.screen.source.SourceContentViewModel
+import com.ljyh.mei.ui.screen.source.navigateSourceArtistWorks
 import com.ljyh.mei.ui.screen.source.SourceContentRequest
 import com.ljyh.mei.ui.screen.source.sourceErrorMessage
 import io.github.neoruaa.glasmio.ui.GlasmioButton
@@ -121,7 +122,10 @@ fun ArtistInfoScreen(
                             GlasmioListRow(
                                 title = stringResource(R.string.artist_info_albums),
                                 detail = artistData.albumCount?.toString().orEmpty(),
-                                onClick = { openCatalog(Screen.SourceArtistAlbums) },
+                                onClick = {
+                                    navigateSourceArtistWorks(navController, ArtistRef(providerId, id),
+                                        ArtistShelfKind.ALBUMS)
+                                },
                             )
                             if (artistData.musicVideoCount != null) GlasmioListRow(
                                 title = stringResource(R.string.artist_info_music_videos),

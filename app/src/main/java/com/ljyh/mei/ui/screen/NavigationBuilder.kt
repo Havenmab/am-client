@@ -34,6 +34,7 @@ import com.ljyh.mei.ui.screen.main.library.LibraryScreen
 import com.ljyh.mei.ui.screen.search.SearchResultScreen
 import com.ljyh.mei.ui.screen.setting.AppearanceSettings
 import com.ljyh.mei.ui.screen.artist.ArtistInfoScreen
+import com.ljyh.mei.ui.screen.artist.SourceArtistWorksScreen
 import com.ljyh.mei.ui.screen.main.findmusic.FindMusicScreen
 import com.ljyh.mei.ui.screen.main.radio.RadioScreen
 import com.ljyh.mei.ui.screen.setting.ContentsSetting
@@ -153,6 +154,18 @@ fun NavGraphBuilder.navigationBuilder(
                 entry.arguments?.getString("artistId").orEmpty()) as? ArtistRef
             if (ref != null) SourceArtistCatalogScreen(ref, albums) else MissingSourceContentPage()
         }
+    }
+    composable("${Screen.SourceArtistWorks.route}/{providerId}/{artistId}/{kind}", arguments = listOf(
+        navArgument("providerId") { type = NavType.StringType },
+        navArgument("artistId") { type = NavType.StringType },
+        navArgument("kind") { type = NavType.StringType },
+    )) { entry ->
+        val ref = sourceContentRef(entry.arguments?.getString("providerId").orEmpty(), "artist",
+            entry.arguments?.getString("artistId").orEmpty()) as? ArtistRef
+        val kind = entry.arguments?.getString("kind").orEmpty().let { name ->
+            ArtistShelfKind.entries.firstOrNull { it.name == name }
+        }
+        if (ref != null && kind != null) SourceArtistWorksScreen(ref, kind) else MissingSourceContentPage()
     }
     composable("${Screen.SourcePlaylistCreate.route}/{providerId}", arguments = listOf(navArgument("providerId") { type = NavType.StringType })) {
         SourcePlaylistEditorScreen(it.arguments?.getString("providerId").orEmpty())
@@ -385,6 +398,13 @@ fun navigationEntry(
             val ref = if (parts.size == 2) sourceContentRef(android.net.Uri.decode(parts[0]), "artist",
                 android.net.Uri.decode(parts[1])) as? ArtistRef else null
             if (ref != null) SourceArtistCatalogScreen(ref, albums) else MissingSourceContentPage()
+        }
+        path.startsWith("${Screen.SourceArtistWorks.route}/") -> {
+            val parts = path.substringAfter("${Screen.SourceArtistWorks.route}/").split('/')
+            val ref = if (parts.size >= 2) sourceContentRef(android.net.Uri.decode(parts[0]), "artist",
+                android.net.Uri.decode(parts[1])) as? ArtistRef else null
+            val kind = parts.getOrNull(2)?.let { name -> ArtistShelfKind.entries.firstOrNull { it.name == name } }
+            if (ref != null && kind != null) SourceArtistWorksScreen(ref, kind) else MissingSourceContentPage()
         }
         path.startsWith("${Screen.SourcePlaylistCreate.route}/") -> SourcePlaylistEditorScreen(android.net.Uri.decode(path.substringAfter("${Screen.SourcePlaylistCreate.route}/")))
         path.startsWith("${Screen.SourcePlaylistEdit.route}/") -> {

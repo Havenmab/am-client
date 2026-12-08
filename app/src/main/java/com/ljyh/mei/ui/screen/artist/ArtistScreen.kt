@@ -137,27 +137,24 @@ private val ArtistCardStrokeColor = Color.White.copy(alpha = 0.15f)
 private val ArtistLogoMaxWidth = 288.dp
 private val ArtistLogoMaxHeight = 96.dp
 
-/** The original artist detail layout, shared by every source. */
+/** The artist detail layout: the phone sheet and the regular page share the chrome, not the body. */
 @Composable
 internal fun ArtistDetailPageLayout(
     title: String,
     background: CoverBackground,
     coverUrl: String,
     scrollState: androidx.compose.foundation.lazy.LazyListState,
-    landscape: Boolean,
-    popularSongsHeightPx: Int,
+    mode: ArtistPageMode,
     onBack: () -> Unit,
     header: @Composable (Modifier) -> Unit,
-    latestRelease: (@Composable () -> Unit)?,
-    songSection: @Composable () -> Unit,
-    popularSongs: (@Composable (Dp) -> Unit)?,
-    albumSection: @Composable () -> Unit,
+    body: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
     isArtistUnavailable: Boolean = false,
     footer: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {},
 ) {
     if (!isArtistUnavailable) registerMeiloXNavigationViewport(scrollState)
+    val wide = mode.wide
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val titlePosition = remember(scrollState, landscape) { MeiloXDetailTitlePosition() }
+        val titlePosition = remember(scrollState, wide) { MeiloXDetailTitlePosition() }
         val titleProgress = rememberMeiloXDetailTitleProgress(titlePosition) {
             scrollState.firstVisibleItemIndex > 0
         }
@@ -166,118 +163,87 @@ internal fun ArtistDetailPageLayout(
             if (scrollState.firstVisibleItemIndex > 0) 1f else
                 (scrollState.firstVisibleItemScrollOffset / blurDistancePx).coerceIn(0f, 1f)
         } }
-        val latestArtworkHeight = with(LocalDensity.current) { popularSongsHeightPx.toDp() }.takeIf { it > 0.dp }
-            ?: ArtistPopularSongsHeight
-        val latestTextWidth = with(LocalDensity.current) { 120.sp.toDp() }
-        val latestMinimumWidth = latestArtworkHeight + DetailPageHorizontalPadding * 2 + 16.dp + latestTextWidth
-        val latestPaneWidth = maxOf(maxWidth * 0.31f, latestMinimumWidth.coerceAtMost(maxWidth * 0.55f))
-        val popularViewportWidth = if (latestRelease != null) maxWidth - latestPaneWidth else maxWidth
-        val showPortraitCover = !landscape && coverUrl.isNotBlank() && !isArtistUnavailable
+        // Only the phone sheet keeps a cover behind the title; the regular page starts with its header.
+        val showPortraitCover = !wide && coverUrl.isNotBlank() && !isArtistUnavailable
         var viewportTop by remember { mutableIntStateOf(0) }
         var headerTop by remember { mutableIntStateOf(0) }
-            MeiloXPinnedPage(
-                title = title,
-                scrollBarState = if (isArtistUnavailable) null else scrollState,
-                modifier = titlePosition.pageModifier,
-                bottomPadding =
-                    LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding(),
-                collapseProgressProvider = { titleProgress.value },
-                topBarBlurProgress = topBarBlurProgress,
-                onNavigateBack = onBack,
-                backgroundColor = background.color,
-                backgroundBrush = background.brush,
-            ) { contentPadding ->
-                if (isArtistUnavailable) {
-                    ArtistUnavailableState(
-                        onNavigateBack = onBack,
-                        modifier =
-                            Modifier.fillMaxSize()
-                                .padding(
-                                    top = contentPadding.calculateTopPadding(),
-                                    bottom = contentPadding.calculateBottomPadding(),
-                                ),
-                    )
-                } else {
-                    if (topBarBlurProgress > 0f) {
-                        // The scroll-edge fade isolates the foreground in an offscreen layer.
-                        // Give the header buttons the same gradient to blend against there.
-                        Box(Modifier.matchParentSize().background(background.brush))
-                    }
-                    // Keep the portrait artwork full bleed, including behind the window caption.
-                    val listPadding = PaddingValues(
-                        top = if (landscape) contentPadding.calculateTopPadding() else 0.dp,
-                        bottom = contentPadding.calculateBottomPadding(),
-                    )
-                    if (showPortraitCover) {
-                        // The list's overscroll layer clips at its translated edges.
-                        Box(
-                            Modifier.matchParentSize().clipToBounds()
-                                .onLayoutRectChanged(throttleMillis = 0, debounceMillis = 0) {
-                                    viewportTop = it.positionInRoot.y
-                                },
-                        ) {
-                            ArtistPortraitCover(
-                                cover = coverUrl,
-                                modifier = Modifier.graphicsLayer {
-                                    val offset = (headerTop - viewportTop).toFloat()
-                                    alpha = if (scrollState.firstVisibleItemIndex == 0) 1f else 0f
-                                    translationY = offset
-                                    transformOrigin = TransformOrigin(0.5f, 1f)
-                                    val scale = 1f + offset.coerceAtLeast(0f) / size.height.coerceAtLeast(1f)
-                                    scaleX = scale
-                                    scaleY = scale
-                                },
-                            )
-                        }
-                    }
-                    LazyColumn(
-                        state = scrollState,
-                        // Keep the vertical list's cross-axis clip at the screen edges too.
-                        modifier = (if (landscape) Modifier.fillMaxSize().glasmioHorizontalEdgeToEdge()
-                            else Modifier.fillMaxSize()).trackPressViewport(),
-                        contentPadding = if (landscape) glasmioHorizontalContentPadding(listPadding) else listPadding,
+        MeiloXPinnedPage(
+            title = title,
+            scrollBarState = if (isArtistUnavailable) null else scrollState,
+            modifier = titlePosition.pageModifier,
+            bottomPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding(),
+            collapseProgressProvider = { titleProgress.value },
+            topBarBlurProgress = topBarBlurProgress,
+            onNavigateBack = onBack,
+            backgroundColor = background.color,
+            backgroundBrush = background.brush,
+        ) { contentPadding ->
+            if (isArtistUnavailable) {
+                ArtistUnavailableState(
+                    onNavigateBack = onBack,
+                    modifier = Modifier.fillMaxSize()
+                        .padding(
+                            top = contentPadding.calculateTopPadding(),
+                            bottom = contentPadding.calculateBottomPadding(),
+                        ),
+                )
+            } else {
+                if (topBarBlurProgress > 0f) {
+                    // The scroll-edge fade isolates the foreground in an offscreen layer.
+                    // Give the header buttons the same gradient to blend against there.
+                    Box(Modifier.matchParentSize().background(background.brush))
+                }
+                // Keep the portrait artwork full bleed, including behind the window caption.
+                val listPadding = PaddingValues(
+                    top = if (wide) contentPadding.calculateTopPadding() else 0.dp,
+                    bottom = contentPadding.calculateBottomPadding(),
+                )
+                if (showPortraitCover) {
+                    // The list's overscroll layer clips at its translated edges.
+                    Box(
+                        Modifier.matchParentSize().clipToBounds()
+                            .onLayoutRectChanged(throttleMillis = 0, debounceMillis = 0) {
+                                viewportTop = it.positionInRoot.y
+                            },
                     ) {
-                        // --- 1. Hero + Info Header ---
-                        item {
-                            if (showPortraitCover) {
-                                Box(
-                                    Modifier.onLayoutRectChanged(throttleMillis = 0, debounceMillis = 0) {
-                                        headerTop = it.positionInRoot.y
-                                    },
-                                ) { header(titlePosition.titleModifier) }
-                            } else {
-                                header(titlePosition.titleModifier)
-                            }
-                        }
-
-                        if (landscape) {
-                            if (latestRelease != null || popularSongs != null) {
-                                item(key = "artist-landscape-sections") {
-                                    Row(
-                                        Modifier.fillMaxWidth().glasmioHorizontalEdgeToEdge().swipeBackExcluded()
-                                            .horizontalScroll(rememberScrollState())
-                                            .padding(glasmioHorizontalContentPadding(PaddingValues(0.dp))),
-                                        verticalAlignment = Alignment.Top,
-                                    ) {
-                                        if (latestRelease != null) {
-                                            Column(Modifier.width(latestPaneWidth)) { latestRelease() }
-                                        }
-                                        popularSongs?.invoke(popularViewportWidth)
-                                    }
-                                }
-                            }
-                            item(key = "artist-albums") {
-                                Column(Modifier.padding(top = 16.dp)) { albumSection() }
-                            }
-                        } else {
-                            if (latestRelease != null) item(key = "artist-latest-release") { latestRelease() }
-                            item(key = "artist-songs") { songSection() }
-                            item(key = "artist-albums") { albumSection() }
-                        }
-                        footer()
+                        ArtistPortraitCover(
+                            cover = coverUrl,
+                            modifier = Modifier.graphicsLayer {
+                                val offset = (headerTop - viewportTop).toFloat()
+                                alpha = if (scrollState.firstVisibleItemIndex == 0) 1f else 0f
+                                translationY = offset
+                                transformOrigin = TransformOrigin(0.5f, 1f)
+                                val scale = 1f + offset.coerceAtLeast(0f) / size.height.coerceAtLeast(1f)
+                                scaleX = scale
+                                scaleY = scale
+                            },
+                        )
                     }
                 }
+                LazyColumn(
+                    state = scrollState,
+                    // Keep the vertical list's cross-axis clip at the screen edges too.
+                    modifier = (if (wide) Modifier.fillMaxSize().glasmioHorizontalEdgeToEdge()
+                        else Modifier.fillMaxSize()).trackPressViewport(),
+                    contentPadding = if (wide) glasmioHorizontalContentPadding(listPadding) else listPadding,
+                ) {
+                    // --- Hero ---
+                    item(key = "artist-header") {
+                        if (showPortraitCover) {
+                            Box(
+                                Modifier.onLayoutRectChanged(throttleMillis = 0, debounceMillis = 0) {
+                                    headerTop = it.positionInRoot.y
+                                },
+                            ) { header(titlePosition.titleModifier) }
+                        } else {
+                            header(titlePosition.titleModifier)
+                        }
+                    }
+                    body()
+                    footer()
+                }
             }
+        }
     }
 }
 

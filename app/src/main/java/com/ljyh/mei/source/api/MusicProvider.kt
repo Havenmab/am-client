@@ -34,6 +34,8 @@ data class Track(
     val hasAlternateVersion: Boolean = false,
     /** What the source already knows about lyrics; null when it cannot tell before a lookup. */
     val hasLyrics: Boolean? = null,
+    /** A music video lists under an artist's videos rather than songs, and plays nothing this app can serve. */
+    val isMusicVideo: Boolean = false,
 )
 data class PageRequest(val offset: Int = 0, val limit: Int = 30, val cursor: String? = null, val refresh: Boolean = false) {
     init { require(offset >= 0 && limit in 1..100 && (cursor == null || cursor.length <= 4096)) }

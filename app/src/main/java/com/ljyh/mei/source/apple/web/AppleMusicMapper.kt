@@ -43,6 +43,8 @@ class AppleMusicMapper @Inject constructor() {
             // Apple publishes this on the song itself, so the host knows before any lookup whether a
             // lyrics page can open at all.
             hasLyrics = attributes.flag("hasLyrics"),
+            // A video resource shares the song shape but is not a playable track for this host.
+            isMusicVideo = resource.text("type") == MUSIC_VIDEO_TYPE,
         )
     }
 
@@ -73,7 +75,9 @@ class AppleMusicMapper @Inject constructor() {
         return SourceArtistInfo(
             ref = ArtistRef(ProviderIds.APPLE_MUSIC, id),
             name = name,
-            artworkUrl = attributes.artworkUrl(),
+            // An artist's page draws this portrait full bleed and in a 200 dp circle, so the address is
+            // asked at print size; Coil still rewrites it down for the small rows that share the model.
+            artworkUrl = attributes.artworkUrl(ARTIST_ARTWORK_EDGE),
             description = attributes.child("editorialNotes").text("standard"),
             albumCount = resource.relationshipTotal("albums"),
         )
@@ -136,5 +140,8 @@ class AppleMusicMapper @Inject constructor() {
 
     private companion object {
         const val EXPLICIT = "explicit"
+        const val MUSIC_VIDEO_TYPE = "music-videos"
+        /** Artist artwork templates run 1600–7000 px; 1200 covers a 2x full-width portrait. */
+        const val ARTIST_ARTWORK_EDGE = 1200
     }
 }

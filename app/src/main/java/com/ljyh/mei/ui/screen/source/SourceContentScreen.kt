@@ -111,6 +111,13 @@ internal fun navigateSourceContent(nav: MeiNavigator, ref: ContentRef) {
     }
 }
 
+/** The full list behind an artist shelf's chevron. */
+internal fun navigateSourceArtistWorks(nav: MeiNavigator, ref: ArtistRef, kind: ArtistShelfKind) {
+    Screen.SourceArtistWorks.navigate(nav) {
+        addPath(Uri.encode(ref.providerId)); addPath(Uri.encode(ref.artistId)); addPath(kind.name)
+    }
+}
+
 internal fun navigateSourcePlaylistEditor(nav: MeiNavigator, providerId: String, ref: PlaylistRef? = null) {
     if (ref == null) Screen.SourcePlaylistCreate.navigate(nav) { addPath(Uri.encode(providerId)) }
     else Screen.SourcePlaylistEdit.navigate(nav) { addPath(Uri.encode(providerId)); addPath(Uri.encode(ref.playlistId)) }
@@ -257,7 +264,10 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
         preserveRepeatMode = false)
     val shuffle = rememberSourceQueuePlayer("source-${ref.providerId}-${ref.type.wireName}-${ref.contentId}", state.title,
         shuffle = true, preserveRepeatMode = false, randomStart = true)
-    LaunchedEffect(ref) { viewModel.open(SourceContentRequest.Detail(ref), artistLogo = ref is ArtistRef) }
+    LaunchedEffect(ref) {
+        viewModel.open(SourceContentRequest.Detail(ref), artistLogo = ref is ArtistRef,
+            artistShelves = ref is ArtistRef)
+    }
     val provider = providers.firstOrNull { it.id == ref.providerId && it.status == SourceStatus.READY }
     val collections = (provider as? CollectionCapability)?.takeIf {
         SourceCapability.COLLECTIONS in provider.capabilities && ref.type in it.collectionTypes
@@ -316,6 +326,7 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
         var searchError by remember(ownerKey, contentRevision) { mutableStateOf<SourceErrorCode?>(null) }
         var searching by remember(ownerKey, contentRevision) { mutableStateOf(false) }
         var searchAttempt by remember(ownerKey) { mutableIntStateOf(0) }
+        val detailPageMode = rememberArtistPageMode()
         val playSearch = rememberSourceQueuePlayer("source-${ref.providerId}-${ref.type.wireName}-${ref.contentId}", state.title)
         val shuffleSearch = rememberSourceQueuePlayer("source-search-${ref.providerId}-${ref.type.wireName}-${ref.contentId}",
             state.title, shuffle = true, preserveRepeatMode = false, randomStart = true)
@@ -557,6 +568,16 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
             searchResultsLoading = searchResultsLoading,
             trackNumber = { _, index -> (displayed.getOrNull(index)?.index ?: index) + 1 },
             footer = {
+                // The album's other editions live here, the same shelf the client draws under the tracks.
+                if (ref is AlbumRef && query.isBlank()) {
+                    val versions = state.albumVersions.filterNot { it.ref == ref }
+                    if (versions.isNotEmpty()) item(key = "album-other-versions") {
+                        SectionTitle(stringResource(R.string.album_other_versions),
+                            landscape = detailPageMode.wide, topPadding = 28.dp)
+                        ArtistAlbumShelf(versions, detailPageMode,
+                            caption = ArtistAlbumCaption.YEAR) { navigateSourceContent(nav, it.ref) }
+                    }
+                }
                 if (query.isBlank()) sourceDetailPagingStatus(
                     state = state,
                     onRetry = if (state.items.isNotEmpty() && state.hasMore) viewModel::loadMore else viewModel::refresh,
@@ -671,7 +692,6 @@ private fun LazyListScope.sourceTrackSkeletons(
         }
     }
 }
-
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 private fun SourceArtistDetail(
@@ -699,112 +719,205 @@ private fun SourceArtistDetail(
     val artist = (state.detail as? SourceItem.ArtistItem)?.artist
     val subtitle = remember(artist) { artist?.alternateNames.orEmpty().map(String::trim)
         .filter { it.isNotEmpty() && !it.equals(state.title, true) }.distinct().joinToString(" · ") }
-    val landscape = rememberDeviceInfo().isLandscape
+    val mode = rememberArtistPageMode()
+    val wide = mode.wide
+    val shelves = remember(state.artistShelves) { state.artistShelves.associateBy { it.kind } }
     val scroll = rememberLazyListState()
-    var popularHeightPx by remember(ref) { mutableStateOf(0) }
-    val latestArtworkHeight = with(LocalDensity.current) { popularHeightPx.toDp() }.takeIf { it > 0.dp }
-        ?: (com.ljyh.mei.constants.LandscapeSongCoverSize * 3 + com.ljyh.mei.constants.HomeSongRowSpacing * 2)
     val canFollow = provider is CollectionCapability && SourceCapability.COLLECTIONS in provider.capabilities &&
         ContentType.ARTIST in provider.collectionTypes && provider.canWriteCollections && provider.canReadCollections
     val onAllSongs = {
         Screen.SourceArtistSongs.navigate(nav) { addPath(Uri.encode(ref.providerId)); addPath(Uri.encode(ref.artistId)) }
     }
-    val onAllAlbums = {
-        Screen.SourceArtistAlbums.navigate(nav) { addPath(Uri.encode(ref.providerId)); addPath(Uri.encode(ref.artistId)) }
-    }
-    ArtistDetailTheme(route = "${Screen.SourceContent.route}/${Uri.encode(ref.providerId)}/artist/${Uri.encode(ref.artistId)}",
-        coverUrl = state.artworkUrl) { background ->
+    val onAllAlbums = { navigateSourceArtistWorks(nav, ref, ArtistShelfKind.ALBUMS) }
+    val route = Screen.SourceContent.route + "/" + Uri.encode(ref.providerId) + "/artist/" +
+        Uri.encode(ref.artistId)
+    ArtistDetailTheme(route = route, coverUrl = state.artworkUrl) { background ->
         val accent = remember(background) { ColorExtractionUtils.detailAccentColor(
             background.seedColor ?: Color.Gray, background.color, background.endColor) }
-        val songSection: @Composable () -> Unit = {
+        // The shelf the source published is the newest release by definition; the catalogue page is the
+        // fallback for sources that publish no shelves.
+        val latestAlbum = remember(albums, shelves) {
+            shelves.albums(ArtistShelfKind.LATEST_RELEASE).firstOrNull()
+                ?: albums.maxByOrNull { it.publishedAtMs ?: Long.MIN_VALUE }
+        }
+        val songRows: @Composable () -> Unit = {
             if (tracks.isNotEmpty()) {
+                // The client caps the shelf at three rows and scrolls sideways for the rest.
                 SectionTitle(stringResource(R.string.artist_hot_songs), onClick = onAllSongs,
-                    topPadding = if (!landscape && albums.isNotEmpty()) 12.dp else 20.dp)
-                tracks.take(10).forEachIndexed { index, track ->
-                    Column(Modifier.padding(horizontal = 20.dp)) {
-                        DetailTrackRow(track.toMediaMetadata(), index + 1, showArtwork = true,
-                            isCurrentTrack = track.toMediaMetadata().mediaId == currentId, isPlaying = playing,
-                            isFavorite = track.toMediaMetadata().mediaId in favoriteIds, selected = null, onClick = { onPlay(tracks, index) },
-                            onMoreClick = { onMore(track, it) }, menuAnchorState = menuAnchorState)
-                        if (index < minOf(10, tracks.size) - 1) DetailTrackDivider()
-                    }
-                }
+                    topPadding = ArtistShelfSectionSpacing)
+                ArtistTopSongsShelf(
+                    tracks = tracks.take(ArtistTopSongsShown).map { it.toMediaMetadata() },
+                    favoriteIds = favoriteIds,
+                    currentId = currentId,
+                    playing = playing,
+                    mode = ArtistPageMode.PHONE,
+                    visibleColumns = 1,
+                    onPlay = { index -> onPlay(tracks, index) },
+                    onMore = { metadata, bounds ->
+                        tracks.firstOrNull { it.ref == metadata.trackRef }?.let { onMore(it, bounds) }
+                    },
+                    menuAnchorState = menuAnchorState,
+                )
             }
         }
-        val albumSection: @Composable () -> Unit = {
-            if (albums.isNotEmpty() || state.albumsHasMore || state.albumsError != null || state.albumsLoading) {
-                Column {
-                    SectionTitle(stringResource(R.string.artist_albums), onClick = onAllAlbums,
-                        landscape = landscape, topPadding = if (landscape) 16.dp else 24.dp)
-                    LazyRow(contentPadding = glasmioHorizontalContentPadding(PaddingValues(horizontal = if (landscape)
-                        com.ljyh.mei.constants.DetailPageHorizontalPadding else 20.dp)),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxWidth().glasmioHorizontalEdgeToEdge().swipeBackExcluded()) {
-                        items(albums, key = { it.ref.albumId }) { album ->
-                            ArtistAlbumCard(album.title, album.artworkUrl, album.trackCount,
-                                com.ljyh.mei.constants.homePlaylistCardSize(landscape)) {
-                                navigateSourceContent(nav, album.ref)
-                            }
-                        }
-                        if (albums.isEmpty() && state.albumsLoading) items(4) {
-                            com.ljyh.mei.ui.component.shimmer.ShimmerHost {
-                                AlbumCardShimmer(com.ljyh.mei.constants.homePlaylistCardSize(landscape))
-                            }
-                        }
-                    }
-                    state.albumsError?.let { error ->
-                        GlasmioListRow(sourceErrorMessage(error), trailing = { Text("重试") }, onClick = viewModel::loadMoreArtistAlbums)
-                    }
-                }
-            }
-        }
-        val latestAlbum = albums.maxByOrNull { it.publishedAtMs ?: Long.MIN_VALUE }
-        val latestRelease: (@Composable () -> Unit)? = if (latestAlbum == null) null else {
-            {
-                val onOpen = { navigateSourceContent(nav, latestAlbum.ref) }
-                if (landscape) {
-                    SectionTitle(stringResource(R.string.artist_latest_release), onClick = onOpen, landscape = true)
-                }
-                SourceArtistFeaturedAlbum(latestAlbum, provider, state.accountRevision, viewModel,
-                    latestArtworkHeight, landscape, onOpen = onOpen)
-            }
-        }
-        val popularSongs: (@Composable (Dp) -> Unit)? = if (tracks.isEmpty()) null else {
-            { viewportWidth ->
-                Column {
-                    SectionTitle(stringResource(R.string.artist_hot_songs), onClick = onAllSongs, landscape = true)
-                    ArtistPopularSongs(tracks.take(10).map { it.toMediaMetadata() }, favoriteIds, viewportWidth,
-                        onClick = { onPlay(tracks, it) },
-                        onMore = { metadata, bounds -> tracks.firstOrNull { it.ref == metadata.trackRef }?.let { onMore(it, bounds) } },
-                        menuAnchorState = menuAnchorState,
-                        onHeightChanged = { popularHeightPx = it })
+        // Every album shelf is the same shape; only its kind and title differ.
+        fun androidx.compose.foundation.lazy.LazyListScope.albumShelf(
+            key: String,
+            kind: ArtistShelfKind,
+            title: Int,
+        ) {
+            // The client runs a work shelf newest first; featured albums keep their curated order.
+            val list = shelves.albums(kind).sortedByDescending { it.publishedAtMs ?: 0L }
+            if (list.isEmpty()) return
+            // A shelf shows 13 cards; the chevron means there is more than that behind it.
+            val canSeeAll = list.size > ArtistSquareShelfShown || shelves.hasMore(kind)
+            item(key = key) {
+                SectionTitle(stringResource(title), landscape = wide,
+                    onClick = if (canSeeAll) { { navigateSourceArtistWorks(nav, ref, kind) } } else null,
+                    topPadding = ArtistShelfSectionSpacing)
+                ArtistAlbumShelf(list.take(ArtistSquareShelfShown), mode,
+                    caption = if (kind == ArtistShelfKind.APPEARS_ON) ArtistAlbumCaption.ARTIST
+                    else ArtistAlbumCaption.YEAR) {
+                    navigateSourceContent(nav, it.ref)
                 }
             }
         }
         val showHeaderShimmer = state.detail == null && state.loading
         ArtistDetailPageLayout(title = state.title, background = background, scrollState = scroll,
             coverUrl = state.artworkUrl.takeUnless { showHeaderShimmer }.orEmpty(),
-            landscape = landscape, popularSongsHeightPx = popularHeightPx, onBack = nav::navigateUp,
+            mode = mode, onBack = nav::navigateUp,
             header = { titleModifier ->
-                if (showHeaderShimmer) ArtistHeaderShimmer(landscape, titleModifier) else ArtistDetailHeader(
+                if (showHeaderShimmer) ArtistHeaderShimmer(wide, titleModifier) else ArtistDetailHeader(
                     name = state.title, subtitle = subtitle, cover = state.artworkUrl, accent = accent,
                     canPlayHotSongs = tracks.isNotEmpty() && player != null,
                     isFollowed = followed == true, isFollowLoading = followLoading,
                     onInfoClick = onInformation,
                     onPlayHotSongs = { if (tracks.isNotEmpty()) onPlay(tracks, 0) },
                     onFollowClick = onFollow,
-                    landscape = landscape, canFollow = canFollow,
+                    landscape = wide, canFollow = canFollow,
                     artistLogo = state.artistLogo.takeIf { artist?.ref == ref },
                     titleModifier = titleModifier)
-            }, latestRelease = latestRelease, songSection = songSection, albumSection = albumSection,
-            popularSongs = popularSongs, footer = {
+            },
+            body = {
+                if (wide) {
+                    latestAlbum?.let { album ->
+                        item(key = "artist-featured") {
+                            ArtistFeaturedBlock(
+                                album = album,
+                                tracks = tracks.map { it.toMediaMetadata() },
+                                favoriteIds = favoriteIds,
+                                onOpenAlbum = { navigateSourceContent(nav, album.ref) },
+                                onPlaySong = { index -> onPlay(tracks, index) },
+                                onMoreSong = { metadata, bounds ->
+                                    tracks.firstOrNull { it.ref == metadata.trackRef }
+                                        ?.let { onMore(it, bounds) }
+                                },
+                                onAllSongs = onAllSongs,
+                                menuAnchorState = menuAnchorState,
+                            )
+                        }
+                    }
+                } else {
+                    latestAlbum?.let { album ->
+                        item(key = "artist-latest") {
+                            SectionTitle(stringResource(R.string.artist_latest_release),
+                                onClick = { navigateSourceContent(nav, album.ref) },
+                                topPadding = ArtistShelfSectionSpacing)
+                            SourceArtistFeaturedAlbum(album, provider, state.accountRevision, viewModel,
+                                ArtistPhoneFeaturedArtworkHeight, landscape = false,
+                                onOpen = { navigateSourceContent(nav, album.ref) })
+                        }
+                    }
+                    if (tracks.isNotEmpty()) item(key = "artist-songs") { songRows() }
+                }
+                val essentials = shelves.albums(ArtistShelfKind.ESSENTIAL_ALBUMS)
+                if (essentials.isNotEmpty()) item(key = "artist-essentials") {
+                    SectionTitle(stringResource(R.string.artist_shelf_essential_albums),
+                        landscape = wide, topPadding = ArtistShelfSectionSpacing)
+                    ArtistEssentialShelf(essentials.take(ArtistSquareShelfShown), mode) {
+                        navigateSourceContent(nav, it.ref)
+                    }
+                }
+                albumShelf("artist-albums", ArtistShelfKind.ALBUMS, R.string.artist_albums)
+                albumShelf("artist-singles", ArtistShelfKind.SINGLES_EPS, R.string.artist_shelf_singles_eps)
+                albumShelf("artist-live", ArtistShelfKind.LIVE_ALBUMS, R.string.artist_shelf_live_albums)
+                albumShelf("artist-compilations", ArtistShelfKind.COMPILATIONS,
+                    R.string.artist_shelf_compilations)
+                albumShelf("artist-appears-on", ArtistShelfKind.APPEARS_ON, R.string.artist_shelf_appears_on)
+                val videos = shelves.videos(ArtistShelfKind.MUSIC_VIDEOS)
+                if (videos.isNotEmpty()) item(key = "artist-videos") {
+                    val canSeeAllVideos = videos.size > ArtistVideoShelfShown ||
+                        shelves.hasMore(ArtistShelfKind.MUSIC_VIDEOS)
+                    SectionTitle(stringResource(R.string.artist_shelf_music_videos), landscape = wide,
+                        onClick = if (canSeeAllVideos) {
+                            { navigateSourceArtistWorks(nav, ref, ArtistShelfKind.MUSIC_VIDEOS) }
+                        } else null,
+                        topPadding = ArtistShelfSectionSpacing)
+                    ArtistVideoShelf(videos.take(ArtistVideoShelfShown), mode) {
+                        navigateSourceContent(nav, it.ref)
+                    }
+                }
+                val playlists = shelves.playlists(ArtistShelfKind.MORE_TO_SEE)
+                if (playlists.isNotEmpty()) item(key = "artist-more-to-see") {
+                    val canSeeAllPlaylists = playlists.size > ArtistSquareShelfShown ||
+                        shelves.hasMore(ArtistShelfKind.MORE_TO_SEE)
+                    SectionTitle(stringResource(R.string.artist_shelf_more_to_see), landscape = wide,
+                        onClick = if (canSeeAllPlaylists) {
+                            { navigateSourceArtistWorks(nav, ref, ArtistShelfKind.MORE_TO_SEE) }
+                        } else null,
+                        topPadding = ArtistShelfSectionSpacing)
+                    ArtistPlaylistShelf(playlists.take(ArtistSquareShelfShown), mode) {
+                        navigateSourceContent(nav, it.ref)
+                    }
+                }
+                val similar = shelves.artists(ArtistShelfKind.SIMILAR_ARTISTS)
+                if (similar.isNotEmpty()) item(key = "artist-similar") {
+                    SectionTitle(stringResource(R.string.artist_shelf_similar_artists), landscape = wide,
+                        topPadding = ArtistShelfSectionSpacing)
+                    ArtistSimilarShelf(similar, mode) { navigateSourceContent(nav, it.ref) }
+                }
+                if (state.artistShelvesError != null) item(key = "artist-shelves-error") {
+                    GlasmioListRow(sourceErrorMessage(state.artistShelvesError),
+                        trailing = { Text("重试") }, onClick = viewModel::reloadArtistShelves)
+                }
+            },
+            footer = {
                 state.error?.let { error -> item("artist-error") {
-                    GlasmioListRow(sourceErrorMessage(error), trailing = { Text("重试") }, onClick = viewModel::refresh)
+                    GlasmioListRow(sourceErrorMessage(error), trailing = { Text("重试") },
+                        onClick = viewModel::refresh)
                 } }
             })
         SourceTrackActions(selection, onDismissMenu, viewModel, menuAnchorState = menuAnchorState)
     }
 }
+
+private val ArtistPhoneFeaturedArtworkHeight = 88.dp
+
+/** Space above every shelf: the client separates sections a little more than our first pass did. */
+private val ArtistShelfSectionSpacing = 28.dp
+private const val ArtistSquareShelfShown = 13
+private const val ArtistVideoShelfShown = 10
+private const val ArtistTopSongsShown = 10
+
+private fun Map<ArtistShelfKind, SourceArtistShelf>.hasMore(kind: ArtistShelfKind): Boolean =
+    get(kind)?.hasMore == true
+
+private fun Map<ArtistShelfKind, SourceArtistShelf>.albums(kind: ArtistShelfKind): List<SourceAlbumInfo> =
+    get(kind)?.items?.filterIsInstance<SourceItem.AlbumItem>()?.map { it.album }.orEmpty()
+
+private fun Map<ArtistShelfKind, SourceArtistShelf>.songs(kind: ArtistShelfKind): List<Track> =
+    get(kind)?.items?.filterIsInstance<SourceItem.TrackItem>()?.map { it.track }
+        ?.filterNot { it.isMusicVideo }.orEmpty()
+
+private fun Map<ArtistShelfKind, SourceArtistShelf>.videos(kind: ArtistShelfKind): List<Track> =
+    get(kind)?.items?.filterIsInstance<SourceItem.TrackItem>()?.map { it.track }
+        ?.filter { it.isMusicVideo }.orEmpty()
+
+private fun Map<ArtistShelfKind, SourceArtistShelf>.playlists(kind: ArtistShelfKind): List<SourcePlaylist> =
+    get(kind)?.items?.filterIsInstance<SourceItem.PlaylistItem>()?.map { it.playlist }.orEmpty()
+
+private fun Map<ArtistShelfKind, SourceArtistShelf>.artists(kind: ArtistShelfKind): List<SourceArtistInfo> =
+    get(kind)?.items?.filterIsInstance<SourceItem.ArtistItem>()?.map { it.artist }.orEmpty()
 
 @Composable
 private fun SourceArtistFeaturedAlbum(

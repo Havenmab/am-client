@@ -37,6 +37,8 @@ sealed interface SourceContentRequest {
         val includeLikedPlaylist: Boolean = false) : SourceContentRequest
     data class Detail(val ref: ContentRef) : SourceContentRequest
     data class ArtistInformation(val ref: ArtistRef) : SourceContentRequest
+    /** One artist work shelf, paged: the page behind a shelf's chevron. */
+    data class ArtistWorks(val ref: ArtistRef, val kind: ArtistShelfKind) : SourceContentRequest
     data class Account(val providerId: String) : SourceContentRequest
     data class Editor(val providerId: String) : SourceContentRequest
 }
@@ -81,6 +83,12 @@ data class SourceContentState(
     val albumsLoading: Boolean = false,
     val albumsError: SourceErrorCode? = null,
     val artistLogo: AppleArtistLogo? = null,
+    /** The artist page's editorial shelves, in the order the page shows them. */
+    val artistShelves: List<SourceArtistShelf> = emptyList(),
+    /** Other editions of the album being viewed, for its "Other Versions" shelf. */
+    val albumVersions: List<SourceAlbumInfo> = emptyList(),
+    val artistShelvesLoading: Boolean = false,
+    val artistShelvesError: SourceErrorCode? = null,
     val likedPlaylist: SourcePlaylist? = null,
 )
 
@@ -108,6 +116,7 @@ class SourceContentViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.Eagerly, preferences.latest?.preferredBrowseProvider.orEmpty())
     private val request = MutableStateFlow<SourceContentRequest?>(null)
     private var artistLogoRequested = false
+    private var artistShelvesRequested = false
     private val refreshVersion = MutableStateFlow(0L)
     private var consumedRefreshVersion = 0L
     private val mutableState = MutableStateFlow(SourceContentState(loading = true))
@@ -122,6 +131,8 @@ class SourceContentViewModel @Inject constructor(
     private var pagination: Job? = null
     private var albumPagination: Job? = null
     private var artistLogoJob: Job? = null
+    private var artistShelvesJob: Job? = null
+    private var albumVersionsJob: Job? = null
     private var artistSearchJob: Job? = null
     private var artistSearchPage: Job? = null
     private var artistSearchSelection: Triple<ArtistRef, Boolean, String>? = null
@@ -136,6 +147,7 @@ class SourceContentViewModel @Inject constructor(
             combine(request, selectedProviderId, registry.revision, router.contentRevision, refreshVersion) {
                     requested, preferred, registryRevision, contentRevision, refresh ->
                 val catalog = requested is SourceContentRequest.ArtistInformation ||
+                    requested is SourceContentRequest.ArtistWorks ||
                     requested is SourceContentRequest.Detail && requested.ref is ArtistRef
                 // A like or a saved collection changes no feed, so a feed does not reload for one.
                 val feed = requested is SourceContentRequest.Feed
@@ -258,12 +270,21 @@ class SourceContentViewModel @Inject constructor(
         albumPagination?.cancel()
         artistLogoJob?.cancel()
         artistLogoJob = null
+        artistShelvesJob?.cancel()
+        artistShelvesJob = null
+        albumVersionsJob?.cancel()
+        albumVersionsJob = null
         artistSearchJob?.cancel()
         seenPages.clear()
         seenCursors.clear()
     }
-    fun open(value: SourceContentRequest, artistLogo: Boolean = false) {
+    /**
+     * [artistShelves] stays off for the artist's see-all lists: those open the same detail request but
+     * only list one catalogue page, so the editorial shelves would be a request nobody reads.
+     */
+    fun open(value: SourceContentRequest, artistLogo: Boolean = false, artistShelves: Boolean = false) {
         artistLogoRequested = artistLogo
+        artistShelvesRequested = artistShelves
         request.value = value
     }
     internal fun close() {
@@ -444,6 +465,7 @@ class SourceContentViewModel @Inject constructor(
                             // The page check after this block drops the result; the tracks read is not awaited.
                             return@coroutineScope previous
                         }
+                        if (!append) loadAlbumVersions(ref, boundProvider, previous, token)
                         if (!append) mutableState.value = state.value.copy(title = info.title, artworkUrl = info.artworkUrl,
                             description = info.description, detail = SourceItem.AlbumItem(info))
                         val tracks = pendingTracks.await()
@@ -463,7 +485,12 @@ class SourceContentViewModel @Inject constructor(
                                     artist = { pendingInfo.await() }, tracks = { tracks.await().items })
                             }
                         } else null
-                        if (!append) loadInitialArtistAlbums(ref, boundProvider, previous, token)
+                        // A source with shelves already publishes the album view the page shows, so the
+                        // relationship read would only add a request (and the versions it does not group).
+                        if (!append && boundProvider !is ArtistShelvesCapability) {
+                            loadInitialArtistAlbums(ref, boundProvider, previous, token)
+                        }
+                        if (!append && artistShelvesRequested) loadArtistShelves(ref, boundProvider, previous, token)
                         val retained = (previous.detail as? SourceItem.ArtistItem)?.artist?.takeIf { append }
                         val info = pendingInfo?.await() ?: retained ?: router.artist(ref)
                         if (!ownsActivePage()) {
@@ -490,6 +517,15 @@ class SourceContentViewModel @Inject constructor(
                     previous.copy(title = info.name, artworkUrl = info.artworkUrl, description = info.description,
                         detail = SourceItem.ArtistItem(info), hasMore = false, nextCursor = null)
                 }
+                is SourceContentRequest.ArtistWorks -> {
+                    val works = boundProvider as? ArtistWorksCapability
+                        ?: throw SourceException(SourceErrorCode.UNSUPPORTED)
+                    val worksPage = works.artistWorks(requested.ref, requested.kind, page)
+                    received = worksPage.items.size
+                    incomingRefs = worksPage.items.map { it.ref }
+                    previous.copy(items = mergeItems(previous.items, worksPage.items, append),
+                        hasMore = worksPage.hasMore, nextCursor = worksPage.nextCursor)
+                }
                 is SourceContentRequest.Account -> previous.copy(account = router.account(id, refresh = forceAccountRefresh))
                 is SourceContentRequest.Editor -> {
                     val editor = boundProvider as? PlaylistEditCapability
@@ -515,7 +551,8 @@ class SourceContentViewModel @Inject constructor(
             val updated = if (requested is SourceContentRequest.Detail && requested.ref is ArtistRef) progressed.copy(
                 sections = latest.sections, albumsHasMore = latest.albumsHasMore, albumsNextCursor = latest.albumsNextCursor,
                 albumsNextOffset = latest.albumsNextOffset, albumsLoading = latest.albumsLoading, albumsError = latest.albumsError,
-                artistLogo = latest.artistLogo,
+                artistLogo = latest.artistLogo, artistShelves = latest.artistShelves,
+                artistShelvesLoading = latest.artistShelvesLoading, artistShelvesError = latest.artistShelvesError,
             ) else progressed
             val published = updated.copy(providerId = id, loading = false, error = null, cachedSnapshot = false,
                 hasSnapshotContent = requested.canCacheSnapshot(), nextOffset = page.offset + received)
@@ -662,6 +699,54 @@ class SourceContentViewModel @Inject constructor(
             displayedProvider !== provider || !sameOwner(provider, snapshot)) {
             throw CancellationException("Source snapshot owner changed")
         }
+    }
+
+    /**
+     * Editorial shelves are one request of their own: they never gate the header or the songs, and a
+     * source that publishes none simply leaves the page with its catalogue sections.
+     */
+    private fun loadArtistShelves(ref: ArtistRef, provider: MusicProvider, snapshot: SourceContentState, token: Long) {
+        artistShelvesJob?.cancel()
+        val shelves = provider as? ArtistShelvesCapability ?: return
+        mutableState.value = state.value.copy(artistShelvesLoading = true, artistShelvesError = null)
+        artistShelvesJob = viewModelScope.launch {
+            try {
+                val page = shelves.artistShelves(ref)
+                currentCoroutineContext().ensureActive()
+                if (token != generation || !sameOwner(provider, snapshot)) return@launch
+                mutableState.value = state.value.copy(artistShelves = page, artistShelvesLoading = false,
+                    artistShelvesError = null)
+            } catch (cancelled: CancellationException) { throw cancelled
+            } catch (error: Exception) {
+                if (token == generation) mutableState.value = state.value.copy(artistShelvesLoading = false,
+                    artistShelvesError = error.sourceCode())
+            }
+        }
+    }
+
+    /** The album's other editions: one shelf of its own, so a slow list never delays the track list. */
+    private fun loadAlbumVersions(ref: AlbumRef, provider: MusicProvider, snapshot: SourceContentState, token: Long) {
+        albumVersionsJob?.cancel()
+        val versions = provider as? AlbumVersionsCapability ?: return
+        albumVersionsJob = viewModelScope.launch {
+            val list = try {
+                versions.albumVersions(ref)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptyList()
+            }
+            currentCoroutineContext().ensureActive()
+            if (token != generation || !sameOwner(provider, snapshot)) return@launch
+            mutableState.value = state.value.copy(albumVersions = list)
+        }
+    }
+
+    /** Retries the shelves alone, for the retry row under a failed artist page. */
+    fun reloadArtistShelves() {
+        val ref = ((request.value as? SourceContentRequest.Detail)?.ref as? ArtistRef) ?: return
+        val provider = provider(ref.providerId) ?: return
+        loadArtistShelves(ref, provider, state.value, generation)
     }
 
     private suspend fun optionalArtistAlbums(ref: ArtistRef): SourcePage<SourceAlbumInfo>? = try {
@@ -1219,6 +1304,7 @@ private fun SourceContentRequest?.providerId(preferred: String): String = when (
     is SourceContentRequest.Feed -> providerId ?: preferred
     is SourceContentRequest.Detail -> ref.providerId
     is SourceContentRequest.ArtistInformation -> ref.providerId
+    is SourceContentRequest.ArtistWorks -> ref.providerId
     is SourceContentRequest.Account -> providerId
     is SourceContentRequest.Library -> providerId ?: preferred
     is SourceContentRequest.Editor -> providerId

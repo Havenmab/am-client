@@ -3,6 +3,8 @@ package com.ljyh.mei.source.apple.web
 import com.google.gson.JsonObject
 import com.ljyh.mei.source.api.AlbumRef
 import com.ljyh.mei.source.api.ArtistRef
+import com.ljyh.mei.source.api.ArtistShelfKind
+import com.ljyh.mei.source.api.SourceArtistShelf
 import com.ljyh.mei.source.api.ContentRef
 import com.ljyh.mei.source.api.ContentType
 import com.ljyh.mei.source.api.PageRequest
@@ -129,6 +131,31 @@ class AppleMusicCatalogApi @Inject constructor(
         return mapper.album(catalogAlbum(id)) ?: throw unmappable("album")
     }
 
+    /**
+     * The album's other editions. The view never includes the album being asked about, and an album
+     * without siblings answers 404 rather than an empty shelf — both are just "no other versions".
+     * Its offset paging is unreliable, so the whole shelf is read in one page.
+     */
+    suspend fun albumVersions(ref: AlbumRef): List<SourceAlbumInfo> {
+        val id = resourceId(ref)
+        // A library row edits under its own key, which the catalog view does not address.
+        if (isAppleLibraryKey(id)) return emptyList()
+        val storefront = http.storefront()
+        val body = try {
+            http.get("/v1/catalog/$storefront/albums/$id", mapOf(
+                "views" to "other-versions",
+                "limit[view.other-versions]" to ARTIST_VIEW_PAGE_LIMIT.toString(),
+            ))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: SourceException) {
+            if (error.code == SourceErrorCode.NOT_FOUND) return emptyList()
+            throw error
+        }
+        val versions = mapper.albums(body.child("views").child("other-versions").children("data"))
+        return versions.filterNot { it.ref.contentId == id }
+    }
+
     suspend fun albumTracks(ref: AlbumRef, page: PageRequest): SourcePage<Track> {
         val id = resourceId(ref)
         if (isAppleLibraryKey(id)) {
@@ -143,6 +170,17 @@ class AppleMusicCatalogApi @Inject constructor(
         return flatPage(body) { mapper.tracks(it) }
     }
 
+    /**
+     * An artist row the account follows is keyed by a library id, while every catalog path needs the
+     * Adam id; the library row carries that identity. A row without a catalog twin has no artist page.
+     */
+    private suspend fun catalogArtistId(ref: ArtistRef): String {
+        val id = resourceId(ref)
+        if (!isAppleLibraryKey(id)) return id
+        return libraryRow("/v1/me/library/artists/$id").appleCatalogId()
+            ?: throw SourceException(SourceErrorCode.NOT_FOUND)
+    }
+
     private suspend fun catalogAlbum(id: String): JsonObject {
         val storefront = http.storefront()
         return single(http.get("/v1/catalog/$storefront/albums/$id",
@@ -150,24 +188,86 @@ class AppleMusicCatalogApi @Inject constructor(
     }
 
     suspend fun artist(ref: ArtistRef): SourceArtistInfo {
-        val id = resourceId(ref)
+        val id = catalogArtistId(ref)
         val storefront = http.storefront()
-        val body = http.get("/v1/catalog/$storefront/artists/$id", mapOf("include" to "albums"))
-        return mapper.artist(single(body)) ?: throw unmappable("artist")
+        // No relationship is worth its ~80 KiB here: the artist page asks for shelves separately, and
+        // amp-api never publishes a relationship total for a relationship to count rows by.
+        val body = http.get("/v1/catalog/$storefront/artists/$id")
+        // The ref stays the one that was asked for: a library row opens under its own key.
+        return mapper.artist(single(body))?.copy(ref = ref) ?: throw unmappable("artist")
     }
 
+    /** amp-api answers 400 above ARTIST_SONGS_LIMIT; asking for the host page size fails the request. */
     suspend fun artistTracks(ref: ArtistRef, page: PageRequest): SourcePage<Track> {
-        val id = resourceId(ref)
+        val id = catalogArtistId(ref)
         val storefront = http.storefront()
-        val body = fetchPaged("/v1/catalog/$storefront/artists/$id/songs", page)
+        val body = fetchPaged("/v1/catalog/$storefront/artists/$id/songs", page, maxLimit = ARTIST_SONGS_LIMIT)
         return flatPage(body) { mapper.tracks(it) }
     }
 
     suspend fun artistAlbums(ref: ArtistRef, page: PageRequest): SourcePage<SourceAlbumInfo> {
-        val id = resourceId(ref)
+        val id = catalogArtistId(ref)
         val storefront = http.storefront()
-        val body = fetchPaged("/v1/catalog/$storefront/artists/$id/albums", page)
+        val body = fetchPaged("/v1/catalog/$storefront/artists/$id/albums", page, maxLimit = ARTIST_ALBUMS_LIMIT)
         return flatPage(body) { mapper.albums(it) }
+    }
+
+    /**
+     * Every editorial shelf of an artist page in one request.
+     *
+     * amp-api exposes the page the client shows as `views` of the artist resource: one entry per shelf,
+     * each with its own page size. A storefront without a shelf answers no `views` entry for it, so an
+     * absent shelf is a normal answer rather than an error; only an unknown view name fails the request.
+     * The page size has to be given per view, because a bare `limit` is rejected on this request.
+     */
+    suspend fun artistShelves(ref: ArtistRef): List<SourceArtistShelf> {
+        val id = catalogArtistId(ref)
+        val storefront = http.storefront()
+        val params = buildMap {
+            put("views", ARTIST_SHELF_VIEWS.joinToString(",") { it.second })
+            ARTIST_SHELF_VIEWS.forEach { (_, view) ->
+                put("limit[view.$view]", ARTIST_SHELF_LIMITS.getOrDefault(view, ARTIST_SHELF_LIMIT).toString())
+            }
+        }
+        val views = single(http.get("/v1/catalog/$storefront/artists/$id", params)).child("views")
+        return ARTIST_SHELF_VIEWS.mapNotNull { (kind, view) ->
+            val shelf = views.child(view)
+            // A shelf that comes back empty is one this artist does not have, so the page omits it.
+            mapper.items(shelf.children("data")).takeIf { it.isNotEmpty() }
+                ?.let { SourceArtistShelf(kind, it, hasMore = shelf.text("next") != null) }
+        }
+    }
+
+    /**
+     * One shelf of an artist page, paged: this is what the chevron on the page opens. The view names
+     * match the ones [artistShelves] reads, so both surfaces always show the same set.
+     */
+    suspend fun artistWorks(
+        ref: ArtistRef,
+        kind: ArtistShelfKind,
+        page: PageRequest,
+    ): SourcePage<SourceItem> {
+        val view = ARTIST_SHELF_VIEWS.firstOrNull { it.first == kind }?.second
+            ?: throw SourceException(SourceErrorCode.UNSUPPORTED)
+        // This endpoint pages by offset and refuses more than one row for a release view, so the
+        // shelves that hold a single release have no list to open.
+        if (view in ARTIST_SINGLE_ROW_VIEWS) throw SourceException(SourceErrorCode.UNSUPPORTED)
+        val id = catalogArtistId(ref)
+        val storefront = http.storefront()
+        val body = try {
+            fetchPaged("/v1/catalog/$storefront/artists/$id/view/$view", page,
+                maxLimit = ARTIST_VIEW_PAGE_LIMIT)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: SourceException) {
+            // A view answers 404 both for "this artist has no such shelf" and for an offset past the
+            // end, so an empty page is the honest answer and the page shows its empty state.
+            if (error.code == SourceErrorCode.NOT_FOUND) return SourcePage(emptyList())
+            throw error
+        }
+        // The pagination cursor is replayed verbatim by fetchPaged, but a view's `next` carries only
+        // the offset: replaying it would drop this view's limit. The host re-requests by offset instead.
+        return SourcePage(mapper.items(body.children("data")), hasMore = body.text("next") != null)
     }
 
     suspend fun playlist(ref: PlaylistRef): SourcePlaylist {
@@ -204,10 +304,16 @@ class AppleMusicCatalogApi @Inject constructor(
         path: String,
         page: PageRequest,
         params: Map<String, String> = emptyMap(),
+        maxLimit: Int = Int.MAX_VALUE,
     ): JsonObject {
         val cursor = page.cursor
         if (cursor != null) return http.get(cursor)
-        val window = mapOf("offset" to page.offset.toString(), "limit" to page.limit.toString())
+        // Paging is driven by the offset the host accumulates from the rows it actually received, so
+        // lowering a limit here only shrinks a page; it never skips rows.
+        val window = mapOf(
+            "offset" to page.offset.toString(),
+            "limit" to page.limit.coerceAtMost(maxLimit).toString(),
+        )
         return http.get(path, params + window)
     }
 
@@ -295,6 +401,51 @@ class AppleMusicCatalogApi @Inject constructor(
 
     private companion object {
         const val TAG = "AppleMusic"
+
+        /**
+         * amp-api clamps an artist song list to 20 rows and answers 400 above it, so the host page size
+         * is capped here instead of a rejected request turning into an empty "unavailable" page.
+         */
+        const val ARTIST_SONGS_LIMIT = 20
+        const val ARTIST_ALBUMS_LIMIT = 30
+
+        /** Shelf order of the original artist page, one view per shelf. */
+        val ARTIST_SHELF_VIEWS = listOf(
+            ArtistShelfKind.LATEST_RELEASE to "latest-release",
+            ArtistShelfKind.TOP_SONGS to "top-songs",
+            ArtistShelfKind.ESSENTIAL_ALBUMS to "featured-albums",
+            ArtistShelfKind.ALBUMS to "full-albums",
+            ArtistShelfKind.SINGLES_EPS to "singles",
+            ArtistShelfKind.MUSIC_VIDEOS to "music-videos",
+            ArtistShelfKind.LIVE_ALBUMS to "live-albums",
+            ArtistShelfKind.COMPILATIONS to "compilation-albums",
+            ArtistShelfKind.APPEARS_ON to "appears-on-albums",
+            // "More To See" is the artist playlist shelf in the client; the view of the same name
+            // answers uploaded videos and movies, which this host can neither render nor play.
+            ArtistShelfKind.MORE_TO_SEE to "playlists",
+            ArtistShelfKind.SIMILAR_ARTISTS to "similar-artists",
+        )
+
+        /**
+         * Rows per shelf. The page shows 13 square cards and 10 videos, but a shelf is asked for more:
+         * versions of one album collapse into one entry, so the cut has to happen after that merge.
+         * latest-release refuses anything above 1 and fails the whole request.
+         */
+        const val ARTIST_SHELF_LIMIT = 24
+
+        /** amp-api caps a single view page at 100 rows. */
+        const val ARTIST_VIEW_PAGE_LIMIT = 100
+
+        /** Release views hold exactly one row and answer 400 above it, so they have no list page. */
+        val ARTIST_SINGLE_ROW_VIEWS = setOf("latest-release", "featured-release")
+        val ARTIST_SHELF_LIMITS = mapOf(
+            "latest-release" to 1,
+            "top-songs" to 10,
+            "featured-albums" to 12,
+            "full-albums" to 40,
+            "singles" to 40,
+            "music-videos" to 12,
+        )
         /** amp-api accepts a comma separated id list; small chunks keep the query string well bounded. */
         const val IDS_PER_REQUEST = 50
         const val MAX_ID_LENGTH = 128
