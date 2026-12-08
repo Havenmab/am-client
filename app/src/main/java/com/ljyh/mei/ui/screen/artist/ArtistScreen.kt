@@ -62,7 +62,6 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.TransformOrigin
@@ -101,13 +100,10 @@ import com.kyant.shapes.Capsule
 import com.ljyh.mei.AppContext
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.DetailPageHorizontalPadding
-import com.ljyh.mei.source.api.SourceArtistMotion
 import com.ljyh.mei.source.core.AppleArtistLogo
 import com.ljyh.mei.source.core.displayUrl
 import com.ljyh.mei.ui.component.CopyNamePopover
-import com.ljyh.mei.ui.component.MotionArtwork
 import com.ljyh.mei.ui.component.playlist.CoverBackground
-import com.ljyh.mei.ui.component.playlist.readableBackground
 import com.ljyh.mei.ui.component.playlist.FavoriteTrackStar
 import com.ljyh.mei.ui.component.playlist.rememberCoverBackground
 import com.ljyh.mei.ui.component.shimmer.ShimmerHost
@@ -140,10 +136,6 @@ private val ArtistCardStrokeWidth = 0.5.dp
 private val ArtistCardStrokeColor = Color.White.copy(alpha = 0.15f)
 private val ArtistLogoMaxWidth = 288.dp
 private val ArtistLogoMaxHeight = 96.dp
-/** The wide hero is a banner, not a 16:9 frame: the client's hero block is about a third of its width tall. */
-private const val ArtistWideHeroRatio = 0.32f
-/** How much of the hero the fade to the page colour covers. */
-private const val ArtistHeroFadeRatio = 0.30f
 
 /** The artist detail layout: the phone sheet and the regular page share the chrome, not the body. */
 @Composable
@@ -153,8 +145,6 @@ internal fun ArtistDetailPageLayout(
     coverUrl: String,
     scrollState: androidx.compose.foundation.lazy.LazyListState,
     mode: ArtistPageMode,
-    /** The artist's moving portrait, played over the phone sheet's full-bleed cover. */
-    motion: SourceArtistMotion? = null,
     onBack: () -> Unit,
     header: @Composable (Modifier) -> Unit,
     body: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
@@ -175,8 +165,6 @@ internal fun ArtistDetailPageLayout(
         } }
         // Only the phone sheet keeps a cover behind the title; the regular page starts with its header.
         val showPortraitCover = !wide && coverUrl.isNotBlank() && !isArtistUnavailable
-        // Captured here: inside the nested Box scopes the constraint receiver is no longer implicit.
-        val coverWidth = maxWidth
         var viewportTop by remember { mutableIntStateOf(0) }
         var headerTop by remember { mutableIntStateOf(0) }
         MeiloXPinnedPage(
@@ -218,26 +206,18 @@ internal fun ArtistDetailPageLayout(
                                 viewportTop = it.positionInRoot.y
                             },
                     ) {
-                        val coverTransform = Modifier.graphicsLayer {
-                            val offset = (headerTop - viewportTop).toFloat()
-                            alpha = if (scrollState.firstVisibleItemIndex == 0) 1f else 0f
-                            translationY = offset
-                            transformOrigin = TransformOrigin(0.5f, 1f)
-                            val scale = 1f + offset.coerceAtLeast(0f) / size.height.coerceAtLeast(1f)
-                            scaleX = scale
-                            scaleY = scale
-                        }
-                        ArtistPortraitCover(cover = coverUrl, modifier = coverTransform)
-                        // The same clip the tablet plays fills the phone sheet's cover.
-                        MotionArtwork(motion?.squareUrl, Modifier.matchParentSize().then(coverTransform))
-                        // The cover's bottom edge fades into the page colour instead of ending abruptly.
-                        Box(Modifier.fillMaxWidth().height(coverWidth).then(coverTransform)) {
-                            ArtistHeroBottomFade(
-                                background = background.color,
-                                height = coverWidth * ArtistHeroFadeRatio,
-                                modifier = Modifier.align(Alignment.BottomCenter),
-                            )
-                        }
+                        ArtistPortraitCover(
+                            cover = coverUrl,
+                            modifier = Modifier.graphicsLayer {
+                                val offset = (headerTop - viewportTop).toFloat()
+                                alpha = if (scrollState.firstVisibleItemIndex == 0) 1f else 0f
+                                translationY = offset
+                                transformOrigin = TransformOrigin(0.5f, 1f)
+                                val scale = 1f + offset.coerceAtLeast(0f) / size.height.coerceAtLeast(1f)
+                                scaleX = scale
+                                scaleY = scale
+                            },
+                        )
                     }
                 }
                 LazyColumn(
@@ -271,14 +251,9 @@ internal fun ArtistDetailPageLayout(
 internal fun ArtistDetailTheme(
     route: String,
     coverUrl: String,
-    /** The colour the source publishes for this artist's page, if it publishes one. */
-    backgroundRgb: String? = null,
     artwork: com.ljyh.mei.ui.screen.playlist.DetailArtworkViewModel = hiltViewModel(),
     content: @Composable (CoverBackground) -> Unit,
 ) {
-    val serverBase = remember(backgroundRgb) { artistServerBackground(backgroundRgb) }
-    // The client paints the hero area with the hero colour and the page below it darker (see the docs).
-    val serverBackground = remember(serverBase) { serverBase?.let(::artistPageBackground) }
     val colorfulBackgrounds = LocalColorfulPageBackgrounds.current
     var coverIsDark by remember(artwork, coverUrl) {
         mutableStateOf(artwork.getCachedCoverIsDark(coverUrl))
@@ -294,9 +269,7 @@ internal fun ArtistDetailTheme(
         }
     }
 
-    // A published page colour states its own brightness (the client switches at 0.43).
-    val isDark = serverBackground?.let { it.luminance() < 0.43f }
-        ?: (if (colorfulBackgrounds) coverIsDark else null) ?: LocalGlassColors.current.isDark
+    val isDark = (if (colorfulBackgrounds) coverIsDark else null) ?: LocalGlassColors.current.isDark
     val setPageAppearance = LocalPageAppearance.current
     val appearanceOwner = remember(artwork, route) { Any() }
     DisposableEffect(route, appearanceOwner, isDark, setPageAppearance) {
@@ -308,21 +281,7 @@ internal fun ArtistDetailTheme(
     MusicTheme(seedColor = accentSeed, isDark = isDark) {
         val colors = defaultGlassColors(isDark, MaterialTheme.colorScheme.primary)
         CompositionLocalProvider(LocalGlassColors provides colors) {
-            val background = if (serverBackground != null) {
-                // The source's own page colour wins over cover extraction; it is only moved along its
-                // own hue as far as the theme's text colour needs to stay readable.
-                remember(serverBase, serverBackground, isDark) {
-                    val page = serverBackground
-                    val base = serverBase ?: page
-                    CoverBackground(
-                        color = page,
-                        endColor = page,
-                        // The hero area keeps the published colour; the page below runs to its darker form.
-                        brush = Brush.verticalGradient(listOf(base, page)),
-                        seedColor = page,
-                    )
-                }
-            } else rememberCoverBackground(
+            val background = rememberCoverBackground(
                 coverUrl = coverUrl,
                 getCachedColor = artwork::getCachedColor,
                 getOrExtractColor = artwork::getOrExtractColor,
@@ -383,24 +342,6 @@ private fun ArtistUnavailableState(
     }
 }
 
-/** Parses a source-published six-digit colour; anything else leaves the page on its cover colour. */
-internal fun artistServerBackground(rgb: String?): Color? {
-    val value = rgb?.trim()?.takeIf { it.length == 6 } ?: return null
-    val packed = value.toIntOrNull(16) ?: return null
-    return Color(packed or 0xFF000000.toInt())
-}
-
-/**
- * The page colour under a hero: the client keeps very dark colours as they are and otherwise takes
- * 60% of their brightness, which is what makes the scrolled page read one shade darker than the hero.
- */
-internal fun artistPageBackground(base: Color): Color {
-    if (base.luminance() <= 0.1f) return base
-    // sRGB channels are non-linear: a 0.78 scale lands near 0.6 of the linear luminance.
-    val scale = 0.78f
-    return Color(base.red * scale, base.green * scale, base.blue * scale, 1f)
-}
-
 // ─── Artist Hero ─────────────────────────────────────────────────────────────
 
 @Composable
@@ -443,12 +384,6 @@ internal fun ArtistDetailHeader(
     landscape: Boolean = false,
     canFollow: Boolean = true,
     artistLogo: AppleArtistLogo? = null,
-    /** Print-sized header art; the phone sheet keeps using the square cover. */
-    heroArtwork: String = "",
-    /** The artist's moving portrait, when the source publishes one. */
-    motion: SourceArtistMotion? = null,
-    /** The page colour behind the hero, so the hero's reflection can fade into it. */
-    heroBackground: Color = Color.Black,
     titleModifier: Modifier = Modifier,
 ) {
     val colors = LocalGlassColors.current
@@ -456,10 +391,18 @@ internal fun ArtistDetailHeader(
 
     ArtistHeroLayout(
         landscape = landscape,
-        stillUrl = heroArtwork.ifBlank { cover },
-        avatarUrl = heroArtwork.ifBlank { cover },
-        motion = motion,
-        background = heroBackground,
+        image = { imageModifier ->
+            if (landscape) {
+                AsyncImage(
+                    model = cover,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = imageModifier,
+                )
+            } else {
+                Spacer(imageModifier.fillMaxWidth().aspectRatio(1f))
+            }
+        },
         information = { heroWidth ->
             val availableWidth = heroWidth - DetailPageHorizontalPadding * 2
             val logo = artistLogo?.takeIf { it.width > 0 && it.height > 0 && availableWidth > 0.dp }
@@ -719,27 +662,46 @@ fun AlbumCardShimmer(artworkSize: Dp = 116.dp) {
 
 // ─── Header Shimmer ───────────────────────────────────────────────────────────
 
-// ─── Header Shimmer ───────────────────────────────────────────────────────────
-
 @Composable
 fun ArtistHeaderShimmer(landscape: Boolean = false, titleModifier: Modifier = Modifier) {
     ShimmerHost {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val heroHeight = if (landscape) maxWidth * ArtistWideHeroRatio else maxWidth
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Spacer(
-                    Modifier.fillMaxWidth().height(heroHeight)
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f)),
+        ArtistHeroLayout(
+            landscape = landscape,
+            image = { imageModifier ->
+                Box(
+                    imageModifier
+                        .then(if (landscape) Modifier else Modifier.fillMaxWidth().aspectRatio(1f))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f))
                 )
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            },
+            information = {
+                Column(
+                    Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                     TextPlaceholder(
                         Modifier.padding(top = if (landscape) 8.dp else 12.dp)
-                            .then(titleModifier).width(180.dp)
-                            .height(if (landscape) 22.dp else 22.dp),
+                            .then(titleModifier)
+                            .width(180.dp)
+                            .height(
+                                if (landscape)
+                                    with(LocalDensity.current) {
+                                        36.sp.toDp()
+                                    }
+                                else 22.dp
+                            ),
                         verticalPadding = if (landscape) 0.dp else 4.dp,
                     )
                     TextPlaceholder(
-                        Modifier.padding(top = 4.dp).width(120.dp).height(16.dp),
+                        Modifier.padding(top = 4.dp)
+                            .width(120.dp)
+                            .height(
+                                if (landscape)
+                                    with(LocalDensity.current) {
+                                        IosTypography.subheadline.lineHeight.toDp()
+                                    }
+                                else 16.dp
+                            ),
                         verticalPadding = if (landscape) 0.dp else 4.dp,
                     )
                     Row(
@@ -749,111 +711,55 @@ fun ArtistHeaderShimmer(landscape: Boolean = false, titleModifier: Modifier = Mo
                     ) {
                         (if (landscape) listOf(48.dp, 72.dp, 48.dp) else listOf(44.dp, 68.dp, 44.dp)).forEach { size ->
                             Spacer(
-                                Modifier.size(size).clip(Capsule())
-                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                                Modifier.size(size)
+                                    .clip(Capsule())
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
                             )
                         }
                     }
                 }
-            }
-        }
+            },
+        )
     }
 }
 
 @Composable
 private fun ArtistHeroLayout(
     landscape: Boolean,
-    stillUrl: String,
-    avatarUrl: String,
-    motion: SourceArtistMotion?,
-    background: Color,
+    image: @Composable (Modifier) -> Unit,
     information: @Composable (Dp) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val heroWidth = maxWidth
-        val avatarSize = if (landscape) minOf(heroWidth * 0.18f, 192.dp) else minOf(heroWidth * 0.42f, 220.dp)
-        if (landscape && motion != null) {
-            // Only artists that publish a moving hero get the wide banner; the rest keep the ring.
-            Column(
-                Modifier.fillMaxWidth().padding(top = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                // The client paints the hero with the clip's own still frame, not the artist portrait.
-                val wideStill = motion?.widePreviewUrl?.takeIf(String::isNotBlank) ?: stillUrl
-                Box(Modifier.fillMaxWidth().height(heroWidth * ArtistWideHeroRatio).clipToBounds()) {
-                    AsyncImage(
-                        model = wideStill,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.matchParentSize(),
-                    )
-                    MotionArtwork(motion?.wideUrl, Modifier.matchParentSize())
-                    // No ring here: the client only frames a circle when the artist has no video hero.
-                    ArtistHeroBottomFade(
-                        background = background,
-                        height = heroWidth * ArtistWideHeroRatio * ArtistHeroFadeRatio,
-                        modifier = Modifier.align(Alignment.BottomStart),
-                    )
-                }
-                Box(Modifier.fillMaxWidth()) { information(heroWidth) }
-            }
-        } else if (landscape) {
+        val avatarSize = minOf(heroWidth * 0.20f, 200.dp)
+        if (landscape) {
             Column(
                 Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                ArtistCircleAvatar(avatarUrl, avatarSize)
+                image(
+                    Modifier.size(avatarSize)
+                        .dropShadow(
+                            shape = CircleShape,
+                            shadow = Shadow(
+                                radius = 18.dp,
+                                color = Color.Black.copy(alpha = 0.18f),
+                                offset = DpOffset(0.dp, 12.dp),
+                            ),
+                        )
+                        .clip(CircleShape)
+                )
                 Spacer(Modifier.height(24.dp))
                 information(heroWidth)
             }
         } else {
-            // The page draws the portrait cover behind this block; the title/actions overlap its bottom.
-            Box(Modifier.fillMaxWidth()) {
-                Spacer(Modifier.fillMaxWidth().height(heroWidth))
-                Box(Modifier.fillMaxWidth().padding(top = (heroWidth - 64.dp).coerceAtLeast(0.dp))) {
-                    information(heroWidth)
-                }
+            image(Modifier)
+            Box(Modifier.fillMaxWidth().padding(top = (heroWidth - 64.dp).coerceAtLeast(0.dp))) {
+                information(heroWidth)
             }
         }
     }
 }
-
-/** The artist portrait inside a thin ring; a moving artist plays the square clip there. */
-@Composable
-private fun ArtistCircleAvatar(
-    url: String,
-    size: Dp,
-    motionUrl: String? = null,
-    modifier: Modifier = Modifier,
-) {
-    // The client frames the portrait with the circle alone: no stroke, no plate.
-    Box(modifier.size(size).clip(CircleShape)) {
-        AsyncImage(
-            model = url,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.matchParentSize(),
-        )
-        MotionArtwork(motionUrl, Modifier.matchParentSize())
-    }
-}
-
-/** The hero's bottom edge fades straight into the page colour. */
-@Composable
-private fun ArtistHeroBottomFade(background: Color, height: Dp, modifier: Modifier = Modifier) {
-    if (height <= 0.dp) return
-    Box(
-        modifier.fillMaxWidth().height(height).background(
-            Brush.verticalGradient(
-                0f to Color.Transparent,
-                0.45f to background.copy(alpha = 0.55f),
-                1f to background,
-            ),
-        ),
-    )
-}
-
-
 
 @Composable
 internal fun ArtistFeaturedAlbumInformation(title: String, trackCount: Int, releaseDate: String? = null, landscape: Boolean) {
@@ -971,8 +877,7 @@ internal fun ArtistPopularSongs(
 fun SectionTitle(
     title: String,
     onClick: (() -> Unit)? = null,
-    // A shelf without a chevron used to leave only 4dp between its title and its cards.
-    bottomPadding: Dp = 12.dp,
+    bottomPadding: Dp = if (onClick != null) 12.dp else 4.dp,
     landscape: Boolean = false,
     topPadding: Dp = 20.dp,
 ) {

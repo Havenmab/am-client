@@ -731,8 +731,7 @@ private fun SourceArtistDetail(
     val onAllAlbums = { navigateSourceArtistWorks(nav, ref, ArtistShelfKind.ALBUMS) }
     val route = Screen.SourceContent.route + "/" + Uri.encode(ref.providerId) + "/artist/" +
         Uri.encode(ref.artistId)
-    ArtistDetailTheme(route = route, coverUrl = state.artworkUrl,
-        backgroundRgb = artist?.backgroundRgb) { background ->
+    ArtistDetailTheme(route = route, coverUrl = state.artworkUrl) { background ->
         val accent = remember(background) { ColorExtractionUtils.detailAccentColor(
             background.seedColor ?: Color.Gray, background.color, background.endColor) }
         // The shelf the source published is the newest release by definition; the catalogue page is the
@@ -784,11 +783,9 @@ private fun SourceArtistDetail(
             }
         }
         val showHeaderShimmer = state.detail == null && state.loading
-        // The phone sheet draws that same art full bleed, so it uses the print-sized address too.
-        val sheetCover = artist?.heroArtworkUrl?.takeIf(String::isNotBlank) ?: state.artworkUrl
         ArtistDetailPageLayout(title = state.title, background = background, scrollState = scroll,
-            coverUrl = sheetCover.takeUnless { showHeaderShimmer }.orEmpty(),
-            mode = mode, motion = artist?.motion, onBack = nav::navigateUp,
+            coverUrl = state.artworkUrl.takeUnless { showHeaderShimmer }.orEmpty(),
+            mode = mode, onBack = nav::navigateUp,
             header = { titleModifier ->
                 if (showHeaderShimmer) ArtistHeaderShimmer(wide, titleModifier) else ArtistDetailHeader(
                     name = state.title, subtitle = subtitle, cover = state.artworkUrl, accent = accent,
@@ -799,9 +796,6 @@ private fun SourceArtistDetail(
                     onFollowClick = onFollow,
                     landscape = wide, canFollow = canFollow,
                     artistLogo = state.artistLogo.takeIf { artist?.ref == ref },
-                    heroArtwork = artist?.heroArtworkUrl.orEmpty(),
-                    motion = artist?.motion,
-                    heroBackground = background.color,
                     titleModifier = titleModifier)
             },
             body = {

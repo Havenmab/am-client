@@ -9,7 +9,6 @@ import com.ljyh.mei.source.api.SourceAlbum
 import com.ljyh.mei.source.api.SourceAlbumInfo
 import com.ljyh.mei.source.api.SourceArtist
 import com.ljyh.mei.source.api.SourceArtistInfo
-import com.ljyh.mei.source.api.SourceArtistMotion
 import com.ljyh.mei.source.api.SourceItem
 import com.ljyh.mei.source.api.SourcePlaylist
 import com.ljyh.mei.source.api.Track
@@ -62,8 +61,6 @@ class AppleMusicMapper @Inject constructor() {
             artists = artists(resource, attributes.text("artistName")),
             trackCount = attributes.integerNumber("trackCount") ?: resource.relationshipTotal("tracks") ?: 0,
             description = attributes.child("editorialNotes").text("standard"),
-            // amp-api publishes both notes; the short one is what the client captions a shelf card with.
-            summary = attributes.child("editorialNotes").text("short"),
             publishedAtMs = releaseDateEpochMs(attributes.text("releaseDate")),
             motion = attributes.motionArtwork(),
         )
@@ -75,57 +72,16 @@ class AppleMusicMapper @Inject constructor() {
         val id = resource.contentId() ?: return null
         val attributes = resource.child("attributes")
         val name = attributes.text("name")?.takeIf(String::isNotBlank) ?: return null
-        val artwork = attributes.child("artwork")
-        val motion = artistMotion(attributes)
         return SourceArtistInfo(
             ref = ArtistRef(ProviderIds.APPLE_MUSIC, id),
             name = name,
-            artworkUrl = attributes.artworkUrl(),
+            // An artist's page draws this portrait full bleed and in a 200 dp circle, so the address is
+            // asked at print size; Coil still rewrites it down for the small rows that share the model.
+            artworkUrl = attributes.artworkUrl(ARTIST_ARTWORK_EDGE),
             description = attributes.child("editorialNotes").text("standard"),
             albumCount = resource.relationshipTotal("albums"),
-            // The header draws the portrait at print size, so it uses the hero art rather than the
-            // thumbnail-sized artwork address the rest of the page shares.
-            heroArtworkUrl = artistHeroArtwork(attributes).ifBlank { attributes.artworkUrl(HERO_ARTWORK_EDGE) },
-            // A moving hero states the page's colour in its own preview frame; the still artwork's
-            // colour is what the page keeps underneath it.
-            backgroundRgb = motion?.wideBgColor ?: motion?.squareBgColor ?: hexColor(artwork.text("bgColor")),
-            artworkBackgroundRgb = hexColor(artwork.text("bgColor")),
-            textColorRgb = hexColor(artwork.text("textColor1")),
-            motion = motion,
         )
     }
-
-    /** The client's artist header art, when the resource publishes one. */
-    private fun artistHeroArtwork(attributes: JsonObject?): String {
-        val content = attributes.child("hero").children("content").firstOrNull()
-        return artworkTemplate(content.child("artwork").text("url"), HERO_ARTWORK_EDGE)
-    }
-
-    /**
-     * The moving portrait of an artist: a square HLS clip plus the still frame shown until it renders.
-     * Most artists publish only a still, so an absent clip is the normal case.
-     */
-    private fun artistMotion(attributes: JsonObject?): SourceArtistMotion? {
-        val editorial = attributes.child("editorialVideo")
-        val square = editorial.child("motionArtistSquare1x1")
-        val wide = editorial.child("motionArtistFullscreen16x9") ?: editorial.child("motionArtistWide16x9")
-        val squareVideo = square.text("video")?.takeIf { it.startsWith("https://") }
-        val wideVideo = wide.text("video")?.takeIf { it.startsWith("https://") }
-        if (squareVideo == null && wideVideo == null) return null
-        val squareFrame = square.child("previewFrame")
-        val wideFrame = wide.child("previewFrame")
-        return SourceArtistMotion(
-            squareUrl = squareVideo,
-            squarePreviewUrl = artworkTemplate(squareFrame.text("url"), HERO_ARTWORK_EDGE),
-            squareBgColor = hexColor(squareFrame.text("bgColor")),
-            wideUrl = wideVideo,
-            wideBgColor = hexColor(wideFrame.text("bgColor")),
-            widePreviewUrl = artworkTemplate(wideFrame.text("url"), HERO_ARTWORK_EDGE),
-        )
-    }
-
-    private fun hexColor(value: String?): String? =
-        value?.takeIf { HEX_COLOR.matches(it) }?.lowercase(java.util.Locale.ROOT)
 
     fun artists(resources: List<JsonObject>): List<SourceArtistInfo> = resources.mapNotNull(::artist)
 
@@ -185,8 +141,7 @@ class AppleMusicMapper @Inject constructor() {
     private companion object {
         const val EXPLICIT = "explicit"
         const val MUSIC_VIDEO_TYPE = "music-videos"
-        /** Artist hero art is print sized (1600+ px on the long edge); 1200 covers a 2x header. */
-        const val HERO_ARTWORK_EDGE = 1200
-        val HEX_COLOR = Regex("[0-9a-fA-F]{6}")
+        /** Artist artwork templates run 1600–7000 px; 1200 covers a 2x full-width portrait. */
+        const val ARTIST_ARTWORK_EDGE = 1200
     }
 }

@@ -55,8 +55,6 @@ data class SourceAlbumInfo(
     val publishedAtMs: Long? = null,
     val supportsComments: Boolean = false,
     val motion: SourceMotionArtwork? = null,
-    /** The one-line editorial summary; the client captions a featured album with it. */
-    val summary: String? = null,
 )
 
 data class SourceArtistInfo(
@@ -72,34 +70,9 @@ data class SourceArtistInfo(
     val expertise: List<SourceArtistExpertise> = emptyList(),
     val translatedNames: List<String> = emptyList(),
     val aliases: List<String> = emptyList(),
-    /** The artwork the client shows in its header, at print size rather than thumbnail size. */
-    val heroArtworkUrl: String = "",
-    /** The colour the source publishes for this artist's page, as six hex digits. */
-    val backgroundRgb: String? = null,
-    /** The colour of the still artwork, which the page keeps underneath a moving hero. */
-    val artworkBackgroundRgb: String? = null,
-    /** The source's recommended text colour over that background, most prominent first. */
-    val textColorRgb: String? = null,
-    /** Present only for artists that publish a moving portrait. */
-    val motion: SourceArtistMotion? = null,
 )
 
 data class SourceArtistExpertise(val name: String, val count: Int? = null)
-
-/**
- * The moving portrait some artists publish: a looping square clip the page shows in the artist's
- * circle. A still preview frame covers the clip's first frame.
- */
-data class SourceArtistMotion(
-    val squareUrl: String? = null,
-    val squarePreviewUrl: String? = null,
-    val squareBgColor: String? = null,
-    /** The 16:9 clip the tablet hero fills the width with. */
-    val wideUrl: String? = null,
-    val wideBgColor: String? = null,
-    /** The wide clip's still frame; the client paints the hero with it before the video starts. */
-    val widePreviewUrl: String? = null,
-)
 
 sealed interface SourceItem {
     val ref: ContentRef

@@ -190,9 +190,9 @@ class AppleMusicCatalogApi @Inject constructor(
     suspend fun artist(ref: ArtistRef): SourceArtistInfo {
         val id = catalogArtistId(ref)
         val storefront = http.storefront()
-        // The hero art and the moving portrait are extends, not relationships: `hero` adds the
-        // print-sized header art, `editorialVideo` adds the square HLS clip some artists publish.
-        val body = http.get("/v1/catalog/$storefront/artists/$id", mapOf("extend" to "hero,editorialVideo"))
+        // No relationship is worth its ~80 KiB here: the artist page asks for shelves separately, and
+        // amp-api never publishes a relationship total for a relationship to count rows by.
+        val body = http.get("/v1/catalog/$storefront/artists/$id")
         // The ref stays the one that was asked for: a library row opens under its own key.
         return mapper.artist(single(body))?.copy(ref = ref) ?: throw unmappable("artist")
     }

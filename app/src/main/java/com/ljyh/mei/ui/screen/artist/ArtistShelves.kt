@@ -200,7 +200,7 @@ private fun ArtistCoverCard(
             modifier = Modifier.size(width).clip(ArtistShelfShape).homeArtworkBorder(ArtistShelfShape)
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         FixedCardCaption(title = title, subtitle = subtitle)
     }
 }
@@ -253,7 +253,7 @@ internal fun ArtistEssentialShelf(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                (album.summary ?: album.description)?.takeIf(String::isNotBlank)?.let { note ->
+                album.description?.takeIf(String::isNotBlank)?.let { note ->
                     Spacer(Modifier.height(3.dp))
                     Text(
                         text = note,
@@ -355,7 +355,7 @@ internal fun ArtistSimilarShelf(
                     modifier = Modifier.size(cardWidth).clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
                     text = similar.name,
                     style = IosTypography.body.copy(fontSize = 13.sp),
@@ -412,7 +412,7 @@ internal fun ArtistLatestReleaseCard(album: SourceAlbumInfo, paneWidth: Dp, onOp
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            (album.summary ?: album.description)?.takeIf(String::isNotBlank)?.let { note ->
+            album.description?.takeIf(String::isNotBlank)?.let { note ->
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = note,
