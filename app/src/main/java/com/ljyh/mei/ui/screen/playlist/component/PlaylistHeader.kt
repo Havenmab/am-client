@@ -194,7 +194,6 @@ fun PlaylistHeader(
                 isLoading = isLoading,
                 motionUrl = motionUrl,
                 tallMotion = tallMotion,
-                motionPreviewUrl = motionPreviewUrl,
             )
         }
         val information: @Composable (Boolean) -> Unit = { showTitle ->

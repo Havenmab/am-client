@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.foundation.Image
 import androidx.compose.ui.draw.alpha
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import coil3.compose.AsyncImage
 import com.ljyh.mei.ui.component.MotionArtwork
@@ -174,9 +175,6 @@ fun AppleMusicPlayer(
     val playerMotion by stateContainer.playerConnection.service.currentMotionArtwork.collectAsStateWithLifecycle()
     val tallMotionWallpaper = configuration.orientation != Configuration.ORIENTATION_LANDSCAPE &&
         !rememberDeviceInfo().isTablet && playerMotion?.tallUrl != null && page == AppleMusicPlayerPage.Artwork
-    val motionBackground = remember(playerMotion) {
-        playerMotion?.tallBgColor?.let { Color(android.graphics.Color.parseColor("#$it")) }
-    }
     val showQueue = page == AppleMusicPlayerPage.Queue
     val showDetail = page != AppleMusicPlayerPage.Artwork
     var lastDetailPage by rememberSaveable { mutableStateOf(AppleMusicPlayerPage.Lyrics) }
@@ -456,44 +454,53 @@ fun AppleMusicPlayer(
                 }
             },
             backgroundContent = {
-                // Only while the player is on screen: a hidden full-screen video layer would sit in the
-                // pointer path of everything behind the sheet.
-                if (tallMotionWallpaper && sheetContentVisible) {
-                    val pageColor = motionBackground ?: Color.Black
-                    Box(Modifier.fillMaxSize().background(pageColor)) {
-                        val still = playerMotion?.tallPreviewUrl ?: coverUrl?.appleArtworkEdge(1600)
-                        still?.let { url ->
-                            AsyncImage(
-                                model = url,
-                                contentDescription = null,
-                                contentScale = ContentScale.FillWidth,
-                                alignment = Alignment.TopCenter,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                        // The still cover stays underneath until the first frame of the clip is drawn.
-                        MotionArtwork(playerMotion?.tallUrl, Modifier.fillMaxSize(), alignTop = true)
-                        // The lower part dissolves into the page colour, where the title and controls sit.
+                Box(Modifier.fillMaxSize()) {
+                    FluidBackground(
+                        imageUrl = coverUrl,
+                        trackRef = mediaMetadata?.trackRef,
+                        beatMeter = stateContainer.playerConnection.service.beatMeter,
+                        isPlaying = isPlaying,
+                        alpha = 1f,
+                        backdrop = playerBackgroundBackdrop,
+                        behindLyrics = showLyrics,
+                    )
+                    // Only while the player is on screen: a hidden full-screen video layer would sit in the
+                    // pointer path of everything behind the sheet.
+                    if (tallMotionWallpaper && sheetContentVisible) {
                         Box(
-                            Modifier.fillMaxSize().background(
-                                Brush.verticalGradient(
-                                    0f to Color.Transparent,
-                                    0.5f to Color.Transparent,
-                                    0.85f to pageColor,
-                                    1f to pageColor,
+                            Modifier.fillMaxSize().graphicsLayer {
+                                // The clip is drawn into its own layer so the bottom of it can be erased.
+                                compositingStrategy = CompositingStrategy.Offscreen
+                            }
+                        ) {
+                            val still = playerMotion?.tallPreviewUrl ?: coverUrl?.appleArtworkEdge(1600)
+                            still?.let { url ->
+                                AsyncImage(
+                                    model = url,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.FillWidth,
+                                    alignment = Alignment.TopCenter,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                            // The still cover stays underneath until the first frame of the clip is drawn.
+                            MotionArtwork(playerMotion?.tallUrl, Modifier.fillMaxSize(), alignTop = true)
+                            // The lower part is erased, so the player's own background shows where the
+                            // title and controls sit.
+                            Box(
+                                Modifier.fillMaxSize().background(
+                                    Brush.verticalGradient(
+                                        0f to Color.Black,
+                                        0.5f to Color.Black,
+                                        0.9f to Color.Transparent,
+                                        1f to Color.Transparent,
+                                    ),
+                                    blendMode = BlendMode.DstIn,
                                 )
                             )
-                        )
+                        }
                     }
-                } else FluidBackground(
-                    imageUrl = coverUrl,
-                    trackRef = mediaMetadata?.trackRef,
-                    beatMeter = stateContainer.playerConnection.service.beatMeter,
-                    isPlaying = isPlaying,
-                    alpha = 1f,
-                    backdrop = playerBackgroundBackdrop,
-                    behindLyrics = showLyrics,
-                )
+                }
             },
             collapsedContent = { gestures ->
                 MiniPlayer(
