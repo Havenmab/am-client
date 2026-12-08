@@ -456,6 +456,7 @@ fun PlaylistHeader(
                     background = motionBackground!!,
                     title = title,
                     creator = creator,
+                    onCreatorClick = onCreatorClick,
                     metadata = metadataText,
                     coverWidth = maxWidth,
                     bleed = heroBleed,
@@ -561,6 +562,8 @@ private fun MotionHeroCover(
     background: Color,
     title: String,
     creator: String,
+    /** Opens the artist page from the hero's caption, like the card header does. */
+    onCreatorClick: (() -> Unit)? = null,
     metadata: String,
     coverWidth: Dp,
     /** Extra width to add on each side so the frame reaches the screen's edges. */
@@ -706,6 +709,11 @@ private fun MotionHeroCover(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
+                    modifier = Modifier.then(
+                        if (onCreatorClick != null) Modifier.clickable(
+                            interactionSource = null, indication = null, onClick = onCreatorClick,
+                        ) else Modifier,
+                    ),
                 )
             }
             if (metadata.isNotBlank()) {

@@ -40,6 +40,7 @@ import com.ljyh.mei.ui.component.utils.rememberDeviceInfo
 import com.ljyh.mei.ui.component.playlist.AddToPlaylistSheet
 import com.ljyh.mei.ui.component.playlist.CreatePlaylistSheet
 import com.ljyh.mei.ui.component.playlist.rememberFavoriteTrackIds
+import com.ljyh.mei.ui.component.sheet.MeiloXBottomSheet
 import com.ljyh.mei.ui.component.sheet.rememberMeiloXSheetDismissal
 import com.ljyh.mei.ui.component.item.TrackMenuAnchorState
 import com.ljyh.mei.ui.component.item.rememberTrackMenuAnchorState
@@ -48,6 +49,8 @@ import com.ljyh.mei.ui.component.item.LandscapeMediaRow
 import com.ljyh.mei.utils.color.ColorExtractionUtils
 import io.github.neoruaa.glasmio.core.IosTypography
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
@@ -654,16 +657,35 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
             },
         )
         if (ref is AlbumRef && notesExpanded) {
-            GlasmioAlertDialog(
-                visible = true,
-                onDismissRequest = { notesExpanded = false },
+            // A scrollable Glasmio sheet: the note is far longer than a dialog could show at once, and
+            // dragging inside it must scroll the text instead of moving the panel.
+            val notesDismissal = rememberMeiloXSheetDismissal({ notesExpanded = false })
+            MeiloXBottomSheet(
+                onDismissRequest = notesDismissal::onDismissed,
+                sheetState = notesDismissal.state,
                 title = state.title,
-                message = albumNotes.orEmpty(),
-                buttons = listOf(
-                    GlasmioAlertButtonSpec(stringResource(R.string.album_notes_less),
-                        { notesExpanded = false }, GlasmioAlertButtonRole.Cancel),
-                ),
-            )
+                topBar = {
+                    GlasmioSheetTopToolbar(
+                        title = state.title,
+                        actions = {
+                            GlasmioSheetToolbarButton(onClick = { notesDismissal.requestDismiss() }) {
+                                Text(stringResource(R.string.album_notes_less), style = IosTypography.subheadline)
+                            }
+                        },
+                    )
+                },
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                ) {
+                    Text(
+                        text = albumNotes.orEmpty(),
+                        style = IosTypography.body,
+                        color = LocalGlassColors.current.content,
+                    )
+                }
+            }
         }
         if (ref is PlaylistRef) {
             GlasmioAlertDialog(

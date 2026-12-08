@@ -139,9 +139,8 @@ class AppleMusicCatalogApi @Inject constructor(
      * Its offset paging is unreliable, so the whole shelf is read in one page.
      */
     suspend fun albumVersions(ref: AlbumRef): List<SourceAlbumInfo> {
-        val id = resourceId(ref)
-        // A library row edits under its own key, which the catalog view does not address.
-        if (isAppleLibraryKey(id)) return emptyList()
+        // A library row is keyed by its own id; its catalog twin carries the view the page needs.
+        val id = catalogAlbumId(resourceId(ref)) ?: return emptyList()
         val storefront = http.storefront()
         val body = try {
             http.get("/v1/catalog/$storefront/albums/$id", mapOf(
@@ -182,6 +181,10 @@ class AppleMusicCatalogApi @Inject constructor(
         return libraryRow("/v1/me/library/artists/$id").appleCatalogId()
             ?: throw SourceException(SourceErrorCode.NOT_FOUND)
     }
+
+    /** The catalog id an album page is read under; a library row answers its own twin. */
+    private suspend fun catalogAlbumId(id: String): String? =
+        if (isAppleLibraryKey(id)) libraryRow("/v1/me/library/albums/$id").appleCatalogId() else id
 
     private suspend fun catalogAlbum(id: String): JsonObject {
         val storefront = http.storefront()
@@ -277,9 +280,8 @@ class AppleMusicCatalogApi @Inject constructor(
      * related albums. One request covers all four; a storefront without a shelf simply omits the view.
      */
     suspend fun albumShelves(ref: AlbumRef): List<SourceAlbumShelf> {
-        val id = resourceId(ref)
-        // A library row is not addressed by the catalog view paths.
-        if (isAppleLibraryKey(id)) return emptyList()
+        // Same as the versions shelf: a library row resolves to its catalog twin first.
+        val id = catalogAlbumId(resourceId(ref)) ?: return emptyList()
         val storefront = http.storefront()
         val params = buildMap {
             put("views", ALBUM_SHELF_VIEWS.joinToString(",") { it.second })
