@@ -821,6 +821,9 @@ private fun SourceArtistDetail(
                 } else {
                     latestAlbum?.let { album ->
                         item(key = "artist-latest") {
+                            SectionTitle(stringResource(R.string.artist_latest_release),
+                                onClick = { navigateSourceContent(nav, album.ref) },
+                                topPadding = ArtistShelfSectionSpacing)
                             SourceArtistFeaturedAlbum(album, provider, state.accountRevision, viewModel,
                                 ArtistPhoneFeaturedArtworkHeight, landscape = false,
                                 onOpen = { navigateSourceContent(nav, album.ref) })
