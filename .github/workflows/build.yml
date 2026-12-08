@@ -87,4 +87,5 @@ jobs:
           gh release view ci-latest >/dev/null 2>&1 \
             || gh release create ci-latest --title "CI latest debug APK" \
                  --notes "Rolling debug builds; the newest APK from ci-latest." --prerelease
-          gh release upload ci-latest app/build/outputs/apk/debug/app-debug.apk#am-client-debug.apk --clobber
+          cp app/build/outputs/apk/debug/app-debug.apk /tmp/am-client-debug.apk
+          gh release upload ci-latest /tmp/am-client-debug.apk --clobber

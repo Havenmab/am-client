@@ -110,7 +110,7 @@ print(next((a["id"] for a in json.load(sys.stdin).get("artifacts", []) if a["nam
     asset=$(api "$API/releases/tags/ci-latest" | python3 -c '
 import json, sys
 d = json.load(sys.stdin)
-print(next((a["id"] for a in d.get("assets", []) if a["name"].startswith("am-client-debug")), ""))')
+print(next((a["id"] for a in d.get("assets", []) if a["name"].startswith("am-client-debug") or a["name"] == "app-debug.apk"), ""))')
     [ -n "$asset" ] || die "ci-latest 发布里也没有 $3 资产"
     curl -sS -L -H "Authorization: Bearer $TOKEN" -H "Accept: application/octet-stream" "$API/releases/assets/$asset" -o "$tmp/apk.zip" || die "下载发布资产失败"
     apk="$tmp/apk.zip"
