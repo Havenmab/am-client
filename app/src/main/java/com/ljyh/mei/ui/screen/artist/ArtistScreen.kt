@@ -788,14 +788,7 @@ private fun ArtistHeroLayout(
                         modifier = Modifier.matchParentSize(),
                     )
                     MotionArtwork(motion?.wideUrl, Modifier.matchParentSize())
-                    // The circle is a window onto the same shoot: it plays the square clip, and its still
-                    // frame is that clip's preview, not the artist portrait the hero art happens to be.
-                    ArtistCircleAvatar(
-                        url = motion?.squarePreviewUrl?.takeIf(String::isNotBlank) ?: avatarUrl,
-                        size = avatarSize,
-                        motionUrl = motion?.squareUrl,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
+                    // No ring here: the client only frames a circle when the artist has no video hero.
                     ArtistHeroBottomFade(
                         background = background,
                         height = heroWidth * ArtistWideHeroRatio * ArtistHeroFadeRatio,
