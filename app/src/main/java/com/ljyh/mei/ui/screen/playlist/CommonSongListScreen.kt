@@ -465,9 +465,9 @@ internal fun SongListDetailPage(
     heroTitleBelowCover: Boolean = true,
     actionSearch: GlasmioHeaderSearchState? = null,
     actions: @Composable () -> List<GlasmioHeaderAction>,
-    content: LazyListScope.() -> Unit,
     /** Items that belong under the header but above the first track, such as an album's note. */
     aboveTracks: (LazyListScope.() -> Unit)? = null,
+    content: LazyListScope.() -> Unit,
 ) {
     val titlePosition = if (heroTitleBelowCover && hero != null) {
         remember(listState, splitHeader) { MeiloXDetailTitlePosition() }
