@@ -377,6 +377,15 @@ interface AppleMusicSession {
 
 官方播放器把动效层做成 `view_motion_container`（这里保留逆向记录，供以后想再贴近官方时参考）：3:4 框顶对齐、宽=屏宽，框下垫一条 `motion_barrier`（`player_motion_barrier_margin = -150dp`）驱动的镜像层 `motion_blur`（`scaleY=-1`）+ `motion_color_gradient_overlay`（`#59000000`），有视频时播放器底色为纯黑。我们的 `AppleMusicPlayer` 用「3:4 框 + 镜像模糊（静态帧，`graphicsLayer{scaleY=-1}` + `Modifier.blur`，区域从框底一直铺到 sheet 底，对应官方 `motion_blur` 从 -150dp barrier 到 parent 底）+ 从框底透明→35% 黑→纯黑的渐变 + 纯黑底」近似实现；圆角 progress 联动（`(collapsed-expanded)*progress+expanded`）与平板版式未实现。
 
+### 7.17 页面快照与内存（2026-12-08）
+
+- **专辑详情页的快照读不回来**：详情页头部那一栏原来固定按歌单栏（`SourceFeedLayout.PLAYLISTS`）写入，而 `SourceContentParser.feed` 读回时会按布局校验条目类型（PLAYLISTS 栏只收歌单条目），专辑条目被判为无效数据，于是专辑详情页的快照每次都"写入成功、读取失败"。现在 `cacheLibraryContent` 按条目类型选布局（专辑 `ALBUMS`、歌单 `PLAYLISTS`、其他 `GRID`）。
+- **快照大小上限 8 MiB → 2 MiB**，读取不再额外保留一份字节数组。
+- **动态封面播放器**（`MotionArtwork`、`SourceFeedMotionCover`）改用几秒的小缓冲（1.5 s / 4 s，默认是 50 s）并关闭音轨：装饰性视频不该占十几 MB 堆内存。
+- **日志查看**只读文件末尾 512 KB；分享时不再把每个日志文件整份读出来比较（曾因此 OOM）。
+- **`AppleMotionArtworkResolver` 不能把 null 放进 `ConcurrentHashMap`**：没有动态封面的歌曲占多数，之前每次切歌都在主线程抛 NPE 导致应用闪退；现在只有非空结果才写缓存。
+- 崩溃特征：堆上限约 288 MB，`OutOfMemoryError` 的触发点各不相同（ExoPlayer、日志页、协程、Compose 无障碍），根因都是内存而不是触发点本身。
+
 ## 8. 待定事项
 
 1. 项目负责人的实现放哪：**已定**——同一模块的 `source/apple/`，实现 `AppleMusicBackend`/
