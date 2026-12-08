@@ -149,12 +149,15 @@ internal fun ArtistSectionLabel(title: String, onClick: (() -> Unit)? = null, to
 }
 
 /** What an album card says under its cover: the release year, or the artist on a mixed shelf. */
-internal enum class ArtistAlbumCaption { YEAR, ARTIST }
+internal enum class ArtistAlbumCaption { YEAR, ARTIST, TRACKS }
 
+@Composable
 private fun albumCaption(album: SourceAlbumInfo, year: String, caption: ArtistAlbumCaption): String =
     when (caption) {
         ArtistAlbumCaption.YEAR -> year
         ArtistAlbumCaption.ARTIST -> album.artists.joinToString(" / ") { it.name }
+        // The client captions an "Other Versions" card with its track count.
+        ArtistAlbumCaption.TRACKS -> stringResource(R.string.playlist_song_count, album.trackCount)
     }
 
 private fun durationLabel(durationMs: Long): String {

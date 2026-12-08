@@ -585,7 +585,7 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                         SectionTitle(stringResource(R.string.album_other_versions),
                             landscape = detailPageMode.wide, topPadding = 28.dp)
                         ArtistAlbumShelf(versions, detailPageMode,
-                            caption = ArtistAlbumCaption.YEAR) { navigateSourceContent(nav, it.ref) }
+                            caption = ArtistAlbumCaption.TRACKS) { navigateSourceContent(nav, it.ref) }
                     }
                 }
                 if (ref is AlbumRef && query.isBlank()) {
