@@ -61,6 +61,8 @@ class AppleMusicMapper @Inject constructor() {
             artists = artists(resource, attributes.text("artistName")),
             trackCount = attributes.integerNumber("trackCount") ?: resource.relationshipTotal("tracks") ?: 0,
             description = attributes.child("editorialNotes").text("standard"),
+            // amp-api publishes both notes; the short one is what the client captions a shelf card with.
+            summary = attributes.child("editorialNotes").text("short"),
             publishedAtMs = releaseDateEpochMs(attributes.text("releaseDate")),
             motion = attributes.motionArtwork(),
         )
