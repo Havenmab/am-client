@@ -356,16 +356,20 @@ interface AppleMusicSession {
 
 | 项 | 官方值 | 我们的对应 |
 | --- | --- | --- |
-| 图片/视频框 | 3:4，通栏，顶到屏幕顶（under status bar） | `PlaylistHeader.MotionHeroCover`：`heroHeight = min(coverWidth*4/3, screenHeight*0.62)` |
+| 图片/视频框 | 3:4，通栏，顶到屏幕顶（under status bar）；**不按屏高截断** | `PlaylistHeader.MotionHeroCover`：`frameHeight = coverWidth * 4/3`，帧层 `clipToBounds()` |
 | 裁切 | 居中裁切 | `MotionArtwork(alignTop = false)`；静态帧 `ContentScale.Crop` |
 | 底部渐变 | `extend_color_gradient`，**固定 250dp**、贴底、透明→页面底色 | `HERO_BOTTOM_FADE = 250.dp` |
 | 顶部 scrim | `collection_header_uber_toolbar_gradient`，**120dp**，`#40000000`→透明 | `HERO_TOP_SCRIM = 120.dp` + `Color(0x40000000)` |
-| 文字块位置 | 从「1:1 结束线 + 15dp」开始（`header_non_uber_title_margin_top = 15dp`） | `textTop = coverWidth + 15.dp`（夹在框内） |
-| 标题 | `Title2Medium`：20sp、medium、`label_color`、无阴影 | 20sp / `FontWeight.Medium` / `colors.content` |
-| 艺人 | `Title3`：20sp、regular、`label_color` | 20sp / `FontWeight.Normal` |
-| 元信息行 | `Caption2Emphasized`：11sp、medium、上边距 **4dp** | 11sp / `Medium` / `padding(top = 4.dp)` |
+| 文字块位置 | 从「1:1 结束线 + 15dp」开始（`header_non_uber_title_margin_top = 15dp`） | `Column(padding(top = coverWidth + 15.dp))`，与帧层同级，块高由内容决定 |
+| 标题 | `Title2Medium`：20sp、medium、**白色**、无阴影 | 20sp / `FontWeight.Medium` / `HeroPrimaryText = Color.White` |
+| 艺人 | `Title3`：20sp、regular、白色 | 20sp / `FontWeight.Normal` / 白色 |
+| 元信息行 | `Caption2Emphasized`：11sp、medium、上边距 **4dp** | 11sp / `Medium` / `Color.White.copy(alpha = 0.85f)` |
 | 文字左右边距 | `default_padding = 16dp` | `HERO_TEXT_PADDING = 16.dp` |
-| 播放按钮 | 上下各 **16dp** | `HERO_ACTION_GAP = 16.dp`（下边距沿用页面既有值） |
+| 播放按钮 | 在帧内、紧跟元信息行，上下各 **16dp** | 动作行作为槽位传进 hero，`HERO_ACTION_GAP = 16.dp` |
+
+> 文字为什么是白色：7.0.3 截图里 hero 的标题/艺人/元信息是白字，而同一页下方的简介是深色字——即 hero 这一块**不走 `label_color`**。之前按 `label_color` 取主题色，在浅色主题下变成深字压在暗部封面上，不可读。
+
+播放器那块灰色圆角方块（封面卡底色）来自 `AppleMusicPlayer` 内容链上的 `.background(colorScheme.surfaceVariant)`：它在 `graphicsLayer{alpha=0}` 之外，单纯把内容透明度置 0 不会带走它，所以显示通栏动效时要把它换成 `Color.Transparent`（已修）；共享封面层的 `PlayerSheetArtworkOverlay` 在同一状态下 alpha 本来就是 0，不用改。
 
 官方播放器把动效层做成 `view_motion_container`：3:4 框顶对齐、宽=屏宽，框下垫一条 `motion_barrier`（`player_motion_barrier_margin = -150dp`）驱动的镜像层 `motion_blur`（`scaleY=-1`）+ `motion_color_gradient_overlay`（`#59000000`），有视频时播放器底色为纯黑。我们的 `AppleMusicPlayer` 用「3:4 框 + 150dp 镜像模糊（静态帧，`Modifier.blur`）+ 从框底到屏幕底的 35% 黑渐变 + 纯黑底」近似实现；圆角 progress 联动（`(collapsed-expanded)*progress+expanded`）与平板版式未实现。
 

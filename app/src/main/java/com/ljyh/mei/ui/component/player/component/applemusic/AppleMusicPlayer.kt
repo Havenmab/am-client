@@ -487,7 +487,12 @@ fun AppleMusicPlayer(
                         Box(Modifier.fillMaxSize().background(Color.Black)) {
                             val still = playerMotion?.tallPreviewUrl ?: coverUrl?.appleArtworkEdge(1600)
                             Column(Modifier.fillMaxSize()) {
-                                Box(Modifier.fillMaxWidth().aspectRatio(MOTION_FRAME_RATIO)) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(MOTION_FRAME_RATIO)
+                                        .clipToBounds()
+                                ) {
                                     still?.let { url ->
                                         AsyncImage(
                                             model = url,
@@ -964,7 +969,13 @@ fun AppleMusicPlayer(
                             }
                             else Modifier.clearAndSetSemantics { },
                         )
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        // The wallpaper replaces the card while it is shown. The background lives outside
+                        // the faded content (alpha below only fades the inner drawing), so it has to be
+                        // dropped here as well or it stays as a grey rounded square over the clip.
+                        .background(
+                            if (tallMotionWallpaper && sheetContentVisible) Color.Transparent
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        )
                         // The wallpaper behind the controls replaces the card while it is shown.
                         .then(if (tallMotionWallpaper) Modifier.alpha(0f) else Modifier)
                 ) { currentCoverUrl ->
