@@ -806,8 +806,6 @@ private fun SourceArtistDetail(
                                 album = album,
                                 tracks = tracks.map { it.toMediaMetadata() },
                                 favoriteIds = favoriteIds,
-                                currentId = currentId,
-                                playing = playing,
                                 onOpenAlbum = { navigateSourceContent(nav, album.ref) },
                                 onPlaySong = { index -> onPlay(tracks, index) },
                                 onMoreSong = { metadata, bounds ->

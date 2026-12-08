@@ -3,6 +3,8 @@ package com.ljyh.mei.ui.screen.artist
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -367,18 +369,17 @@ internal fun ArtistSimilarShelf(
     }
 }
 
-/** The "Latest Release" card of the regular page: cover beside its date, title and editorial note. */
+/**
+ * The "Latest Release" block of the regular page: cover beside its date, title and note. The client
+ * puts it straight on the page background, so no panel is drawn behind it.
+ */
 @Composable
 internal fun ArtistLatestReleaseCard(album: SourceAlbumInfo, paneWidth: Dp, onOpen: () -> Unit) {
     val colors = LocalGlassColors.current
-    val year = albumReleaseYear(album)
     val coverWidth = (paneWidth * 0.42f).coerceIn(88.dp, 168.dp)
     Row(
-        modifier = Modifier.width(paneWidth).clip(ContinuousRoundedRectangle(20.dp))
-            .background(colors.content.copy(alpha = 0.10f))
-            .border(ArtistShelfStrokeWidth, Color.White.copy(alpha = 0.15f), ContinuousRoundedRectangle(20.dp))
-            .clickable(interactionSource = null, indication = null, onClick = onOpen)
-            .padding(12.dp),
+        modifier = Modifier.width(paneWidth)
+            .clickable(interactionSource = null, indication = null, onClick = onOpen),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top,
     ) {
@@ -405,7 +406,7 @@ internal fun ArtistLatestReleaseCard(album: SourceAlbumInfo, paneWidth: Dp, onOp
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = albumCaption(album, year, ArtistAlbumCaption.YEAR),
+                text = stringResource(R.string.playlist_song_count, album.trackCount),
                 style = IosTypography.caption,
                 color = colors.secondaryContent,
                 maxLines = 2,
@@ -493,45 +494,50 @@ private const val ArtistTopSongRows = 3
 private val ArtistTopSongCoverSize = com.ljyh.mei.constants.LandscapeSongCoverSize
 
 /**
- * The first block of the regular artist page: latest release on the left, top songs on the right.
- * The original client puts both in one section, which is why they share a title row here.
+ * The first block of the regular page, laid out the way the original client does it: the latest release
+ * and the top-songs columns share one horizontally scrolling row, so browsing the songs carries the
+ * release card along with them instead of each block scrolling on its own.
  */
 @Composable
 internal fun ArtistFeaturedBlock(
     album: SourceAlbumInfo,
     tracks: List<MediaMetadata>,
     favoriteIds: Set<String>,
-    currentId: String?,
-    playing: Boolean,
     onOpenAlbum: () -> Unit,
     onPlaySong: (Int) -> Unit,
     onMoreSong: (MediaMetadata, Rect) -> Unit,
     onAllSongs: () -> Unit,
     menuAnchorState: TrackMenuAnchorState?,
 ) {
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = DetailPageHorizontalPadding)) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
         val latestPaneWidth = (maxWidth * 0.34f).coerceIn(240.dp, 420.dp)
-        Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.Top) {
+        val songsWidth = (maxWidth - latestPaneWidth - ArtistFeaturedGap).coerceAtLeast(320.dp)
+        Row(
+            Modifier.fillMaxWidth().glasmioHorizontalEdgeToEdge().swipeBackExcluded()
+                .horizontalScroll(rememberScrollState())
+                .padding(glasmioHorizontalContentPadding(PaddingValues(horizontal = DetailPageHorizontalPadding))),
+            verticalAlignment = Alignment.Top,
+        ) {
             Column(Modifier.width(latestPaneWidth)) {
                 ArtistSectionLabel(stringResource(R.string.artist_latest_release), topPadding = 0.dp)
                 ArtistLatestReleaseCard(album, latestPaneWidth, onOpenAlbum)
             }
-            Column(Modifier.weight(1f)) {
+            Spacer(Modifier.width(ArtistFeaturedGap))
+            Column(Modifier.width(songsWidth)) {
                 ArtistSectionLabel(stringResource(R.string.artist_hot_songs), onClick = onAllSongs,
                     topPadding = 0.dp)
-                // Two columns fit beside the latest release on a tablet; the shelf scrolls for the rest.
-                ArtistTopSongsShelf(
+                ArtistPopularSongs(
                     tracks = tracks.take(10),
                     favoriteIds = favoriteIds,
-                    currentId = currentId,
-                    playing = playing,
-                    mode = ArtistPageMode.WIDE,
-                    visibleColumns = 2,
-                    onPlay = onPlaySong,
+                    viewportWidth = songsWidth,
+                    onClick = onPlaySong,
                     onMore = onMoreSong,
+                    onHeightChanged = {},
                     menuAnchorState = menuAnchorState,
                 )
             }
         }
     }
 }
+
+private val ArtistFeaturedGap = 24.dp
