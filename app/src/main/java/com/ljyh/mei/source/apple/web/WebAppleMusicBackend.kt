@@ -2,6 +2,7 @@ package com.ljyh.mei.source.apple.web
 
 import com.ljyh.mei.source.api.AlbumRef
 import com.ljyh.mei.source.api.ArtistRef
+import com.ljyh.mei.source.api.ArtistShelfKind
 import com.ljyh.mei.source.api.AudioResource
 import com.ljyh.mei.source.api.ContentRef
 import com.ljyh.mei.source.api.ContentType
@@ -63,7 +64,12 @@ class WebAppleMusicBackend @Inject constructor(
     override suspend fun artistAlbums(ref: ArtistRef, page: PageRequest): SourcePage<SourceAlbumInfo> =
         catalog.artistAlbums(ref, page)
 
+    override suspend fun albumVersions(ref: AlbumRef): List<SourceAlbumInfo> = catalog.albumVersions(ref)
+
     override suspend fun artistShelves(ref: ArtistRef): List<SourceArtistShelf> = catalog.artistShelves(ref)
+
+    override suspend fun artistWorks(ref: ArtistRef, kind: ArtistShelfKind, page: PageRequest):
+        SourcePage<SourceItem> = catalog.artistWorks(ref, kind, page)
 
     override suspend fun playlist(ref: PlaylistRef): SourcePlaylist = catalog.playlist(ref)
 

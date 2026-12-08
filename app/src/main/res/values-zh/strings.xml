@@ -13,6 +13,8 @@
     <string name="artist_shelf_appears_on">参与作品</string>
     <string name="artist_shelf_more_to_see">更多内容</string>
     <string name="artist_shelf_similar_artists">类似艺人</string>
+    <string name="artist_works_empty">暂无内容</string>
+    <string name="album_other_versions">其他版本</string>
     <string name="artist_info_works">作品</string>
     <string name="artist_info_songs">单曲</string>
     <string name="artist_info_albums">专辑</string>

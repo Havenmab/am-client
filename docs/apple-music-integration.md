@@ -434,6 +434,30 @@ GET /v1/catalog/{sf}/artists/{id}?views=latest-release,top-songs,…&limit[view.
 `catalogArtistId()` 先读 `/v1/me/library/artists/{key}` 再按行上的目录身份取 Adam id，艺人信息、单曲、专辑、
 栏目四条路径都走它；没有目录孪生的行仍旧是「无相关艺人」。
 
+
+**栏目页（2026-12-08 下午补）**：
+
+- **每个栏目的箭头**：专辑 / 单曲与 EP / 现场专辑 / 合辑 / 参与作品 / 更多内容（歌单）/ 音乐视频都有「进入全部」页；
+  规则是「栏目返回的条目多于页面展示的数量」才给箭头（官方实现是 `view.next != null` 才显示 chevron，
+  我们按 `items.size > 13（视频 10） || view.next != null` 判断，避免请求量大于展示量时的误判）。
+- **页面展示数量**：正方形卡片栏目 13 个，音乐视频 10 个；数据按 `releaseDate` 从新到旧（amp-api 的 view 已排好序）。
+  为了在合并版本后仍够 13 个，`full-albums`/`singles` 一次取 40 条，其余 24 条，视频 12 条。
+- **全部作品页**：`/v1/catalog/{sf}/artists/{id}/view/{view}?offset=&limit=100`，卡片网格（手机 2–4 列、平板 3–6 列），
+  自动翻页；`next` 只带 offset，所以分页用宿主自己的 offset 而不是回放 cursor；该艺人没有这一栏或 offset 越界时
+  amp-api 一律 404，宿主把它当成空页；`latest-release` 这类单条栏目没有列表页（limit 上限 1）。
+- **版本归组**（重要）：**不要按名字归一化去重**。艺人 view 由苹果服务端按「版本组」归好，一个组只出一张，
+  但同一个艺人的 view 里同时存在 `1989` 与 `1989 (Taylor's Version) [Deluxe]`、`Red` 与 `Red (Taylor's Version)`、
+  `Fearless` 与 `Fearless (Taylor's Version)`、`Speak Now (Deluxe Edition)` 与 `Speak Now (Taylor's Version)` ——
+  名字归一化会把这 8 张并成 4 张。实测 `/artists/{id}/albums` 这个关系端点反而会返回 100 行（含单曲、合辑、卡拉 OK、
+  混音），**艺人页的「专辑」栏目必须用 `full-albums` view，不能用这个关系端点**。
+- **保留哪一版**：由苹果服务端决定，客户端照单渲染。实测 12 个组里只有 8 个的 view 代表是组内最新发行，
+  所以「取最新/取曲目最多」这类启发式都对不上；归组键也不存在于专辑属性里（upc/trackCount/name/releaseDate 全不同），
+  唯一稳定键就是 `other-versions` 关系本身（完全图）。
+- **其他版本**：`GET /v1/catalog/{sf}/albums/{id}?views=other-versions&limit[view.other-versions]=100`，
+  结果**不含请求的那张自己**，没有兄弟版本时是 404 而不是空数组；该 view 的 offset 分页是坏的（会重复），
+  必须一次取全。专辑详情页在曲目列表下方按「其他版本」货架展示，副标题用曲目数（官方同口径）。
+- **热门单曲**：三行一列、横向滑动，列数按可用宽度算（手机 1 列、平板并排时 2 列），箭头进「全部歌曲」；
+  平板/横屏下与「最新发行」顶对齐并排。
 **仍然缺口**：「艺人信息」页依赖的 identities / expertise / translatedNames 在 amp-api 里没有对应字段；
 本机无法逐像素核对版式，平板版式的间距以真机反馈为准。
 ## 8. 待定事项

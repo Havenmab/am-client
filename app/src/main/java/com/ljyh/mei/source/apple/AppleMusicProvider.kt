@@ -4,9 +4,12 @@ import com.ljyh.mei.source.api.AccountCapability
 import com.ljyh.mei.source.api.AccountRevisionCapability
 import com.ljyh.mei.source.api.AlbumCapability
 import com.ljyh.mei.source.api.AlbumRef
+import com.ljyh.mei.source.api.AlbumVersionsCapability
 import com.ljyh.mei.source.api.ArtistCapability
 import com.ljyh.mei.source.api.ArtistRef
+import com.ljyh.mei.source.api.ArtistShelfKind
 import com.ljyh.mei.source.api.ArtistShelvesCapability
+import com.ljyh.mei.source.api.ArtistWorksCapability
 import com.ljyh.mei.source.api.AudioResource
 import com.ljyh.mei.source.api.BatchCatalogCapability
 import com.ljyh.mei.source.api.BatchLikeCapability
@@ -64,7 +67,9 @@ import kotlinx.coroutines.sync.withLock
 @Singleton
 class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBackend) :
     MusicProvider, TypedSearchCapability, CatalogCapability, BatchCatalogCapability, AlbumCapability,
-    ArtistCapability, ArtistShelvesCapability, PlaylistCapability, FeedCapability, LibraryCapability, AccountCapability,
+    ArtistCapability, ArtistShelvesCapability, ArtistWorksCapability, AlbumVersionsCapability,
+    PlaylistCapability, FeedCapability,
+    LibraryCapability, AccountCapability,
     LikeCapability, BatchLikeCapability, CollectionCapability, QualityCapability, PlaybackCapability,
     ResourceValidationCapability, AccountRevisionCapability, PreparedPlaybackCapability {
 
@@ -140,6 +145,9 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
     override suspend fun albumTracks(ref: AlbumRef, page: PageRequest): SourcePage<Track> =
         online { backend.albumTracks(ref, page) }
 
+    override suspend fun albumVersions(ref: AlbumRef): List<SourceAlbumInfo> =
+        online { backend.albumVersions(ref) }
+
     override suspend fun artist(ref: ArtistRef): SourceArtistInfo = online { backend.artist(ref) }
 
     override suspend fun artistTracks(ref: ArtistRef, page: PageRequest): SourcePage<Track> =
@@ -150,6 +158,9 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
 
     override suspend fun artistShelves(ref: ArtistRef): List<SourceArtistShelf> =
         online { backend.artistShelves(ref) }
+
+    override suspend fun artistWorks(ref: ArtistRef, kind: ArtistShelfKind, page: PageRequest):
+        SourcePage<SourceItem> = online { backend.artistWorks(ref, kind, page) }
 
     override suspend fun playlist(ref: PlaylistRef): SourcePlaylist = online { backend.playlist(ref) }
 

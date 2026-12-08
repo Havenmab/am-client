@@ -249,6 +249,25 @@ interface ArtistShelvesCapability {
     suspend fun artistShelves(ref: ArtistRef): List<SourceArtistShelf>
 }
 
+/**
+ * The full list behind a shelf's chevron: one artist work category, paged. A source that publishes
+ * shelves but cannot page one answers [SourceErrorCode.UNSUPPORTED] and the page falls back to the
+ * shelf it already has.
+ */
+/** The other editions of an album: the "Other Versions" shelf of an album page. */
+interface AlbumVersionsCapability {
+    /** Editions other than the one asked for; an album without siblings answers an empty list. */
+    suspend fun albumVersions(ref: AlbumRef): List<SourceAlbumInfo>
+}
+
+interface ArtistWorksCapability {
+    suspend fun artistWorks(
+        ref: ArtistRef,
+        kind: ArtistShelfKind,
+        page: PageRequest = PageRequest(),
+    ): SourcePage<SourceItem>
+}
+
 interface PlaylistCapability {
     suspend fun playlist(ref: PlaylistRef): SourcePlaylist
     suspend fun playlistTracks(ref: PlaylistRef, page: PageRequest = PageRequest()): SourcePage<Track>

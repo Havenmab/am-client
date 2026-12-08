@@ -111,6 +111,13 @@ internal fun navigateSourceContent(nav: MeiNavigator, ref: ContentRef) {
     }
 }
 
+/** The full list behind an artist shelf's chevron. */
+internal fun navigateSourceArtistWorks(nav: MeiNavigator, ref: ArtistRef, kind: ArtistShelfKind) {
+    Screen.SourceArtistWorks.navigate(nav) {
+        addPath(Uri.encode(ref.providerId)); addPath(Uri.encode(ref.artistId)); addPath(kind.name)
+    }
+}
+
 internal fun navigateSourcePlaylistEditor(nav: MeiNavigator, providerId: String, ref: PlaylistRef? = null) {
     if (ref == null) Screen.SourcePlaylistCreate.navigate(nav) { addPath(Uri.encode(providerId)) }
     else Screen.SourcePlaylistEdit.navigate(nav) { addPath(Uri.encode(providerId)); addPath(Uri.encode(ref.playlistId)) }
@@ -319,6 +326,7 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
         var searchError by remember(ownerKey, contentRevision) { mutableStateOf<SourceErrorCode?>(null) }
         var searching by remember(ownerKey, contentRevision) { mutableStateOf(false) }
         var searchAttempt by remember(ownerKey) { mutableIntStateOf(0) }
+        val detailPageMode = rememberArtistPageMode()
         val playSearch = rememberSourceQueuePlayer("source-${ref.providerId}-${ref.type.wireName}-${ref.contentId}", state.title)
         val shuffleSearch = rememberSourceQueuePlayer("source-search-${ref.providerId}-${ref.type.wireName}-${ref.contentId}",
             state.title, shuffle = true, preserveRepeatMode = false, randomStart = true)
@@ -560,6 +568,15 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
             searchResultsLoading = searchResultsLoading,
             trackNumber = { _, index -> (displayed.getOrNull(index)?.index ?: index) + 1 },
             footer = {
+                // The album's other editions live here, the same shelf the client draws under the tracks.
+                if (ref is AlbumRef && query.isBlank()) {
+                    val versions = state.albumVersions.filterNot { it.ref == ref }
+                    if (versions.isNotEmpty()) item(key = "album-other-versions") {
+                        SectionTitle(stringResource(R.string.album_other_versions),
+                            landscape = detailPageMode.wide, topPadding = 28.dp)
+                        ArtistAlbumShelf(versions, detailPageMode) { navigateSourceContent(nav, it.ref) }
+                    }
+                }
                 if (query.isBlank()) sourceDetailPagingStatus(
                     state = state,
                     onRetry = if (state.items.isNotEmpty() && state.hasMore) viewModel::loadMore else viewModel::refresh,
@@ -701,11 +718,7 @@ private fun SourceArtistDetail(
     val artist = (state.detail as? SourceItem.ArtistItem)?.artist
     val subtitle = remember(artist) { artist?.alternateNames.orEmpty().map(String::trim)
         .filter { it.isNotEmpty() && !it.equals(state.title, true) }.distinct().joinToString(" · ") }
-    val device = rememberDeviceInfo()
-    // A tablet page is the regular layout in both orientations, so the switch is the window, not rotation.
-    val mode = remember(device.isTablet, device.isLandscape) {
-        if (device.isTablet || device.isLandscape) ArtistPageMode.WIDE else ArtistPageMode.PHONE
-    }
+    val mode = rememberArtistPageMode()
     val wide = mode.wide
     val shelves = remember(state.artistShelves) { state.artistShelves.associateBy { it.kind } }
     val scroll = rememberLazyListState()
@@ -714,9 +727,7 @@ private fun SourceArtistDetail(
     val onAllSongs = {
         Screen.SourceArtistSongs.navigate(nav) { addPath(Uri.encode(ref.providerId)); addPath(Uri.encode(ref.artistId)) }
     }
-    val onAllAlbums = {
-        Screen.SourceArtistAlbums.navigate(nav) { addPath(Uri.encode(ref.providerId)); addPath(Uri.encode(ref.artistId)) }
-    }
+    val onAllAlbums = { navigateSourceArtistWorks(nav, ref, ArtistShelfKind.ALBUMS) }
     val route = Screen.SourceContent.route + "/" + Uri.encode(ref.providerId) + "/artist/" +
         Uri.encode(ref.artistId)
     ArtistDetailTheme(route = route, coverUrl = state.artworkUrl) { background ->
@@ -730,46 +741,22 @@ private fun SourceArtistDetail(
         }
         val songRows: @Composable () -> Unit = {
             if (tracks.isNotEmpty()) {
+                // The client caps the shelf at three rows and scrolls sideways for the rest.
                 SectionTitle(stringResource(R.string.artist_hot_songs), onClick = onAllSongs,
-                    topPadding = if (albums.isNotEmpty()) 12.dp else 20.dp)
-                tracks.take(10).forEachIndexed { index, track ->
-                    Column(Modifier.padding(horizontal = 20.dp)) {
-                        DetailTrackRow(track.toMediaMetadata(), index + 1, showArtwork = true,
-                            isCurrentTrack = track.toMediaMetadata().mediaId == currentId, isPlaying = playing,
-                            isFavorite = track.toMediaMetadata().mediaId in favoriteIds, selected = null,
-                            onClick = { onPlay(tracks, index) },
-                            onMoreClick = { onMore(track, it) }, menuAnchorState = menuAnchorState)
-                        if (index < minOf(10, tracks.size) - 1) DetailTrackDivider()
-                    }
-                }
-            }
-        }
-        val albumSection: @Composable () -> Unit = {
-            if (albums.isNotEmpty() || state.albumsHasMore || state.albumsError != null || state.albumsLoading) {
-                Column {
-                    SectionTitle(stringResource(R.string.artist_albums), onClick = onAllAlbums,
-                        landscape = wide, topPadding = if (wide) 16.dp else 24.dp)
-                    LazyRow(contentPadding = glasmioHorizontalContentPadding(
-                        PaddingValues(horizontal = artistShelfPadding(mode))),
-                        horizontalArrangement = Arrangement.spacedBy(artistShelfGap(mode)),
-                        modifier = Modifier.fillMaxWidth().glasmioHorizontalEdgeToEdge().swipeBackExcluded()) {
-                        items(albums, key = { it.ref.albumId }) { album ->
-                            ArtistAlbumCard(album.title, album.artworkUrl, album.trackCount,
-                                com.ljyh.mei.constants.homePlaylistCardSize(wide)) {
-                                navigateSourceContent(nav, album.ref)
-                            }
-                        }
-                        if (albums.isEmpty() && state.albumsLoading) items(4) {
-                            com.ljyh.mei.ui.component.shimmer.ShimmerHost {
-                                AlbumCardShimmer(com.ljyh.mei.constants.homePlaylistCardSize(wide))
-                            }
-                        }
-                    }
-                    state.albumsError?.let { error ->
-                        GlasmioListRow(sourceErrorMessage(error), trailing = { Text("重试") },
-                            onClick = viewModel::loadMoreArtistAlbums)
-                    }
-                }
+                    topPadding = ArtistShelfSectionSpacing)
+                ArtistTopSongsShelf(
+                    tracks = tracks.take(ArtistTopSongsShown).map { it.toMediaMetadata() },
+                    favoriteIds = favoriteIds,
+                    currentId = currentId,
+                    playing = playing,
+                    mode = ArtistPageMode.PHONE,
+                    visibleColumns = 1,
+                    onPlay = { index -> onPlay(tracks, index) },
+                    onMore = { metadata, bounds ->
+                        tracks.firstOrNull { it.ref == metadata.trackRef }?.let { onMore(it, bounds) }
+                    },
+                    menuAnchorState = menuAnchorState,
+                )
             }
         }
         // Every album shelf is the same shape; only its kind and title differ.
@@ -780,9 +767,15 @@ private fun SourceArtistDetail(
         ) {
             val list = shelves.albums(kind)
             if (list.isEmpty()) return
+            // A shelf shows 13 cards; the chevron means there is more than that behind it.
+            val canSeeAll = list.size > ArtistSquareShelfShown || shelves.hasMore(kind)
             item(key = key) {
-                SectionTitle(stringResource(title), landscape = wide, topPadding = 20.dp)
-                ArtistAlbumShelf(list, mode) { navigateSourceContent(nav, it.ref) }
+                SectionTitle(stringResource(title), landscape = wide,
+                    onClick = if (canSeeAll) { { navigateSourceArtistWorks(nav, ref, kind) } } else null,
+                    topPadding = ArtistShelfSectionSpacing)
+                ArtistAlbumShelf(list.take(ArtistSquareShelfShown), mode) {
+                    navigateSourceContent(nav, it.ref)
+                }
             }
         }
         val showHeaderShimmer = state.detail == null && state.loading
@@ -835,10 +828,12 @@ private fun SourceArtistDetail(
                 val essentials = shelves.albums(ArtistShelfKind.ESSENTIAL_ALBUMS)
                 if (essentials.isNotEmpty()) item(key = "artist-essentials") {
                     SectionTitle(stringResource(R.string.artist_shelf_essential_albums),
-                        landscape = wide, topPadding = 24.dp)
-                    ArtistEssentialShelf(essentials, mode) { navigateSourceContent(nav, it.ref) }
+                        landscape = wide, topPadding = ArtistShelfSectionSpacing)
+                    ArtistEssentialShelf(essentials.take(ArtistSquareShelfShown), mode) {
+                        navigateSourceContent(nav, it.ref)
+                    }
                 }
-                item(key = "artist-albums") { albumSection() }
+                albumShelf("artist-albums", ArtistShelfKind.ALBUMS, R.string.artist_albums)
                 albumShelf("artist-singles", ArtistShelfKind.SINGLES_EPS, R.string.artist_shelf_singles_eps)
                 albumShelf("artist-live", ArtistShelfKind.LIVE_ALBUMS, R.string.artist_shelf_live_albums)
                 albumShelf("artist-compilations", ArtistShelfKind.COMPILATIONS,
@@ -846,20 +841,34 @@ private fun SourceArtistDetail(
                 albumShelf("artist-appears-on", ArtistShelfKind.APPEARS_ON, R.string.artist_shelf_appears_on)
                 val videos = shelves.videos(ArtistShelfKind.MUSIC_VIDEOS)
                 if (videos.isNotEmpty()) item(key = "artist-videos") {
+                    val canSeeAllVideos = videos.size > ArtistVideoShelfShown ||
+                        shelves.hasMore(ArtistShelfKind.MUSIC_VIDEOS)
                     SectionTitle(stringResource(R.string.artist_shelf_music_videos), landscape = wide,
-                        topPadding = 20.dp)
-                    ArtistVideoShelf(videos, mode) { navigateSourceContent(nav, it.ref) }
+                        onClick = if (canSeeAllVideos) {
+                            { navigateSourceArtistWorks(nav, ref, ArtistShelfKind.MUSIC_VIDEOS) }
+                        } else null,
+                        topPadding = ArtistShelfSectionSpacing)
+                    ArtistVideoShelf(videos.take(ArtistVideoShelfShown), mode) {
+                        navigateSourceContent(nav, it.ref)
+                    }
                 }
                 val playlists = shelves.playlists(ArtistShelfKind.MORE_TO_SEE)
                 if (playlists.isNotEmpty()) item(key = "artist-more-to-see") {
+                    val canSeeAllPlaylists = playlists.size > ArtistSquareShelfShown ||
+                        shelves.hasMore(ArtistShelfKind.MORE_TO_SEE)
                     SectionTitle(stringResource(R.string.artist_shelf_more_to_see), landscape = wide,
-                        topPadding = 20.dp)
-                    ArtistPlaylistShelf(playlists, mode) { navigateSourceContent(nav, it.ref) }
+                        onClick = if (canSeeAllPlaylists) {
+                            { navigateSourceArtistWorks(nav, ref, ArtistShelfKind.MORE_TO_SEE) }
+                        } else null,
+                        topPadding = ArtistShelfSectionSpacing)
+                    ArtistPlaylistShelf(playlists.take(ArtistSquareShelfShown), mode) {
+                        navigateSourceContent(nav, it.ref)
+                    }
                 }
                 val similar = shelves.artists(ArtistShelfKind.SIMILAR_ARTISTS)
                 if (similar.isNotEmpty()) item(key = "artist-similar") {
                     SectionTitle(stringResource(R.string.artist_shelf_similar_artists), landscape = wide,
-                        topPadding = 20.dp)
+                        topPadding = ArtistShelfSectionSpacing)
                     ArtistSimilarShelf(similar, mode) { navigateSourceContent(nav, it.ref) }
                 }
                 if (state.artistShelvesError != null) item(key = "artist-shelves-error") {
@@ -878,6 +887,15 @@ private fun SourceArtistDetail(
 }
 
 private val ArtistPhoneFeaturedArtworkHeight = 88.dp
+
+/** Space above every shelf: the client separates sections a little more than our first pass did. */
+private val ArtistShelfSectionSpacing = 28.dp
+private const val ArtistSquareShelfShown = 13
+private const val ArtistVideoShelfShown = 10
+private const val ArtistTopSongsShown = 10
+
+private fun Map<ArtistShelfKind, SourceArtistShelf>.hasMore(kind: ArtistShelfKind): Boolean =
+    get(kind)?.hasMore == true
 
 private fun Map<ArtistShelfKind, SourceArtistShelf>.albums(kind: ArtistShelfKind): List<SourceAlbumInfo> =
     get(kind)?.items?.filterIsInstance<SourceItem.AlbumItem>()?.map { it.album }.orEmpty()

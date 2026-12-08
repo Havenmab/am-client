@@ -52,7 +52,10 @@ import com.ljyh.mei.source.api.SourcePlaylist
 import com.ljyh.mei.source.api.Track
 import com.ljyh.mei.ui.component.home.homeArtworkBorder
 import com.ljyh.mei.ui.component.item.FixedCardCaption
+import com.ljyh.mei.ui.component.item.HomeSongColumn
+import com.ljyh.mei.ui.component.item.HomeSongListRow
 import com.ljyh.mei.ui.component.item.TrackMenuAnchorState
+import com.ljyh.mei.ui.component.utils.rememberDeviceInfo
 import com.ljyh.mei.ui.component.playlist.FavoriteTrackStar
 import com.ljyh.mei.ui.screen.playlist.component.DetailTrackRow
 import io.github.neoruaa.glasmio.core.IosTypography
@@ -74,6 +77,15 @@ internal enum class ArtistPageMode { PHONE, WIDE }
 
 internal val ArtistPageMode.wide: Boolean get() = this == ArtistPageMode.WIDE
 
+/** A tablet page is the regular layout in both orientations, so the switch is the window, not rotation. */
+@Composable
+internal fun rememberArtistPageMode(): ArtistPageMode {
+    val device = rememberDeviceInfo()
+    return remember(device.isTablet, device.isLandscape) {
+        if (device.isTablet || device.isLandscape) ArtistPageMode.WIDE else ArtistPageMode.PHONE
+    }
+}
+
 private val ArtistShelfShape: Shape = ContinuousRoundedRectangle(8.dp)
 private val ArtistShelfCardGap = 12.dp
 private val ArtistWideCardGap = 16.dp
@@ -89,7 +101,7 @@ internal fun artistShelfGap(mode: ArtistPageMode): Dp =
     if (mode.wide) ArtistWideCardGap else ArtistShelfCardGap
 
 /** How many cards fit in a shelf row before it starts scrolling. */
-private fun shelfColumns(width: Dp, mode: ArtistPageMode, minCard: Dp = ArtistShelfMinCard): Int {
+internal fun shelfColumns(width: Dp, mode: ArtistPageMode, minCard: Dp = ArtistShelfMinCard): Int {
     val gap = artistShelfGap(mode)
     return ((width - artistShelfPadding(mode) * 2 + gap) / (minCard + gap)).toInt()
         .coerceIn(2, ArtistShelfMaxColumns)
@@ -404,47 +416,59 @@ internal fun ArtistLatestReleaseCard(album: SourceAlbumInfo, paneWidth: Dp, onOp
 }
 
 /**
- * Top songs on the regular page: the client puts them in two columns of five rows beside the latest
- * release, so the whole first screen is one block rather than two stacked sections.
+ * Top songs: three rows of rows per column, with as many columns as fit scrolling sideways. The client
+ * shows the same shelf on a phone and on a tablet, only the number of columns that fit changes.
  */
 @Composable
-internal fun ArtistTopSongsColumns(
+internal fun ArtistTopSongsShelf(
     tracks: List<MediaMetadata>,
     favoriteIds: Set<String>,
     currentId: String?,
     playing: Boolean,
-    columns: Int,
+    mode: ArtistPageMode,
+    visibleColumns: Int,
     onPlay: (Int) -> Unit,
     onMore: (MediaMetadata, Rect) -> Unit,
     menuAnchorState: TrackMenuAnchorState?,
 ) {
     if (tracks.isEmpty()) return
-    val rows = (tracks.size + columns - 1) / columns
-    Row(Modifier.fillMaxWidth()) {
-        repeat(columns) { column ->
-            if (column > 0) Spacer(Modifier.width(ArtistTopSongColumnsGap))
-            Column(Modifier.weight(1f)) {
-                repeat(rows) { row ->
-                    val index = column * rows + row
-                    if (index < tracks.size) {
-                        val track = tracks[index]
-                        Box {
-                            if (track.mediaId in favoriteIds) {
-                                FavoriteTrackStar(Modifier.align(Alignment.CenterStart).offset(x = (-10).dp))
-                            }
-                            DetailTrackRow(
-                                track = track,
-                                trackNumber = index + 1,
-                                showArtwork = true,
-                                isCurrentTrack = track.mediaId == currentId,
-                                isPlaying = playing,
-                                isFavorite = track.mediaId in favoriteIds,
-                                onClick = { onPlay(index) },
-                                selected = null,
-                                onMoreClick = { onMore(track, it) },
-                                menuAnchorState = menuAnchorState,
-                            )
+    val columns = visibleColumns.coerceAtLeast(1)
+    val columnCount = (tracks.size + ArtistTopSongRows - 1) / ArtistTopSongRows
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val width = ((maxWidth - ArtistTopSongColumnsGap * (columns - 1)) / columns)
+            .coerceIn(ArtistTopSongMinColumn, ArtistTopSongMaxColumn)
+        LazyRow(
+            modifier = Modifier.fillMaxWidth()
+                .then(if (mode.wide) Modifier else Modifier.glasmioHorizontalEdgeToEdge().swipeBackExcluded()),
+            contentPadding = if (mode.wide) PaddingValues(0.dp) else glasmioHorizontalContentPadding(
+                PaddingValues(horizontal = artistShelfPadding(mode)),
+            ),
+            horizontalArrangement = Arrangement.spacedBy(ArtistTopSongColumnsGap),
+        ) {
+            items(columnCount) { column ->
+                HomeSongColumn(
+                    itemCount = minOf(ArtistTopSongRows, tracks.size - column * ArtistTopSongRows),
+                    modifier = Modifier.width(width),
+                    coverSize = ArtistTopSongCoverSize,
+                ) { row ->
+                    val index = column * ArtistTopSongRows + row
+                    val track = tracks[index]
+                    Box {
+                        if (track.mediaId in favoriteIds) {
+                            FavoriteTrackStar(Modifier.align(Alignment.CenterStart).offset(x = (-14).dp))
                         }
+                        HomeSongListRow(
+                            coverUrl = track.coverUrl,
+                            title = track.title,
+                            subtitle = track.artists.joinToString(" / ") { it.name },
+                            onClick = { onPlay(index) },
+                            onMore = { onMore(track, it) },
+                            coverSize = ArtistTopSongCoverSize,
+                            isPlaying = playing && track.mediaId == currentId,
+                            menuAnchorState = menuAnchorState,
+                            trackRef = track.trackRef,
+                            hasAlternateVersion = track.hasAlternateVersion,
+                        )
                     }
                 }
             }
@@ -453,6 +477,10 @@ internal fun ArtistTopSongsColumns(
 }
 
 private val ArtistTopSongColumnsGap = 16.dp
+private val ArtistTopSongMinColumn = 240.dp
+private val ArtistTopSongMaxColumn = 520.dp
+private const val ArtistTopSongRows = 3
+private val ArtistTopSongCoverSize = com.ljyh.mei.constants.LandscapeSongCoverSize
 
 /**
  * The first block of the regular artist page: latest release on the left, top songs on the right.
@@ -481,12 +509,14 @@ internal fun ArtistFeaturedBlock(
             Column(Modifier.weight(1f)) {
                 ArtistSectionLabel(stringResource(R.string.artist_hot_songs), onClick = onAllSongs,
                     topPadding = 0.dp)
-                ArtistTopSongsColumns(
+                // Two columns fit beside the latest release on a tablet; the shelf scrolls for the rest.
+                ArtistTopSongsShelf(
                     tracks = tracks.take(10),
                     favoriteIds = favoriteIds,
                     currentId = currentId,
                     playing = playing,
-                    columns = 2,
+                    mode = ArtistPageMode.WIDE,
+                    visibleColumns = 2,
                     onPlay = onPlaySong,
                     onMore = onMoreSong,
                     menuAnchorState = menuAnchorState,
