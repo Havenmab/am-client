@@ -766,7 +766,8 @@ private fun SourceArtistDetail(
             kind: ArtistShelfKind,
             title: Int,
         ) {
-            val list = shelves.albums(kind)
+            // The client runs a work shelf newest first; featured albums keep their curated order.
+            val list = shelves.albums(kind).sortedByDescending { it.publishedAtMs ?: 0L }
             if (list.isEmpty()) return
             // A shelf shows 13 cards; the chevron means there is more than that behind it.
             val canSeeAll = list.size > ArtistSquareShelfShown || shelves.hasMore(kind)
