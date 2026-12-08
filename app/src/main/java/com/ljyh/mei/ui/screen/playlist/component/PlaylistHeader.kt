@@ -786,7 +786,7 @@ private fun MotionHeroFrame(
  * draws it instead, following the hero's slot through [frameTopPx].
  */
 @Stable
-internal class MotionHeroFrameState {
+class MotionHeroFrameState {
     var cover by mutableStateOf("")
     var motionUrl by mutableStateOf("")
     /** The tall clip's published frame colour; the frame fades into it at its lower edge. */
@@ -805,7 +805,7 @@ internal class MotionHeroFrameState {
  * the screen's top edge and grows the picture downward instead of exposing the page's background.
  */
 @Composable
-internal fun MotionHeroFrameUnderlay(state: MotionHeroFrameState, modifier: Modifier = Modifier) {
+fun MotionHeroFrameUnderlay(state: MotionHeroFrameState, modifier: Modifier = Modifier) {
     var viewportTopPx by remember { mutableFloatStateOf(0f) }
     Box(
         modifier = modifier.clipToBounds().onGloballyPositioned {

@@ -70,6 +70,35 @@ GET /v1/catalog/{sf}/albums/{id}
 艺人侧的 `artists/{id}/view/music-videos` 有数据，但条目只有部分带 `albumName`，按专辑名过滤并不可靠。
 要补这一栏，需要另找来源（例如按艺人视频 + 曲目名匹配，或服务端编辑数据），否则只能先缺着。
 
+### 3.1 竖屏动态头图的下拉拉伸（2026-12-08）
+
+官方（以及我们自己艺人页的竖屏头图）下拉时，画面顶部始终贴住屏幕顶端，图往下长；专辑页之前是整块内容
+跟着下拉，头图上方露出一大块页面底色。几何照抄艺人页，但落点不能放在列表里：
+
+- **为什么不能放进列表**：主题里 `LocalOverscrollFactory` 用的是 Miuix 的
+  `MiuixOverscrollEffect`，它的 `MiuixOverscrollEffectNode.measure()` 是
+  `placeable.placeWithLayer(0, 0) { translationY = offset; clip = true }`——整块列表内容被平移，
+  **并且按平移后的边界裁剪**。列表里画的东西想伸到被拉下来的上边缘之外会被裁掉。
+- **落点**：`MeiloXPinnedListPage(underlay = …)` 新增一个槽位，画在列表之前、页面内容盒子里
+  （页面级图层，不受列表那个裁剪层影响）。`SongListDetailPage` / `SongListDetailScreen` 透传。
+- **谁画什么**：头图格子只保留占位（`Spacer(frameHeight)`）和标题/艺人/按钮；封面、动态片段、
+  底部 250dp 融色带、顶部 120dp 遮罩搬到 `MotionHeroFrame`，由 `MotionHeroFrameUnderlay` 画。
+- **几何**：`MotionHeroFrameState` 由头图写入（封面/片段/背景色/frame 宽高），并在
+  `onGloballyPositioned` 里写 `frameTopPx = positionInWindow().y - topInsetPx`：静止 0、下拉 +d、
+  列表向上滚为负。underlay 用它做 `translationY = d`、`transformOrigin = (0.5f, 1f)`、
+  `scale = 1 + max(d, 0) / frameHeight`，和艺人页 `ArtistPortraitCover` 完全一致：以底边为轴放大，
+  顶边不动、底边跟着手下移。
+- **top inset 改成取最小值**：`measured = positionInWindow().y + firstVisibleItemScrollOffset`。
+  滚动时这个和恒定，下拉只会让它变大，所以「初始化一次，之后只取更小的值」就不会把下拉量误记成
+  页面顶部留白（旧代码用 96dp 上限兜底，小幅下拉会把 inset 记进去，头图反而被钉住、不拉伸）。
+- **容易踩的点**：
+  - `positionInWindow()` / `positionInRoot()` 会把 overscroll 层的 `placeWithLayer` 平移算进去，
+    整个测量才成立；换 `onSizeChanged` 之类的量法拿不到下拉量。
+  - Kotlin 不允许 `frameState?.visible = false`（安全调用不能当赋值左值），要写
+    `frameState?.let { it.visible = false }`。
+  - underlay 用头图自己量出来的 `frameWidth/frameHeight`（`requiredWidth` + 居中），不要用页面
+    `maxWidth` 重算，否则两侧留白不一致时宽度会差一截。
+
 ## 4. 踩坑
 
 - **`SongListDetailPage` 的参数顺序**：`aboveTracks` 必须放在 `content` 之前。`content` 是尾部 lambda，
