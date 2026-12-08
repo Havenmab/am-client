@@ -3,6 +3,8 @@ package com.ljyh.mei.source.apple.web
 import com.google.gson.JsonObject
 import com.ljyh.mei.source.api.AlbumRef
 import com.ljyh.mei.source.api.ArtistRef
+import com.ljyh.mei.source.api.ArtistShelfKind
+import com.ljyh.mei.source.api.SourceArtistShelf
 import com.ljyh.mei.source.api.ContentRef
 import com.ljyh.mei.source.api.ContentType
 import com.ljyh.mei.source.api.PageRequest
@@ -152,22 +154,50 @@ class AppleMusicCatalogApi @Inject constructor(
     suspend fun artist(ref: ArtistRef): SourceArtistInfo {
         val id = resourceId(ref)
         val storefront = http.storefront()
-        val body = http.get("/v1/catalog/$storefront/artists/$id", mapOf("include" to "albums"))
+        // No relationship is worth its ~80 KiB here: the artist page asks for shelves separately, and
+        // amp-api never publishes a relationship total for a relationship to count rows by.
+        val body = http.get("/v1/catalog/$storefront/artists/$id")
         return mapper.artist(single(body)) ?: throw unmappable("artist")
     }
 
+    /** amp-api answers 400 above ARTIST_SONGS_LIMIT; asking for the host page size fails the request. */
     suspend fun artistTracks(ref: ArtistRef, page: PageRequest): SourcePage<Track> {
         val id = resourceId(ref)
         val storefront = http.storefront()
-        val body = fetchPaged("/v1/catalog/$storefront/artists/$id/songs", page)
+        val body = fetchPaged("/v1/catalog/$storefront/artists/$id/songs", page, maxLimit = ARTIST_SONGS_LIMIT)
         return flatPage(body) { mapper.tracks(it) }
     }
 
     suspend fun artistAlbums(ref: ArtistRef, page: PageRequest): SourcePage<SourceAlbumInfo> {
         val id = resourceId(ref)
         val storefront = http.storefront()
-        val body = fetchPaged("/v1/catalog/$storefront/artists/$id/albums", page)
+        val body = fetchPaged("/v1/catalog/$storefront/artists/$id/albums", page, maxLimit = ARTIST_ALBUMS_LIMIT)
         return flatPage(body) { mapper.albums(it) }
+    }
+
+    /**
+     * Every editorial shelf of an artist page in one request.
+     *
+     * amp-api exposes the page the client shows as `views` of the artist resource: one entry per shelf,
+     * each with its own page size. A storefront without a shelf answers no `views` entry for it, so an
+     * absent shelf is a normal answer rather than an error; only an unknown view name fails the request.
+     * The page size has to be given per view, because a bare `limit` is rejected on this request.
+     */
+    suspend fun artistShelves(ref: ArtistRef): List<SourceArtistShelf> {
+        val id = resourceId(ref)
+        val storefront = http.storefront()
+        val params = buildMap {
+            put("views", ARTIST_SHELF_VIEWS.joinToString(",") { it.second })
+            ARTIST_SHELF_VIEWS.forEach { (_, view) ->
+                put("limit[view.$view]", ARTIST_SHELF_LIMITS.getOrDefault(view, ARTIST_SHELF_LIMIT).toString())
+            }
+        }
+        val views = single(http.get("/v1/catalog/$storefront/artists/$id", params)).child("views")
+        return ARTIST_SHELF_VIEWS.mapNotNull { (kind, view) ->
+            // A shelf that comes back empty is one this artist does not have, so the page omits it.
+            mapper.items(views.child(view).children("data")).takeIf { it.isNotEmpty() }
+                ?.let { SourceArtistShelf(kind, it) }
+        }
     }
 
     suspend fun playlist(ref: PlaylistRef): SourcePlaylist {
@@ -204,10 +234,16 @@ class AppleMusicCatalogApi @Inject constructor(
         path: String,
         page: PageRequest,
         params: Map<String, String> = emptyMap(),
+        maxLimit: Int = Int.MAX_VALUE,
     ): JsonObject {
         val cursor = page.cursor
         if (cursor != null) return http.get(cursor)
-        val window = mapOf("offset" to page.offset.toString(), "limit" to page.limit.toString())
+        // Paging is driven by the offset the host accumulates from the rows it actually received, so
+        // lowering a limit here only shrinks a page; it never skips rows.
+        val window = mapOf(
+            "offset" to page.offset.toString(),
+            "limit" to page.limit.coerceAtMost(maxLimit).toString(),
+        )
         return http.get(path, params + window)
     }
 
@@ -295,6 +331,34 @@ class AppleMusicCatalogApi @Inject constructor(
 
     private companion object {
         const val TAG = "AppleMusic"
+
+        /**
+         * amp-api clamps an artist song list to 20 rows and answers 400 above it, so the host page size
+         * is capped here instead of a rejected request turning into an empty "unavailable" page.
+         */
+        const val ARTIST_SONGS_LIMIT = 20
+        const val ARTIST_ALBUMS_LIMIT = 30
+
+        /** Shelf order of the original artist page, one view per shelf. */
+        val ARTIST_SHELF_VIEWS = listOf(
+            ArtistShelfKind.LATEST_RELEASE to "latest-release",
+            ArtistShelfKind.TOP_SONGS to "top-songs",
+            ArtistShelfKind.ESSENTIAL_ALBUMS to "featured-albums",
+            ArtistShelfKind.ALBUMS to "full-albums",
+            ArtistShelfKind.SINGLES_EPS to "singles",
+            ArtistShelfKind.MUSIC_VIDEOS to "music-videos",
+            ArtistShelfKind.LIVE_ALBUMS to "live-albums",
+            ArtistShelfKind.COMPILATIONS to "compilation-albums",
+            ArtistShelfKind.APPEARS_ON to "appears-on-albums",
+            // "More To See" is the artist playlist shelf in the client; the view of the same name
+            // answers uploaded videos and movies, which this host can neither render nor play.
+            ArtistShelfKind.MORE_TO_SEE to "playlists",
+            ArtistShelfKind.SIMILAR_ARTISTS to "similar-artists",
+        )
+
+        /** Rows per shelf. latest-release refuses anything above 1 and fails the whole request. */
+        const val ARTIST_SHELF_LIMIT = 12
+        val ARTIST_SHELF_LIMITS = mapOf("latest-release" to 1, "top-songs" to 10, "full-albums" to 20)
         /** amp-api accepts a comma separated id list; small chunks keep the query string well bounded. */
         const val IDS_PER_REQUEST = 50
         const val MAX_ID_LENGTH = 128

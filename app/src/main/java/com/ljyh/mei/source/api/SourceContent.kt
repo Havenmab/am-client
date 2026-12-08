@@ -214,6 +214,41 @@ interface ArtistCapability {
     suspend fun artistAlbums(ref: ArtistRef, page: PageRequest = PageRequest()): SourcePage<SourceAlbumInfo>
 }
 
+/**
+ * The shelves an artist page publishes, in the order the original client shows them. A shelf the
+ * source cannot serve is simply absent from the answer, so the page following this order is also the
+ * only place that decides what a storefront without a shelf looks like.
+ */
+enum class ArtistShelfKind {
+    LATEST_RELEASE,
+    TOP_SONGS,
+    ESSENTIAL_ALBUMS,
+    ALBUMS,
+    SINGLES_EPS,
+    MUSIC_VIDEOS,
+    LIVE_ALBUMS,
+    COMPILATIONS,
+    APPEARS_ON,
+    MORE_TO_SEE,
+    SIMILAR_ARTISTS,
+}
+
+/** One artist-page shelf: albums, songs, videos, playlists and artists all arrive as [SourceItem]. */
+data class SourceArtistShelf(
+    val kind: ArtistShelfKind,
+    val items: List<SourceItem>,
+    val hasMore: Boolean = false,
+)
+
+/**
+ * Editorial shelves above the plain catalogue: "Essential Albums", "Appears On" and "Similar Artists"
+ * are curation the source either publishes or does not. Without this capability the artist page keeps
+ * its catalogue-only layout instead of showing empty sections.
+ */
+interface ArtistShelvesCapability {
+    suspend fun artistShelves(ref: ArtistRef): List<SourceArtistShelf>
+}
+
 interface PlaylistCapability {
     suspend fun playlist(ref: PlaylistRef): SourcePlaylist
     suspend fun playlistTracks(ref: PlaylistRef, page: PageRequest = PageRequest()): SourcePage<Track>

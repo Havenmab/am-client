@@ -5,6 +5,14 @@
     <string name="artist_play_hot_songs">播放热门单曲</string>
     <string name="artist_hot_songs">热门单曲</string>
     <string name="artist_albums">专辑</string>
+    <string name="artist_shelf_essential_albums">代表专辑</string>
+    <string name="artist_shelf_singles_eps">单曲与 EP</string>
+    <string name="artist_shelf_music_videos">音乐视频</string>
+    <string name="artist_shelf_live_albums">现场专辑</string>
+    <string name="artist_shelf_compilations">合辑</string>
+    <string name="artist_shelf_appears_on">参与作品</string>
+    <string name="artist_shelf_more_to_see">更多内容</string>
+    <string name="artist_shelf_similar_artists">类似艺人</string>
     <string name="artist_info_works">作品</string>
     <string name="artist_info_songs">单曲</string>
     <string name="artist_info_albums">专辑</string>

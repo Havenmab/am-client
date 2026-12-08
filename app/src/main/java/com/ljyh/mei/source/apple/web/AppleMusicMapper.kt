@@ -43,6 +43,8 @@ class AppleMusicMapper @Inject constructor() {
             // Apple publishes this on the song itself, so the host knows before any lookup whether a
             // lyrics page can open at all.
             hasLyrics = attributes.flag("hasLyrics"),
+            // A video resource shares the song shape but is not a playable track for this host.
+            isMusicVideo = resource.text("type") == MUSIC_VIDEO_TYPE,
         )
     }
 
@@ -136,5 +138,6 @@ class AppleMusicMapper @Inject constructor() {
 
     private companion object {
         const val EXPLICIT = "explicit"
+        const val MUSIC_VIDEO_TYPE = "music-videos"
     }
 }

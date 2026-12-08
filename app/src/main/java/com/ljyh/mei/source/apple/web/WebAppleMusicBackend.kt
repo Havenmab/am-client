@@ -12,6 +12,7 @@ import com.ljyh.mei.source.api.PlaylistRef
 import com.ljyh.mei.source.api.SourceAccount
 import com.ljyh.mei.source.api.SourceAlbumInfo
 import com.ljyh.mei.source.api.SourceArtistInfo
+import com.ljyh.mei.source.api.SourceArtistShelf
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.SourceException
 import com.ljyh.mei.source.api.SourceFeedPage
@@ -61,6 +62,8 @@ class WebAppleMusicBackend @Inject constructor(
 
     override suspend fun artistAlbums(ref: ArtistRef, page: PageRequest): SourcePage<SourceAlbumInfo> =
         catalog.artistAlbums(ref, page)
+
+    override suspend fun artistShelves(ref: ArtistRef): List<SourceArtistShelf> = catalog.artistShelves(ref)
 
     override suspend fun playlist(ref: PlaylistRef): SourcePlaylist = catalog.playlist(ref)
 
