@@ -112,6 +112,7 @@ class SourceContentViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.Eagerly, preferences.latest?.preferredBrowseProvider.orEmpty())
     private val request = MutableStateFlow<SourceContentRequest?>(null)
     private var artistLogoRequested = false
+    private var artistShelvesRequested = false
     private val refreshVersion = MutableStateFlow(0L)
     private var consumedRefreshVersion = 0L
     private val mutableState = MutableStateFlow(SourceContentState(loading = true))
@@ -269,8 +270,13 @@ class SourceContentViewModel @Inject constructor(
         seenPages.clear()
         seenCursors.clear()
     }
-    fun open(value: SourceContentRequest, artistLogo: Boolean = false) {
+    /**
+     * [artistShelves] stays off for the artist's see-all lists: those open the same detail request but
+     * only list one catalogue page, so the editorial shelves would be a request nobody reads.
+     */
+    fun open(value: SourceContentRequest, artistLogo: Boolean = false, artistShelves: Boolean = false) {
         artistLogoRequested = artistLogo
+        artistShelvesRequested = artistShelves
         request.value = value
     }
     internal fun close() {
@@ -471,7 +477,7 @@ class SourceContentViewModel @Inject constructor(
                             }
                         } else null
                         if (!append) loadInitialArtistAlbums(ref, boundProvider, previous, token)
-                        if (!append) loadArtistShelves(ref, boundProvider, previous, token)
+                        if (!append && artistShelvesRequested) loadArtistShelves(ref, boundProvider, previous, token)
                         val retained = (previous.detail as? SourceItem.ArtistItem)?.artist?.takeIf { append }
                         val info = pendingInfo?.await() ?: retained ?: router.artist(ref)
                         if (!ownsActivePage()) {

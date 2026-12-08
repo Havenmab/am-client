@@ -257,7 +257,10 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
         preserveRepeatMode = false)
     val shuffle = rememberSourceQueuePlayer("source-${ref.providerId}-${ref.type.wireName}-${ref.contentId}", state.title,
         shuffle = true, preserveRepeatMode = false, randomStart = true)
-    LaunchedEffect(ref) { viewModel.open(SourceContentRequest.Detail(ref), artistLogo = ref is ArtistRef) }
+    LaunchedEffect(ref) {
+        viewModel.open(SourceContentRequest.Detail(ref), artistLogo = ref is ArtistRef,
+            artistShelves = ref is ArtistRef)
+    }
     val provider = providers.firstOrNull { it.id == ref.providerId && it.status == SourceStatus.READY }
     val collections = (provider as? CollectionCapability)?.takeIf {
         SourceCapability.COLLECTIONS in provider.capabilities && ref.type in it.collectionTypes
