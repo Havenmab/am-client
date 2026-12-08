@@ -369,9 +369,9 @@ interface AppleMusicSession {
 
 > 文字为什么是白色：7.0.3 截图里 hero 的标题/艺人/元信息是白字，而同一页下方的简介是深色字——即 hero 这一块**不走 `label_color`**。之前按 `label_color` 取主题色，在浅色主题下变成深字压在暗部封面上，不可读。
 
-播放器那块灰色圆角方块（封面卡底色）来自 `AppleMusicPlayer` 内容链上的 `.background(colorScheme.surfaceVariant)`：它在 `graphicsLayer{alpha=0}` 之外，单纯把内容透明度置 0 不会带走它，所以显示通栏动效时要把它换成 `Color.Transparent`（已修）；共享封面层的 `PlayerSheetArtworkOverlay` 在同一状态下 alpha 本来就是 0，不用改。
+播放器显示通栏动效时，封面卡在同一个矩形上会留下四份痕迹，全部由 `AppleMusicPlayer` 里的 `wallpaperShown = tallMotionWallpaper && sheetContentVisible` 一个开关关掉：内容 `.alpha(0f)`；卡底色 `.background(...)`（它在 alpha 层外面，只淡出内容带不走它）；卡的原生阴影（`playerArtworkAppearance` 的 layer，同样在 alpha 层外面，直接让 opacity 传 0）；以及交给共享封面层的占位色 —— `playerArtwork(backgroundColor = ...)` 会写进 `layers.artworkBackgroundColor`，由 `PlayerSheetArtworkOverlay` 在**卡的矩形**上 `drawRect` 出来（`sheetContentVisible` 为假时这里原本是一块不透明灰方块，为真时则是半透明浅块）。另外 `PlayerSheetArtworkOverlay` 里加了一条：端点 `targetArtworkOpacity ≤ 0` 时直接 alpha=0，避免弹层回弹过程中把半透明的卡/占位画回屏幕上。
 
-官方播放器把动效层做成 `view_motion_container`：3:4 框顶对齐、宽=屏宽，框下垫一条 `motion_barrier`（`player_motion_barrier_margin = -150dp`）驱动的镜像层 `motion_blur`（`scaleY=-1`）+ `motion_color_gradient_overlay`（`#59000000`），有视频时播放器底色为纯黑。我们的 `AppleMusicPlayer` 用「3:4 框 + 150dp 镜像模糊（静态帧，`Modifier.blur`）+ 从框底到屏幕底的 35% 黑渐变 + 纯黑底」近似实现；圆角 progress 联动（`(collapsed-expanded)*progress+expanded`）与平板版式未实现。
+官方播放器把动效层做成 `view_motion_container`：3:4 框顶对齐、宽=屏宽，框下垫一条 `motion_barrier`（`player_motion_barrier_margin = -150dp`）驱动的镜像层 `motion_blur`（`scaleY=-1`）+ `motion_color_gradient_overlay`（`#59000000`），有视频时播放器底色为纯黑。我们的 `AppleMusicPlayer` 用「3:4 框 + 镜像模糊（静态帧，`graphicsLayer{scaleY=-1}` + `Modifier.blur`，区域从框底一直铺到 sheet 底，对应官方 `motion_blur` 从 -150dp barrier 到 parent 底）+ 从框底透明→35% 黑→纯黑的渐变 + 纯黑底」近似实现；圆角 progress 联动（`(collapsed-expanded)*progress+expanded`）与平板版式未实现。
 
 ## 8. 待定事项
 

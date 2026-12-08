@@ -1046,7 +1046,11 @@ internal fun PlayerSheetArtworkOverlay(layers: PlayerSheetLayers) {
                         return@graphicsLayer
                     }
                     val progress = layers.motionProgress
-                    alpha = playerArtworkOpacity(layers.targetArtworkOpacity, progress)
+                    // A fully transparent endpoint (the player's motion wallpaper replaces the cover card)
+                    // must not leave a partially faded image or placeholder square at the card's rect
+                    // while the sheet settles; every other state keeps the shared artwork.
+                    alpha = if (layers.targetArtworkOpacity <= 0.001f) 0f
+                    else playerArtworkOpacity(layers.targetArtworkOpacity, progress)
                     val target = layers.targetArtwork
                     val artworkBounds = playerContainerAnchoredArtworkRect(
                         layers.sourceArtwork, target,
