@@ -168,6 +168,26 @@ prompt arrives"*，我们只负责把 6 位码交回去。
 
 实测构建：首次 48 秒，改一行后 5–6 秒，产物 `NEEDED` 与上游一致（含 `libc++_shared.so`），SONAME 正确。
 
+
+### 6.2 压缩体积：`-Pmei.extractNativeLibs` 开关（2026-12-09）
+
+staged 的 28 个 `.so` 共 76.5 MB，现在按上游默认 **不压缩**（`useLegacyPackaging=false`，包里全是 `Stored`），
+占了 release 包 95 MB 的 80%。实测把它们 deflate（gzip -9）：76.5 MB → 36.1 MB，**整体约省 40 MB**
+（release 95 MB → 56 MB）。另外查过：28 个库里都没有 `.symtab`/`.debug_*`，strip 省不出东西。
+
+开关：
+
+- `-Pmei.extractNativeLibs=true` → `useLegacyPackaging = true`（压缩进包、安装时解压）；
+- 不传该属性 → 保持原行为（staged 时 `false`）；
+- 只影响 APK 体积，装机后的占用基本不变（解压出来的库仍在应用目录）。
+
+CI：`release-test.yml` 加了 `workflow_dispatch` 输入 `extract_native_libs`，
+命令行用 `scripts/ci.sh release --compressed`；发布资产会多一个 `am-client-release-test-c.apk` 以便对照。
+
+**风险**：上游注明「从 APK 内加载会改变 CKC/GetPersistentKey 观察到的库路径」，所以压缩版必须真机验：
+① 能正常播加密曲目（KD 成功）；② Atmos/ALAC 正常；③ 冷启动/切换网络后仍能播。
+验过就可以把默认切到压缩版。
+
 ## 7. 宿主侧接线
 
 按 `agent-notes/full-track-playback.md` 的契约，只动 `source/apple/` 与播放挂钩：
