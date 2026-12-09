@@ -92,6 +92,8 @@ interface OriginalTrackPlaybackCapability {
 }
 interface LyricsCapability { suspend fun getLyrics(ref: TrackRef): SourceLyrics? }
 interface QualityCapability { suspend fun availableQualities(ref: TrackRef): List<String> }
+/** A source that keeps decrypted bytes on disk for playback and can drop them when the player rejects them. */
+interface PlaybackCacheCapability { suspend fun discardCachedPlayback(ref: TrackRef) }
 /** Opaque host-mediated resources must be registered by their owning provider. */
 interface ResourceValidationCapability { fun acceptsResource(resource: AudioResource): Boolean }
 interface FeatureContribution { val featureRoutes: Set<String> }

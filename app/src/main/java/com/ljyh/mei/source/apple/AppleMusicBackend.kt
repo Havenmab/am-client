@@ -73,6 +73,12 @@ interface AppleMusicBackend {
     suspend fun availableQualities(ref: TrackRef): List<String>
 
     /**
+     * Drops the decrypted bytes this backend cached for [ref] after the player rejected them. A backend
+     * that caches nothing keeps this default.
+     */
+    suspend fun discardCachedPlayback(ref: TrackRef) = Unit
+
+    /**
      * Maps a ref onto the id playback is keyed by. A library song is keyed by its own id ("i.…") while
      * playback needs the catalog id, so a backend that serves library rows answers the catalog twin
      * here; one that needs no mapping returns the ref unchanged.

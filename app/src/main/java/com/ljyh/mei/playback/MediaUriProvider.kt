@@ -156,6 +156,24 @@ class MediaUriProvider @Inject constructor(
     }
 
     /**
+     * Drops the bytes the player rejected for [mediaId]. The source keeps decrypted segments on disk, and
+     * replaying them after a decoder failure fails at the same sample — the next attempt has to fetch them
+     * again, which is also what makes a restart stop reproducing the failure. A source that caches nothing
+     * keeps the capability's default, so this is a no-op there.
+     */
+    suspend fun discardCachedPlayback(mediaId: String) {
+        val ref = trackRef(mediaId) ?: return
+        val provider = runCatching { router.registry.requireProvider(ref.providerId) }.getOrNull() ?: return
+        val capability = provider as? PlaybackCacheCapability ?: return
+        runCatching { capability.discardCachedPlayback(ref) }
+            .onFailure {
+                Timber.tag("MediaUriProvider").d(
+                    "cached playback of %s could not be dropped: %s", mediaId, it.javaClass.simpleName,
+                )
+            }
+    }
+
+    /**
      * Records that the source had nothing at all for the track's request and steps it down to the next
      * rendition that may exist. False when there is nothing lower to try.
      */

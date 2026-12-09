@@ -71,9 +71,25 @@ class StreamCache(
      * Each rendition of a track has its own directory, so a stream opened after a quality change
      * never deletes or overwrites the segments of the one still playing.
      */
-    private fun dirFor(trackId: String, variant: String = resolver.variant): File {
-        val safe = { s: String -> s.replace(Regex("[^A-Za-z0-9._-]"), "_") }
-        return File(root, if (variant.isEmpty()) safe(trackId) else safe(trackId) + "@" + safe(variant))
+    private fun dirFor(trackId: String, variant: String = resolver.variant): File =
+        File(root, if (variant.isEmpty()) safeName(trackId) else safeName(trackId) + "@" + safeName(variant))
+
+    private fun safeName(value: String): String = value.replace(Regex("[^A-Za-z0-9._-]"), "_")
+
+    /**
+     * Drops every rendition of [trackId] this cache holds on disk and forgets its open streams, so the
+     * next request resolves the track again. The player calls this after a decoder rejected the bytes it
+     * was served: a wrongly decrypted segment keeps its length, so without this the bad data survives a
+     * restart and the same sample fails again at the same position.
+     */
+    fun discard(trackId: String) {
+        val dropped = synchronized(streams) {
+            streams.keys.filter { it.substringBefore('\u0000') == trackId }.onEach { streams.remove(it) }
+        }
+        if (dropped.isNotEmpty()) log("forget $trackId (discarded)")
+        val own = safeName(trackId)
+        root.listFiles()?.filter { it.name == own || it.name.startsWith("$own@") }
+            ?.forEach { dir -> if (dir.deleteRecursively()) log("discard " + dir.name) }
     }
 
     private companion object {

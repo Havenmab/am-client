@@ -1944,6 +1944,7 @@ class MusicService : MediaLibraryService(),
                 if (scheduleSourceRecovery(
                         qualityFallback = true,
                         failedCacheKey = failedCacheKey,
+                        discardCached = true,
                     )
                 ) return
             }
@@ -2017,6 +2018,7 @@ class MusicService : MediaLibraryService(),
         failedCacheKey: String? = null,
         preserveCache: Boolean = false,
         temporaryFailure: Boolean = false,
+        discardCached: Boolean = false,
     ): Boolean {
         val mediaItem = player.currentMediaItem ?: return false
         val mediaId = mediaItem.mediaId.takeIf(String::isNotBlank) ?: return false
@@ -2069,6 +2071,9 @@ class MusicService : MediaLibraryService(),
                 ) return@launch
                 mediaUriProvider.invalidate(mediaId)
                 resetPlaybackSourcesForQualityChange()
+                // A decoder rejected these bytes, not this attempt: the source has to fetch them again,
+                // or the replay fails at the same sample and a restart reproduces it from the cache.
+                if (discardCached) mediaUriProvider.discardCachedPlayback(mediaId)
                 // Runtime, transport, and output stalls do not prove that cached media is corrupt.
                 val removedEntries = if (preserveCache) 0 else withContext(Dispatchers.IO) {
                     val cache = CacheManager.getSimpleCache(context)

@@ -26,6 +26,7 @@ import com.ljyh.mei.source.api.LibraryCollection
 import com.ljyh.mei.source.api.LikeCapability
 import com.ljyh.mei.source.api.MusicProvider
 import com.ljyh.mei.source.api.PageRequest
+import com.ljyh.mei.source.api.PlaybackCacheCapability
 import com.ljyh.mei.source.api.PlaybackCapability
 import com.ljyh.mei.source.api.PlaylistCapability
 import com.ljyh.mei.source.api.PlaylistRef
@@ -74,7 +75,8 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
     PlaylistCapability, FeedCapability,
     LibraryCapability, AccountCapability,
     LikeCapability, BatchLikeCapability, CollectionCapability, QualityCapability, PlaybackCapability,
-    ResourceValidationCapability, AccountRevisionCapability, PreparedPlaybackCapability {
+    ResourceValidationCapability, AccountRevisionCapability, PreparedPlaybackCapability,
+    PlaybackCacheCapability {
 
     override val id = ProviderIds.APPLE_MUSIC
     override val displayName = DISPLAY_NAME
@@ -203,6 +205,13 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
 
     override suspend fun availableQualities(ref: TrackRef): List<String> =
         online { backend.availableQualities(ref) }
+
+    /** After a decoder rejection the cached bytes must go: replaying them fails at the same sample. */
+    override suspend fun discardCachedPlayback(ref: TrackRef) {
+        syncSession()
+        requireOwnRef(ref)
+        backend.discardCachedPlayback(backend.playableRef(ref))
+    }
 
     /**
      * The playback start path must not touch the network or the disk, so this only reads resources
