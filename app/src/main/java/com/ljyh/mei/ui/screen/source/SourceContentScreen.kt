@@ -12,12 +12,20 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalWindowInfo
+import com.ljyh.mei.ui.component.utils.horizontalBleed
+import com.ljyh.mei.ui.local.LocalDetailContentInset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import com.ljyh.mei.data.model.mediaId
 import com.ljyh.mei.ui.screen.playlist.SongListDetailData
@@ -39,6 +47,7 @@ import com.ljyh.mei.ui.component.utils.rememberDeviceInfo
 import com.ljyh.mei.ui.component.playlist.AddToPlaylistSheet
 import com.ljyh.mei.ui.component.playlist.CreatePlaylistSheet
 import com.ljyh.mei.ui.component.playlist.rememberFavoriteTrackIds
+import com.ljyh.mei.ui.component.sheet.MeiloXBottomSheet
 import com.ljyh.mei.ui.component.sheet.rememberMeiloXSheetDismissal
 import com.ljyh.mei.ui.component.item.TrackMenuAnchorState
 import com.ljyh.mei.ui.component.item.rememberTrackMenuAnchorState
@@ -47,6 +56,8 @@ import com.ljyh.mei.ui.component.item.LandscapeMediaRow
 import com.ljyh.mei.utils.color.ColorExtractionUtils
 import io.github.neoruaa.glasmio.core.IosTypography
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
@@ -293,6 +304,12 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
     }
     val playlist = (state.detail as? SourceItem.PlaylistItem)?.playlist
     val album = (state.detail as? SourceItem.AlbumItem)?.album
+    // The client captions an album with its genre, year and shipping qualities, above the tracks.
+    val albumHeaderMetadata = if (ref is AlbumRef) albumHeaderCaption(album) else null
+    val albumNotes = if (ref is AlbumRef) album?.description?.let(::plainEditorialText) else null
+    var notesExpanded by rememberSaveable(ref) { mutableStateOf(false) }
+    val albumArtistRef = album?.artists?.firstNotNullOfOrNull { it.ref }
+    val albumCreatorClick: (() -> Unit)? = albumArtistRef?.let { artist -> { navigateSourceContent(nav, artist) } }
     val tracks = state.items.filterIsInstance<SourceItem.TrackItem>().map { it.track }
     val actions = state.playlistEditActions(ref, provider)
     val canReorder = PlaylistEditAction.REORDER_TRACKS in actions
@@ -559,6 +576,12 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
             playlistSearchQuery = query, isPlaylistSearchActive = searchActive,
             onPlaylistSearchQueryChange = { query = it }, onPlaylistSearchActiveChange = { searchActive = it; if (!it) query = "" },
             copyTitle = ref is AlbumRef && state.title.isNotBlank(),
+            headerMetadata = if (ref is AlbumRef) albumHeaderMetadata else null,
+            onCreatorClick = if (ref is AlbumRef) albumCreatorClick else null,
+            albumDescription = if (ref is AlbumRef) albumNotes else null,
+            onAlbumDescriptionMore = if (ref is AlbumRef && !albumNotes.isNullOrBlank()) {
+                { notesExpanded = true }
+            } else null,
             useCoverBackground = true, usePlaylistPortraitHeader = ref is PlaylistRef,
             landscapeLayout = if (ref is PlaylistRef) SongListLandscapeLayout.Split else SongListLandscapeLayout.AlbumHeader,
             showTrackArtwork = ref !is AlbumRef, hasLoadedContent = state.detail != null,
@@ -568,14 +591,70 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
             searchResultsLoading = searchResultsLoading,
             trackNumber = { _, index -> (displayed.getOrNull(index)?.index ?: index) + 1 },
             footer = {
-                // The album's other editions live here, the same shelf the client draws under the tracks.
+                // The label line the client prints under the tracks, before its shelves.
                 if (ref is AlbumRef && query.isBlank()) {
-                    val versions = state.albumVersions.filterNot { it.ref == ref }
-                    if (versions.isNotEmpty()) item(key = "album-other-versions") {
-                        SectionTitle(stringResource(R.string.album_other_versions),
-                            landscape = detailPageMode.wide, topPadding = 28.dp)
-                        ArtistAlbumShelf(versions, detailPageMode,
-                            caption = ArtistAlbumCaption.YEAR) { navigateSourceContent(nav, it.ref) }
+                    item(key = "album-credits") {
+                        AlbumCredits(album, tracks.sumOf { it.durationMs })
+                    }
+                }
+                // Every shelf under the tracks shares one band of the page background, the way the
+                // official page splits the track list from the shelves below it.
+                if (ref is AlbumRef && query.isBlank()) {
+                    val shelves = state.albumShelves
+                    fun shelfAlbums(kind: AlbumShelfKind) = shelves.firstOrNull { it.kind == kind }
+                        ?.items?.filterIsInstance<SourceItem.AlbumItem>()?.map { it.album }.orEmpty()
+                    fun shelfPlaylists(kind: AlbumShelfKind) = shelves.firstOrNull { it.kind == kind }
+                        ?.items?.filterIsInstance<SourceItem.PlaylistItem>()?.map { it.playlist }.orEmpty()
+                    // The editions also arrive in the same request as the other shelves, so that copy is the
+                    // fallback when the dedicated read comes back empty.
+                    val versions = shelves.firstOrNull { it.kind == AlbumShelfKind.OTHER_VERSIONS }
+                        ?.items?.filterIsInstance<SourceItem.AlbumItem>()?.map { it.album }.orEmpty()
+                        .ifEmpty { state.albumVersions }
+                        .filterNot { it.ref == ref }
+                    val albumArtist = (state.detail as? SourceItem.AlbumItem)?.album?.artists
+                        ?.joinToString(" / ") { it.name }.orEmpty()
+                    val moreBy = shelfAlbums(AlbumShelfKind.MORE_BY_ARTIST)
+                    val featuredOn = shelfPlaylists(AlbumShelfKind.FEATURED_ON)
+                    val related = shelfAlbums(AlbumShelfKind.YOU_MIGHT_ALSO_LIKE)
+                    val hasShelves = versions.isNotEmpty() || moreBy.isNotEmpty() ||
+                        featuredOn.isNotEmpty() || related.isNotEmpty()
+                    if (hasShelves) item(key = "album-shelves") {
+                        AlbumShelfSection { inset ->
+                            if (versions.isNotEmpty()) {
+                                SectionTitle(stringResource(R.string.album_other_versions),
+                                    landscape = detailPageMode.wide, topPadding = 18.dp,
+                                    horizontalPadding = inset)
+                                ArtistAlbumShelf(versions, detailPageMode, horizontalPadding = inset,
+                                    caption = ArtistAlbumCaption.TRACKS) {
+                                    navigateSourceContent(nav, it.ref)
+                                }
+                            }
+                            if (moreBy.isNotEmpty()) {
+                                SectionTitle(stringResource(R.string.album_shelf_more_by, albumArtist),
+                                    landscape = detailPageMode.wide, topPadding = 28.dp,
+                                    horizontalPadding = inset)
+                                ArtistAlbumShelf(moreBy.take(13), detailPageMode, horizontalPadding = inset) {
+                                    navigateSourceContent(nav, it.ref)
+                                }
+                            }
+                            if (featuredOn.isNotEmpty()) {
+                                SectionTitle(stringResource(R.string.album_shelf_featured_on),
+                                    landscape = detailPageMode.wide, topPadding = 28.dp,
+                                    horizontalPadding = inset)
+                                ArtistPlaylistShelf(featuredOn.take(13), detailPageMode,
+                                    horizontalPadding = inset) {
+                                    navigateSourceContent(nav, it.ref)
+                                }
+                            }
+                            if (related.isNotEmpty()) {
+                                SectionTitle(stringResource(R.string.album_shelf_you_might_also_like),
+                                    landscape = detailPageMode.wide, topPadding = 28.dp,
+                                    horizontalPadding = inset)
+                                ArtistAlbumShelf(related.take(13), detailPageMode, horizontalPadding = inset) {
+                                    navigateSourceContent(nav, it.ref)
+                                }
+                            }
+                        }
                     }
                 }
                 if (query.isBlank()) sourceDetailPagingStatus(
@@ -601,6 +680,34 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                 SourceTrackActions(menu, { menu = null }, viewModel, playlist = playlist, menuAnchorState = trackMenuAnchor)
             },
         )
+        if (ref is AlbumRef && notesExpanded) {
+            // A scrollable Glasmio sheet: the note is far longer than a dialog could show at once, and
+            // dragging inside it must scroll the text instead of moving the panel.
+            val notesDismissal = rememberMeiloXSheetDismissal({ notesExpanded = false })
+            MeiloXBottomSheet(
+                onDismissRequest = notesDismissal::onDismissed,
+                sheetState = notesDismissal.state,
+                title = state.title,
+                topBar = { GlasmioSheetTopToolbar(title = state.title) },
+            ) {
+                // The sheet's own top inset keeps the scrollable text clear of the title above it.
+                val sheetPadding = LocalGlasmioSheetContentPadding.current
+                Column(
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(
+                        start = 20.dp,
+                        end = 20.dp,
+                        top = sheetPadding.calculateTopPadding() + 8.dp,
+                        bottom = sheetPadding.calculateBottomPadding() + 16.dp,
+                    ),
+                ) {
+                    Text(
+                        text = albumNotes.orEmpty(),
+                        style = IosTypography.body,
+                        color = LocalGlassColors.current.content,
+                    )
+                }
+            }
+        }
         if (ref is PlaylistRef) {
             GlasmioAlertDialog(
                 visible = confirmDelete && PlaylistEditAction.DELETE in actions,
@@ -892,6 +999,148 @@ private fun SourceArtistDetail(
 }
 
 private val ArtistPhoneFeaturedArtworkHeight = 88.dp
+
+/** "Pop · 2014 · Dolby Atmos · 无损", the line the client puts under an album's artist. */
+@Composable
+private fun albumHeaderCaption(album: SourceAlbumInfo?): String? {
+    if (album == null) return null
+    val lossless = stringResource(R.string.album_lossless_quality)
+    val parts = buildList {
+        album.genreNames.firstOrNull { it != "Music" }?.let { add(it) }
+        album.publishedAtMs?.takeIf { it > 0 }?.let {
+            add(java.text.SimpleDateFormat("yyyy", java.util.Locale.getDefault()).format(java.util.Date(it)))
+        }
+        if ("atmos" in album.audioTraits) add("Dolby Atmos")
+        if ("lossless" in album.audioTraits) add(lossless)
+    }
+    return parts.joinToString(" · ").takeIf { it.isNotBlank() }
+}
+
+/** Editorial notes arrive as HTML; the page shows them as plain paragraphs. */
+private fun plainEditorialText(html: String): String = html
+    .replace(Regex("<[^>]+>"), "")
+    .replace("&amp;", "&")
+    .replace("&quot;", "\"")
+    .replace("&#39;", "'")
+    .replace("&lt;", "<")
+    .replace("&gt;", ">")
+    .replace("&nbsp;", " ")
+    .trim()
+
+/** The label block the client prints under an album's tracks. */
+/**
+ * The band the album's shelves sit on.
+ *
+ * The official client (7.0.3, reversed from the APK) keeps an iOS-style palette: `systemBackground`,
+ * `secondarySystemBackground`, `systemGroupedBackground`… and the shelves under the tracks go on the
+ * grouped tier rather than the page colour itself. Its static light palette carries the iOS values —
+ * systemBackground `#FFFFFF` against systemGroupedBackground `#F2F2F7` — a step of about 5%, which is
+ * what the official screenshot shows as well (page 223 against shelves 213). In a dark palette the
+ * same tiers step the other way (systemBackground `#000000` → secondarySystemBackground `#1C1C1E`),
+ * so the band is lightened instead.
+ *
+ * The band is a page band, not a card: it reaches both screen edges, starts on a hard edge above the
+ * first shelf title and runs on to the page's bottom.
+ */
+@Composable
+private fun AlbumShelfSection(content: @Composable (inset: Dp) -> Unit) {
+    val colors = LocalGlassColors.current
+    val inset = LocalDetailContentInset.current
+    val tone = if (colors.isDark) {
+        Color.White.copy(alpha = ShelfBandDarkAlpha)
+    } else {
+        Color.Black.copy(alpha = ShelfBandLightAlpha)
+    }
+    val windowHeightPx = with(LocalDensity.current) {
+        LocalWindowInfo.current.containerSize.height.toFloat()
+    }
+    var belowViewportPx by remember { mutableFloatStateOf(0f) }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            // A page band: it widens through the list's own inset to reach both screen edges.
+            .then(if (inset > 0.dp) Modifier.horizontalBleed(inset) else Modifier)
+            .onGloballyPositioned { coordinates ->
+                // Whatever the band leaves below itself still belongs to it, down to the page's bottom.
+                belowViewportPx =
+                    (windowHeightPx - coordinates.positionInWindow().y - coordinates.size.height)
+                        .coerceAtLeast(0f)
+            }
+            .drawBehind {
+                drawRect(tone, size = Size(size.width, size.height + belowViewportPx))
+            },
+    ) {
+        // The shelves already sit on the band, so their rows only lay their own inset out.
+        CompositionLocalProvider(LocalDetailContentInset provides 0.dp) {
+            Column(Modifier.fillMaxWidth()) { content(inset) }
+        }
+    }
+}
+
+/** The grouped tier against the page colour: 255 -> 242 in the official light palette. */
+private const val ShelfBandLightAlpha = 0.05f
+
+/** The dark palette steps the tiers the other way: 0 -> 28 in the official dark palette. */
+private const val ShelfBandDarkAlpha = 0.11f
+
+/** The label block the client prints under an album's tracks. */
+@Composable
+private fun AlbumCredits(album: SourceAlbumInfo?, totalDurationMs: Long) {
+    if (album == null) return
+    val colors = LocalGlassColors.current
+    val minutes = (totalDurationMs / 60_000L).toInt()
+    val date = album.publishedAtMs?.takeIf { it > 0 }?.let {
+        java.text.DateFormat.getDateInstance(java.text.DateFormat.LONG)
+            .format(java.util.Date(it))
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 14.dp)) {
+        if (album.isMasteredForItunes) {
+            Text(
+                text = stringResource(R.string.album_digital_master),
+                style = IosTypography.caption,
+                color = colors.secondaryContent,
+            )
+            Spacer(Modifier.height(8.dp))
+        }
+        date?.let {
+            Text(it, style = IosTypography.subheadline, color = colors.secondaryContent)
+            Spacer(Modifier.height(4.dp))
+        }
+        if (album.trackCount > 0 && minutes > 0) {
+            Text(
+                text = stringResource(R.string.album_songs_minutes, album.trackCount, minutes),
+                style = IosTypography.subheadline,
+                color = colors.secondaryContent,
+            )
+            Spacer(Modifier.height(4.dp))
+        }
+        album.copyright?.takeIf(String::isNotBlank)?.let {
+            Text(it, style = IosTypography.subheadline, color = colors.secondaryContent)
+        }
+    }
+}
+
+@Composable
+private fun AlbumNotes(text: String) {
+    var expanded by remember(text) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
+        Text(
+            text = text,
+            style = IosTypography.body,
+            color = LocalGlassColors.current.content,
+            maxLines = if (expanded) Int.MAX_VALUE else 4,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = stringResource(if (expanded) R.string.album_notes_less else R.string.album_notes_more),
+            style = IosTypography.caption,
+            color = LocalGlassColors.current.secondaryContent,
+            modifier = Modifier.padding(top = 6.dp).clickable(
+                interactionSource = null, indication = null,
+            ) { expanded = !expanded },
+        )
+    }
+}
 
 /** Space above every shelf: the client separates sections a little more than our first pass did. */
 private val ArtistShelfSectionSpacing = 28.dp

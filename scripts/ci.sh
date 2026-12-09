@@ -97,10 +97,24 @@ download_apk() { # $1=run id $2=branch $3=artifact name $4=file prefix
 import json, os, sys
 name = os.environ["ARTIFACT"]
 print(next((a["id"] for a in json.load(sys.stdin).get("artifacts", []) if a["name"] == name), ""))')
-  [ -n "$aid" ] || die "这次运行没有 $3 产物"
-  api -L "$API/actions/artifacts/$aid/zip" -o "$tmp/apk.zip"
-  unzip -o -q "$tmp/apk.zip" -d "$tmp/apk"
-  local apk; apk=$(find "$tmp/apk" -name '*.apk' | head -1)
+  local apk
+  if [ -n "$aid" ]; then
+    api -L "$API/artifacts/$aid/zip" -o "$tmp/apk.zip"
+    unzip -o -q "$tmp/apk.zip" -d "$tmp/apk"
+    apk=$(find "$tmp/apk" -name '*.apk' | head -1)
+  else
+    # GitHub 的 Actions 存储额度很小（这个包一百多兆），打满时 upload-artifact 会被拒；工作流会把
+    # 同一个包推到 ci-latest 发布里，产物库拿不到就退回发布资产。
+    echo "这次运行没有 $3 产物（多半是存储额度满了），改从 ci-latest 发布取…" >&2
+    local asset
+    asset=$(api "$API/releases/tags/ci-latest" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+print(next((a["id"] for a in d.get("assets", []) if a["name"].startswith("am-client-debug") or a["name"] == "app-debug.apk"), ""))')
+    [ -n "$asset" ] || die "ci-latest 发布里也没有 $3 资产"
+    curl -sS -L -H "Authorization: Bearer $TOKEN" -H "Accept: application/octet-stream" "$API/releases/assets/$asset" -o "$tmp/apk.zip" || die "下载发布资产失败"
+    apk="$tmp/apk.zip"
+  fi
   local out="$ROOT/$4-${2//\//-}-$(date +%Y-%m-%d-%H%M).apk"
   cp "$apk" "$out"
   echo "APK: $out"

@@ -63,6 +63,13 @@ class AppleMusicMapper @Inject constructor() {
             description = attributes.child("editorialNotes").text("standard"),
             publishedAtMs = releaseDateEpochMs(attributes.text("releaseDate")),
             motion = attributes.motionArtwork(),
+            // amp-api publishes both notes; the short one is what the client captions a card with.
+            summary = attributes.child("editorialNotes").text("short"),
+            genreNames = attributes.strings("genreNames"),
+            audioTraits = attributes.strings("audioTraits"),
+            copyright = attributes.text("copyright"),
+            isMasteredForItunes = attributes.flag("isMasteredForItunes") == true ||
+                attributes.flag("isAppleDigitalMaster") == true,
         )
     }
 

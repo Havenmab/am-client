@@ -3,7 +3,9 @@ package com.ljyh.mei.source.apple.web
 import com.google.gson.JsonObject
 import com.ljyh.mei.source.api.AlbumRef
 import com.ljyh.mei.source.api.ArtistRef
+import com.ljyh.mei.source.api.AlbumShelfKind
 import com.ljyh.mei.source.api.ArtistShelfKind
+import com.ljyh.mei.source.api.SourceAlbumShelf
 import com.ljyh.mei.source.api.SourceArtistShelf
 import com.ljyh.mei.source.api.ContentRef
 import com.ljyh.mei.source.api.ContentType
@@ -137,9 +139,8 @@ class AppleMusicCatalogApi @Inject constructor(
      * Its offset paging is unreliable, so the whole shelf is read in one page.
      */
     suspend fun albumVersions(ref: AlbumRef): List<SourceAlbumInfo> {
-        val id = resourceId(ref)
-        // A library row edits under its own key, which the catalog view does not address.
-        if (isAppleLibraryKey(id)) return emptyList()
+        // A library row is keyed by its own id; its catalog twin carries the view the page needs.
+        val id = catalogAlbumId(resourceId(ref)) ?: return emptyList()
         val storefront = http.storefront()
         val body = try {
             http.get("/v1/catalog/$storefront/albums/$id", mapOf(
@@ -180,6 +181,10 @@ class AppleMusicCatalogApi @Inject constructor(
         return libraryRow("/v1/me/library/artists/$id").appleCatalogId()
             ?: throw SourceException(SourceErrorCode.NOT_FOUND)
     }
+
+    /** The catalog id an album page is read under; a library row answers its own twin. */
+    private suspend fun catalogAlbumId(id: String): String? =
+        if (isAppleLibraryKey(id)) libraryRow("/v1/me/library/albums/$id").appleCatalogId() else id
 
     private suspend fun catalogAlbum(id: String): JsonObject {
         val storefront = http.storefront()
@@ -268,6 +273,29 @@ class AppleMusicCatalogApi @Inject constructor(
         // The pagination cursor is replayed verbatim by fetchPaged, but a view's `next` carries only
         // the offset: replaying it would drop this view's limit. The host re-requests by offset instead.
         return SourcePage(mapper.items(body.children("data")), hasMore = body.text("next") != null)
+    }
+
+    /**
+     * The shelves under an album: its other editions, more by the artist, playlists it appears on and
+     * related albums. One request covers all four; a storefront without a shelf simply omits the view.
+     */
+    suspend fun albumShelves(ref: AlbumRef): List<SourceAlbumShelf> {
+        // Same as the versions shelf: a library row resolves to its catalog twin first.
+        val id = catalogAlbumId(resourceId(ref)) ?: return emptyList()
+        val storefront = http.storefront()
+        val params = buildMap {
+            put("views", ALBUM_SHELF_VIEWS.joinToString(",") { it.second })
+            ALBUM_SHELF_VIEWS.forEach { (_, view) ->
+                put("limit[view.$view]", ALBUM_SHELF_LIMIT.toString())
+            }
+        }
+        val views = single(http.get("/v1/catalog/$storefront/albums/$id", params)).child("views")
+        return ALBUM_SHELF_VIEWS.mapNotNull { (kind, view) ->
+            val shelf = views.child(view)
+            val items = mapper.items(shelf.children("data"))
+            items.takeIf(List<SourceItem>::isNotEmpty)
+                ?.let { SourceAlbumShelf(kind, it, hasMore = shelf.text("next") != null) }
+        }
     }
 
     suspend fun playlist(ref: PlaylistRef): SourcePlaylist {
@@ -432,6 +460,15 @@ class AppleMusicCatalogApi @Inject constructor(
          * latest-release refuses anything above 1 and fails the whole request.
          */
         const val ARTIST_SHELF_LIMIT = 24
+
+        /** Album shelves, in the order the album page shows them. */
+        val ALBUM_SHELF_VIEWS = listOf(
+            AlbumShelfKind.OTHER_VERSIONS to "other-versions",
+            AlbumShelfKind.MORE_BY_ARTIST to "more-by-artist",
+            AlbumShelfKind.FEATURED_ON to "appears-on",
+            AlbumShelfKind.YOU_MIGHT_ALSO_LIKE to "you-might-also-like",
+        )
+        const val ALBUM_SHELF_LIMIT = 20
 
         /** amp-api caps a single view page at 100 rows. */
         const val ARTIST_VIEW_PAGE_LIMIT = 100

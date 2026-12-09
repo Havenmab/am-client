@@ -2,6 +2,7 @@ package com.ljyh.mei.ui.screen.playlist.component
 
 import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.MotionArtwork
+import com.ljyh.mei.ui.component.MotionPlayerCache
 import com.ljyh.mei.utils.appleArtworkEdge
 import com.ljyh.mei.ui.component.home.homeArtworkBorder
 import androidx.compose.foundation.background
@@ -32,14 +33,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -47,8 +53,10 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -103,6 +111,12 @@ fun PlaylistHeader(
     cover: String,
     coverList: List<String>,
     creator: String,
+    /** Opens the artist page when the creator is a catalogue artist. */
+    onCreatorClick: (() -> Unit)? = null,
+    /** The album's editorial note, shown above the action row like the client does. */
+    description: String? = null,
+    /** Opens the full note in a sheet. */
+    onDescriptionMore: (() -> Unit)? = null,
     isSubscribed: Boolean,
     onPlayAll: () -> Unit,
     onSubscribed: (Boolean) -> Unit,
@@ -141,6 +155,17 @@ fun PlaylistHeader(
      * its first layout into a scroll-independent top inset instead of trusting a single measurement.
      */
     heroListState: LazyListState? = null,
+    /**
+     * Hands the full-bleed frame to the page's underlay. The list's overscroll layer clips at its own
+     * translated bounds, so a hero drawn inside the list cannot stretch past the pulled-down edge; the
+     * frame is therefore drawn by the page, which the stretch cannot clip.
+     */
+    heroFrameState: MotionHeroFrameState? = null,
+    /** The page has already shown this clip once: a re-created player must not fade in again. */
+    motionRevealed: Boolean = false,
+    onMotionRevealed: () -> Unit = {},
+    /** The page's player for the clip, reused so a returning cover is already moving. */
+    motionPlayerCache: MotionPlayerCache? = null,
 ) {
     val colors = LocalGlassColors.current
     // A tall moving cover on a phone is a hero: full-bleed, titled on the cover, with no card around it.
@@ -240,7 +265,13 @@ fun PlaylistHeader(
                             color = colors.content,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = if (horizontal) 0.dp else if (portrait) 2.dp else 7.dp).headerPlaceholder(isLoading),
+                            modifier = Modifier.padding(top = if (horizontal) 0.dp else if (portrait) 2.dp else 7.dp)
+                                .headerPlaceholder(isLoading)
+                                .then(
+                                    if (onCreatorClick != null) Modifier.clickable(
+                                        interactionSource = null, indication = null, onClick = onCreatorClick,
+                                    ) else Modifier,
+                                ),
                         )
                     }
 
@@ -253,6 +284,33 @@ fun PlaylistHeader(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = if (horizontal) 0.dp else if (portrait) 2.dp else 7.dp).headerPlaceholder(isLoading),
                     )
+                }
+
+                if (!description.isNullOrBlank() && !isLoading) {
+                    Row(
+                        Modifier.padding(top = if (portrait) 8.dp else 12.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Text(
+                            text = description.orEmpty(),
+                            style = if (portrait) IosTypography.subheadline.copy(fontSize = 13.sp, lineHeight = 18.sp)
+                                else IosTypography.body.copy(fontSize = 15.sp, lineHeight = 20.sp),
+                            color = colors.secondaryContent,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (onDescriptionMore != null) {
+                            Text(
+                                text = stringResource(com.ljyh.mei.R.string.album_notes_more),
+                                style = IosTypography.subheadline,
+                                color = colors.accent,
+                                modifier = Modifier.padding(start = 8.dp).clickable(
+                                    interactionSource = null, indication = null, onClick = onDescriptionMore,
+                                ),
+                            )
+                        }
+                    }
                 }
 
                 Row(
@@ -417,10 +475,15 @@ fun PlaylistHeader(
                     background = motionBackground!!,
                     title = title,
                     creator = creator,
+                    onCreatorClick = onCreatorClick,
                     metadata = metadataText,
                     coverWidth = maxWidth,
                     bleed = heroBleed,
                     listState = heroListState,
+                    frameState = heroFrameState,
+                    revealed = motionRevealed,
+                    onRevealed = onMotionRevealed,
+                    playerCache = motionPlayerCache,
                     copyTitle = copyTitle,
                     titleModifier = titleModifier,
                     actions = { information(false) },
@@ -437,6 +500,9 @@ fun PlaylistHeader(
                 isLoading = isLoading,
                 motionUrl = motionUrl,
                 tallMotion = tallMotion,
+                motionRevealed = motionRevealed,
+                onMotionRevealed = onMotionRevealed,
+                motionPlayerCache = motionPlayerCache,
             )
         }
         if (horizontal) {
@@ -522,12 +588,19 @@ private fun MotionHeroCover(
     background: Color,
     title: String,
     creator: String,
+    /** Opens the artist page from the hero's caption, like the card header does. */
+    onCreatorClick: (() -> Unit)? = null,
     metadata: String,
     coverWidth: Dp,
     /** Extra width to add on each side so the frame reaches the screen's edges. */
     bleed: Dp,
     /** The list that hosts this hero, used to keep the measured top inset independent of scrolling. */
     listState: LazyListState?,
+    /** When set, the page draws the frame from under the list and the hero only reserves its slot. */
+    frameState: MotionHeroFrameState? = null,
+    revealed: Boolean = false,
+    onRevealed: () -> Unit = {},
+    playerCache: MotionPlayerCache? = null,
     copyTitle: Boolean,
     titleModifier: Modifier,
     /** The action row (shuffle / play / download); official keeps it inside the frame under the caption. */
@@ -541,8 +614,11 @@ private fun MotionHeroCover(
     val density = LocalDensity.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val statusBarTopPx = with(density) { statusBarTop.toPx() }
+    // The slot's unscrolled top is the smallest window position the hero ever reports: scrolling keeps
+    // that sum constant and pulling the page down only adds to it, so a running minimum cannot latch an
+    // overscroll stretch as page padding (which is what made the frame pin itself on small pulls).
     var topInsetPx by remember(statusBarTopPx) { mutableFloatStateOf(statusBarTopPx) }
-    val maxTopInsetPx = statusBarTopPx + with(density) { HERO_MAX_TOP_INSET.toPx() }
+    var topInsetMeasured by remember(statusBarTopPx) { mutableStateOf(false) }
     // The frame is the screen's width. The list hands this item a slot narrowed by the page's horizontal
     // content padding, so the frame is measured [bleed] wider on each side; the centre-aligned parent
     // Column places the extra width equally outside, which is what makes the clip reach both edges.
@@ -550,6 +626,17 @@ private fun MotionHeroCover(
     // Official uber frame: exactly 3:4 at the screen's width, with no screen-height cap — the header is
     // allowed to grow, the caption block and the actions flow inside the frame and past it if needed.
     val frameHeight = frameWidth * 4f / 3f
+    // The frame is drawn by the page. When this hero goes away (the window turns wide, the item is
+    // recycled) the page's underlay has to stop drawing it, or the stale portrait frame keeps showing
+    // over the wide layout.
+    DisposableEffect(frameState) {
+        onDispose {
+            frameState?.let {
+                it.visible = false
+                it.motionUrl = ""
+            }
+        }
+    }
     // Official text anchor: one 1:1 cover-height plus 15dp below the frame's top, i.e. the block starts
     // inside the frame's lower quarter where the 250dp band already carries the page colour up.
     val textTop = frameWidth + HERO_TEXT_TOP_GAP
@@ -564,10 +651,21 @@ private fun MotionHeroCover(
                 } else {
                     null
                 }
+                val windowTop = coordinates.positionInWindow().y
                 if (scrollPx != null) {
-                    val measured = coordinates.positionInWindow().y + scrollPx
-                    // An overscroll stretch must not be mistaken for the page's top padding.
-                    if (measured > 0f && measured <= maxTopInsetPx) topInsetPx = measured
+                    val measured = windowTop + scrollPx
+                    if (measured > 0f && (!topInsetMeasured || measured < topInsetPx)) {
+                        topInsetPx = measured
+                        topInsetMeasured = true
+                    }
+                    // The frame's drawn top: zero at rest, positive while the page is pulled down and
+                    // negative once the list scrolls the hero away.
+                    frameState?.let {
+                        it.frameTopPx = windowTop - topInsetPx
+                        it.visible = true
+                    }
+                } else {
+                    frameState?.let { it.visible = false }
                 }
             }
             // The frame is drawn [inset] higher than the page content starts, and the space it takes in
@@ -580,49 +678,27 @@ private fun MotionHeroCover(
                 }
             },
     ) {
-        // The frame itself: still frame, clip, the 250dp page-colour band and the 120dp status-bar scrim.
-        // Clipped to its own bounds so no layer can paint a strip past the frame's bottom edge.
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(frameHeight)
-                .clipToBounds()
-        ) {
-            AsyncImage(
-                model = cover,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize(),
+        if (frameState == null) {
+            MotionHeroFrame(
+                cover = cover,
+                motionUrl = motionUrl,
+                background = background,
+                revealed = revealed,
+                onRevealed = onRevealed,
+                playerCache = playerCache,
+                modifier = Modifier.fillMaxWidth().height(frameHeight),
             )
-            // The still cover stays underneath until the first frame of the clip is drawn.
-            MotionArtwork(motionUrl, Modifier.matchParentSize())
-            // Official extend_color_gradient: a fixed 250dp band at the bottom edge, carrying the page's
-            // own colour into the frame so the clip has no visible bottom edge.
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(HERO_BOTTOM_FADE)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        androidx.compose.ui.graphics.Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            1f to background,
-                        )
-                    )
-            )
-            // Official collection_header_uber_toolbar_gradient: 120dp of 25% black under the status bar.
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(HERO_TOP_SCRIM)
-                    .align(Alignment.TopCenter)
-                    .background(
-                        androidx.compose.ui.graphics.Brush.verticalGradient(
-                            0f to Color(0x40000000),
-                            1f to Color.Transparent,
-                        )
-                    )
-            )
+        } else {
+            // The page's underlay draws the frame, so the list's overscroll clip cannot cut the stretch;
+            // the hero keeps only the slot the caption block and the tracks are measured against.
+            Spacer(Modifier.fillMaxWidth().height(frameHeight))
+            SideEffect {
+                frameState.cover = cover
+                frameState.motionUrl = motionUrl
+                frameState.background = background
+                frameState.frameWidth = frameWidth
+                frameState.frameHeight = frameHeight
+            }
         }
         Column(
             modifier = Modifier
@@ -667,6 +743,11 @@ private fun MotionHeroCover(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
+                    modifier = Modifier.then(
+                        if (onCreatorClick != null) Modifier.clickable(
+                            interactionSource = null, indication = null, onClick = onCreatorClick,
+                        ) else Modifier,
+                    ),
                 )
             }
             if (metadata.isNotBlank()) {
@@ -691,6 +772,120 @@ private fun MotionHeroCover(
     }
 }
 
+/** The hero frame's own drawing: the still cover, its clip, the page-colour band and the status-bar scrim. */
+@Composable
+private fun MotionHeroFrame(
+    cover: String,
+    motionUrl: String,
+    background: Color,
+    revealed: Boolean = false,
+    onRevealed: () -> Unit = {},
+    playerCache: MotionPlayerCache? = null,
+    modifier: Modifier = Modifier,
+) {
+    // Clipped to its own bounds so no layer can paint a strip past the frame's edges.
+    Box(modifier.clipToBounds()) {
+        AsyncImage(
+            model = cover,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.matchParentSize(),
+        )
+        // The still cover stays underneath until the first frame of the clip is drawn.
+        MotionArtwork(
+            url = motionUrl,
+            modifier = Modifier.matchParentSize(),
+            revealed = revealed,
+            onRevealed = onRevealed,
+            playerCache = playerCache,
+        )
+        // Official extend_color_gradient: a fixed 250dp band at the bottom edge, carrying the page's own
+        // colour into the frame so the clip has no visible bottom edge.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(HERO_BOTTOM_FADE)
+                .align(Alignment.BottomCenter)
+                .background(Brush.verticalGradient(0f to Color.Transparent, 1f to background))
+        )
+        // Official collection_header_uber_toolbar_gradient: 120dp of 25% black under the status bar.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(HERO_TOP_SCRIM)
+                .align(Alignment.TopCenter)
+                .background(Brush.verticalGradient(0f to Color(0x40000000), 1f to Color.Transparent))
+        )
+    }
+}
+
+/**
+ * The frame a phone hero hands to the page. The list's overscroll effect moves its own layer and clips
+ * to the moved bounds, so a frame drawn inside the list would be cut at the pulled-down edge; the page
+ * draws it instead, following the hero's slot through [frameTopPx].
+ */
+@Stable
+class MotionHeroFrameState {
+    var cover by mutableStateOf("")
+    var motionUrl by mutableStateOf("")
+    /** The tall clip's published frame colour; the frame fades into it at its lower edge. */
+    var background by mutableStateOf(Color.Black)
+    /** The frame's top edge in window coordinates: zero at rest, positive while the page is pulled down. */
+    var frameTopPx by mutableFloatStateOf(0f)
+    /** The frame the hero measured for itself: the screen's width and its 3:4 height. */
+    var frameWidth by mutableStateOf(0.dp)
+    var frameHeight by mutableStateOf(0.dp)
+    var visible by mutableStateOf(false)
+}
+
+/**
+ * Draws the hero's frame under the page content and stretches it the way the artist page stretches its
+ * cover: anchored on the frame's own bottom edge, pulling the page down keeps the artwork's top against
+ * the screen's top edge and grows the picture downward instead of exposing the page's background.
+ */
+@Composable
+fun MotionHeroFrameUnderlay(
+    state: MotionHeroFrameState,
+    revealed: Boolean = false,
+    onRevealed: () -> Unit = {},
+    playerCache: MotionPlayerCache? = null,
+    modifier: Modifier = Modifier,
+) {
+    var viewportTopPx by remember { mutableFloatStateOf(0f) }
+    Box(
+        modifier = modifier.clipToBounds().onGloballyPositioned {
+            viewportTopPx = it.positionInRoot().y
+        },
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        if (state.visible && state.frameWidth > 0.dp) {
+            // The frame sits at the screen's top edge at rest; its window position minus this layer's is
+            // what a page inset below the window's top would otherwise hide.
+            val drawnTop = state.frameTopPx - viewportTopPx
+            MotionHeroFrame(
+                cover = state.cover,
+                motionUrl = state.motionUrl,
+                background = state.background,
+                revealed = revealed,
+                onRevealed = onRevealed,
+                playerCache = playerCache,
+                modifier = Modifier
+                    .requiredWidth(state.frameWidth)
+                    .height(state.frameHeight)
+                    .graphicsLayer {
+                        translationY = drawnTop
+                        // Scale about the bottom edge, so the top edge stays put and the frame follows
+                        // the pull: the same stretch the artist page uses on its portrait cover.
+                        transformOrigin = TransformOrigin(0.5f, 1f)
+                        val scale = 1f + drawnTop.coerceAtLeast(0f) / size.height.coerceAtLeast(1f)
+                        scaleX = scale
+                        scaleY = scale
+                    },
+            )
+        }
+    }
+}
+
 @Composable
 private fun PlaylistCover(
     style: PlaylistCoverStyle,
@@ -701,6 +896,10 @@ private fun PlaylistCover(
     isLoading: Boolean = false,
     motionUrl: String? = null,
     tallMotion: Boolean = false,
+    /** The page has already shown this clip once; a re-created player must not fade again. */
+    motionRevealed: Boolean = false,
+    onMotionRevealed: () -> Unit = {},
+    motionPlayerCache: MotionPlayerCache? = null,
 ) {
     val shape = ContinuousRoundedRectangle(if (portrait) 12.dp else 14.dp)
     androidx.compose.foundation.layout.Box(
@@ -763,12 +962,15 @@ private fun PlaylistCover(
                 }
             }
         // The still cover stays underneath until the first frame of the clip is drawn.
-        MotionArtwork(motionUrl, Modifier.matchParentSize())
+        MotionArtwork(
+            url = motionUrl,
+            modifier = Modifier.matchParentSize(),
+            revealed = motionRevealed,
+            onRevealed = onMotionRevealed,
+            playerCache = motionPlayerCache,
+        )
     }
 }
-
-/** Upper bound for the hero's top inset, so an overscroll stretch cannot inflate it. */
-private val HERO_MAX_TOP_INSET = 96.dp
 
 /** Official uber header: the text block starts one 1:1 cover-height plus 15dp below the frame's top. */
 private val HERO_TEXT_TOP_GAP = 15.dp

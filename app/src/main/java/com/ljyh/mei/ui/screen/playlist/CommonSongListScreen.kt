@@ -25,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -32,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -64,6 +66,9 @@ import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
 import com.ljyh.mei.ui.navigation.MeiloXPinnedPage
 import com.ljyh.mei.ui.navigation.meiloxHeaderAction
 import com.ljyh.mei.ui.navigation.rememberMeiloXDetailTitleProgress
+import com.ljyh.mei.ui.component.MotionPlayerCache
+import com.ljyh.mei.ui.screen.playlist.component.MotionHeroFrameState
+import com.ljyh.mei.ui.screen.playlist.component.MotionHeroFrameUnderlay
 import com.ljyh.mei.ui.screen.playlist.component.PlaylistHeader
 import com.ljyh.mei.ui.screen.playlist.component.TrackItemShimmer
 import com.ljyh.mei.ui.screen.playlist.component.playlistTrackItems
@@ -149,6 +154,14 @@ fun SongListDetailScreen(
     headerMetadata: String? = null,
     copyTitle: Boolean = false,
     footer: (androidx.compose.foundation.lazy.LazyListScope.() -> Unit)? = null,
+    /** Items that belong under the header but above the first track, such as an album's note. */
+    aboveTracks: (androidx.compose.foundation.lazy.LazyListScope.() -> Unit)? = null,
+    /** Opens the creator's page (an album's artist). */
+    onCreatorClick: (() -> Unit)? = null,
+    /** The album's editorial note, shown above the action row. */
+    albumDescription: String? = null,
+    /** Opens the full note. */
+    onAlbumDescriptionMore: (() -> Unit)? = null,
     loadingTrackCount: Int = 0,
     searchResultsLoading: Boolean = false,
     useCoverBackground: Boolean = false,
@@ -198,6 +211,44 @@ fun SongListDetailScreen(
     }
     // The same condition the header lays a full-bleed hero out with.
     val motionHero = tallMotion && motion?.tallUrl != null && motionColor != null
+    // The full-bleed frame is drawn by the page rather than the list: the list's overscroll layer clips
+    // to its own moved bounds, which would cut the stretch at the pulled-down edge.
+    val motionHeroFrame = remember { MotionHeroFrameState() }
+    // The static-to-moving transition belongs to the page, not to the cover: scrolling the cover out and
+    // back must not replay it with a fresh player.
+    val motionRevealed = remember(motionUrl) { mutableStateOf(false) }
+    // The clip's player outlives the cover item, so a cover that scrolls back is already moving.
+    val motionPlayerCache = remember { MotionPlayerCache() }
+    val pageLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(motionPlayerCache, pageLifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> motionPlayerCache.pause()
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> motionPlayerCache.play()
+                else -> Unit
+            }
+        }
+        pageLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            pageLifecycleOwner.lifecycle.removeObserver(observer)
+            motionPlayerCache.release()
+        }
+    }
+    // The frame layer only exists for the phone hero, so a window that turns wide drops it instead of
+    // leaving the portrait frame behind over the wide layout.
+    val motionHeroUnderlay: (@Composable BoxScope.() -> Unit)? = if (motionHero) {
+        {
+            MotionHeroFrameUnderlay(
+                state = motionHeroFrame,
+                revealed = motionRevealed.value,
+                onRevealed = { motionRevealed.value = true },
+                playerCache = motionPlayerCache,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
+    } else {
+        null
+    }
     val coverStyle by rememberEnumPreference(PlaylistCoverStyleKey, PlaylistCoverStyle.Combination)
     val backgroundCover =
         if (useCoverBackground) {
@@ -251,6 +302,9 @@ fun SongListDetailScreen(
                         cover = uiData.cover,
                         coverList = uiData.coverList,
                         creator = uiData.creatorName,
+                        onCreatorClick = onCreatorClick,
+                        description = albumDescription,
+                        onDescriptionMore = onAlbumDescriptionMore,
                         onPlayAll = onPlayAll,
                         onShufflePlay = onShufflePlay,
                         onDownload = onDownload,
@@ -276,6 +330,10 @@ fun SongListDetailScreen(
                         motionPreviewUrl = motion?.tallPreviewUrl,
                         heroBleed = horizontalContentPadding,
                         heroListState = layoutState,
+                        heroFrameState = motionHeroFrame,
+                        motionRevealed = motionRevealed.value,
+                        onMotionRevealed = { motionRevealed.value = true },
+                        motionPlayerCache = motionPlayerCache,
                     )
                 }
                 if (isLoading) {
@@ -289,6 +347,7 @@ fun SongListDetailScreen(
                 }
             }
             SongListDetailPage(
+                aboveTracks = aboveTracks,
                 title = uiData.title,
                 subtitle = uiData.creatorName.takeIf { it.isNotBlank() },
                 listState = layoutState,
@@ -299,6 +358,9 @@ fun SongListDetailScreen(
                 splitHeader = adaptiveLandscape && landscapeLayout == SongListLandscapeLayout.Split,
                 heroTitleBelowCover = !horizontalHeader,
                 hero = hero,
+                // The full-bleed frame is drawn by the page, under the list: the list's overscroll layer
+                // clips to its own moved bounds, which would cut the stretch at the pulled-down edge.
+                underlay = motionHeroUnderlay,
                 onNavigateBack = if (selectionMode) onSelectionDone else onBack,
                 actionSearch = actionSearch,
                 actions = {
@@ -458,10 +520,14 @@ internal fun SongListDetailPage(
     horizontalContentPadding: Dp,
     splitHeader: Boolean,
     hero: (@Composable (Modifier) -> Unit)?,
+    /** Drawn under the list, for a full-bleed hero that has to stretch past the pulled-down edge. */
+    underlay: (@Composable BoxScope.() -> Unit)? = null,
     onNavigateBack: () -> Unit,
     heroTitleBelowCover: Boolean = true,
     actionSearch: GlasmioHeaderSearchState? = null,
     actions: @Composable () -> List<GlasmioHeaderAction>,
+    /** Items that belong under the header but above the first track, such as an album's note. */
+    aboveTracks: (LazyListScope.() -> Unit)? = null,
     content: LazyListScope.() -> Unit,
 ) {
     val titlePosition = if (heroTitleBelowCover && hero != null) {
@@ -484,6 +550,7 @@ internal fun SongListDetailPage(
             horizontalContentPadding = horizontalContentPadding,
             showsLargeTitle = false,
             modifier = pageModifier,
+            underlay = underlay,
             collapseProgressProvider = titleProgressProvider,
             verticalArrangement = Arrangement.spacedBy(0.dp),
             onNavigateBack = onNavigateBack,
@@ -491,6 +558,7 @@ internal fun SongListDetailPage(
             actions = actions,
         ) {
             if (hero != null) item(key = "playlist-hero") { hero(titleModifier) }
+            aboveTracks?.invoke(this)
             content()
         }
         return
@@ -551,6 +619,7 @@ internal fun SongListDetailPage(
             ) {
                 // Preserve the hero slot so list indices survive orientation changes.
                 item(key = "playlist-hero") {}
+                aboveTracks?.invoke(this)
                 content()
             }
         }

@@ -15,6 +15,14 @@
     <string name="artist_shelf_similar_artists">类似艺人</string>
     <string name="artist_works_empty">暂无内容</string>
     <string name="album_other_versions">其他版本</string>
+    <string name="album_shelf_more_by">更多来自 %1$s</string>
+    <string name="album_shelf_featured_on">特别推荐</string>
+    <string name="album_shelf_you_might_also_like">你可能也喜欢</string>
+    <string name="album_lossless_quality">无损</string>
+    <string name="album_notes_more">更多</string>
+    <string name="album_notes_less">收起</string>
+    <string name="album_digital_master">Apple 数字母带</string>
+    <string name="album_songs_minutes">%1$d 首歌曲, %2$d 分钟</string>
     <string name="artist_info_works">作品</string>
     <string name="artist_info_songs">单曲</string>
     <string name="artist_info_albums">专辑</string>

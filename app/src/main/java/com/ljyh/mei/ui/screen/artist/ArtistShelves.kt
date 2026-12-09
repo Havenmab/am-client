@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +65,9 @@ import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.core.swipeBackExcluded
+import com.ljyh.mei.ui.component.home.rememberHomeRowFlingBehavior
+import com.ljyh.mei.ui.component.utils.horizontalBleed
+import com.ljyh.mei.ui.local.LocalDetailContentInset
 import io.github.neoruaa.glasmio.scaffold.glasmioHorizontalContentPadding
 import io.github.neoruaa.glasmio.scaffold.glasmioHorizontalEdgeToEdge
 import java.text.DateFormat
@@ -149,12 +153,15 @@ internal fun ArtistSectionLabel(title: String, onClick: (() -> Unit)? = null, to
 }
 
 /** What an album card says under its cover: the release year, or the artist on a mixed shelf. */
-internal enum class ArtistAlbumCaption { YEAR, ARTIST }
+internal enum class ArtistAlbumCaption { YEAR, ARTIST, TRACKS }
 
+@Composable
 private fun albumCaption(album: SourceAlbumInfo, year: String, caption: ArtistAlbumCaption): String =
     when (caption) {
         ArtistAlbumCaption.YEAR -> year
         ArtistAlbumCaption.ARTIST -> album.artists.joinToString(" / ") { it.name }
+        // The client captions an "Other Versions" card with its track count.
+        ArtistAlbumCaption.TRACKS -> stringResource(R.string.playlist_song_count, album.trackCount)
     }
 
 private fun durationLabel(durationMs: Long): String {
@@ -168,14 +175,25 @@ private fun durationLabel(durationMs: Long): String {
 private fun ArtistShelfRow(
     mode: ArtistPageMode,
     minCard: Dp = ArtistShelfMinCard,
+    /** Overrides the shelf inset, for pages whose list already carries its own padding. */
+    horizontalPadding: Dp? = null,
     content: LazyListScope.(cardWidth: Dp) -> Unit,
 ) {
+    // A page that pads its own list hands that padding to the row: the row widens through it so its cards
+    // can pass the inset and reach the screen's edges, instead of being cut off at it.
+    val bleed = LocalDetailContentInset.current
     BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val inset = horizontalPadding ?: bleed.takeIf { it > 0.dp } ?: artistShelfPadding(mode)
         val cardWidth = shelfCardWidth(maxWidth, mode, shelfColumns(maxWidth, mode, minCard))
+        val state = rememberLazyListState()
         LazyRow(
-            modifier = Modifier.fillMaxWidth().glasmioHorizontalEdgeToEdge().swipeBackExcluded(),
+            state = state,
+            // One card per fling, with a drag that stops short springing back, the way the home rows go.
+            flingBehavior = rememberHomeRowFlingBehavior(state),
+            modifier = Modifier.fillMaxWidth().glasmioHorizontalEdgeToEdge().swipeBackExcluded()
+                .horizontalBleed(bleed),
             contentPadding = glasmioHorizontalContentPadding(
-                PaddingValues(horizontal = artistShelfPadding(mode)),
+                PaddingValues(horizontal = inset),
             ),
             horizontalArrangement = Arrangement.spacedBy(artistShelfGap(mode)),
         ) {
@@ -253,7 +271,7 @@ internal fun ArtistEssentialShelf(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                album.description?.takeIf(String::isNotBlank)?.let { note ->
+                (album.summary ?: album.description)?.takeIf(String::isNotBlank)?.let { note ->
                     Spacer(Modifier.height(3.dp))
                     Text(
                         text = note,
@@ -273,9 +291,10 @@ internal fun ArtistAlbumShelf(
     albums: List<SourceAlbumInfo>,
     mode: ArtistPageMode,
     caption: ArtistAlbumCaption = ArtistAlbumCaption.YEAR,
+    horizontalPadding: Dp? = null,
     onOpen: (SourceAlbumInfo) -> Unit,
 ) {
-    ArtistShelfRow(mode) { cardWidth ->
+    ArtistShelfRow(mode, horizontalPadding = horizontalPadding) { cardWidth ->
         items(albums, key = { it.ref.albumId }) { album ->
             ArtistAlbumCard(album, cardWidth, caption) { onOpen(album) }
         }
@@ -286,9 +305,10 @@ internal fun ArtistAlbumShelf(
 internal fun ArtistPlaylistShelf(
     playlists: List<SourcePlaylist>,
     mode: ArtistPageMode,
+    horizontalPadding: Dp? = null,
     onOpen: (SourcePlaylist) -> Unit,
 ) {
-    ArtistShelfRow(mode, minCard = 150.dp) { cardWidth ->
+    ArtistShelfRow(mode, minCard = 150.dp, horizontalPadding = horizontalPadding) { cardWidth ->
         items(playlists, key = { it.ref.playlistId }) { playlist ->
             ArtistCoverCard(
                 title = playlist.title,
@@ -445,12 +465,17 @@ internal fun ArtistTopSongsShelf(
     if (tracks.isEmpty()) return
     val columns = visibleColumns.coerceAtLeast(1)
     val columnCount = (tracks.size + ArtistTopSongRows - 1) / ArtistTopSongRows
+    val bleed = LocalDetailContentInset.current
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val width = ((maxWidth - ArtistTopSongColumnsGap * (columns - 1)) / columns)
             .coerceIn(ArtistTopSongMinColumn, ArtistTopSongMaxColumn)
+        val state = rememberLazyListState()
         LazyRow(
+            state = state,
+            flingBehavior = rememberHomeRowFlingBehavior(state),
             modifier = Modifier.fillMaxWidth()
-                .then(if (mode.wide) Modifier else Modifier.glasmioHorizontalEdgeToEdge().swipeBackExcluded()),
+                .then(if (mode.wide) Modifier else Modifier.glasmioHorizontalEdgeToEdge().swipeBackExcluded())
+                .horizontalBleed(bleed),
             contentPadding = if (mode.wide) PaddingValues(0.dp) else glasmioHorizontalContentPadding(
                 PaddingValues(horizontal = artistShelfPadding(mode)),
             ),

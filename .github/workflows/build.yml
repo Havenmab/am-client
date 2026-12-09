@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -67,9 +67,25 @@ jobs:
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --no-daemon --build-cache
 
+      # The artifact store has a small account-wide quota and this APK is ~100 MB, so a failing upload
+      # must not fail the build: the APK is also published to the rolling prerelease below.
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: am-client-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      # Release assets do not count against the Actions storage quota, so the newest APK is always
+      # reachable here when the artifact upload is rejected.
+      - name: Publish debug APK to the ci-latest release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view ci-latest >/dev/null 2>&1 \
+            || gh release create ci-latest --title "CI latest debug APK" \
+                 --notes "Rolling debug builds; the newest APK from ci-latest." --prerelease
+          cp app/build/outputs/apk/debug/app-debug.apk /tmp/am-client-debug.apk
+          gh release upload ci-latest /tmp/am-client-debug.apk --clobber

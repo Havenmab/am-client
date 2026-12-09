@@ -4,7 +4,9 @@ import com.ljyh.mei.source.api.AccountCapability
 import com.ljyh.mei.source.api.AccountRevisionCapability
 import com.ljyh.mei.source.api.AlbumCapability
 import com.ljyh.mei.source.api.AlbumRef
+import com.ljyh.mei.source.api.AlbumShelvesCapability
 import com.ljyh.mei.source.api.AlbumVersionsCapability
+import com.ljyh.mei.source.api.SourceAlbumShelf
 import com.ljyh.mei.source.api.ArtistCapability
 import com.ljyh.mei.source.api.ArtistRef
 import com.ljyh.mei.source.api.ArtistShelfKind
@@ -68,6 +70,7 @@ import kotlinx.coroutines.sync.withLock
 class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBackend) :
     MusicProvider, TypedSearchCapability, CatalogCapability, BatchCatalogCapability, AlbumCapability,
     ArtistCapability, ArtistShelvesCapability, ArtistWorksCapability, AlbumVersionsCapability,
+    AlbumShelvesCapability,
     PlaylistCapability, FeedCapability,
     LibraryCapability, AccountCapability,
     LikeCapability, BatchLikeCapability, CollectionCapability, QualityCapability, PlaybackCapability,
@@ -144,6 +147,9 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
 
     override suspend fun albumTracks(ref: AlbumRef, page: PageRequest): SourcePage<Track> =
         online { backend.albumTracks(ref, page) }
+
+    override suspend fun albumShelves(ref: AlbumRef): List<SourceAlbumShelf> =
+        online { backend.albumShelves(ref) }
 
     override suspend fun albumVersions(ref: AlbumRef): List<SourceAlbumInfo> =
         online { backend.albumVersions(ref) }

@@ -55,6 +55,16 @@ data class SourceAlbumInfo(
     val publishedAtMs: Long? = null,
     val supportsComments: Boolean = false,
     val motion: SourceMotionArtwork? = null,
+    /** The one-line editorial summary; the client captions a featured album with it. */
+    val summary: String? = null,
+    /** The album's genres, most specific first; the page shows the first one. */
+    val genreNames: List<String> = emptyList(),
+    /** What the album ships as (atmos / lossless / lossy-stereo / spatial), for the header caption. */
+    val audioTraits: List<String> = emptyList(),
+    /** The line the label publishes, shown at the bottom of the page ("℗ 2023 Taylor Swift"). */
+    val copyright: String? = null,
+    /** Apple's own badge: the album was mastered for iTunes / Apple Digital Masters. */
+    val isMasteredForItunes: Boolean = false,
 )
 
 data class SourceArtistInfo(
@@ -255,6 +265,16 @@ interface ArtistShelvesCapability {
  * shelf it already has.
  */
 /** The other editions of an album: the "Other Versions" shelf of an album page. */
+/** The shelves an album page publishes under its track list. */
+enum class AlbumShelfKind { OTHER_VERSIONS, MORE_BY_ARTIST, FEATURED_ON, YOU_MIGHT_ALSO_LIKE }
+
+data class SourceAlbumShelf(val kind: AlbumShelfKind, val items: List<SourceItem>, val hasMore: Boolean = false)
+
+/** One request covers every shelf under an album; a shelf the storefront lacks is simply absent. */
+interface AlbumShelvesCapability {
+    suspend fun albumShelves(ref: AlbumRef): List<SourceAlbumShelf>
+}
+
 interface AlbumVersionsCapability {
     /** Editions other than the one asked for; an album without siblings answers an empty list. */
     suspend fun albumVersions(ref: AlbumRef): List<SourceAlbumInfo>
