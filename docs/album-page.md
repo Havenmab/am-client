@@ -111,6 +111,18 @@ GET /v1/catalog/{sf}/albums/{id}
   页面用 `remember(motionUrl) { mutableStateOf(false) }` 记住「已经露过一次」，之后的播放器首帧直接置 1，
   不做渐变（首帧到来前仍显示静态封面，所以不会黑屏）。手机头图的 underlay 与平板的卡片封面共用这一个标记。
 
+
+### 3.3 播放器随页面存活（2026-12-09）
+
+只把淡入改成「首帧直接置 1」还不够：列表把封面回收后重建播放器，要等首帧才有画面，
+于是「静态封面 → 硬切到动态」每次滑回来都会重现。真正的修法是**别重建播放器**：
+
+- `MotionPlayerCache`（`ui/component/MotionPlayerCache.kt`）持有当前这条片段的一个 `ExoPlayer`，
+  由页面 `remember` 一次、页面离开时 `release()`，并按 `ON_PAUSE/ON_RESUME` 暂停/恢复；
+- `MotionArtwork(url, …, playerCache = …)` 复用它，并用 `isRendered(url)` 把「首帧已经出过」
+  带过来：新实例一开始就是 alpha 1，视频接上新 TextureView 后下一帧即出，中间只透出静态封面几毫秒；
+- 组合起来：整页第一次仍然是 300ms 静转动；之后滑出滑回都是「本来就是动态的」。
+
 ## 4. 踩坑
 
 - **`SongListDetailPage` 的参数顺序**：`aboveTracks` 必须放在 `content` 之前。`content` 是尾部 lambda，
