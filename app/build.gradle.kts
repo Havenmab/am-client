@@ -2,6 +2,7 @@
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.Properties
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.ValueSource
 import org.gradle.api.provider.ValueSourceParameters
@@ -101,7 +102,7 @@ val cadenceEngineStaged = layout.projectDirectory.dir("src/main/jniLibs/arm64-v8
 val releaseKeystoreProperties = rootProject.file(".secrets/release-keystore.properties")
     .takeIf { it.isFile }
     ?.let { file ->
-        java.util.Properties().apply { file.inputStream().use { load(it) } }
+        Properties().apply { file.inputStream().use { load(it) } }
     }
 
 fun releaseSigningValue(key: String, envName: String, property: String): String? =
