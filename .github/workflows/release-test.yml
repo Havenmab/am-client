@@ -66,7 +66,26 @@ jobs:
       - name: Stage the Cadence engine libraries
         run: scripts/fetch-cadence-native.sh
 
+      # 正式签名：keystore 与口令只存在仓库 secret 里（这是公开仓库，keystore 不能提交）。
+      # 没有 secret 时退回 debug key，仅用于体积/性能对比。
+      - name: Stage the release keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.AMCLIENT_RELEASE_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            mkdir -p .secrets
+            printf '%s' "$KEYSTORE_B64" | base64 -d > .secrets/am-client-release.jks
+            echo "release keystore staged ($(stat -c%s .secrets/am-client-release.jks) bytes)"
+          else
+            echo "no AMCLIENT_RELEASE_KEYSTORE_B64 secret: this build falls back to the debug key"
+          fi
+
       - name: Build release APK
+        env:
+          MEI_RELEASE_STORE_FILE: .secrets/am-client-release.jks
+          MEI_RELEASE_STORE_PASSWORD: ${{ secrets.AMCLIENT_RELEASE_STORE_PASSWORD }}
+          MEI_RELEASE_KEY_ALIAS: ${{ secrets.AMCLIENT_RELEASE_KEY_ALIAS }}
+          MEI_RELEASE_KEY_PASSWORD: ${{ secrets.AMCLIENT_RELEASE_KEY_PASSWORD }}
         run: ./gradlew :app:assembleRelease -Pmei.releaseDebugSigned=true -Pmei.extractNativeLibs=${{ inputs.extract_native_libs }} -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease --no-daemon --build-cache
 
       # The artifact store has a small account-wide quota, so a rejected upload must not fail the

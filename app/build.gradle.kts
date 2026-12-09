@@ -94,6 +94,33 @@ val cadenceEngineMarker = "libcadence-native.so"
 val cadenceEngineStaged = layout.projectDirectory.dir("src/main/jniLibs/arm64-v8a")
     .asFile.listFiles().orEmpty().any { it.name == cadenceEngineMarker }
 
+// ── 发布签名 ────────────────────────────────────────────────────────────────
+// 本地：.secrets/release-keystore.properties（storeFile/alias/storePassword/keyPassword，已 git-ignore）。
+// CI：四个 MEI_RELEASE_* 环境变量，keystore 由 secret 解出来落到 .secrets/。
+// 都没有时 release 退回测试签名（-Pmei.releaseDebugSigned）或不签名。
+val releaseKeystoreProperties = rootProject.file(".secrets/release-keystore.properties")
+    .takeIf { it.isFile }
+    ?.let { file ->
+        java.util.Properties().apply { file.inputStream().use { load(it) } }
+    }
+
+fun releaseSigningValue(key: String, envName: String, property: String): String? =
+    providers.gradleProperty(property).orNull
+        ?: System.getenv(envName)
+        ?: releaseKeystoreProperties?.getProperty(key)
+
+val releaseStoreFile = releaseSigningValue("storeFile", "MEI_RELEASE_STORE_FILE", "mei.releaseStoreFile")
+    ?.let { rootProject.file(it) }
+    ?.takeIf { it.isFile }
+val releaseStorePassword =
+    releaseSigningValue("storePassword", "MEI_RELEASE_STORE_PASSWORD", "mei.releaseStorePassword")
+val releaseKeyAlias = releaseSigningValue("alias", "MEI_RELEASE_KEY_ALIAS", "mei.releaseKeyAlias")
+val releaseKeyPassword =
+    releaseSigningValue("keyPassword", "MEI_RELEASE_KEY_PASSWORD", "mei.releaseKeyPassword")
+val releaseSigningReady = releaseStoreFile != null &&
+    !releaseStorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank()
+
 android {
     namespace = "com.ljyh.mei"
     compileSdk {
@@ -146,6 +173,18 @@ android {
         }
     }
 
+    signingConfigs {
+        if (releaseSigningReady) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                enableV1Signing = true
+                enableV2Signing = true
+            }
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -154,9 +193,12 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // 仅供测试：-Pmei.releaseDebugSigned 时用 debug 签名，便于安装对比；正式发布必须配置自己的签名。
-            if (providers.gradleProperty("mei.releaseDebugSigned").isPresent) {
-                signingConfig = signingConfigs.getByName("debug")
+            // 有正式 keystore 就用它；否则按 -Pmei.releaseDebugSigned 用 debug 签名（仅供对比），两者都无则留空。
+            signingConfig = when {
+                releaseSigningReady -> signingConfigs.getByName("release")
+                providers.gradleProperty("mei.releaseDebugSigned").isPresent ->
+                    signingConfigs.getByName("debug")
+                else -> null
             }
         }
     }
@@ -180,11 +222,9 @@ android {
         // -Pmei.extractNativeLibs=true compresses the staged engine into the APK and lets Android
         // extract it at install instead (95 MB -> ~55 MB). Upstream warns Key Delivery observes the
         // library path, so that variant exists only to be verified on a device.
+        // 默认压缩（真机已验 KD 正常：加密曲目/Atmos/ALAC 都能播）；-Pmei.extractNativeLibs=false 可回到不压缩。
         val extractNativeLibs = providers.gradleProperty("mei.extractNativeLibs").orNull
-        jniLibs.useLegacyPackaging = when {
-            extractNativeLibs.isNullOrBlank() -> !cadenceEngineStaged
-            else -> extractNativeLibs.toBoolean()
-        }
+        jniLibs.useLegacyPackaging = extractNativeLibs?.toBoolean() ?: true
         // The staged engine set carries the toolchain's libc++_shared.so and the CMake build emits the
         // same library, so the merger sees it twice and fails. One copy is enough.
         jniLibs.pickFirsts += "**/libc++_shared.so"
