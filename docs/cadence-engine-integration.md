@@ -169,7 +169,7 @@ prompt arrives"*，我们只负责把 6 位码交回去。
 实测构建：首次 48 秒，改一行后 5–6 秒，产物 `NEEDED` 与上游一致（含 `libc++_shared.so`），SONAME 正确。
 
 
-### 6.2 压缩体积：`-Pmei.extractNativeLibs` 开关（2026-12-09）
+### 6.3 压缩体积：`-Pmei.extractNativeLibs` 开关（2026-12-09）
 
 staged 的 28 个 `.so` 共 76.5 MB，现在按上游默认 **不压缩**（`useLegacyPackaging=false`，包里全是 `Stored`），
 占了 release 包 95 MB 的 80%。实测把它们 deflate（gzip -9）：76.5 MB → 36.1 MB，**整体约省 40 MB**
@@ -187,6 +187,22 @@ CI：`release-test.yml` 加了 `workflow_dispatch` 输入 `extract_native_libs`�
 **风险**：上游注明「从 APK 内加载会改变 CKC/GetPersistentKey 观察到的库路径」，所以压缩版必须真机验：
 ① 能正常播加密曲目（KD 成功）；② Atmos/ALAC 正常；③ 冷启动/切换网络后仍能播。
 验过就可以把默认切到压缩版。
+
+### 6.4 发布签名（2026-12-09）
+
+keystore 已生成：`CN=am-client, OU=Android, O=Havenmab, L=Shanghai, ST=Shanghai, C=CN`，RSA 4096，有效期到 2054-04-26，
+SHA256 指纹 `83:58:2E:D1:75:5D:DE:38:0C:CC:FF:96:B1:84:01:0F:AD:A8:68:45:CF:39:27:06:94:30:0F:A9:53:06:62:AF`。
+
+- 私钥与口令只在本地 `.secrets/`（`am-client-release.jks` + `release-keystore.properties`），两者都被 git 忽略；
+  **必须自行备份**，丢了就没法给已发布的包做升级签名。
+- 构建依次找签名材料：gradle 属性（`-Pmei.releaseStoreFile` 等）→ 环境变量（`MEI_RELEASE_*`）→
+  `.secrets/release-keystore.properties`。有材料就用 release 签名；没有则退回 `-Pmei.releaseDebugSigned` 的
+  debug 签名（仅供体积/性能对比）；都没有则不签名。
+- CI：`release-test.yml` 有「从 `AMCLIENT_RELEASE_KEYSTORE_B64` secret 解出 keystore」的步骤，口令走
+  `AMCLIENT_RELEASE_STORE_PASSWORD` / `AMCLIENT_RELEASE_KEY_ALIAS` / `AMCLIENT_RELEASE_KEY_PASSWORD`。
+  **这四个 secret 还没建**（当前 token 没有 Secrets 权限），所以 CI 现在仍出 debug 签名包。
+- secret 建好之前，用 `scripts/sign-release.sh <apk> [-o out.apk]` 给 CI 产物补签名
+  （内部 uber-apk-signer 1.3.0，v1+v2+v3，允许重签）。
 
 ## 7. 宿主侧接线
 
