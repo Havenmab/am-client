@@ -188,10 +188,15 @@ class PlaybackResolver(
     }
 
     private fun logResolutionFailure(provider: MusicProvider, ref: TrackRef, quality: String, error: SourceException) {
+        // The attempt's own message is what says *which* UNAVAILABLE fired; without it a failure only
+        // names the exception class, and every rung looks the same in the log (2026-12-09).
+        val reason = with(error) { message ?: cause?.message }
+            ?.replace(Regex("https?://\\S+"), "<url>")
+            ?.take(160)
         Timber.tag("PlaybackResolver").w(
-            "Playback resolution failed provider=%s instance=%s track=%s quality=%s code=%s exceptionType=%s",
+            "Playback resolution failed provider=%s instance=%s track=%s quality=%s code=%s exceptionType=%s reason=%s",
             provider.id, provider.instanceId.value, TrackRefCodec.encode(ref).take(512), quality, error.code,
-            error.javaClass.simpleName,
+            error.javaClass.simpleName, reason,
         )
     }
 
