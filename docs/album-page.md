@@ -99,6 +99,18 @@ GET /v1/catalog/{sf}/albums/{id}
   - underlay 用头图自己量出来的 `frameWidth/frameHeight`（`requiredWidth` + 居中），不要用页面
     `maxWidth` 重算，否则两侧留白不一致时宽度会差一截。
 
+
+### 3.2 宽窗切换与「静转动只做一次」（2026-12-09）
+
+- **窗口从竖屏小窗变成平板横屏**时，页面走宽版式（卡片封面），竖屏头图不再存在；如果 underlay 还留着，
+  就会在宽版式上压一块「幽灵」封面（尺寸还是小窗时的宽高，居中）。所以 underlay 只为手机头图而存在：
+  `underlay = if (motionHero) … else null`，并且 `MotionHeroCover` 的
+  `DisposableEffect(frameState)` 在离开时把 `visible` 置 false、把 `motionUrl` 置空。
+- **动态封面的「静转动」只属于整页一次**：列表把封面回收后会重建播放器，原来的实现会再走一遍 300ms 交叉淡入
+  （往下滑出屏幕、再滑回来都要闪一次）。`MotionArtwork` 新增 `revealed` / `onRevealed`：
+  页面用 `remember(motionUrl) { mutableStateOf(false) }` 记住「已经露过一次」，之后的播放器首帧直接置 1，
+  不做渐变（首帧到来前仍显示静态封面，所以不会黑屏）。手机头图的 underlay 与平板的卡片封面共用这一个标记。
+
 ## 4. 踩坑
 
 - **`SongListDetailPage` 的参数顺序**：`aboveTracks` 必须放在 `content` 之前。`content` 是尾部 lambda，
