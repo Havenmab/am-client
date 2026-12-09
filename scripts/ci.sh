@@ -105,13 +105,18 @@ print(next((a["id"] for a in json.load(sys.stdin).get("artifacts", []) if a["nam
   else
     # GitHub 的 Actions 存储额度很小（这个包一百多兆），打满时 upload-artifact 会被拒；工作流会把
     # 同一个包推到 ci-latest 发布里，产物库拿不到就退回发布资产。
-    echo "这次运行没有 $3 产物（多半是存储额度满了），改从 ci-latest 发布取…" >&2
+    echo "这次运行没有 $3 产物（多半是存储额度满了），改从发布资产取…" >&2
     local asset
-    asset=$(api "$API/releases/tags/ci-latest" | python3 -c '
-import json, sys
-d = json.load(sys.stdin)
-print(next((a["id"] for a in d.get("assets", []) if a["name"].startswith("am-client-debug") or a["name"] == "app-debug.apk"), ""))')
-    [ -n "$asset" ] || die "ci-latest 发布里也没有 $3 资产"
+    asset=$(api "$API/releases?per_page=20" | ARTIFACT="$3" python3 -c '
+import json, os, sys
+name = os.environ["ARTIFACT"]
+for release in json.load(sys.stdin):
+    for a in release.get("assets", []):
+        if a["name"].startswith(name) or (name.startswith("am-client-debug") and a["name"] == "app-debug.apk"):
+            print(a["id"])
+            raise SystemExit
+print("")')
+    [ -n "$asset" ] || die "发布资产里也没有 $3"
     curl -sS -L -H "Authorization: Bearer $TOKEN" -H "Accept: application/octet-stream" "$API/releases/assets/$asset" -o "$tmp/apk.zip" || die "下载发布资产失败"
     apk="$tmp/apk.zip"
   fi
