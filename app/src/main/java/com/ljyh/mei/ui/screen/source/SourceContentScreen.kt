@@ -12,8 +12,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalWindowInfo
+import com.ljyh.mei.ui.component.utils.horizontalBleed
+import com.ljyh.mei.ui.local.LocalDetailContentInset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -590,52 +597,63 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                         AlbumCredits(album, tracks.sumOf { it.durationMs })
                     }
                 }
-                // The album's other editions live here, the same shelf the client draws under the tracks.
-                // The editions also arrive in the same request as the other shelves, so that copy is the
-                // fallback when the dedicated read comes back empty.
-                if (ref is AlbumRef && query.isBlank()) {
-                    val versions = state.albumShelves
-                        .firstOrNull { it.kind == AlbumShelfKind.OTHER_VERSIONS }
-                        ?.items?.filterIsInstance<SourceItem.AlbumItem>()?.map { it.album }.orEmpty()
-                        .ifEmpty { state.albumVersions }
-                        .filterNot { it.ref == ref }
-                    if (versions.isNotEmpty()) item(key = "album-other-versions") {
-                        SectionTitle(stringResource(R.string.album_other_versions),
-                            landscape = detailPageMode.wide, topPadding = 28.dp, horizontalPadding = 0.dp)
-                        ArtistAlbumShelf(versions, detailPageMode,
-                            caption = ArtistAlbumCaption.TRACKS) { navigateSourceContent(nav, it.ref) }
-                    }
-                }
+                // Every shelf under the tracks shares one band of the page background, the way the
+                // official page splits the track list from the shelves below it.
                 if (ref is AlbumRef && query.isBlank()) {
                     val shelves = state.albumShelves
                     fun shelfAlbums(kind: AlbumShelfKind) = shelves.firstOrNull { it.kind == kind }
                         ?.items?.filterIsInstance<SourceItem.AlbumItem>()?.map { it.album }.orEmpty()
                     fun shelfPlaylists(kind: AlbumShelfKind) = shelves.firstOrNull { it.kind == kind }
                         ?.items?.filterIsInstance<SourceItem.PlaylistItem>()?.map { it.playlist }.orEmpty()
+                    // The editions also arrive in the same request as the other shelves, so that copy is the
+                    // fallback when the dedicated read comes back empty.
+                    val versions = shelves.firstOrNull { it.kind == AlbumShelfKind.OTHER_VERSIONS }
+                        ?.items?.filterIsInstance<SourceItem.AlbumItem>()?.map { it.album }.orEmpty()
+                        .ifEmpty { state.albumVersions }
+                        .filterNot { it.ref == ref }
                     val albumArtist = (state.detail as? SourceItem.AlbumItem)?.album?.artists
                         ?.joinToString(" / ") { it.name }.orEmpty()
                     val moreBy = shelfAlbums(AlbumShelfKind.MORE_BY_ARTIST)
-                    if (moreBy.isNotEmpty()) item(key = "album-more-by") {
-                        SectionTitle(stringResource(R.string.album_shelf_more_by, albumArtist),
-                            landscape = detailPageMode.wide, topPadding = 28.dp, horizontalPadding = 0.dp)
-                        ArtistAlbumShelf(moreBy.take(13), detailPageMode) {
-                            navigateSourceContent(nav, it.ref)
-                        }
-                    }
                     val featuredOn = shelfPlaylists(AlbumShelfKind.FEATURED_ON)
-                    if (featuredOn.isNotEmpty()) item(key = "album-featured-on") {
-                        SectionTitle(stringResource(R.string.album_shelf_featured_on),
-                            landscape = detailPageMode.wide, topPadding = 28.dp, horizontalPadding = 0.dp)
-                        ArtistPlaylistShelf(featuredOn.take(13), detailPageMode) {
-                            navigateSourceContent(nav, it.ref)
-                        }
-                    }
                     val related = shelfAlbums(AlbumShelfKind.YOU_MIGHT_ALSO_LIKE)
-                    if (related.isNotEmpty()) item(key = "album-related") {
-                        SectionTitle(stringResource(R.string.album_shelf_you_might_also_like),
-                            landscape = detailPageMode.wide, topPadding = 28.dp, horizontalPadding = 0.dp)
-                        ArtistAlbumShelf(related.take(13), detailPageMode) {
-                            navigateSourceContent(nav, it.ref)
+                    val hasShelves = versions.isNotEmpty() || moreBy.isNotEmpty() ||
+                        featuredOn.isNotEmpty() || related.isNotEmpty()
+                    if (hasShelves) item(key = "album-shelves") {
+                        AlbumShelfSection { inset ->
+                            if (versions.isNotEmpty()) {
+                                SectionTitle(stringResource(R.string.album_other_versions),
+                                    landscape = detailPageMode.wide, topPadding = 18.dp,
+                                    horizontalPadding = inset)
+                                ArtistAlbumShelf(versions, detailPageMode, horizontalPadding = inset,
+                                    caption = ArtistAlbumCaption.TRACKS) {
+                                    navigateSourceContent(nav, it.ref)
+                                }
+                            }
+                            if (moreBy.isNotEmpty()) {
+                                SectionTitle(stringResource(R.string.album_shelf_more_by, albumArtist),
+                                    landscape = detailPageMode.wide, topPadding = 28.dp,
+                                    horizontalPadding = inset)
+                                ArtistAlbumShelf(moreBy.take(13), detailPageMode, horizontalPadding = inset) {
+                                    navigateSourceContent(nav, it.ref)
+                                }
+                            }
+                            if (featuredOn.isNotEmpty()) {
+                                SectionTitle(stringResource(R.string.album_shelf_featured_on),
+                                    landscape = detailPageMode.wide, topPadding = 28.dp,
+                                    horizontalPadding = inset)
+                                ArtistPlaylistShelf(featuredOn.take(13), detailPageMode,
+                                    horizontalPadding = inset) {
+                                    navigateSourceContent(nav, it.ref)
+                                }
+                            }
+                            if (related.isNotEmpty()) {
+                                SectionTitle(stringResource(R.string.album_shelf_you_might_also_like),
+                                    landscape = detailPageMode.wide, topPadding = 28.dp,
+                                    horizontalPadding = inset)
+                                ArtistAlbumShelf(related.take(13), detailPageMode, horizontalPadding = inset) {
+                                    navigateSourceContent(nav, it.ref)
+                                }
+                            }
                         }
                     }
                 }
@@ -1011,6 +1029,61 @@ private fun plainEditorialText(html: String): String = html
 
 /** The label block the client prints under an album's tracks. */
 @Composable
+/**
+ * The band the album's shelves sit on.
+ *
+ * The official client (7.0.3, reversed from the APK) keeps an iOS-style palette: `systemBackground`,
+ * `secondarySystemBackground`, `systemGroupedBackground`… and the shelves under the tracks go on the
+ * grouped tier rather than the page colour itself. Its static light palette carries the iOS values —
+ * systemBackground `#FFFFFF` against systemGroupedBackground `#F2F2F7` — a step of about 5%, which is
+ * what the official screenshot shows as well (page 223 against shelves 213). In a dark palette the
+ * same tiers step the other way (systemBackground `#000000` → secondarySystemBackground `#1C1C1E`),
+ * so the band is lightened instead.
+ *
+ * The band is a page band, not a card: it reaches both screen edges, starts on a hard edge above the
+ * first shelf title and runs on to the page's bottom.
+ */
+@Composable
+private fun AlbumShelfSection(content: @Composable (inset: Dp) -> Unit) {
+    val colors = LocalGlassColors.current
+    val inset = LocalDetailContentInset.current
+    val tone = if (colors.isDark) {
+        Color.White.copy(alpha = ShelfBandDarkAlpha)
+    } else {
+        Color.Black.copy(alpha = ShelfBandLightAlpha)
+    }
+    val windowHeightPx = with(LocalDensity.current) {
+        LocalWindowInfo.current.containerSize.height.toFloat()
+    }
+    var belowViewportPx by remember { mutableFloatStateOf(0f) }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            // A page band: it widens through the list's own inset to reach both screen edges.
+            .then(if (inset > 0.dp) Modifier.horizontalBleed(inset) else Modifier)
+            .onGloballyPositioned { coordinates ->
+                // Whatever the band leaves below itself still belongs to it, down to the page's bottom.
+                belowViewportPx =
+                    (windowHeightPx - coordinates.positionInWindow().y - coordinates.size.height)
+                        .coerceAtLeast(0f)
+            }
+            .drawBehind {
+                drawRect(tone, size = Size(size.width, size.height + belowViewportPx))
+            },
+    ) {
+        // The shelves already sit on the band, so their rows only lay their own inset out.
+        CompositionLocalProvider(LocalDetailContentInset provides 0.dp) {
+            Column(Modifier.fillMaxWidth()) { content(inset) }
+        }
+    }
+}
+
+/** The grouped tier against the page colour: 255 -> 242 in the official light palette. */
+private const val ShelfBandLightAlpha = 0.05f
+
+/** The dark palette steps the tiers the other way: 0 -> 28 in the official dark palette. */
+private const val ShelfBandDarkAlpha = 0.11f
+
 private fun AlbumCredits(album: SourceAlbumInfo?, totalDurationMs: Long) {
     if (album == null) return
     val colors = LocalGlassColors.current
