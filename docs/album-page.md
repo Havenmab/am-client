@@ -140,6 +140,37 @@ GET /v1/catalog/{sf}/albums/{id}
   艺人页的 `ArtistShelfRow`（推荐/其他版本/更多来自/特别推荐/视频/相似艺人）和 `ArtistTopSongsShelf` 都换了。
   `ArtistFeaturedBlock`（最新发行 + 热门歌曲合成一条）仍是整块自由滑：里面两种宽度，没有统一的步长可吸附。
 
+
+### 3.5 栏目区底色：官方色板的 grouped 档（2026-12-09，APK 逆向）
+
+官方 7.0.3 逆向路径：`Apple-Music-7.0.3-1626.apks` → `base.apk` → apktool 出资源，
+jadx 1.5.6 逐 dex（classes/2/3/4）反编译。
+
+- **专辑页是 Compose**：`AlbumPageFragment` 合 `Gj.r.c(…, t7.d.PageBackground)`；
+  页面背景是分层枚举 `t7.d`（`PageBackground / Artwork / ExtendGradient`），
+  其中 `PageBackground` 在 Android 12+ 挂 `HazeSourceElement`（壁纸派生模糊）。
+- **客户端有一整套 iOS 语义色板**：类 `bc.a`（`AppleColors(...)`），56 个槽：
+  `systemBackground`、`secondarySystemBackground`、`tertiarySystemBackground`、
+  `systemGroupedBackground`、`secondarySystemGroupedBackground`、`tertiarySystemGroupedBackground`、
+  四档 `fill`、四档 `label`、`separator`、`keyColor` 等，
+  通过 CompositionLocal `LocalAppleColors` 下发；静态色板是 `bc.t`（浅）与 `bc.i`（深），
+  半透明衍生用 `y.b(color, alpha)`（0.08/0.1/0.2/0.4/0.5）。
+- **grouped 档的步长**：官方静态浅色板 `systemBackground = #FFFFFF`、`systemGroupedBackground = #F2F2F7`
+  （255 → 242，约 -5%）；深色板 `systemBackground = #000000`、`secondarySystemBackground = #1C1C1E`
+  （0 → 28，往亮走）。官方截图量到的 223 → 213（×0.955）正好是这个档，所以曲目下方那一段就是 grouped 档。
+
+实现（`SourceContentScreen.kt`）：
+
+- 四个栏目合并成**一个** item（`album-shelves`），免得每条带子各画一次背景；
+- `AlbumShelfSection`：满宽（`LocalDetailContentInset` + `horizontalBleed`）的背景带，
+  浅色叠黑 5%（`ShelfBandLightAlpha`），深色叠白 11%（`ShelfBandDarkAlpha`）；
+- 带子从第一个栏目标题上方 18dp 起（硬边，不做渐变），并用 `onGloballyPositioned` 量的窗口位置
+  把这条带一直画到页面底部，所以滚到底、迷你播放器底下也是同一档色。
+
+**未定的点**：官方那段的 provider 在 jadx 里只吐出残缺桩（`Rb.n.a("LocalAppleColors"); throw null`），
+所以“究竟是 `secondarySystemBackground` 还是 `systemGroupedBackground`”以及深色的精确系数，
+是从静态色板 + 截图推的；要更精确就得把 provider 的 smali 挖出来再校正。
+
 ## 4. 踩坑
 
 - **`SongListDetailPage` 的参数顺序**：`aboveTracks` 必须放在 `content` 之前。`content` 是尾部 lambda，

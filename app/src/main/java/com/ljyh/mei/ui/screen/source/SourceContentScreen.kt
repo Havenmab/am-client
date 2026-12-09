@@ -1028,7 +1028,6 @@ private fun plainEditorialText(html: String): String = html
     .trim()
 
 /** The label block the client prints under an album's tracks. */
-@Composable
 /**
  * The band the album's shelves sit on.
  *
@@ -1084,6 +1083,8 @@ private const val ShelfBandLightAlpha = 0.05f
 /** The dark palette steps the tiers the other way: 0 -> 28 in the official dark palette. */
 private const val ShelfBandDarkAlpha = 0.11f
 
+/** The label block the client prints under an album's tracks. */
+@Composable
 private fun AlbumCredits(album: SourceAlbumInfo?, totalDurationMs: Long) {
     if (album == null) return
     val colors = LocalGlassColors.current
