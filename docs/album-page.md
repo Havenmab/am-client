@@ -123,6 +123,23 @@ GET /v1/catalog/{sf}/albums/{id}
   带过来：新实例一开始就是 alpha 1，视频接上新 TextureView 后下一帧即出，中间只透出静态封面几毫秒；
 - 组合起来：整页第一次仍然是 300ms 静转动；之后滑出滑回都是「本来就是动态的」。
 
+
+### 3.4 栏目横滑：不被页面内边距裁切 + 一次一张卡片（2026-12-09）
+
+- **裁切**：详情页的 LazyColumn 会用 `contentPadding` 把每一格压窄（专辑页 20/24dp），
+  `LazyRow` 量在这个格子里就在内边距处裁断，左右各露出半张卡。`glasmioHorizontalEdgeToEdge()`
+  只放安全区那一圈，管不到页面自己的内边距。修法：
+  - `MeiloXPinnedListPage` 用 `CompositionLocalProvider(LocalDetailContentInset provides horizontalContentPadding)`
+    把「列表给每格的内边距」传给里面的内容；
+  - `Modifier.horizontalBleed(inset)`（`ui/component/utils/HorizontalBleed.kt`）把行量宽 `inset`×2、
+    再整行左移 `inset` 摆好，行本身还是占原来那一格；
+  - `ArtistShelfRow` 自己取这个 inset：既当`horizontalPadding`（第一张卡和栏目标题、曲目左缘对齐），
+    又当 bleed。所以专辑页那四处 `horizontalPadding = 0.dp` 可以删掉。
+- **吸附**：所有卡片货架改用首页那套 `rememberHomeRowFlingBehavior(state)`（`ui/component/home`）：
+  一次最多走一张卡，力度不够就弹回最近的卡位，到两端则交给 freeFling，好让 overscroll 弹性能接管。
+  艺人页的 `ArtistShelfRow`（推荐/其他版本/更多来自/特别推荐/视频/相似艺人）和 `ArtistTopSongsShelf` 都换了。
+  `ArtistFeaturedBlock`（最新发行 + 热门歌曲合成一条）仍是整块自由滑：里面两种宽度，没有统一的步长可吸附。
+
 ## 4. 踩坑
 
 - **`SongListDetailPage` 的参数顺序**：`aboveTracks` 必须放在 `content` 之前。`content` 是尾部 lambda，
