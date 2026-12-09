@@ -9,6 +9,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -43,7 +44,19 @@ import kotlin.math.max
  * is released the moment the composable leaves, and pauses while the app is in the background.
  */
 @Composable
-fun MotionArtwork(url: String?, modifier: Modifier = Modifier, alignTop: Boolean = false) {
+fun MotionArtwork(
+    url: String?,
+    modifier: Modifier = Modifier,
+    alignTop: Boolean = false,
+    /**
+     * The clip has already faded in once on this page. A cover that leaves the viewport and comes back
+     * gets a fresh player, and it must not cross-fade over the still artwork again: only the page's
+     * first reveal is a transition, every later one is just the clip being there.
+     */
+    revealed: Boolean = false,
+    /** Reports the clip's first frame, so the page can remember that reveal. */
+    onRevealed: () -> Unit = {},
+) {
     if (url.isNullOrBlank()) return
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -68,17 +81,22 @@ fun MotionArtwork(url: String?, modifier: Modifier = Modifier, alignTop: Boolean
     }
     var rendered by remember(url) { mutableStateOf(false) }
     val videoSize = remember(url) { mutableStateOf(IntSize.Zero) }
+    val currentOnRevealed by rememberUpdatedState(onRevealed)
     // The clip fades in over the still artwork once its first frame is ready (official: the preview
     // frame fades out while the clip fades in, ~300ms).
-    val clipAlpha by animateFloatAsState(
+    val fadeAlpha by animateFloatAsState(
         targetValue = if (rendered) 1f else 0f,
         animationSpec = tween(durationMillis = MOTION_FADE_MILLIS),
         label = "motionArtworkFade",
     )
+    // A later player snaps in on its first frame instead: the still artwork still holds the space until
+    // then, so the cover never flashes, but there is no second static-to-moving transition.
+    val clipAlpha = if (revealed) (if (rendered) 1f else 0f) else fadeAlpha
     DisposableEffect(player, lifecycleOwner) {
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() {
                 rendered = true
+                currentOnRevealed()
             }
 
             override fun onVideoSizeChanged(size: VideoSize) {

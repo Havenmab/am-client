@@ -211,6 +211,23 @@ fun SongListDetailScreen(
     // The full-bleed frame is drawn by the page rather than the list: the list's overscroll layer clips
     // to its own moved bounds, which would cut the stretch at the pulled-down edge.
     val motionHeroFrame = remember { MotionHeroFrameState() }
+    // The static-to-moving transition belongs to the page, not to the cover: scrolling the cover out and
+    // back must not replay it with a fresh player.
+    val motionRevealed = remember(motionUrl) { mutableStateOf(false) }
+    // The frame layer only exists for the phone hero, so a window that turns wide drops it instead of
+    // leaving the portrait frame behind over the wide layout.
+    val motionHeroUnderlay: (@Composable BoxScope.() -> Unit)? = if (motionHero) {
+        {
+            MotionHeroFrameUnderlay(
+                state = motionHeroFrame,
+                revealed = motionRevealed.value,
+                onRevealed = { motionRevealed.value = true },
+                modifier = Modifier.matchParentSize(),
+            )
+        }
+    } else {
+        null
+    }
     val coverStyle by rememberEnumPreference(PlaylistCoverStyleKey, PlaylistCoverStyle.Combination)
     val backgroundCover =
         if (useCoverBackground) {
@@ -293,6 +310,8 @@ fun SongListDetailScreen(
                         heroBleed = horizontalContentPadding,
                         heroListState = layoutState,
                         heroFrameState = motionHeroFrame,
+                        motionRevealed = motionRevealed.value,
+                        onMotionRevealed = { motionRevealed.value = true },
                     )
                 }
                 if (isLoading) {
@@ -319,9 +338,7 @@ fun SongListDetailScreen(
                 hero = hero,
                 // The full-bleed frame is drawn by the page, under the list: the list's overscroll layer
                 // clips to its own moved bounds, which would cut the stretch at the pulled-down edge.
-                underlay = {
-                    MotionHeroFrameUnderlay(motionHeroFrame, Modifier.matchParentSize())
-                },
+                underlay = motionHeroUnderlay,
                 onNavigateBack = if (selectionMode) onSelectionDone else onBack,
                 actionSearch = actionSearch,
                 actions = {

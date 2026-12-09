@@ -32,6 +32,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -159,6 +160,9 @@ fun PlaylistHeader(
      * frame is therefore drawn by the page, which the stretch cannot clip.
      */
     heroFrameState: MotionHeroFrameState? = null,
+    /** The page has already shown this clip once: a re-created player must not fade in again. */
+    motionRevealed: Boolean = false,
+    onMotionRevealed: () -> Unit = {},
 ) {
     val colors = LocalGlassColors.current
     // A tall moving cover on a phone is a hero: full-bleed, titled on the cover, with no card around it.
@@ -474,6 +478,8 @@ fun PlaylistHeader(
                     bleed = heroBleed,
                     listState = heroListState,
                     frameState = heroFrameState,
+                    revealed = motionRevealed,
+                    onRevealed = onMotionRevealed,
                     copyTitle = copyTitle,
                     titleModifier = titleModifier,
                     actions = { information(false) },
@@ -490,6 +496,8 @@ fun PlaylistHeader(
                 isLoading = isLoading,
                 motionUrl = motionUrl,
                 tallMotion = tallMotion,
+                motionRevealed = motionRevealed,
+                onMotionRevealed = onMotionRevealed,
             )
         }
         if (horizontal) {
@@ -585,6 +593,8 @@ private fun MotionHeroCover(
     listState: LazyListState?,
     /** When set, the page draws the frame from under the list and the hero only reserves its slot. */
     frameState: MotionHeroFrameState? = null,
+    revealed: Boolean = false,
+    onRevealed: () -> Unit = {},
     copyTitle: Boolean,
     titleModifier: Modifier,
     /** The action row (shuffle / play / download); official keeps it inside the frame under the caption. */
@@ -610,6 +620,17 @@ private fun MotionHeroCover(
     // Official uber frame: exactly 3:4 at the screen's width, with no screen-height cap — the header is
     // allowed to grow, the caption block and the actions flow inside the frame and past it if needed.
     val frameHeight = frameWidth * 4f / 3f
+    // The frame is drawn by the page. When this hero goes away (the window turns wide, the item is
+    // recycled) the page's underlay has to stop drawing it, or the stale portrait frame keeps showing
+    // over the wide layout.
+    DisposableEffect(frameState) {
+        onDispose {
+            frameState?.let {
+                it.visible = false
+                it.motionUrl = ""
+            }
+        }
+    }
     // Official text anchor: one 1:1 cover-height plus 15dp below the frame's top, i.e. the block starts
     // inside the frame's lower quarter where the 250dp band already carries the page colour up.
     val textTop = frameWidth + HERO_TEXT_TOP_GAP
@@ -656,6 +677,8 @@ private fun MotionHeroCover(
                 cover = cover,
                 motionUrl = motionUrl,
                 background = background,
+                revealed = revealed,
+                onRevealed = onRevealed,
                 modifier = Modifier.fillMaxWidth().height(frameHeight),
             )
         } else {
@@ -748,6 +771,8 @@ private fun MotionHeroFrame(
     cover: String,
     motionUrl: String,
     background: Color,
+    revealed: Boolean = false,
+    onRevealed: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     // Clipped to its own bounds so no layer can paint a strip past the frame's edges.
@@ -759,7 +784,12 @@ private fun MotionHeroFrame(
             modifier = Modifier.matchParentSize(),
         )
         // The still cover stays underneath until the first frame of the clip is drawn.
-        MotionArtwork(motionUrl, Modifier.matchParentSize())
+        MotionArtwork(
+            url = motionUrl,
+            modifier = Modifier.matchParentSize(),
+            revealed = revealed,
+            onRevealed = onRevealed,
+        )
         // Official extend_color_gradient: a fixed 250dp band at the bottom edge, carrying the page's own
         // colour into the frame so the clip has no visible bottom edge.
         Box(
@@ -805,7 +835,12 @@ class MotionHeroFrameState {
  * the screen's top edge and grows the picture downward instead of exposing the page's background.
  */
 @Composable
-fun MotionHeroFrameUnderlay(state: MotionHeroFrameState, modifier: Modifier = Modifier) {
+fun MotionHeroFrameUnderlay(
+    state: MotionHeroFrameState,
+    revealed: Boolean = false,
+    onRevealed: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
     var viewportTopPx by remember { mutableFloatStateOf(0f) }
     Box(
         modifier = modifier.clipToBounds().onGloballyPositioned {
@@ -821,6 +856,8 @@ fun MotionHeroFrameUnderlay(state: MotionHeroFrameState, modifier: Modifier = Mo
                 cover = state.cover,
                 motionUrl = state.motionUrl,
                 background = state.background,
+                revealed = revealed,
+                onRevealed = onRevealed,
                 modifier = Modifier
                     .requiredWidth(state.frameWidth)
                     .height(state.frameHeight)
@@ -848,6 +885,9 @@ private fun PlaylistCover(
     isLoading: Boolean = false,
     motionUrl: String? = null,
     tallMotion: Boolean = false,
+    /** The page has already shown this clip once; a re-created player must not fade again. */
+    motionRevealed: Boolean = false,
+    onMotionRevealed: () -> Unit = {},
 ) {
     val shape = ContinuousRoundedRectangle(if (portrait) 12.dp else 14.dp)
     androidx.compose.foundation.layout.Box(
@@ -910,7 +950,12 @@ private fun PlaylistCover(
                 }
             }
         // The still cover stays underneath until the first frame of the clip is drawn.
-        MotionArtwork(motionUrl, Modifier.matchParentSize())
+        MotionArtwork(
+            url = motionUrl,
+            modifier = Modifier.matchParentSize(),
+            revealed = motionRevealed,
+            onRevealed = onMotionRevealed,
+        )
     }
 }
 
