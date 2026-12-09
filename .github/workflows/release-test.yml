@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       extract_native_libs:
-        description: "Compress the staged Cadence/Apple .so into the APK (Android extracts at install). For on-device Key Delivery checks."
+        description: "Compress the staged Cadence/Apple .so into the APK (Android extracts at install). On by default: verified on device (Key Delivery, Atmos, ALAC)."
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: write
