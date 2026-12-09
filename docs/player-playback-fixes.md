@@ -1,0 +1,55 @@
+# 播放故障定位与修复（2026-12-09）
+
+真机日志：`log-2026-12-09.txt`（9235 行）+ `cadence.log`（73510 行）。现象：① 某张 OST 专辑的曲目完全无法播放；
+②《Love Timer》放到一半跳到下一首，切回去也放不了，重启后在**同一位置**继续跳。
+
+## 1. 日志里看到的事实
+
+### 1.1 中途跳歌（track `1755095421`，22:38–22:41）
+
+```
+22:38:09  streaming 1755095421 asked for hires+atmos, serving lossless:16:44100
+          （这首歌没有 Atmos、没有 HiRes，按上限降到 16/44.1 lossless）
+22:38:16  deck=0 mime=audio/alac sampleRate=44100            # 开始播
+22:38:51  W stream read failed position=3738595             # Stream read timed out after 20s
+22:38:59  重开同位置，read 用了 7908ms
+22:40:57  stream close reads=2018 position=23786172
+          E ERROR_CODE_DECODING_FAILED  ld:ALAC decode failed (code=-3, inBytes=16388, outCap=32768)
+22:40:57  W Decoder rejected lossless:16:44100 → asking for high
+22:40:57  streaming 1755095421 asked for high, serving high:256（master 确实有 AAC 256）
+22:40:57  W Playback resolution failed quality=high code=UNAVAILABLE
+          E causes=h2e:No playable source is available -> e1b:UNAVAILABLE -> gyd:No playable full source is available
+22:41:28  同一轮再失败一次 → 自动跳下一首
+```
+
+- `20s` 是 `AppleStreamDataSource.READ_TIMEOUT_SECONDS`：读某个分片要等 cadence 原生层下载+解密，超时即抛给播放器。
+- 多个不同的歌都卡在 ≈3.7 MB（第 2–3 个分片交界），说明不是随机的网络抖动。
+- 解码失败发生在 ≈117 s，与“放到一半”一致；失败后降到 AAC，`prepare` 成功但 **resolve 抛 UNAVAILABLE**，整首作废。
+- `gyd` = `SourceException`（日志里 15:18 的 `lyrics unavailable … (gyd)` 可对照）。
+
+### 1.2 重启后同一位置复现
+
+分片是**解密后按文件落盘**的（`StreamCache`：每首歌一个目录、每分片一个文件），只有 layout key 变化或缓存超预算才删；
+**解码失败不会让它们失效**。长度正确、内容坏掉的分片一直留着，加上播放进度也落盘，重启后从同一点恢复、立刻再炸。
+
+### 1.3 另一类故障：卡住而不是解码失败
+
+`1462133705`(13:23)、`1597253486`(13:28)：连续 `stream read failed`（3.79 MB / 5.82 MB / 7.78 MB / 11.9 MB / 13.9 MB），
+随后 `Playback stalled: position=29840 buffered=29840`，30 s 无进展 → `StuckPlayerException` → `ERROR_CODE_TIMEOUT` → 刷新。
+
+## 2. 本次改动
+
+| 改动 | 位置 | 为什么 |
+| --- | --- | --- |
+| 解密分片落盘/命中前校验盒头 | `cadence/.../stream/ClearStream.kt` | FairPlay 解密失败时长度不变，只有盒头能识别；`isCached` 也要求文件开头是 `styp/sidx/moof/mdat/prft/emsg`，于是**已存在的坏分片会被当成未缓存重取**，坏数据不再进缓存 |
+| 解码被拒后丢弃该曲流缓存 | `StreamCache.discard()` + `PlaybackCacheCapability` + `MusicService.scheduleSourceRecovery(discardCached = true)` | 失败后必须重取字节，否则重启后同一采样点继续失败 |
+| 读超时先在数据源内重读一次 | `AppleStreaming.readWithRetry()` | 20 s 超时多半是分片仍在下载/解密，直接抛给播放器就变成「卡住 → 跳过」；日志同时带上分片序号 |
+| resolve 失败日志带异常消息 | `PlaybackResolver.logResolutionFailure()` | 之前只打异常类名，`high` 那一步到底死在哪句 UNAVAILABLE 无法判断 |
+
+## 3. 仍未定的一点
+
+`high`（AAC 256）那一步为什么 `resolve` 会抛 `UNAVAILABLE`：master 里确实有 AAC 256，`streaming.prepare` 也返回了
+`serving high:256`，但 80 ms 后解析失败，而日志只记了类名。为此加了 `reason=` 字段，下一次复现就能直接看到是哪一句 throw。
+
+在此之前不改 `playbackQualityFallbacks()`（目前只返回一档）：现有单元测试仍按旧的“多档阶梯 + 旧档位名”断言，
+直接改会让测试与实现同时处于半改状态；等 `reason=` 定位到根因后再一起处理。
