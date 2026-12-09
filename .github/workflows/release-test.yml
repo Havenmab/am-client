@@ -2,6 +2,11 @@ name: Release test build
 
 on:
   workflow_dispatch:
+    inputs:
+      extract_native_libs:
+        description: "Compress the staged Cadence/Apple .so into the APK (Android extracts at install). For on-device Key Delivery checks."
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -62,7 +67,7 @@ jobs:
         run: scripts/fetch-cadence-native.sh
 
       - name: Build release APK
-        run: ./gradlew :app:assembleRelease -Pmei.releaseDebugSigned=true -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease --no-daemon --build-cache
+        run: ./gradlew :app:assembleRelease -Pmei.releaseDebugSigned=true -Pmei.extractNativeLibs=${{ inputs.extract_native_libs }} -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease --no-daemon --build-cache
 
       # The artifact store has a small account-wide quota, so a rejected upload must not fail the
       # build: the APK is also published to the ci-release-test release below.
@@ -83,5 +88,8 @@ jobs:
           gh release view ci-release-test >/dev/null 2>&1 \
             || gh release create ci-release-test --title "CI latest release-test APK" \
                  --notes "Rolling R8 + resource-shrunk release builds, debug-signed for testing only." --prerelease
-          cp app/build/outputs/apk/release/app-release.apk /tmp/am-client-release-test.apk
-          gh release upload ci-release-test /tmp/am-client-release-test.apk --clobber
+          # `-c` marks the compressed variant so the two layouts stay apart in the release.
+          suffix=""
+          [ "${{ inputs.extract_native_libs }}" = "true" ] && suffix="-c"
+          cp app/build/outputs/apk/release/app-release.apk "/tmp/am-client-release-test${suffix}.apk"
+          gh release upload ci-release-test "/tmp/am-client-release-test${suffix}.apk" --clobber

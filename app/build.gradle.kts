@@ -176,7 +176,15 @@ android {
         // With the Cadence engine staged, upstream's validated layout wins instead: Apple's
         // StoreServices/FairPlay stack is loaded straight out of the APK, and extracting it
         // changes the library paths its key path observes (docs/cadence-engine-integration.md).
-        jniLibs.useLegacyPackaging = !cadenceEngineStaged
+        //
+        // -Pmei.extractNativeLibs=true compresses the staged engine into the APK and lets Android
+        // extract it at install instead (95 MB -> ~55 MB). Upstream warns Key Delivery observes the
+        // library path, so that variant exists only to be verified on a device.
+        val extractNativeLibs = providers.gradleProperty("mei.extractNativeLibs").orNull
+        jniLibs.useLegacyPackaging = when {
+            extractNativeLibs.isNullOrBlank() -> !cadenceEngineStaged
+            else -> extractNativeLibs.toBoolean()
+        }
         // The staged engine set carries the toolchain's libc++_shared.so and the CMake build emits the
         // same library, so the merger sees it twice and fails. One copy is enough.
         jniLibs.pickFirsts += "**/libc++_shared.so"
