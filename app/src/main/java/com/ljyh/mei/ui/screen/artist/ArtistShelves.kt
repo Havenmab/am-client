@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +65,9 @@ import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.core.swipeBackExcluded
+import com.ljyh.mei.ui.component.home.rememberHomeRowFlingBehavior
+import com.ljyh.mei.ui.component.utils.horizontalBleed
+import com.ljyh.mei.ui.local.LocalDetailContentInset
 import io.github.neoruaa.glasmio.scaffold.glasmioHorizontalContentPadding
 import io.github.neoruaa.glasmio.scaffold.glasmioHorizontalEdgeToEdge
 import java.text.DateFormat
@@ -175,11 +179,19 @@ private fun ArtistShelfRow(
     horizontalPadding: Dp? = null,
     content: LazyListScope.(cardWidth: Dp) -> Unit,
 ) {
+    // A page that pads its own list hands that padding to the row: the row widens through it so its cards
+    // can pass the inset and reach the screen's edges, instead of being cut off at it.
+    val bleed = LocalDetailContentInset.current
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val inset = horizontalPadding ?: artistShelfPadding(mode)
+        val inset = horizontalPadding ?: bleed.takeIf { it > 0.dp } ?: artistShelfPadding(mode)
         val cardWidth = shelfCardWidth(maxWidth, mode, shelfColumns(maxWidth, mode, minCard))
+        val state = rememberLazyListState()
         LazyRow(
-            modifier = Modifier.fillMaxWidth().glasmioHorizontalEdgeToEdge().swipeBackExcluded(),
+            state = state,
+            // One card per fling, with a drag that stops short springing back, the way the home rows go.
+            flingBehavior = rememberHomeRowFlingBehavior(state),
+            modifier = Modifier.fillMaxWidth().glasmioHorizontalEdgeToEdge().swipeBackExcluded()
+                .horizontalBleed(bleed),
             contentPadding = glasmioHorizontalContentPadding(
                 PaddingValues(horizontal = inset),
             ),
@@ -453,12 +465,17 @@ internal fun ArtistTopSongsShelf(
     if (tracks.isEmpty()) return
     val columns = visibleColumns.coerceAtLeast(1)
     val columnCount = (tracks.size + ArtistTopSongRows - 1) / ArtistTopSongRows
+    val bleed = LocalDetailContentInset.current
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val width = ((maxWidth - ArtistTopSongColumnsGap * (columns - 1)) / columns)
             .coerceIn(ArtistTopSongMinColumn, ArtistTopSongMaxColumn)
+        val state = rememberLazyListState()
         LazyRow(
+            state = state,
+            flingBehavior = rememberHomeRowFlingBehavior(state),
             modifier = Modifier.fillMaxWidth()
-                .then(if (mode.wide) Modifier else Modifier.glasmioHorizontalEdgeToEdge().swipeBackExcluded()),
+                .then(if (mode.wide) Modifier else Modifier.glasmioHorizontalEdgeToEdge().swipeBackExcluded())
+                .horizontalBleed(bleed),
             contentPadding = if (mode.wide) PaddingValues(0.dp) else glasmioHorizontalContentPadding(
                 PaddingValues(horizontal = artistShelfPadding(mode)),
             ),

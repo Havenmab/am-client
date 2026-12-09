@@ -10,6 +10,8 @@ import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.CompositionLocalProvider
+import com.ljyh.mei.ui.local.LocalDetailContentInset
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.material3.LocalContentColor
@@ -513,30 +515,34 @@ fun MeiloXPinnedListPage(
             }
         }
         val listContent: @Composable (Boolean) -> Unit = { parentProvidesEdgeToEdge ->
-            key(listState) {
-                LazyColumn(state = listState,
-                    // Expose cross-axis space for nested full-width horizontal rows; regular list
-                    // content keeps the safe area through contentPadding below.
-                    modifier = Modifier.fillMaxSize().then(
-                        if (parentProvidesEdgeToEdge) Modifier
-                        else Modifier.glasmioHorizontalEdgeToEdge(),
-                    ).trackPressViewport(),
-                    contentPadding = glasmioHorizontalContentPadding(listPadding),
-                    verticalArrangement = verticalArrangement,
-                ) {
-                    if (showTitle) item(key = "ios-large-title:$title") {
-                        Column(
-                            Modifier.fillMaxWidth().meiloxLargeTitleMotion(collapseState)
-                                .offset(y = (-10).dp)
-                                .padding(horizontal = largeTitleHorizontalPadding, vertical = 6.dp),
-                        ) {
-                            Text(title, style = IosTypography.largeTitle, fontWeight = FontWeight.Bold,
-                                color = LocalGlassColors.current.content)
-                            subtitle?.let { Text(it, style = IosTypography.subheadline,
-                                color = LocalGlassColors.current.secondaryContent, modifier = Modifier.padding(top = 3.dp)) }
+            // The list pads every item by this much, so a shelf row inside it can widen through the inset
+            // and reach the screen's edges instead of being cut off at it.
+            CompositionLocalProvider(LocalDetailContentInset provides horizontalContentPadding) {
+                key(listState) {
+                    LazyColumn(state = listState,
+                        // Expose cross-axis space for nested full-width horizontal rows; regular list
+                        // content keeps the safe area through contentPadding below.
+                        modifier = Modifier.fillMaxSize().then(
+                            if (parentProvidesEdgeToEdge) Modifier
+                            else Modifier.glasmioHorizontalEdgeToEdge(),
+                        ).trackPressViewport(),
+                        contentPadding = glasmioHorizontalContentPadding(listPadding),
+                        verticalArrangement = verticalArrangement,
+                    ) {
+                        if (showTitle) item(key = "ios-large-title:$title") {
+                            Column(
+                                Modifier.fillMaxWidth().meiloxLargeTitleMotion(collapseState)
+                                    .offset(y = (-10).dp)
+                                    .padding(horizontal = largeTitleHorizontalPadding, vertical = 6.dp),
+                            ) {
+                                Text(title, style = IosTypography.largeTitle, fontWeight = FontWeight.Bold,
+                                    color = LocalGlassColors.current.content)
+                                subtitle?.let { Text(it, style = IosTypography.subheadline,
+                                    color = LocalGlassColors.current.secondaryContent, modifier = Modifier.padding(top = 3.dp)) }
+                            }
                         }
+                        content()
                     }
-                    content()
                 }
             }
         }

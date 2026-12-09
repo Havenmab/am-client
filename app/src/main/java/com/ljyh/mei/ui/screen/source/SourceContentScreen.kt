@@ -602,7 +602,7 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                     if (versions.isNotEmpty()) item(key = "album-other-versions") {
                         SectionTitle(stringResource(R.string.album_other_versions),
                             landscape = detailPageMode.wide, topPadding = 28.dp, horizontalPadding = 0.dp)
-                        ArtistAlbumShelf(versions, detailPageMode, horizontalPadding = 0.dp,
+                        ArtistAlbumShelf(versions, detailPageMode,
                             caption = ArtistAlbumCaption.TRACKS) { navigateSourceContent(nav, it.ref) }
                     }
                 }
@@ -618,7 +618,7 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                     if (moreBy.isNotEmpty()) item(key = "album-more-by") {
                         SectionTitle(stringResource(R.string.album_shelf_more_by, albumArtist),
                             landscape = detailPageMode.wide, topPadding = 28.dp, horizontalPadding = 0.dp)
-                        ArtistAlbumShelf(moreBy.take(13), detailPageMode, horizontalPadding = 0.dp) {
+                        ArtistAlbumShelf(moreBy.take(13), detailPageMode) {
                             navigateSourceContent(nav, it.ref)
                         }
                     }
@@ -626,7 +626,7 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                     if (featuredOn.isNotEmpty()) item(key = "album-featured-on") {
                         SectionTitle(stringResource(R.string.album_shelf_featured_on),
                             landscape = detailPageMode.wide, topPadding = 28.dp, horizontalPadding = 0.dp)
-                        ArtistPlaylistShelf(featuredOn.take(13), detailPageMode, horizontalPadding = 0.dp) {
+                        ArtistPlaylistShelf(featuredOn.take(13), detailPageMode) {
                             navigateSourceContent(nav, it.ref)
                         }
                     }
@@ -634,7 +634,7 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                     if (related.isNotEmpty()) item(key = "album-related") {
                         SectionTitle(stringResource(R.string.album_shelf_you_might_also_like),
                             landscape = detailPageMode.wide, topPadding = 28.dp, horizontalPadding = 0.dp)
-                        ArtistAlbumShelf(related.take(13), detailPageMode, horizontalPadding = 0.dp) {
+                        ArtistAlbumShelf(related.take(13), detailPageMode) {
                             navigateSourceContent(nav, it.ref)
                         }
                     }
