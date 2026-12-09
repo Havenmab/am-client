@@ -2,6 +2,7 @@ package com.ljyh.mei.ui.screen.playlist.component
 
 import com.ljyh.mei.ui.component.MeiloXProgressIndicator
 import com.ljyh.mei.ui.component.MotionArtwork
+import com.ljyh.mei.ui.component.MotionPlayerCache
 import com.ljyh.mei.utils.appleArtworkEdge
 import com.ljyh.mei.ui.component.home.homeArtworkBorder
 import androidx.compose.foundation.background
@@ -163,6 +164,8 @@ fun PlaylistHeader(
     /** The page has already shown this clip once: a re-created player must not fade in again. */
     motionRevealed: Boolean = false,
     onMotionRevealed: () -> Unit = {},
+    /** The page's player for the clip, reused so a returning cover is already moving. */
+    motionPlayerCache: MotionPlayerCache? = null,
 ) {
     val colors = LocalGlassColors.current
     // A tall moving cover on a phone is a hero: full-bleed, titled on the cover, with no card around it.
@@ -480,6 +483,7 @@ fun PlaylistHeader(
                     frameState = heroFrameState,
                     revealed = motionRevealed,
                     onRevealed = onMotionRevealed,
+                    playerCache = motionPlayerCache,
                     copyTitle = copyTitle,
                     titleModifier = titleModifier,
                     actions = { information(false) },
@@ -498,6 +502,7 @@ fun PlaylistHeader(
                 tallMotion = tallMotion,
                 motionRevealed = motionRevealed,
                 onMotionRevealed = onMotionRevealed,
+                motionPlayerCache = motionPlayerCache,
             )
         }
         if (horizontal) {
@@ -595,6 +600,7 @@ private fun MotionHeroCover(
     frameState: MotionHeroFrameState? = null,
     revealed: Boolean = false,
     onRevealed: () -> Unit = {},
+    playerCache: MotionPlayerCache? = null,
     copyTitle: Boolean,
     titleModifier: Modifier,
     /** The action row (shuffle / play / download); official keeps it inside the frame under the caption. */
@@ -679,6 +685,7 @@ private fun MotionHeroCover(
                 background = background,
                 revealed = revealed,
                 onRevealed = onRevealed,
+                playerCache = playerCache,
                 modifier = Modifier.fillMaxWidth().height(frameHeight),
             )
         } else {
@@ -773,6 +780,7 @@ private fun MotionHeroFrame(
     background: Color,
     revealed: Boolean = false,
     onRevealed: () -> Unit = {},
+    playerCache: MotionPlayerCache? = null,
     modifier: Modifier = Modifier,
 ) {
     // Clipped to its own bounds so no layer can paint a strip past the frame's edges.
@@ -789,6 +797,7 @@ private fun MotionHeroFrame(
             modifier = Modifier.matchParentSize(),
             revealed = revealed,
             onRevealed = onRevealed,
+            playerCache = playerCache,
         )
         // Official extend_color_gradient: a fixed 250dp band at the bottom edge, carrying the page's own
         // colour into the frame so the clip has no visible bottom edge.
@@ -839,6 +848,7 @@ fun MotionHeroFrameUnderlay(
     state: MotionHeroFrameState,
     revealed: Boolean = false,
     onRevealed: () -> Unit = {},
+    playerCache: MotionPlayerCache? = null,
     modifier: Modifier = Modifier,
 ) {
     var viewportTopPx by remember { mutableFloatStateOf(0f) }
@@ -858,6 +868,7 @@ fun MotionHeroFrameUnderlay(
                 background = state.background,
                 revealed = revealed,
                 onRevealed = onRevealed,
+                playerCache = playerCache,
                 modifier = Modifier
                     .requiredWidth(state.frameWidth)
                     .height(state.frameHeight)
@@ -888,6 +899,7 @@ private fun PlaylistCover(
     /** The page has already shown this clip once; a re-created player must not fade again. */
     motionRevealed: Boolean = false,
     onMotionRevealed: () -> Unit = {},
+    motionPlayerCache: MotionPlayerCache? = null,
 ) {
     val shape = ContinuousRoundedRectangle(if (portrait) 12.dp else 14.dp)
     androidx.compose.foundation.layout.Box(
@@ -955,6 +967,7 @@ private fun PlaylistCover(
             modifier = Modifier.matchParentSize(),
             revealed = motionRevealed,
             onRevealed = onMotionRevealed,
+            playerCache = motionPlayerCache,
         )
     }
 }

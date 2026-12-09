@@ -26,13 +26,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.media3.common.C
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
-import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.ExoPlayer
 import kotlin.math.max
 
 /**
@@ -56,30 +51,20 @@ fun MotionArtwork(
     revealed: Boolean = false,
     /** Reports the clip's first frame, so the page can remember that reveal. */
     onRevealed: () -> Unit = {},
+    /**
+     * The page's player for this clip. A reused player is already running, so the cover is moving the
+     * moment it comes back instead of showing the still artwork again.
+     */
+    playerCache: MotionPlayerCache? = null,
 ) {
     if (url.isNullOrBlank()) return
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val player = remember(url) {
-        // A clip is a few seconds long and loops: a few seconds of buffer is all it needs, and its audio
-        // track is switched off, so a decorative clip costs next to nothing in memory.
-        ExoPlayer.Builder(context)
-            .setLoadControl(
-                DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(MOTION_MIN_BUFFER_MS, MOTION_MAX_BUFFER_MS, 500, 1_000)
-                    .build()
-            )
-            .build().apply {
-                setMediaItem(MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).build())
-                repeatMode = Player.REPEAT_MODE_ALL
-                trackSelectionParameters = trackSelectionParameters.buildUpon()
-                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
-                    .build()
-                playWhenReady = true
-                prepare()
-            }
+        playerCache?.playerFor(url, context) ?: motionPlayer(context, url)
     }
-    var rendered by remember(url) { mutableStateOf(false) }
+    // A reused player has already produced the frame this clip starts on, so the cover can open opaque.
+    var rendered by remember(url) { mutableStateOf(playerCache?.isRendered(url) == true) }
     val videoSize = remember(url) { mutableStateOf(IntSize.Zero) }
     val currentOnRevealed by rememberUpdatedState(onRevealed)
     // The clip fades in over the still artwork once its first frame is ready (official: the preview
@@ -96,6 +81,7 @@ fun MotionArtwork(
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() {
                 rendered = true
+                playerCache?.markRendered(url)
                 currentOnRevealed()
             }
 
@@ -115,7 +101,8 @@ fun MotionArtwork(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             player.removeListener(listener)
-            player.release()
+            // The page owns a reused player; only one this composable built itself dies here.
+            if (playerCache?.owns(player) != true) player.release()
         }
     }
     AndroidView(
@@ -137,10 +124,6 @@ fun MotionArtwork(
 
 /** Cross-fade length from the still artwork to the first frame of the clip. */
 private const val MOTION_FADE_MILLIS = 300
-
-/** A decorative clip only buffers a few seconds; the default player buffers up to fifty. */
-private const val MOTION_MIN_BUFFER_MS = 1_500
-private const val MOTION_MAX_BUFFER_MS = 4_000
 
 /** An outline no pointer is inside: a layer that carries it is skipped by hit testing. */
 private val NotHit = object : Shape {

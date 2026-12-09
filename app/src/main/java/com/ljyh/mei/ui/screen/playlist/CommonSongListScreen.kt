@@ -25,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -32,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -64,6 +66,7 @@ import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
 import com.ljyh.mei.ui.navigation.MeiloXPinnedPage
 import com.ljyh.mei.ui.navigation.meiloxHeaderAction
 import com.ljyh.mei.ui.navigation.rememberMeiloXDetailTitleProgress
+import com.ljyh.mei.ui.component.MotionPlayerCache
 import com.ljyh.mei.ui.screen.playlist.component.MotionHeroFrameState
 import com.ljyh.mei.ui.screen.playlist.component.MotionHeroFrameUnderlay
 import com.ljyh.mei.ui.screen.playlist.component.PlaylistHeader
@@ -214,6 +217,23 @@ fun SongListDetailScreen(
     // The static-to-moving transition belongs to the page, not to the cover: scrolling the cover out and
     // back must not replay it with a fresh player.
     val motionRevealed = remember(motionUrl) { mutableStateOf(false) }
+    // The clip's player outlives the cover item, so a cover that scrolls back is already moving.
+    val motionPlayerCache = remember { MotionPlayerCache() }
+    val pageLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(motionPlayerCache, pageLifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> motionPlayerCache.pause()
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> motionPlayerCache.play()
+                else -> Unit
+            }
+        }
+        pageLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            pageLifecycleOwner.lifecycle.removeObserver(observer)
+            motionPlayerCache.release()
+        }
+    }
     // The frame layer only exists for the phone hero, so a window that turns wide drops it instead of
     // leaving the portrait frame behind over the wide layout.
     val motionHeroUnderlay: (@Composable BoxScope.() -> Unit)? = if (motionHero) {
@@ -222,6 +242,7 @@ fun SongListDetailScreen(
                 state = motionHeroFrame,
                 revealed = motionRevealed.value,
                 onRevealed = { motionRevealed.value = true },
+                playerCache = motionPlayerCache,
                 modifier = Modifier.matchParentSize(),
             )
         }
@@ -312,6 +333,7 @@ fun SongListDetailScreen(
                         heroFrameState = motionHeroFrame,
                         motionRevealed = motionRevealed.value,
                         onMotionRevealed = { motionRevealed.value = true },
+                        motionPlayerCache = motionPlayerCache,
                     )
                 }
                 if (isLoading) {
