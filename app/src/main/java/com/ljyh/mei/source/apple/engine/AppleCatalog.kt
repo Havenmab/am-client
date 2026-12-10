@@ -104,8 +104,11 @@ internal object AppleCatalog {
         } else {
             "lossless:${rendition.bitDepth}:${rendition.sampleRate}"
         }
-        rendition.kbps <= EFFICIENT_KBPS -> "efficient:${rendition.kbps}"
-        else -> "high:${rendition.kbps}"
+        else -> if (rendition.kbps <= EFFICIENT_KBPS) {
+            "efficient:${rendition.kbps}"
+        } else {
+            "high:${rendition.kbps}"
+        }
     }
 
     /** The same name from a finished plan (the landed-file path resolves through the engine itself). */
