@@ -76,6 +76,7 @@ class CadencePlayback @Inject constructor(
             // and ends, which the player reads as "the track is over" and skips (2026-12-10).
             if (isComplete(landed)) {
                 onProgress(1f)
+                Timber.tag(TAG).d("reusing landed %s (%d bytes)", landed.name, landed.length())
                 return@withContext Prepared(landed.absolutePath, actual, plan.codec)
             }
             forgetLanded(landed)
@@ -146,6 +147,7 @@ class CadencePlayback @Inject constructor(
             ?: throw SourceException(SourceErrorCode.UNAVAILABLE, "Track has no encrypted HLS asset and no lossy asset")
         if (isComplete(landed)) {
             onProgress(1f)
+            Timber.tag(TAG).d("reusing landed %s (%d bytes)", landed.name, landed.length())
             return Prepared(landed.absolutePath, LOSSY_QUALITY, "aac")
         }
         forgetLanded(landed)
@@ -213,6 +215,8 @@ class CadencePlayback @Inject constructor(
     }
 
     private fun forgetLanded(landed: File) {
+        if (!landed.isFile) return
+        Timber.tag(TAG).d("dropping unusable landed %s (%d bytes)", landed.name, landed.length())
         landed.delete()
         File(landed.absolutePath + COMPLETE_MARKER).delete()
     }
