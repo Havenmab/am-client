@@ -71,11 +71,14 @@ class CadencePlayback @Inject constructor(
             // file is named for what it really is and not for the request.
             val plan = WrapperKeyClient.resolve(track, AppleCatalog.policy(quality))
             val actual = AppleCatalog.actual(plan)
-            // A previous preparation of the same track and quality is already playable.
-            if (landed.isFile && landed.length() > 0L) {
+            // A previous preparation of the same track and quality is already playable — but only when it
+            // finished: a decrypt interrupted by a crash leaves a truncated file that plays for a moment
+            // and ends, which the player reads as "the track is over" and skips (2026-12-10).
+            if (isComplete(landed)) {
                 onProgress(1f)
                 return@withContext Prepared(landed.absolutePath, actual, plan.codec)
             }
+            forgetLanded(landed)
             Timber.tag(TAG).d(
                 "resolved %s -> %s (%s %dbit %dHz) asked for %s",
                 trackId, plan.kind, plan.codec, plan.bitDepth, plan.sampleRate, quality,
@@ -117,6 +120,7 @@ class CadencePlayback @Inject constructor(
                 }
                 onProgress(1f)
                 Timber.tag(TAG).d("landed %s (%d bytes, %s)", landed.name, landed.length(), plan.codec)
+                markComplete(landed)
                 Prepared(landed.absolutePath, actual, plan.codec)
             } catch (cancelled: CancellationException) {
                 landed.delete()
@@ -140,10 +144,11 @@ class CadencePlayback @Inject constructor(
     ): Prepared {
         val url = AppleCatalog.lossyUrl(attributes)
             ?: throw SourceException(SourceErrorCode.UNAVAILABLE, "Track has no encrypted HLS asset and no lossy asset")
-        if (landed.isFile && landed.length() > 0L) {
+        if (isComplete(landed)) {
             onProgress(1f)
             return Prepared(landed.absolutePath, LOSSY_QUALITY, "aac")
         }
+        forgetLanded(landed)
         Timber.tag(TAG).d("resolved %s -> lossy AAC (asked for %s)", trackId, quality)
         val partial = File(landed.absolutePath + ".part")
         partial.delete()
@@ -185,7 +190,31 @@ class CadencePlayback @Inject constructor(
         }
         onProgress(1f)
         Timber.tag(TAG).d("landed %s (%d bytes, aac)", landed.name, landed.length())
+        markComplete(landed)
         return Prepared(landed.absolutePath, LOSSY_QUALITY, "aac")
+    }
+
+    /**
+     * Whether [landed] was written to the end. The marker records the length the finished file had, so an
+     * interrupted write (or a file left by an older build) is never mistaken for a playable track: playing a
+     * truncated file ends after a few milliseconds, and the player answers that by skipping to the next song.
+     */
+    private fun isComplete(landed: File): Boolean {
+        if (!landed.isFile || landed.length() <= 0L) return false
+        val marker = File(landed.absolutePath + COMPLETE_MARKER)
+        val recorded = runCatching { marker.readText().trim().toLong() }.getOrNull() ?: return false
+        return recorded == landed.length()
+    }
+
+    private fun markComplete(landed: File) {
+        runCatching {
+            File(landed.absolutePath + COMPLETE_MARKER).writeText(landed.length().toString())
+        }
+    }
+
+    private fun forgetLanded(landed: File) {
+        landed.delete()
+        File(landed.absolutePath + COMPLETE_MARKER).delete()
     }
 
     /** Only files this class landed in its own directory are valid playback resources (§7.2). */
@@ -214,5 +243,8 @@ class CadencePlayback @Inject constructor(
         const val PROGRESS_PLANNED = 0.02f
         const val PROGRESS_DOWNLOADED = 0.75f
         const val PROGRESS_KEYS = 0.8f
+
+        /** Suffix of the marker holding the length a finished landed file had. */
+        const val COMPLETE_MARKER = ".ok"
     }
 }
