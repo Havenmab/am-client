@@ -166,3 +166,31 @@ Stream #0:0: Audio: aac (LC) (drms / 0x736D7264), 44100 Hz, stereo
 **要真正播这些歌**，需要给引擎补 **legacy iTunes DRM 解密**（`sinf`/`itun` 方案的 key 交换）；
 现有 vendored API 只暴露 FPS（`NativeWrapper.kd(adamId, keyUri)`，需要 `skd://` URI，而这些资产没有）。
 
+
+## 8. 更正并修复：引擎本来就有 iTunes-DRM 解密路径
+
+§7 里"引擎没有 legacy 路径"这句是错的。vendored 的 cadence 引擎暴露了完整的 m4p 通道：
+
+```kotlin
+// app/cadence/backend/engine/media/NativeWrapper.kt
+data class M4pAsset(val url: String, val decryptorCtx: Long)
+fun m4pAsset(adamId: String): M4pAsset?          // StoreServices 给出资产 URL + SVSampleDecryptor 上下文
+external fun releaseM4pContext(ctx: Long)
+
+// app/cadence/backend/engine/media/NativeDrm.kt
+external fun decryptM4pWithMeta(ctx, inPath, outPath, metaJson, cover, coverMime): Int
+```
+
+`WebPlayback.fetchClearM4a()` / `EngineDownloader` 早就在用这条路径（AAC-only 曲目的整首播放）——
+所以"接 cadence 之前所有有损都能播"是对的：那时走的就是它。上一版把无 `enhancedHls` 的曲目直接判死，
+是**我们没接这条路**，不是引擎不支持。
+
+`c6ab56b` 的修复（`CadencePlayback.prepareM4p`）：
+
+1. `NativeWrapper.m4pAsset(trackId)` 取资产 URL + 解密上下文；
+2. 下载 `.m4p` 到临时文件；
+3. `NativeDrm.decryptM4pWithMeta(ctx, tmp, landed, "{}")` 解出干净 `.m4a`；
+4. `releaseM4pContext` 释放上下文，`markComplete` 标记完成，返回 `high:256` 的落地文件。
+
+只有引擎给不出资产（`m4pAsset` 返回 null）时才报 `UNSUPPORTED`。
+
