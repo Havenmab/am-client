@@ -87,6 +87,9 @@ class AppleStreaming @Inject constructor(
     /** The master a preparation already read, for the same reason. */
     private val masters = ConcurrentHashMap<String, MasterEntry>()
 
+    /** Tracks this storefront cannot stream at all: logged once instead of once per attempt. */
+    private val unstreamable = ConcurrentHashMap.newKeySet<String>()
+
     /** What a preparation resolved: the URI the player reads, and the rendition it will really get. */
     data class Prepared(val uri: String, val quality: String)
 
@@ -105,7 +108,22 @@ class AppleStreaming @Inject constructor(
         val attributes = AppleCatalog.attributes(http, trackId)
         rememberCatalog(trackId, attributes)
         val hls = AppleCatalog.enhancedHls(attributes)
-            ?: throw SourceException(SourceErrorCode.UNAVAILABLE, "Track has no encrypted HLS asset")
+        if (hls == null) {
+            // Apple serves a few tracks as plain lossy AAC only; the landed-file path plays those, so it
+            // still gets the chance to. Without either asset the track cannot be played at all, and every
+            // retry only rebuilds the queue and skips (2026-12-10: an album's tracks had neither).
+            val lossy = AppleCatalog.lossyUrl(attributes) != null
+            if (!lossy && unstreamable.add(trackId)) {
+                Timber.tag(TAG).w(
+                    "track %s is not streamable in this storefront: no encrypted master and no lossy asset",
+                    trackId,
+                )
+            }
+            throw SourceException(
+                if (lossy) SourceErrorCode.UNAVAILABLE else SourceErrorCode.UNSUPPORTED,
+                if (lossy) "Track has no encrypted master" else "Track is not streamable in this storefront",
+            )
+        }
         // The master is read here, once, and kept for the open: choosing the rendition and opening the
         // stream must not each fetch it.
         val master = try {

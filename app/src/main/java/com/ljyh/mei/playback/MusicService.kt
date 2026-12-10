@@ -261,6 +261,9 @@ class MusicService : MediaLibraryService(),
     private var failureProgressJob: Job? = null
     private var sourceRecoveryJob: Job? = null
     private var sourceRecoveryMediaId: String? = null
+
+    /** The item whose finished preparation already rebuilt the source; one rebuild per item is enough. */
+    private var preparedRefreshMediaId: String? = null
     private var sourceRecoveryEntryId: String? = null
     private var sourceRecoveryAttempts = 0
     private var rangeRecoveryAttempts = 0
@@ -1716,7 +1719,12 @@ class MusicService : MediaLibraryService(),
                     (System.nanoTime() - startedAt) / 1_000_000L)
                 // The start path may have given up before the download finished. Once the resource is ready
                 // the same entry is playable, so the source is rebuilt instead of leaving the error on screen.
-                if (player.currentMediaItem?.mediaId == mediaId && player.playerError != null) {
+                // Once per item only: a track whose source never becomes playable would otherwise rebuild the
+                // queue on every preparation and spin through the whole album (2026-12-10).
+                if (player.currentMediaItem?.mediaId == mediaId && player.playerError != null &&
+                    preparedRefreshMediaId != mediaId
+                ) {
+                    preparedRefreshMediaId = mediaId
                     refreshPlaybackSource(player.currentMediaItemIndex, player.currentPosition, player.playWhenReady)
                 }
             } catch (cancelled: CancellationException) {
@@ -2113,6 +2121,8 @@ class MusicService : MediaLibraryService(),
             "media item %s (reason=%s)", mediaItem?.mediaId, reason,
         )
         mediaItem?.metadata?.let { mediaUriProvider.rememberTrack(it, mediaItem.mediaId) }
+        // A different item may refresh once more; the same one must not.
+        if (mediaItem?.mediaId != preparedRefreshMediaId) preparedRefreshMediaId = null
         resolveMotionArtwork(mediaItem?.metadata)
         startFullTrackPreparation(mediaItem)
         playbackFailures.onMediaItemTransition(mediaItem?.queueEntryId ?: mediaItem?.mediaId, reason)

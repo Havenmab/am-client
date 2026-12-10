@@ -87,3 +87,27 @@
 07:59:53 丢弃缓存、08:04:47 又出现同样的 `ALAC decode failed (code=-3, inBytes=16388, outCap=32768)`，
 说明不是残留坏数据，而是**每次重取都在同一个位置解不出来**。现在解码器遇到坏采样时**最多连续丢 8 个**（几毫秒静音），
 超过才当作流损坏报错——单点坏采样不该让整首被跳过。
+
+## 5. 第三轮：日志 4 —— 这几首在当前商店没有可播资源
+
+```
+10:14:40  D/AppleMusicEngine: prefetch 1305659454 failed: Track 1305659454 has no encrypted master
+10:14:40  D/AppleMusicEngine: prefetch 1305659455 failed: Track 1305659455 has no encrypted master
+10:15:09  D/AppleMusicEngine: prefetch 1305659453 failed: Track 1305659453 has no encrypted master
+10:15:26  D/AppleMusicEngine: prefetch 1554380261 failed: Track 1554380261 has no encrypted master
+```
+
+`AppleCatalog.enhancedHls()` 读的是 `attributes.extendedAssetUrls.enhancedHls`。这些曲目在 `tr` 商店里
+**没有 FairPlay 流**（元数据有、资产没有）；`lossyUrl()` 的 `plus/lightweightPlus/lightweight` 也没有时，
+这两条路（流式解密 / 免 DRM 的 lossy AAC）都走不通，等于**这个商店不可播**。官方客户端在同样的账号区
+大概率也是灰的。
+
+连带现象：每次失败都会 `media item X (reason=1)` → `media item null (reason=3)` → `media item 1305659453 (reason=3)`
+→ 重建队列 → 下一首，200 ms 一轮，用户看到的就是「点一下立刻跳到下一首」。
+
+修复：
+
+- `prepareFullTrack()` 完成后那次 `refreshPlaybackSource` **每个曲目只做一次**（`preparedRefreshMediaId`），
+  否则一个永远准备不好的 item 会把整张专辑刷成跳歌循环；
+- `AppleStreaming.prepare()` 区分「只有 lossy」（仍走 landed-file 路径，返回 UNAVAILABLE）与「两者都没有」
+  （返回 UNSUPPORTED + 每个曲目只记一条日志），让播放器停在「当前歌曲暂无可用音源」而不是连环跳。
