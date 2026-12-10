@@ -2118,7 +2118,8 @@ class MusicService : MediaLibraryService(),
         if (isRefreshingPlaybackSource) return
         // Which item the player moved to, and why: a skip with no preceding error is otherwise invisible.
         Timber.tag("MusicService").d(
-            "media item %s (reason=%s)", mediaItem?.mediaId, reason,
+            "media item %s (reason=%s, state=%s, duration=%s, position=%s)",
+            mediaItem?.mediaId, reason, player.playbackState, player.duration, player.currentPosition,
         )
         mediaItem?.metadata?.let { mediaUriProvider.rememberTrack(it, mediaItem.mediaId) }
         // A different item may refresh once more; the same one must not.

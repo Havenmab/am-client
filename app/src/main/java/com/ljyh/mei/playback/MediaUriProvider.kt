@@ -237,9 +237,26 @@ class MediaUriProvider @Inject constructor(
         // A tap that never reaches this line never reaches playback either, and nothing else separates
         // "the source had nothing" from "the player never asked" (2026-12-10).
         Timber.tag("MediaUriProvider").d("resolve start: id=%s quality=%s", mediaId, quality)
-        resolveLocalSource(mediaId)?.let { return it }
-        router.registry.awaitInitialized()
-        return resolveOnlineMediaSource(mediaId, normalizePlaybackQuality(quality))
+        try {
+            resolveLocalSource(mediaId)?.let { return it }
+            router.registry.awaitInitialized()
+            val resolved = resolveOnlineMediaSource(mediaId, normalizePlaybackQuality(quality))
+            // The outcome matters as much as the start: a resolution that never finishes and one that
+            // returns an unplayable URI look identical from the player's side (2026-12-10).
+            Timber.tag("MediaUriProvider").d(
+                "resolve done: id=%s served=%s uri=%s", mediaId, resolved.actualQuality, resolved.uri.scheme,
+            )
+            return resolved
+        } catch (cancelled: CancellationException) {
+            Timber.tag("MediaUriProvider").d("resolve cancelled: id=%s", mediaId)
+            throw cancelled
+        } catch (error: Exception) {
+            Timber.tag("MediaUriProvider").d(
+                "resolve failed: id=%s type=%s reason=%s",
+                mediaId, error.javaClass.simpleName, error.message?.take(160),
+            )
+            throw error
+        }
     }
 
     private suspend fun resolveOnlineMediaSource(
