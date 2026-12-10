@@ -136,3 +136,33 @@ GET /v1/catalog/tr/songs/1305659453?extend=extendedAssetUrls
 
 所以 §5 的结论要修正：不是「商店不可播」，而是**我们自己的队列重建循环把可播的 AAC 路径冲掉了**。
 `3c6f03f` 已把那次 refresh 限制成「每个 item 一次」。
+
+## 7. 真因（已证）：AAC-only 曲目的资产是 iTunes-DRM 的 m4p，本引擎解不了
+
+```
+# 1) 目录：只有 lossy-stereo，且没有 enhancedHls（tr/jp/us 三个商店都一样）
+audioTraits: ["lossy-stereo"]
+extendedAssetUrls: { plus, lightweightPlus, lightweight, superLightweight }   # 无 enhancedHls
+
+# 2) 把 plus 下回来（7,550,144 B），箱子里是 iTunes DRM：
+ftypM4A | sinf { frma=mp4a, schm=itun }        # 无 enca/senc/pssh，只有 itun 方案
+
+# 3) ffprobe 的直接结论：
+Stream #0:0: Audio: aac (LC) (drms / 0x736D7264), 44100 Hz, stereo
+```
+
+所以：
+
+- cadence 引擎解的是 **FairPlay Streaming**（`skd://` + CKC），这些资产走的是**老的 iTunes DRM（itun）**，
+  引擎里没有对应路径；
+- 把 DRM 文件原样交给 ExoPlayer：容器能解，采样解不出来 → 该 item 立刻「播完」
+  （日志 `state=2 BUFFERING, duration=0, position=0` + `reason=1 AUTO`）→ 宿主按跳歌处理 → 整张专辑空转。
+  这就是「播不了任何非无损歌曲」的机制：所有 `lossy-stereo` 曲目都是这种情况。
+
+`34b1175` 的处理：下载前用一次 64 KiB range 请求探测 `sinf`/`itun`，命中就丢缓存、
+抛 `UNSUPPORTED`（每个曲目只记一条 `track … is iTunes-DRM protected AAC`），让播放器停在
+「当前歌曲暂无可用音源」，不再空转跳歌。
+
+**要真正播这些歌**，需要给引擎补 **legacy iTunes DRM 解密**（`sinf`/`itun` 方案的 key 交换）；
+现有 vendored API 只暴露 FPS（`NativeWrapper.kd(adamId, keyUri)`，需要 `skd://` URI，而这些资产没有）。
+
