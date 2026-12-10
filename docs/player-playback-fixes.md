@@ -53,3 +53,37 @@
 
 在此之前不改 `playbackQualityFallbacks()`（目前只返回一档）：现有单元测试仍按旧的“多档阶梯 + 旧档位名”断言，
 直接改会让测试与实现同时处于半改状态；等 `reason=` 定位到根因后再一起处理。
+
+## 4. 第二轮：日志 2（2026-12-10 07:57–08:05）暴露的真因
+
+第一版改动确实生效了（日志里能看到 `reason=`、`discard 1755095421@hires_atmos`、`forget … (discarded)`），
+但两个现象都没好，第二轮日志给出两条新事实：
+
+### 4.1 「无法播放 / 切不回去」的真因：拒绝按**曲目**而不是按**字节**
+
+```
+07:59:53.075 E 解码失败（ALAC code=-3）
+07:59:53.079 W Decoder rejected lossless:16:44100 → asking for high
+07:59:53.126 D forget 1755095421 (discarded) / discard 1755095421@hires_atmos   # 新逻辑生效
+07:59:54.040 GET /songs/1755095421?extend=extendedAssetUrls -> 200
+07:59:54.122 W Playback resolution failed quality=high code=UNAVAILABLE reason=No playable full source is available
+07:59:54.122 D streaming 1755095421 asked for high, serving high:256（AAC 明明可用）
+```
+
+`rejectCurrentSource()` 除了记字节身份，还把 `resource.contentId` 加进拒绝集；而流式资源的 `contentId` 就是**曲目 id**
+（`DecryptingAppleMusicBackend.prepare` 里 `contentId = ref.trackId`）。同时 `toCachedUrl()` 又把 `contentId` 当成了
+`sourceIdentity`——于是：**拒绝 lossless 之后，同一首歌的 AAC 也带着同一个 contentId 被判为「已拒绝」**，
+`resolveOriginResource` 里两个静默 `continue` 直接把它丢掉 → 报「没有可播放的完整源」。拒绝集只在显式换音质时清空，
+所以切回去、重启都还是放不了。
+
+修复：
+
+- `toCachedUrl()`：content id 等于曲目 id 时不当作字节身份，改用 `audioResourceIdentity()`（含 rendition 与 uri，逐档不同）；
+- `rejectCurrentSource()`：同样不再把「等于曲目 id 的 contentId」写进拒绝集；
+- 两个静默 `continue`（拿不到 CachedUrl、被判为已拒绝）与每个 attempt 的异常都补了日志，不再出现「只看到最终一句」。
+
+### 4.2 ALAC 解码失败：重下之后仍在同一采样点
+
+07:59:53 丢弃缓存、08:04:47 又出现同样的 `ALAC decode failed (code=-3, inBytes=16388, outCap=32768)`，
+说明不是残留坏数据，而是**每次重取都在同一个位置解不出来**。现在解码器遇到坏采样时**最多连续丢 8 个**（几毫秒静音），
+超过才当作流损坏报错——单点坏采样不该让整首被跳过。
