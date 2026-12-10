@@ -9,12 +9,12 @@ import app.cadence.backend.engine.media.HlsVariants
 import app.cadence.backend.engine.media.KdResolver
 import app.cadence.backend.engine.media.KeyPlan
 import app.cadence.backend.engine.media.NativeDrm
+import app.cadence.backend.engine.media.NativeWrapper
 import app.cadence.backend.engine.media.Track
 import app.cadence.backend.engine.media.WrapperKeyClient
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.SourceException
 import com.ljyh.mei.source.apple.web.AppleMusicHttp
-import com.google.gson.JsonObject
 import com.ljyh.mei.source.apple.web.child
 import com.ljyh.mei.source.apple.web.children
 import com.ljyh.mei.source.apple.web.integerNumber
@@ -64,7 +64,7 @@ class CadencePlayback @Inject constructor(
             if (hlsUrl == null) {
                 // A track Apple serves as lossy stereo only has no encrypted master; its plain AAC
                 // rendition is downloaded and played as it is.
-                return@withContext prepareLossy(trackId, quality, attributes, landed, onProgress)
+                return@withContext prepareM4p(trackId, quality, landed, onProgress)
             }
             val track = AppleCatalog.track(attributes, trackId, hlsUrl)
             // The rendition is chosen from the master by the quality that was asked for, so the landed
@@ -136,112 +136,79 @@ class CadencePlayback @Inject constructor(
             }
         }
 
-    private suspend fun prepareLossy(
+    /**
+     * Apple publishes a few tracks only as iTunes-DRM .m4p assets (no enhancedHls). The engine's
+     * StoreServices session still holds the key for those: it hands out the asset URL together with a
+     * sample decryptor, and the decrypted file plays like any other landed one. Handing the .m4p to the
+     * player instead ends the track after a few milliseconds, which the host answers by skipping
+     * (2026-12-10).
+     */
+    private suspend fun prepareM4p(
         trackId: String,
         quality: String,
-        attributes: JsonObject,
         landed: File,
         onProgress: (Float) -> Unit,
-    ): Prepared {
-        val url = AppleCatalog.lossyUrl(attributes)
-            ?: throw SourceException(SourceErrorCode.UNAVAILABLE, "Track has no encrypted HLS asset and no lossy asset")
-        // The lossy asset Apple publishes for an AAC-only track is iTunes-DRM protected ("sinf"/"itun").
-        // This engine decrypts FairPlay Streaming, not that, so handing the file to the player ends the
-        // track after a few milliseconds and the host answers by skipping — repeatedly (2026-12-10).
-        // The protection box sits in the file's head, so one small range request settles it.
-        if (isItunesProtected(url)) {
-            forgetLanded(landed)
-            Timber.tag(TAG).w(
-                "track %s is iTunes-DRM protected AAC; this engine cannot decrypt it", trackId,
-            )
-            throw SourceException(
-                SourceErrorCode.UNSUPPORTED, "Track is iTunes-DRM protected AAC and cannot be decrypted",
-            )
-        }
+    ): Prepared = withContext(Dispatchers.IO) {
         if (isComplete(landed)) {
             onProgress(1f)
             Timber.tag(TAG).d("reusing landed %s (%d bytes)", landed.name, landed.length())
-            return Prepared(landed.absolutePath, LOSSY_QUALITY, "aac")
+            return@withContext Prepared(landed.absolutePath, LOSSY_QUALITY, "aac")
         }
         forgetLanded(landed)
-        Timber.tag(TAG).d("resolved %s -> lossy AAC (asked for %s)", trackId, quality)
-        val partial = File(landed.absolutePath + ".part")
-        partial.delete()
+        val asset = NativeWrapper.m4pAsset(trackId)
+            ?: throw SourceException(
+                SourceErrorCode.UNSUPPORTED, "The engine holds no key for this track's iTunes-DRM asset",
+            )
+        val packageFile = File(landed.absolutePath + ".m4p")
+        packageFile.delete()
         try {
-            val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+            Timber.tag(TAG).d("resolved %s -> iTunes-DRM asset, decrypting (asked for %s)", trackId, quality)
+            val connection = (java.net.URL(asset.url).openConnection() as java.net.HttpURLConnection).apply {
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", BROWSER_USER_AGENT)
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
             }
             if (connection.responseCode !in 200..299) {
-                throw SourceException(SourceErrorCode.UNAVAILABLE, "The lossy asset answered ${connection.responseCode}")
+                throw SourceException(SourceErrorCode.UNAVAILABLE, "The DRM asset answered " + connection.responseCode)
             }
             val total = connection.contentLengthLong
-            connection.inputStream.use { input ->
-                partial.outputStream().use { output ->
-                    val buffer = ByteArray(DOWNLOAD_BUFFER_BYTES)
-                    var copied = 0L
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        output.write(buffer, 0, read)
-                        copied += read
-                        if (total > 0L) onProgress((copied.toFloat() / total).coerceIn(0f, 1f))
+            try {
+                connection.inputStream.use { input ->
+                    packageFile.outputStream().use { output ->
+                        val buffer = ByteArray(DOWNLOAD_BUFFER_BYTES)
+                        var copied = 0L
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            copied += read
+                            if (total > 0L) onProgress((copied.toFloat() / total).coerceIn(0f, 1f) * 0.9f)
+                        }
                     }
                 }
+            } finally {
+                connection.disconnect()
             }
-            if (!partial.renameTo(landed)) {
-                partial.copyTo(landed, overwrite = true)
-                partial.delete()
+            onProgress(0.95f)
+            val rc = NativeDrm.decryptM4pWithMeta(
+                asset.decryptorCtx, packageFile.absolutePath, landed.absolutePath, "{}", null, null,
+            )
+            if (rc != 0 || !landed.isFile || landed.length() == 0L) {
+                landed.delete()
+                throw SourceException(SourceErrorCode.UNAVAILABLE, "The iTunes-DRM asset could not be decrypted (" + rc + ")")
             }
+            markComplete(landed)
+            onProgress(1f)
+            Timber.tag(TAG).d("decrypted %s (%d bytes, aac)", landed.name, landed.length())
+            Prepared(landed.absolutePath, LOSSY_QUALITY, "aac")
         } catch (cancelled: CancellationException) {
-            partial.delete()
             throw cancelled
-        } catch (failed: Exception) {
-            partial.delete()
-            throw failed
+        } finally {
+            packageFile.delete()
+            NativeWrapper.releaseM4pContext(asset.decryptorCtx)
         }
-        onProgress(1f)
-        Timber.tag(TAG).d("landed %s (%d bytes, aac)", landed.name, landed.length())
-        markComplete(landed)
-        return Prepared(landed.absolutePath, LOSSY_QUALITY, "aac")
     }
-
-    /**
-     * Whether the asset behind [url] carries iTunes DRM: the head of an `.m4p` holds `sinf` with an
-     * `itun` scheme, while a clear AAC file has no `sinf` at all.
-     */
-    private fun isItunesProtected(url: String): Boolean = try {
-        val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
-            requestMethod = "GET"
-            setRequestProperty("User-Agent", BROWSER_USER_AGENT)
-            setRequestProperty("Range", "bytes=0-" + (PROTECTION_PROBE_BYTES - 1))
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
-        }
-        val head = ByteArray(PROTECTION_PROBE_BYTES)
-        // readNBytes is API 33; minSdk is 31, so the head is read by hand.
-        val count = connection.inputStream.use { stream ->
-            var filled = 0
-            while (filled < head.size) {
-                val read = stream.read(head, filled, head.size - filled)
-                if (read < 0) break
-                filled += read
-            }
-            filled
-        }
-        connection.disconnect()
-        val text = String(head, 0, count, Charsets.ISO_8859_1)
-        text.contains("sinf") && text.contains("itun")
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        // An unreadable head is not proof of protection; the download itself still gets its chance.
-        false
-    }
-
 
     /**
      * Whether [landed] was written to the end. The marker records the length the finished file had, so an
@@ -298,7 +265,5 @@ class CadencePlayback @Inject constructor(
         /** Suffix of the marker holding the length a finished landed file had. */
         const val COMPLETE_MARKER = ".ok"
 
-        /** The head read to tell an iTunes-DRM m4p from a clear AAC file. */
-        const val PROTECTION_PROBE_BYTES = 64 * 1024
     }
 }
