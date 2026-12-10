@@ -234,6 +234,9 @@ class MediaUriProvider @Inject constructor(
     }
 
     internal suspend fun resolveMediaSource(mediaId: String, quality: String): ResolvedMediaSource {
+        // A tap that never reaches this line never reaches playback either, and nothing else separates
+        // "the source had nothing" from "the player never asked" (2026-12-10).
+        Timber.tag("MediaUriProvider").d("resolve start: id=%s quality=%s", mediaId, quality)
         resolveLocalSource(mediaId)?.let { return it }
         router.registry.awaitInitialized()
         return resolveOnlineMediaSource(mediaId, normalizePlaybackQuality(quality))

@@ -2108,6 +2108,10 @@ class MusicService : MediaLibraryService(),
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         if (isRefreshingPlaybackSource) return
+        // Which item the player moved to, and why: a skip with no preceding error is otherwise invisible.
+        Timber.tag("MusicService").d(
+            "media item %s (reason=%s)", mediaItem?.mediaId, reason,
+        )
         mediaItem?.metadata?.let { mediaUriProvider.rememberTrack(it, mediaItem.mediaId) }
         resolveMotionArtwork(mediaItem?.metadata)
         startFullTrackPreparation(mediaItem)
