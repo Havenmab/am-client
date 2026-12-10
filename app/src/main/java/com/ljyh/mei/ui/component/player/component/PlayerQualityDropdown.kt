@@ -86,6 +86,7 @@ internal fun localPlaybackQualityTitle(
 internal fun streamQualityTitle(quality: StreamQuality, includeSpec: Boolean = false): String {
     val label = stringResource(
         when (quality.tier) {
+            StreamQuality.Tier.EFFICIENT -> R.string.audio_quality_efficient
             StreamQuality.Tier.HIGH -> R.string.audio_quality_high
             StreamQuality.Tier.LOSSLESS -> R.string.track_quality_lossless
             StreamQuality.Tier.HIRES -> R.string.track_quality_hires
