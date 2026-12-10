@@ -317,11 +317,32 @@ class MediaUriProvider @Inject constructor(
             catch (cancelled: CancellationException) { throw cancelled }
             catch (error: SourceRuntimeUnavailableException) { throw error }
             catch (error: SourceException) {
+                // The final error only says "nothing was playable"; which attempt failed and why is what
+                // makes the next report actionable.
+                Timber.tag("MediaUriProvider").d(
+                    "resolve attempt failed: id=%s quality=%s code=%s type=%s reason=%s",
+                    mediaId, attemptedQuality, error.code, error.javaClass.simpleName,
+                    error.message?.take(160),
+                )
                 if (error.code == SourceErrorCode.UNAVAILABLE) continue else throw error
             }
             ensureOwner(owner, account)
-            val entry = resource.toCachedUrl(ref, owner, account, attemptedQuality) ?: continue
-            if (!forDownload && entry.isRejectedSource(mediaId)) continue
+            // Both skips were silent, so a resolved-but-dropped rendition looked exactly like a source
+            // that had nothing: the log has to say which one happened.
+            val entry = resource.toCachedUrl(ref, owner, account, attemptedQuality)
+            if (entry == null) {
+                Timber.tag("MediaUriProvider").d(
+                    "resolved %s at %s is not a usable source (served %s, uri=%s)",
+                    mediaId, attemptedQuality, resource.quality, resource.uri.toUri().scheme,
+                )
+                continue
+            }
+            if (!forDownload && entry.isRejectedSource(mediaId)) {
+                Timber.tag("MediaUriProvider").d(
+                    "resolved %s at %s was rejected before (identity=%s)", mediaId, attemptedQuality, entry.sourceIdentity,
+                )
+                continue
+            }
             return synchronized(qualityStateLock) {
                 ensureCurrentState(stateVersion, forDownload)
                 if (!forDownload && entry.isRejectedSource(mediaId)) {
@@ -366,7 +387,8 @@ class MediaUriProvider @Inject constructor(
         val identity = source.sourceIdentity ?: source.cacheKey?.substringAfterLast(':') ?: return false
         val rejected = rejectedSources.computeIfAbsent(mediaId) { ConcurrentHashMap.newKeySet() }
         if (!rejected.add(identity)) return false
-        source.resolution?.resource?.contentId?.let(rejected::add)
+        // Only the bytes may be rejected: a content id equal to the track id names the song, not a rendition.
+        source.resolution?.resource?.contentId?.takeIf { it != source.ref.trackId }?.let(rejected::add)
         qualityStateVersion.incrementAndGet()
         invalidate(mediaId)
         true
@@ -519,8 +541,12 @@ class MediaUriProvider @Inject constructor(
             expiresAtMs?.let { it <= System.currentTimeMillis() } == true || contentLength?.let { it <= 0 } == true) return null
         val resource = copy(quality = actual)
         val resolution = PlaybackResolution(ref, ref, owner.id, owner.instanceId, resource, emptyList())
+        // A stream reports its track id as the content id, and every rendition of that track shares it.
+        // Using it as the byte identity makes one decoder rejection reject the whole song, including the
+        // rendition that was supposed to save it (2026-12-10: the AAC fallback never got a chance).
+        val bytesIdentity = contentId?.takeIf { it != ref.trackId } ?: audioResourceIdentity(resolution)
         return CachedUrl(uri, expiresAtMs ?: System.currentTimeMillis() + DEFAULT_URL_CACHE_TTL_MS,
-            actual, resolvedPlaybackCacheKey(resolution), contentId ?: audioResourceIdentity(resolution), contentLength,
+            actual, resolvedPlaybackCacheKey(resolution), bytesIdentity, contentLength,
             resource, owner, ref, account)
     }
 
