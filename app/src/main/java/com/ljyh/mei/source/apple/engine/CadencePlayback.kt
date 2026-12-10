@@ -145,6 +145,19 @@ class CadencePlayback @Inject constructor(
     ): Prepared {
         val url = AppleCatalog.lossyUrl(attributes)
             ?: throw SourceException(SourceErrorCode.UNAVAILABLE, "Track has no encrypted HLS asset and no lossy asset")
+        // The lossy asset Apple publishes for an AAC-only track is iTunes-DRM protected ("sinf"/"itun").
+        // This engine decrypts FairPlay Streaming, not that, so handing the file to the player ends the
+        // track after a few milliseconds and the host answers by skipping — repeatedly (2026-12-10).
+        // The protection box sits in the file's head, so one small range request settles it.
+        if (isItunesProtected(url)) {
+            forgetLanded(landed)
+            Timber.tag(TAG).w(
+                "track %s is iTunes-DRM protected AAC; this engine cannot decrypt it", trackId,
+            )
+            throw SourceException(
+                SourceErrorCode.UNSUPPORTED, "Track is iTunes-DRM protected AAC and cannot be decrypted",
+            )
+        }
         if (isComplete(landed)) {
             onProgress(1f)
             Timber.tag(TAG).d("reusing landed %s (%d bytes)", landed.name, landed.length())
@@ -195,6 +208,40 @@ class CadencePlayback @Inject constructor(
         markComplete(landed)
         return Prepared(landed.absolutePath, LOSSY_QUALITY, "aac")
     }
+
+    /**
+     * Whether the asset behind [url] carries iTunes DRM: the head of an `.m4p` holds `sinf` with an
+     * `itun` scheme, while a clear AAC file has no `sinf` at all.
+     */
+    private fun isItunesProtected(url: String): Boolean = try {
+        val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = "GET"
+            setRequestProperty("User-Agent", BROWSER_USER_AGENT)
+            setRequestProperty("Range", "bytes=0-" + (PROTECTION_PROBE_BYTES - 1))
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
+        }
+        val head = ByteArray(PROTECTION_PROBE_BYTES)
+        // readNBytes is API 33; minSdk is 31, so the head is read by hand.
+        val count = connection.inputStream.use { stream ->
+            var filled = 0
+            while (filled < head.size) {
+                val read = stream.read(head, filled, head.size - filled)
+                if (read < 0) break
+                filled += read
+            }
+            filled
+        }
+        connection.disconnect()
+        val text = String(head, 0, count, Charsets.ISO_8859_1)
+        text.contains("sinf") && text.contains("itun")
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        // An unreadable head is not proof of protection; the download itself still gets its chance.
+        false
+    }
+
 
     /**
      * Whether [landed] was written to the end. The marker records the length the finished file had, so an
@@ -250,5 +297,8 @@ class CadencePlayback @Inject constructor(
 
         /** Suffix of the marker holding the length a finished landed file had. */
         const val COMPLETE_MARKER = ".ok"
+
+        /** The head read to tell an iTunes-DRM m4p from a clear AAC file. */
+        const val PROTECTION_PROBE_BYTES = 64 * 1024
     }
 }
