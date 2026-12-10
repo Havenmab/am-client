@@ -388,7 +388,8 @@ class MediaUriProvider @Inject constructor(
         val rejected = rejectedSources.computeIfAbsent(mediaId) { ConcurrentHashMap.newKeySet() }
         if (!rejected.add(identity)) return false
         // Only the bytes may be rejected: a content id equal to the track id names the song, not a rendition.
-        source.resolution?.resource?.contentId?.takeIf { it != source.ref.trackId }?.let(rejected::add)
+        val trackId = trackRef(mediaId)?.trackId
+        source.resolution?.resource?.contentId?.takeIf { it != trackId }?.let(rejected::add)
         qualityStateVersion.incrementAndGet()
         invalidate(mediaId)
         true
