@@ -111,3 +111,28 @@
   否则一个永远准备不好的 item 会把整张专辑刷成跳歌循环；
 - `AppleStreaming.prepare()` 区分「只有 lossy」（仍走 landed-file 路径，返回 UNAVAILABLE）与「两者都没有」
   （返回 UNSUPPORTED + 每个曲目只记一条日志），让播放器停在「当前歌曲暂无可用音源」而不是连环跳。
+
+## 6. 更正：这几首**是可播的**，API 给的是 AAC-only
+
+用 web 端的 developer token 直接查 `tr` 商店：
+
+```
+GET /v1/catalog/tr/songs/1305659453?extend=extendedAssetUrls
+  audioTraits: ["lossy-stereo"]                 # 确实没有无损
+  extendedAssetUrls: { lightweight, lightweightPlus, plus, … }   # 有 AAC 资产
+  extendedAssetUrls.enhancedHls: 缺失           # 没有 FairPlay 流 → 我们的流式路径报 "no encrypted master"
+```
+
+也就是说：Apple 对这类「只有 AAC」的曲目**不提供 enhancedHls**，但提供 `extendedAssetUrls` 里的 AAC。
+官方客户端播的就是那份 AAC（免 DRM）。我们代码里的 `CadencePlayback.prepare()` 本来就有这条路
+（`enhancedHls == null` → `prepareLossy()`，日志 `resolved %s -> lossy AAC`）。
+
+日志 4 里之所以没走到它：
+
+- `resolve start: …MTMwNTY1OTQ1Mw` 出现 **11 次**，但既没有成功日志也没有失败日志 —— 每次解析都因为队列被重建、
+  item 被换掉而**取消**了；
+- 重建来自 `prepareFullTrack()` 完成后的 `refreshPlaybackSource()`：`player.playerError` 是上一首留下的旧错误，
+  于是每个 item 一准备好就重建队列，200 ms 一轮，永远轮不到解析完成。
+
+所以 §5 的结论要修正：不是「商店不可播」，而是**我们自己的队列重建循环把可播的 AAC 路径冲掉了**。
+`3c6f03f` 已把那次 refresh 限制成「每个 item 一次」。
