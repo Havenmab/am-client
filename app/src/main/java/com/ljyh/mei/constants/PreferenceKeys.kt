@@ -161,6 +161,7 @@ enum class PlaylistCoverStyle {
  * spatial audio switch, and only a track mixed in Atmos is asked for it.
  */
 enum class AudioQuality(val text: String, val labelRes: Int, val detailRes: Int) {
+    EFFICIENT("efficient", R.string.audio_quality_efficient, R.string.audio_quality_efficient_detail),
     HIGH("high", R.string.audio_quality_high, R.string.audio_quality_high_detail),
     LOSSLESS("lossless", R.string.audio_quality_lossless, R.string.audio_quality_lossless_detail),
     HIRES("hires", R.string.audio_quality_hires, R.string.audio_quality_hires_detail);

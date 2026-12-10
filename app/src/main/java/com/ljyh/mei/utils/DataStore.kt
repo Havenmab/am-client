@@ -65,6 +65,7 @@ internal object PlaybackQualityMigration : DataMigration<Preferences> {
 
     override suspend fun migrate(currentData: Preferences): Preferences = currentData.toMutablePreferences().apply {
         val (quality, spatial) = when (currentData[LegacyMusicQualityKey]?.uppercase()) {
+            "EFFICIENT", "LOW" -> AudioQuality.EFFICIENT to false
             "LOSSLESS" -> AudioQuality.LOSSLESS to false
             "HIRES", "JYMASTER" -> AudioQuality.HIRES to false
             "DOLBY" -> AudioQuality.HIRES to true

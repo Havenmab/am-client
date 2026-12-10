@@ -831,6 +831,8 @@
     <string name="track_quality_lossless">无损</string>
     <string name="audio_quality">音频质量</string>
     <string name="audio_quality_selection">音质</string>
+    <string name="audio_quality_efficient">高效</string>
+    <string name="audio_quality_efficient_detail">AAC，数据用量较低</string>
     <string name="audio_quality_high">高质量</string>
     <string name="audio_quality_high_detail">AAC 256 kbps</string>
     <string name="audio_quality_lossless">无损</string>
