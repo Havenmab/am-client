@@ -74,7 +74,7 @@ class CadencePlayback @Inject constructor(
             // A previous preparation of the same track and quality is already playable — but only when it
             // finished: a decrypt interrupted by a crash leaves a truncated file that plays for a moment
             // and ends, which the player reads as "the track is over" and skips (2026-12-10).
-            if (isComplete(landed)) {
+            if (isPlayable(landed)) {
                 onProgress(1f)
                 Timber.tag(TAG).d("reusing landed %s (%d bytes)", landed.name, landed.length())
                 return@withContext Prepared(landed.absolutePath, actual, plan.codec)
@@ -149,7 +149,7 @@ class CadencePlayback @Inject constructor(
         landed: File,
         onProgress: (Float) -> Unit,
     ): Prepared = withContext(Dispatchers.IO) {
-        if (isComplete(landed)) {
+        if (isPlayable(landed)) {
             onProgress(1f)
             Timber.tag(TAG).d("reusing landed %s (%d bytes)", landed.name, landed.length())
             return@withContext Prepared(landed.absolutePath, LOSSY_QUALITY, "aac")
@@ -222,6 +222,23 @@ class CadencePlayback @Inject constructor(
         return recorded == landed.length()
     }
 
+    /**
+     * A landed file this build can play: complete, and not the iTunes-DRM package itself. Builds before
+     * the m4p path landed downloaded that package and marked it complete, so the marker alone kept
+     * handing a protected file to the player, which ends it after a few milliseconds (2026-12-10).
+     */
+    private fun isPlayable(landed: File): Boolean =
+        isComplete(landed) && !carriesItunesDrm(landed)
+
+    /** The head of an .m4p holds sinf with an itun scheme; a clear AAC or ALAC file carries none. */
+    private fun carriesItunesDrm(file: File): Boolean = runCatching {
+        val head = ByteArray(DRM_PROBE_BYTES)
+        val count = file.inputStream().use { it.read(head) }
+        if (count <= 0) return@runCatching false
+        val text = String(head, 0, count, Charsets.ISO_8859_1)
+        text.contains("sinf") && text.contains("itun")
+    }.getOrDefault(false)
+
     private fun markComplete(landed: File) {
         runCatching {
             File(landed.absolutePath + COMPLETE_MARKER).writeText(landed.length().toString())
@@ -261,6 +278,9 @@ class CadencePlayback @Inject constructor(
         const val PROGRESS_PLANNED = 0.02f
         const val PROGRESS_DOWNLOADED = 0.75f
         const val PROGRESS_KEYS = 0.8f
+
+        /** The head read to recognise an iTunes-DRM package among landed files. */
+        const val DRM_PROBE_BYTES = 64 * 1024
 
         /** Suffix of the marker holding the length a finished landed file had. */
         const val COMPLETE_MARKER = ".ok"
