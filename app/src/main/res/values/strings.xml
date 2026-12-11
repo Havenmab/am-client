@@ -1339,4 +1339,10 @@
     <string name="apple_music_account_error_network">Couldn’t reach Apple. Check the connection and try again.</string>
     <string name="apple_music_account_error_engine">The playback engine isn’t available on this device.</string>
     <string name="apple_music_account_error_token">Signed in, but Apple hasn’t issued the account token yet. Try again.</string>
+    <string name="player_lyrics_annotations">Pronunciation &amp; translation</string>
+    <string name="player_show_pronunciation">Show pronunciation</string>
+    <string name="player_show_translation">Show translation</string>
+    <string name="player_hide_pronunciation">Hide pronunciation</string>
+    <string name="player_hide_translation">Hide translation</string>
+    <string name="player_karaoke">Sing</string>
 </resources>

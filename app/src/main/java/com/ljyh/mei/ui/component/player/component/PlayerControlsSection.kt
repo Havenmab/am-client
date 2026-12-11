@@ -51,12 +51,17 @@ fun PlayerControlsSection(
     onQualityMenuVisibilityChanged: (Boolean) -> Unit = {},
     onSeekPreviewChanged: (Long?) -> Unit = {},
     viewportBounds: Rect? = null,
+    aboveProgress: (@Composable () -> Unit)? = null,
 ) {
     val spacerHeight = controlSpacing ?: if (isCompact) 8.dp else AppleMusicDimensions.controlsGap
 
     Column(
         modifier = Modifier.fillMaxWidth()
     ) {
+        if (aboveProgress != null) {
+            aboveProgress()
+            Spacer(Modifier.height(8.dp))
+        }
         PlayerProgressSection(position, duration, isPlaying, playerConnection, onProgressTrackTopChanged,
             onQualityMenuVisibilityChanged, onSeekPreviewChanged, viewportBounds = viewportBounds)
 

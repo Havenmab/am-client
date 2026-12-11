@@ -122,6 +122,7 @@ import com.ljyh.mei.ui.component.player.component.LyricScreen
 import com.ljyh.mei.ui.component.player.component.rememberLyricsAvailable
 import io.github.zennmn.lyrickt.LyricTypography
 import com.ljyh.mei.ui.component.player.component.PlayerControlsSection
+import com.ljyh.mei.ui.component.player.component.PlayerLyricTools
 import com.ljyh.mei.ui.component.player.component.playerAdditiveLayer
 import com.ljyh.mei.ui.component.player.overlay.PlayerOverlayHandler
 import com.ljyh.mei.ui.component.player.state.PlayerStateContainer
@@ -903,6 +904,15 @@ fun AppleMusicPlayer(
                                 onProgressTrackTopChanged = { progressTrackTopInRoot = it },
                                 onQualityMenuVisibilityChanged = { stateContainer.qualityMenuVisible = it },
                                 onSeekPreviewChanged = { stateContainer.seekPreviewMs = it },
+                                aboveProgress = {
+                                    if (showLyrics) {
+                                        PlayerLyricTools(
+                                            playerConnection = stateContainer.playerConnection,
+                                            modifier = Modifier.fillMaxWidth()
+                                                .padding(horizontal = AppleMusicDimensions.progressInset),
+                                        )
+                                    }
+                                },
                             )
                         }
                     }

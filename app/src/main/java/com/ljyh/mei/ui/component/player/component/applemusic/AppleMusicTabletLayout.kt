@@ -45,6 +45,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
@@ -67,6 +68,7 @@ import io.github.zennmn.lyrickt.LyricTypography
 import com.ljyh.mei.ui.component.player.component.PlayerControls
 import com.ljyh.mei.ui.component.player.component.PlayerPageActionButton
 import com.ljyh.mei.ui.component.player.component.PlayerProgressSection
+import com.ljyh.mei.ui.component.player.component.PlayerLyricTools
 import com.ljyh.mei.ui.component.player.overlay.PlayerOverlayHandler
 import com.ljyh.mei.ui.component.player.state.PlayerStateContainer
 import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
@@ -149,6 +151,19 @@ fun AppleMusicTabletLayout(
                 .playerAdditiveBlend()
                 .background(Color.White.copy(alpha = 0.3f), Capsule()),
         )
+
+        if (lyricsAvailable && showDetail && !isShowingPlaylist) {
+            PlayerLyricTools(
+                playerConnection = stateContainer.playerConnection,
+                modifier = Modifier
+                    .zIndex(2f)
+                    .align(Alignment.TopEnd)
+                    .padding(top = tabletMargin + 12.dp, end = tabletMargin),
+                stackVertically = true,
+                menuOpensDownward = true,
+                growDownward = true,
+            )
+        }
 
         Row(
             modifier = Modifier
