@@ -52,6 +52,7 @@ import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -67,6 +68,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -85,11 +87,11 @@ import io.github.zennmn.lyrickt.LyricVoice
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 
+private const val KARAOKE_PRESS_SCALE = 1.5f
 internal val LYRIC_TOOL_BUTTON_SIZE = 36.dp
-internal val KARAOKE_DRAG_WIDTH = 72.dp
-private val KARAOKE_DRAG_HEIGHT = 156.dp
-private val KARAOKE_DRAG_GLYPH_SLOT = 56.dp
-private val KARAOKE_SLIDER_HEIGHT = 78.dp
+internal val KARAOKE_DRAG_WIDTH = LYRIC_TOOL_BUTTON_SIZE * KARAOKE_PRESS_SCALE
+private val KARAOKE_SLIDER_HEIGHT = LYRIC_TOOL_BUTTON_SIZE * 2.5f
+private val KARAOKE_DRAG_HEIGHT = KARAOKE_SLIDER_HEIGHT * KARAOKE_PRESS_SCALE
 private val ANNOTATION_ICON_SIZE = 28.dp
 private val AnnotationMenuGap = 8.dp
 
@@ -280,14 +282,23 @@ private fun PlayerKaraokeButton(
     val press = pressProgress.coerceIn(0f, 1f)
     val capsuleHeight = lerp(LYRIC_TOOL_BUTTON_SIZE, KARAOKE_SLIDER_HEIGHT, fraction)
     val extraHeight = 25.dp * abs(stretchProgress)
-    val height = lerp(capsuleHeight, KARAOKE_DRAG_HEIGHT, press) + extraHeight
-    val width = lerp(LYRIC_TOOL_BUTTON_SIZE, KARAOKE_DRAG_WIDTH, press) - 4.dp * abs(stretchProgress)
-    val glyphSlot = lerp(LYRIC_TOOL_BUTTON_SIZE, KARAOKE_DRAG_GLYPH_SLOT, press)
+    val baseHeight = lerp(capsuleHeight, KARAOKE_DRAG_HEIGHT, press)
+    val glyphSlot = lerp(LYRIC_TOOL_BUTTON_SIZE, KARAOKE_DRAG_WIDTH, press)
+    val width = glyphSlot - 4.dp * abs(stretchProgress)
+    val stretchesAbove = growDownward && stretchProgress > 0f
     val cutout = fraction > 0f
     Box(
         modifier = Modifier
             .width(width)
-            .height(height)
+            .layout { measurable, constraints ->
+                val height = constraints.constrainHeight((baseHeight + extraHeight).roundToPx())
+                val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+                // An upward stretch keeps the slider bottom and the menu below it in place.
+                val occupiedHeight = if (stretchesAbove) constraints.constrainHeight(baseHeight.roundToPx()) else height
+                layout(placeable.width, occupiedHeight) {
+                    placeable.placeRelative(0, occupiedHeight - height)
+                }
+            }
             .semantics {
                 contentDescription = label
                 role = Role.Button
@@ -355,11 +366,7 @@ private fun PlayerKaraokeButton(
                 }
             }
             .graphicsLayer {
-                translationY = if (growDownward) {
-                    if (stretchProgress > 0f) -extraHeight.toPx() else 0f
-                } else {
-                    if (stretchProgress < 0f) extraHeight.toPx() else 0f
-                }
+                translationY = if (!growDownward && stretchProgress < 0f) extraHeight.toPx() else 0f
             }
             .activeLyricToolLayer(cutout)
             .drawWithCache {
