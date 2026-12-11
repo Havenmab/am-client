@@ -13,6 +13,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -22,7 +23,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -55,6 +55,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -282,7 +283,6 @@ private fun PlayerKaraokeButton(
     val height = lerp(capsuleHeight, KARAOKE_DRAG_HEIGHT, press) + extraHeight
     val width = lerp(LYRIC_TOOL_BUTTON_SIZE, KARAOKE_DRAG_WIDTH, press) - 4.dp * abs(stretchProgress)
     val glyphSlot = lerp(LYRIC_TOOL_BUTTON_SIZE, KARAOKE_DRAG_GLYPH_SLOT, press)
-    val glyphScale = glyphSlot / LYRIC_TOOL_BUTTON_SIZE
     val cutout = fraction > 0f
     Box(
         modifier = Modifier
@@ -386,36 +386,31 @@ private fun PlayerKaraokeButton(
             },
         contentAlignment = Alignment.BottomCenter,
     ) {
-        Box(Modifier.size(glyphSlot), contentAlignment = Alignment.Center) {
-            KaraokeGlyph(
-                active = expanded,
-                modifier = Modifier.graphicsLayer {
-                    scaleX = glyphScale
-                    scaleY = glyphScale
-                }.playerIconCutout(cutout),
-            )
-        }
+        KaraokeGlyph(
+            active = expanded,
+            modifier = Modifier.size(glyphSlot).playerIconCutout(cutout),
+        )
     }
 }
 
 @Composable
 private fun KaraokeGlyph(active: Boolean, modifier: Modifier = Modifier) {
     val transition = if (active) rememberInfiniteTransition(label = "Karaoke sparkles") else null
-    Box(modifier = modifier.size(20.dp), contentAlignment = Alignment.Center) {
-        SfIcon(
-            systemName = "music.mic",
+    Box(modifier) {
+        Image(
+            painter = painterResource(R.drawable.player_sing_microphone),
             contentDescription = null,
-            tint = Color.White,
-            size = 16.dp,
+            modifier = Modifier.matchParentSize(),
         )
-        KaraokeSparkle(transition, 0, Modifier.align(Alignment.TopStart).offset(y = 2.dp))
-        KaraokeSparkle(transition, 1, Modifier.align(Alignment.BottomEnd).offset(y = (-3).dp))
-        KaraokeSparkle(transition, 2, Modifier.align(Alignment.BottomCenter).offset(x = 1.dp))
+        KaraokeSparkle(R.drawable.player_sing_sparkle_top, transition, 0, Modifier.matchParentSize())
+        KaraokeSparkle(R.drawable.player_sing_sparkle_right, transition, 1, Modifier.matchParentSize())
+        KaraokeSparkle(R.drawable.player_sing_sparkle_bottom, transition, 2, Modifier.matchParentSize())
     }
 }
 
 @Composable
 private fun KaraokeSparkle(
+    drawableId: Int,
     transition: InfiniteTransition?,
     index: Int,
     modifier: Modifier = Modifier,
@@ -430,15 +425,9 @@ private fun KaraokeSparkle(
         ),
         label = "Sparkle ${index + 1}",
     )
-    SfIcon(
-        systemName = "sparkle",
+    Image(
+        painter = painterResource(drawableId),
         contentDescription = null,
-        tint = Color.White,
-        size = when (index) {
-            1 -> 6.dp
-            2 -> 4.dp
-            else -> 5.dp
-        },
         modifier = modifier.graphicsLayer { alpha = opacity?.value ?: 1f },
     )
 }
