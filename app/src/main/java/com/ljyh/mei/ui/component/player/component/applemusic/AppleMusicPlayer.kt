@@ -336,9 +336,13 @@ fun AppleMusicPlayer(
         val metadataReservation = if (showAlbumInfo) albumInformationHeight + with(density) {
             AppleMusicDimensions.albumInfoBottomGap.toPx()
         } else 0f
+        // The gap adapts to the space the controls may take, and the controls' height contains that gap;
+        // measuring their height here closed the loop and made the whole block bounce by a pixel or two
+        // every frame (2026-12-11: rail top oscillating 1316 <-> 1318 px). The nominal height keeps the
+        // adaptation while the measurement stays downstream of it.
         val controlGap = if (isCompactControls) minimumControlGap else appleMusicControlGap(
             preferredArtworkSize, artworkTopLimit,
-            maxHeightPx - baselineControlsHeight - metadataReservation - minTopMargin,
+            maxHeightPx - bottomControlsHeight - metadataReservation - minTopMargin,
             defaultControlGap, minimumControlGap,
         )
         val recoveredControlSpace = if (isCompactControls) 0f else (defaultControlGap - controlGap) * 2f
