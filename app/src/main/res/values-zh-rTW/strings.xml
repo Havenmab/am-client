@@ -1295,4 +1295,6 @@
     <string name="player_show_pronunciation">顯示發音</string>
     <string name="player_show_translation">顯示翻譯</string>
     <string name="player_karaoke">唱歌</string>
+    <string name="player_hide_pronunciation">隱藏發音</string>
+    <string name="player_hide_translation">隱藏翻譯</string>
 </resources>

@@ -877,8 +877,8 @@ fun AppleMusicPlayer(
                                     controlsBaselineHeightPx = next
                                 }
                             }) {
-                            // 歌词工具按钮浮在进度条上方，跟随控制区的显隐一起淡入淡出。
-                            PlayerLyricTools(
+                            // 歌词工具按钮浮在进度条上方，只在歌词页出现，跟随控制区的显隐一起淡入淡出。
+                            if (showLyrics) PlayerLyricTools(
                                 playerConnection = stateContainer.playerConnection,
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)

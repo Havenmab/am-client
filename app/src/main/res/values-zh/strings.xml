@@ -1338,4 +1338,6 @@
     <string name="player_show_pronunciation">显示发音</string>
     <string name="player_show_translation">显示翻译</string>
     <string name="player_karaoke">唱歌</string>
+    <string name="player_hide_pronunciation">隐藏发音</string>
+    <string name="player_hide_translation">隐藏翻译</string>
 </resources>

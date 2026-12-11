@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,22 +35,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kyant.capsule.ContinuousRoundedRectangle
+import com.ljyh.mei.R
 import com.ljyh.mei.constants.LyricRomanizationEnabledKey
 import com.ljyh.mei.constants.LyricTranslationEnabledKey
 import com.ljyh.mei.playback.PlayerConnection
 import com.ljyh.mei.utils.rememberPreference
-import androidx.compose.ui.unit.dp
-import com.kyant.capsule.ContinuousRoundedRectangle
-import com.ljyh.mei.R
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
@@ -62,17 +64,18 @@ internal fun LyricSong?.hasTranslation(): Boolean =
 internal fun LyricSong?.hasPronunciation(): Boolean =
     this?.lines?.any { line -> line.main.pronunciation.isNotBlank() || line.background.pronunciation.isNotBlank() } == true
 
-private val ToolButtonSize = 36.dp
+internal val LyricToolButtonSize = 36.dp
 private val ToolIconSize = 19.dp
-private val KaraokeSliderWidth = 34.dp
-private val KaraokeSliderHeight = 168.dp
+private val KaraokeWidth = 30.dp
+private val KaraokeHeight = 190.dp
+private val MenuGap = 8.dp
 
-/** 唱歌滑块允许的最低值：按钮不能真的调到 0，最少留 5%。 */
+/** 唱歌滑块允许的最低值：不能真的调到 0，最少留 5%。 */
 internal const val KaraokeMinValue = 0.05f
 
 /**
  * 显示翻译/发音的圆形按钮。两项都不可用时调用方不放置它；一项不可用时该项在菜单里变灰。
- * 有任意一项正在显示时按钮底色由近乎透明变为填充，图标随之反相（与播放器其他圆形按钮一致）。
+ * 有任意一项开启时按钮底色由近乎透明变为填充、图标反相；菜单从按钮右侧展开，不会盖住按钮本身。
  */
 @Composable
 internal fun PlayerLyricAnnotationButton(
@@ -88,21 +91,29 @@ internal fun PlayerLyricAnnotationButton(
 ) {
     if (!translationAvailable && !romanizationAvailable) return
     var expanded by remember { mutableStateOf(false) }
+    var anchorBounds by remember { mutableStateOf(Rect.Zero) }
+    val gapPx = with(LocalDensity.current) { MenuGap.toPx() }
     val active = (translationEnabled && translationAvailable) || (romanizationEnabled && romanizationAvailable)
     GlasmioMenu(
         expanded = expanded,
         onExpandedChange = { expanded = it },
         itemCount = 2,
-        // 这颗按钮是新加的，用锚定弹窗即可：全屏形变弹窗会把整屏触摸一起接管。
         fullScreen = false,
         morphFromAnchor = false,
-        centerHorizontally = true,
+        centerHorizontally = false,
+        alignToAnchorStart = true,
+        expandFromAnchor = Alignment.Start,
         forceBelowAnchor = menuOpensDownward,
+        // 锚点放到按钮右侧，菜单就从右边展开，按钮本身仍然可见。
+        externalAnchorBounds = anchorBounds
+            .takeIf { it.width > 0f }
+            ?.let { Rect(it.right + gapPx, it.top, it.right + gapPx, it.bottom) },
         viewportBounds = viewportBounds,
         anchor = { openMenu ->
             Box(
                 modifier = modifier
-                    .size(ToolButtonSize)
+                    .size(LyricToolButtonSize)
+                    .onGloballyPositioned { anchorBounds = it.boundsInWindow() }
                     .clip(CircleShape)
                     .background(if (active) Color.White else Color.White.copy(alpha = 0.12f))
                     .clickable(
@@ -114,7 +125,7 @@ internal fun PlayerLyricAnnotationButton(
                 contentAlignment = Alignment.Center,
             ) {
                 SfIcon(
-                    systemName = "character.bubble",
+                    systemName = if (active) "character.bubble.fill" else "character.bubble",
                     contentDescription = stringResource(R.string.player_lyrics_annotations),
                     tint = if (active) Color.Black else Color.White,
                     size = ToolIconSize,
@@ -123,7 +134,9 @@ internal fun PlayerLyricAnnotationButton(
         },
     ) { childBackdrop, close ->
         GlasmioMenuItem(
-            title = stringResource(R.string.player_show_pronunciation),
+            title = stringResource(
+                if (romanizationEnabled) R.string.player_hide_pronunciation else R.string.player_show_pronunciation,
+            ),
             onClick = {
                 onRomanizationChange(!romanizationEnabled)
                 close()
@@ -133,7 +146,9 @@ internal fun PlayerLyricAnnotationButton(
             backdrop = childBackdrop,
         )
         GlasmioMenuItem(
-            title = stringResource(R.string.player_show_translation),
+            title = stringResource(
+                if (translationEnabled) R.string.player_hide_translation else R.string.player_show_translation,
+            ),
             onClick = {
                 onTranslationChange(!translationEnabled)
                 close()
@@ -146,8 +161,8 @@ internal fun PlayerLyricAnnotationButton(
 }
 
 /**
- * 唱歌按钮：点击后整颗按钮变成一根两端都是圆头的滑块。按住时略放大，拖出两端会有拉伸变形，松手复原；
- * 数值最低 5%。本版只做界面，唱歌功能后续接入。
+ * 唱歌按钮：点击后整颗按钮变成一根两端都是圆头的细长滑块，从按钮位置向上长出来，不影响同一行里其他按钮的
+ * 位置。按住略放大，拖出两端会拉伸，松手复原；数值最低 5%。本版只做界面。
  */
 @Composable
 internal fun PlayerKaraokeButton(
@@ -163,12 +178,11 @@ internal fun PlayerKaraokeButton(
     var heightPx by remember { mutableFloatStateOf(0f) }
     var pressed by remember { mutableStateOf(false) }
     var stretch by remember { mutableFloatStateOf(0f) }
-    val collapsedPx = with(density) { ToolButtonSize.toPx() }
-    val expandedPx = with(density) { KaraokeSliderHeight.toPx() }
-    val targetPx = if (expanded) expandedPx else collapsedPx
-    val heightFraction by animateFloatAsState(
+    val collapsedPx = with(density) { LyricToolButtonSize.toPx() }
+    val expandedPx = with(density) { KaraokeHeight.toPx() }
+    val expand by animateFloatAsState(
         if (expanded) 1f else 0f,
-        spring(dampingRatio = 0.78f, stiffness = 320f),
+        spring(dampingRatio = 0.8f, stiffness = 340f),
         label = "karaoke expand",
     )
     val pressScale by animateFloatAsState(
@@ -176,67 +190,83 @@ internal fun PlayerKaraokeButton(
         spring(dampingRatio = 0.6f, stiffness = 420f),
         label = "karaoke press",
     )
-    val sparkleAlpha = rememberKaraokeSparkles(expanded)
+    val sparkles = rememberKaraokeSparkles(expanded)
     val level = value.coerceIn(KaraokeMinValue, 1f)
     val currentLevel by rememberUpdatedState(level)
+    val capsuleHeightPx = collapsedPx + (expandedPx - collapsedPx) * expand + stretch
+    // 固定 36 dp 的占位：滑块按不受约束的尺寸绘制，长大时不会把同一行的其他控件顶走。
+    val container = if (growDownward) {
+        modifier.width(KaraokeWidth)
+    } else {
+        modifier.size(LyricToolButtonSize).wrapContentSize(Alignment.BottomCenter, unbounded = true)
+    }
     Box(
-        modifier = modifier
-            .width(KaraokeSliderWidth)
-            .height(with(density) {
-                (collapsedPx + (targetPx - collapsedPx) * heightFraction + stretch).coerceAtLeast(collapsedPx).toDp()
-            })
-            .onSizeChanged { heightPx = it.height.toFloat() }
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            }
-            .clip(ContinuousRoundedRectangle(KaraokeSliderWidth / 2))
-            .background(if (expanded) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.12f))
-            .pointerInput(expanded, growDownward, heightPx) {
-                if (!expanded) {
-                    detectTapGestures(onPress = { pressed = true; try { awaitRelease() } finally { pressed = false } }, onTap = { onExpandedChange(true) })
-                } else {
-                    var dragBase = 0f
-                    var dragAccumulated = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = {
-                            pressed = true
-                            dragBase = currentLevel
-                            dragAccumulated = 0f
-                        },
-                        onDragCancel = { pressed = false; stretch = 0f },
-                        onDragEnd = { pressed = false; stretch = 0f },
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            val span = if (heightPx > 0f) heightPx else expandedPx
-                            // 上滑增大（竖屏从按钮往上长），下滑减小；越界时按超出比例做纵向拉伸。
-                            val delta = if (growDownward) -dragAmount / span else dragAmount / span
-                            dragAccumulated += delta
-                            val next = dragBase - dragAccumulated
-                            onValueChange(next.coerceIn(KaraokeMinValue, 1f))
-                            val outside = when {
-                                next > 1f -> next - 1f
-                                next < KaraokeMinValue -> next - KaraokeMinValue
-                                else -> 0f
-                            }
-                            stretch = outside * span * 0.35f
-                        },
-                    )
-                }
-            },
-        contentAlignment = Alignment.Center,
+        modifier = container,
+        contentAlignment = if (growDownward) Alignment.TopCenter else Alignment.BottomCenter,
     ) {
-        if (expanded) {
-            // 数值条：从底部长到当前唱歌强度。
-            Box(
-                modifier = Modifier
-                    .align(if (growDownward) Alignment.TopCenter else Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(with(density) { (heightPx * level).toDp() })
-                    .background(Color.White.copy(alpha = 0.85f)),
-            )
+        Box(
+            modifier = Modifier
+                .width(KaraokeWidth)
+                .height(with(density) { capsuleHeightPx.coerceAtLeast(collapsedPx).toDp() })
+                .onSizeChanged { heightPx = it.height.toFloat() }
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
+                .clip(ContinuousRoundedRectangle(KaraokeWidth / 2))
+                .background(if (expanded) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.12f))
+                .pointerInput(expanded, growDownward, heightPx) {
+                    if (!expanded) {
+                        detectTapGestures(
+                            onPress = { pressed = true; try { awaitRelease() } finally { pressed = false } },
+                            onTap = { onExpandedChange(true) },
+                        )
+                    } else {
+                        var base = 0f
+                        var accumulated = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                pressed = true
+                                base = currentLevel
+                                accumulated = 0f
+                            },
+                            onDragCancel = { pressed = false; stretch = 0f },
+                            onDragEnd = { pressed = false; stretch = 0f },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                val span = if (heightPx > 0f) heightPx else expandedPx
+                                val delta = if (growDownward) -dragAmount / span else dragAmount / span
+                                accumulated += delta
+                                val next = base - accumulated
+                                onValueChange(next.coerceIn(KaraokeMinValue, 1f))
+                                val outside = when {
+                                    next > 1f -> next - 1f
+                                    next < KaraokeMinValue -> next - KaraokeMinValue
+                                    else -> 0f
+                                }
+                                stretch = outside * span * 0.35f
+                            },
+                        )
+                    }
+                },
+            contentAlignment = when {
+                !expanded -> Alignment.Center
+                growDownward -> Alignment.TopCenter
+                else -> Alignment.BottomCenter
+            },
+        ) {
+            if (expanded) {
+                // 强度：白色从滑块底部往上长。
+                Box(
+                    modifier = Modifier
+                        .align(if (growDownward) Alignment.TopCenter else Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(with(density) { (heightPx * level).toDp() })
+                        .background(Color.White.copy(alpha = 0.9f)),
+                )
+            }
+            KaraokeGlyph(expanded = expanded, sparkleAlpha = sparkles)
         }
-        KaraokeGlyph(expanded = expanded, sparkleAlpha = sparkleAlpha)
     }
 }
 
@@ -244,61 +274,46 @@ internal fun PlayerKaraokeButton(
 @Composable
 private fun rememberKaraokeSparkles(active: Boolean): List<Float> {
     val transition = rememberInfiniteTransition(label = "karaoke sparkles")
-    val first by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.2f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 520, delayMillis = 0, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "sparkle 1",
-    )
-    val second by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.2f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 520, delayMillis = 170, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "sparkle 2",
-    )
-    val third by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.2f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 520, delayMillis = 340, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "sparkle 3",
-    )
-    return if (active) listOf(first, second, third) else listOf(1f, 1f, 1f)
+    val alphas = (0..2).map { index ->
+        val alpha by transition.animateFloat(
+            initialValue = 1f,
+            targetValue = 0.2f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(520, delayMillis = index * 170, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "sparkle " + index,
+        )
+        alpha
+    }
+    return if (active) alphas else listOf(1f, 1f, 1f)
 }
 
-/** 麦克风 + 三颗菱形星星：激活时星星错峰闪烁。 */
+/** 麦克风 + 三颗 SF 菱形星星（sparkle）；展开时星星排在麦克风上方并错峰闪烁。 */
 @Composable
 private fun KaraokeGlyph(expanded: Boolean, sparkleAlpha: List<Float>) {
-    Box(modifier = Modifier.size(ToolIconSize), contentAlignment = Alignment.Center) {
-        SfIcon(
-            systemName = "music.mic",
-            contentDescription = stringResource(R.string.player_karaoke),
-            tint = if (expanded) Color.Black.copy(alpha = 0.8f) else Color.White,
-            size = 18.dp,
-        )
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 1.dp),
-            horizontalArrangement = Arrangement.spacedBy(1.dp),
-        ) {
+    val tint = if (expanded) Color.Black.copy(alpha = 0.8f) else Color.White
+    Column(
+        modifier = Modifier.padding(bottom = if (expanded) 10.dp else 0.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        if (expanded) {
             sparkleAlpha.forEach { alpha ->
-                Box(
-                    modifier = Modifier
-                        .size(3.dp)
-                        .graphicsLayer { this.alpha = alpha }
-                        .background(if (expanded) Color.Black.copy(alpha = 0.7f) else Color.White, CircleShape),
+                SfIcon(
+                    systemName = "sparkle",
+                    contentDescription = null,
+                    tint = tint.copy(alpha = tint.alpha * alpha),
+                    size = 7.dp,
                 )
             }
         }
+        SfIcon(
+            systemName = "music.mic",
+            contentDescription = stringResource(R.string.player_karaoke),
+            tint = tint,
+            size = if (expanded) 16.dp else ToolIconSize,
+        )
     }
 }
 

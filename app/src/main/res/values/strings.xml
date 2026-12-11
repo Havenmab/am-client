@@ -1343,4 +1343,6 @@
     <string name="player_show_pronunciation">Show pronunciation</string>
     <string name="player_show_translation">Show translation</string>
     <string name="player_karaoke">Sing</string>
+    <string name="player_hide_pronunciation">Hide pronunciation</string>
+    <string name="player_hide_translation">Hide translation</string>
 </resources>

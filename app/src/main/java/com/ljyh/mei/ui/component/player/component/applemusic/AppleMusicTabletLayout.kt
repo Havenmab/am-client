@@ -56,6 +56,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import com.kyant.shapes.Capsule
@@ -154,7 +155,9 @@ fun AppleMusicTabletLayout(
         // 平板：两枚歌词工具按钮固定在右上角，唱歌在上、翻译/发音在下；菜单向下弹出。
         PlayerLyricTools(
             playerConnection = stateContainer.playerConnection,
+            // 压在下面的内容之上才点得到。
             modifier = Modifier
+                .zIndex(2f)
                 .align(Alignment.TopEnd)
                 .padding(top = tabletMargin + 12.dp, end = tabletMargin),
             stackVertically = true,
