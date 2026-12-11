@@ -159,9 +159,7 @@ fun AppleMusicTabletLayout(
                     .zIndex(2f)
                     .align(Alignment.TopEnd)
                     .padding(top = tabletMargin + 12.dp, end = tabletMargin),
-                stackVertically = true,
-                menuOpensDownward = true,
-                growDownward = true,
+                vertical = true,
             )
         }
 

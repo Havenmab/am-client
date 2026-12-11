@@ -171,6 +171,7 @@ fun AppleMusicPlayer(
         }
     }
     val showLyrics = page == AppleMusicPlayerPage.Lyrics
+    var lyricToolsInteracting by remember { mutableStateOf(false) }
     // A track the source says has no lyrics closes the page on its own.
     LaunchedEffect(lyricsAvailable) {
         if (!lyricsAvailable && page == AppleMusicPlayerPage.Lyrics) page = AppleMusicPlayerPage.Artwork
@@ -718,7 +719,8 @@ fun AppleMusicPlayer(
                                     onToggleControls = { stateContainer.controlsVisible = it },
                                     controlsTapContainer = { playerCoordinates },
                                     controlsHeightPx = measuredControlsHeight,
-                                    controlsAutoHideBlocked = stateContainer.qualityMenuVisible,
+                                    controlsAutoHideBlocked =
+                                        stateContainer.qualityMenuVisible || lyricToolsInteracting,
                                 )
                             },
                         )
@@ -909,7 +911,12 @@ fun AppleMusicPlayer(
                                         PlayerLyricTools(
                                             playerConnection = stateContainer.playerConnection,
                                             modifier = Modifier.fillMaxWidth()
-                                                .padding(horizontal = AppleMusicDimensions.progressInset),
+                                                .padding(
+                                                    start = AppleMusicDimensions.progressInset,
+                                                    end = AppleMusicDimensions.progressInset,
+                                                    bottom = 8.dp,
+                                                ),
+                                            onInteractionChanged = { lyricToolsInteracting = it },
                                         )
                                     }
                                 },

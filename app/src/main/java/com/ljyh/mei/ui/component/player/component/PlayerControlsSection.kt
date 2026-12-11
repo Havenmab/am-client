@@ -58,10 +58,7 @@ fun PlayerControlsSection(
     Column(
         modifier = Modifier.fillMaxWidth()
     ) {
-        if (aboveProgress != null) {
-            aboveProgress()
-            Spacer(Modifier.height(8.dp))
-        }
+        aboveProgress?.invoke()
         PlayerProgressSection(position, duration, isPlaying, playerConnection, onProgressTrackTopChanged,
             onQualityMenuVisibilityChanged, onSeekPreviewChanged, viewportBounds = viewportBounds)
 
