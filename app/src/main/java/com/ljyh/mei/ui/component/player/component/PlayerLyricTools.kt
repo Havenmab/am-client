@@ -81,13 +81,21 @@ import kotlin.math.abs
 
 internal val LYRIC_TOOL_BUTTON_SIZE = 36.dp
 private val ToolIconSize = 19.dp
-private val ANNOTATION_ICON_SIZE = 24.dp
+private val ANNOTATION_ICON_SIZE = 28.dp
 private val KARAOKE_SLIDER_HEIGHT = 100.dp
 private val AnnotationMenuGap = 8.dp
 
 private const val KARAOKE_MIN_VALUE = 0.05f
 private const val KARAOKE_START_VALUE = 0.5f
 private const val KARAOKE_PRESS_SCALE = 1.18f
+private const val INACTIVE_TOOL_OPACITY = 0.12f
+
+private fun Modifier.activeLyricToolLayer(active: Boolean): Modifier =
+    if (active) playerAdditiveLayer().graphicsLayer {
+        // Match the toolbar: cut out the glyph before fading and adding the surface to the backdrop.
+        alpha = PLAYER_ACTION_OPACITY
+        compositingStrategy = CompositingStrategy.Offscreen
+    } else this
 
 internal fun LyricSong?.hasTranslation(): Boolean =
     this?.lines?.any { line ->
@@ -149,10 +157,8 @@ private fun PlayerLyricAnnotationButton(
             Box(
                 modifier = Modifier
                     .size(LYRIC_TOOL_BUTTON_SIZE)
-                    .graphicsLayer {
-                        if (active) compositingStrategy = CompositingStrategy.Offscreen
-                    }
-                    .background(Color.White.copy(alpha = if (active) PLAYER_ACTION_OPACITY else 0.12f), CircleShape)
+                    .activeLyricToolLayer(active)
+                    .background(Color.White.copy(alpha = if (active) 1f else INACTIVE_TOOL_OPACITY), CircleShape)
                     .semantics { selected = active }
                     .clickable(
                         interactionSource = null,
@@ -168,7 +174,7 @@ private fun PlayerLyricAnnotationButton(
                     modifier = Modifier.playerIconCutout(active),
                     tint = Color.White,
                     size = ANNOTATION_ICON_SIZE,
-                    weight = FontWeight.Bold,
+                    weight = FontWeight.Black,
                 )
             }
         },
@@ -324,17 +330,20 @@ private fun PlayerKaraokeButton(
                 }
             }
             .graphicsLayer {
-                if (cutout) compositingStrategy = CompositingStrategy.Offscreen
                 translationY = if (growDownward) {
                     -animatedStretch.coerceAtLeast(0f) * pressScale
                 } else {
                     -animatedStretch.coerceAtMost(0f) * pressScale
                 }
             }
+            .activeLyricToolLayer(cutout)
             .drawWithCache {
                 val capsule = ContinuousCapsule.createOutline(size, layoutDirection, this)
-                val trackColor = Color.White.copy(alpha = 0.12f + 0.16f * fraction)
-                val fillColor = Color.White.copy(alpha = 0.12f + fraction * (PLAYER_ACTION_OPACITY - 0.12f))
+                val layerOpacity = if (cutout) PLAYER_ACTION_OPACITY else 1f
+                val trackOpacity = INACTIVE_TOOL_OPACITY + 0.16f * fraction
+                val fillOpacity = INACTIVE_TOOL_OPACITY + fraction * (PLAYER_ACTION_OPACITY - INACTIVE_TOOL_OPACITY)
+                val trackColor = Color.White.copy(alpha = trackOpacity / layerOpacity)
+                val fillColor = Color.White.copy(alpha = fillOpacity / layerOpacity)
                 onDrawBehind {
                     val fillTop = size.height * (1f - animatedLevel.value)
                     // Use the same outline so both portions share the curve through the end caps.
