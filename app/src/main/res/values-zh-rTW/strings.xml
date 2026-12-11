@@ -1291,4 +1291,8 @@
     <string name="source_feed_row_more">更多</string>
     <string name="source_shelf_title">全部</string>
     <string name="source_shelf_empty">這個欄位暫時沒有內容</string>
+    <string name="player_lyrics_annotations">發音與翻譯</string>
+    <string name="player_show_pronunciation">顯示發音</string>
+    <string name="player_show_translation">顯示翻譯</string>
+    <string name="player_karaoke">唱歌</string>
 </resources>

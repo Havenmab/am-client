@@ -66,6 +66,7 @@ import com.ljyh.mei.ui.component.player.component.rememberLyricsAvailable
 import io.github.zennmn.lyrickt.LyricTypography
 import com.ljyh.mei.ui.component.player.component.PlayerControls
 import com.ljyh.mei.ui.component.player.component.PlayerPageActionButton
+import com.ljyh.mei.ui.component.player.component.PlayerLyricTools
 import com.ljyh.mei.ui.component.player.component.PlayerProgressSection
 import com.ljyh.mei.ui.component.player.overlay.PlayerOverlayHandler
 import com.ljyh.mei.ui.component.player.state.PlayerStateContainer
@@ -148,6 +149,18 @@ fun AppleMusicTabletLayout(
                 .size(width = 58.dp, height = 4.dp)
                 .playerAdditiveBlend()
                 .background(Color.White.copy(alpha = 0.3f), Capsule()),
+        )
+
+        // 平板：两枚歌词工具按钮固定在右上角，唱歌在上、翻译/发音在下；菜单向下弹出。
+        PlayerLyricTools(
+            playerConnection = stateContainer.playerConnection,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = tabletMargin + 12.dp, end = tabletMargin),
+            stackVertically = true,
+            menuOpensDownward = true,
+            growDownward = true,
+            viewportBounds = controlPaneBounds,
         )
 
         Row(
