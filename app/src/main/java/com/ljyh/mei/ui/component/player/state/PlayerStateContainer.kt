@@ -92,6 +92,8 @@ class PlayerStateContainer(
     var qualityMenuVisible by mutableStateOf(false)
         internal set
 
+    internal var karaokeLevel by mutableFloatStateOf(1f)
+
     internal fun refreshProgress() {
         val player = playerConnection.player
         val currentItem = player.currentMediaItem

@@ -53,6 +53,7 @@ import com.ljyh.mei.utils.rememberPreference
 import timber.log.Timber
 
 internal val PLAYER_ACTION_BUTTON_SIZE = 48.dp
+internal const val PLAYER_ACTION_OPACITY = 0.5f
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @OptIn(ExperimentalAnimationApi::class)
@@ -106,7 +107,7 @@ fun PlayerActionToolbar(
         horizontalArrangement = horizontalArrangement,
         verticalAlignment = Alignment.CenterVertically,
         // Apply shared opacity after the lyrics cutout has been composed.
-        modifier = modifier.fillMaxWidth().alpha(0.5f)
+        modifier = modifier.fillMaxWidth().alpha(PLAYER_ACTION_OPACITY)
     ) {
 
         actions.filter { it.availableFor(currentMetadata, owner) }.forEach { action ->
@@ -309,10 +310,7 @@ internal fun PlayerPageActionButton(
             SfIcon(
                 systemName = systemName,
                 contentDescription = contentDescription,
-                modifier = if (selectedBackground) Modifier.graphicsLayer {
-                    blendMode = BlendMode.DstOut
-                    compositingStrategy = CompositingStrategy.Offscreen
-                } else Modifier,
+                modifier = Modifier.playerIconCutout(selectedBackground),
                 tint = Color.White,
                 size = iconSize,
                 weight = iconWeight,
@@ -320,6 +318,12 @@ internal fun PlayerPageActionButton(
         }
     }
 }
+
+internal fun Modifier.playerIconCutout(active: Boolean): Modifier =
+    if (active) graphicsLayer {
+        blendMode = BlendMode.DstOut
+        compositingStrategy = CompositingStrategy.Offscreen
+    } else this
 
 @Composable
 fun ShadowedIconButton(

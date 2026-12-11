@@ -64,6 +64,7 @@ import com.ljyh.mei.R
 import com.ljyh.mei.constants.LoopPlaybackKey
 import com.ljyh.mei.ui.component.player.component.LyricScreen
 import com.ljyh.mei.ui.component.player.component.PLAYER_ACTION_BUTTON_SIZE
+import com.ljyh.mei.ui.component.player.component.PLAYER_ACTION_OPACITY
 import com.ljyh.mei.ui.component.player.component.rememberLyricsAvailable
 import io.github.zennmn.lyrickt.LyricTypography
 import com.ljyh.mei.ui.component.player.component.PlayerControls
@@ -385,6 +386,8 @@ fun AppleMusicTabletLayout(
                 if (lyricsAvailable && showDetail && !isShowingPlaylist) {
                     PlayerLyricTools(
                         playerConnection = stateContainer.playerConnection,
+                        karaokeLevel = stateContainer.karaokeLevel,
+                        onKaraokeLevelChange = { stateContainer.karaokeLevel = it },
                         modifier = Modifier
                             .zIndex(2f)
                             .align(Alignment.TopEnd)
@@ -396,7 +399,7 @@ fun AppleMusicTabletLayout(
                 Row(
                     Modifier.align(Alignment.BottomEnd)
                         .padding(end = actionEnd, bottom = actionBottom)
-                        .playerAdditiveBlend().alpha(0.5f),
+                        .playerAdditiveBlend().alpha(PLAYER_ACTION_OPACITY),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

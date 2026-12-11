@@ -877,6 +877,8 @@ fun AppleMusicPlayer(
                             if (showLyrics) {
                                 PlayerLyricTools(
                                     playerConnection = stateContainer.playerConnection,
+                                    karaokeLevel = stateContainer.karaokeLevel,
+                                    onKaraokeLevelChange = { stateContainer.karaokeLevel = it },
                                     // Measure the playback controls first so the tools can grow into the lyrics.
                                     modifier = Modifier.weight(1f, fill = false).fillMaxWidth()
                                         .padding(
