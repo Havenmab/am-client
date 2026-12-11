@@ -52,6 +52,8 @@ import com.ljyh.mei.utils.TimeUtils.makeTimeString
 import com.ljyh.mei.utils.rememberPreference
 import timber.log.Timber
 
+internal val PLAYER_ACTION_BUTTON_SIZE = 48.dp
+
 @androidx.annotation.OptIn(UnstableApi::class)
 @OptIn(ExperimentalAnimationApi::class)
 @Composable
@@ -332,7 +334,7 @@ fun ShadowedIconButton(
     val isPressed by interactionSource.collectIsPressedAsState()
     Box(
         modifier = modifier
-            .size(48.dp)
+            .size(PLAYER_ACTION_BUTTON_SIZE)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,

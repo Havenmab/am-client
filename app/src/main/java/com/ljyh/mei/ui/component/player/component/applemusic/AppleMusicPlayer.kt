@@ -121,6 +121,7 @@ import com.ljyh.mei.ui.component.player.component.FluidBackground
 import com.ljyh.mei.ui.component.player.component.LyricScreen
 import com.ljyh.mei.ui.component.player.component.rememberLyricsAvailable
 import io.github.zennmn.lyrickt.LyricTypography
+import com.ljyh.mei.ui.component.player.component.LYRIC_TOOL_BUTTON_SIZE
 import com.ljyh.mei.ui.component.player.component.PlayerControlsSection
 import com.ljyh.mei.ui.component.player.component.PlayerLyricTools
 import com.ljyh.mei.ui.component.player.component.playerAdditiveLayer
@@ -352,9 +353,13 @@ fun AppleMusicPlayer(
         )
         val recoveredControlSpace = if (isCompactControls) 0f else (defaultControlGap - controlGap) * 2f
         val measuredControlsHeight = baselineControlsHeight - recoveredControlSpace
+        val lyricToolGap = 8.dp
+        val lyricControlsHeight = measuredControlsHeight + with(density) {
+            (LYRIC_TOOL_BUTTON_SIZE + lyricToolGap).toPx()
+        }
         // The lyrics give way as the controls slide in and take the space back when they leave.
         val lyricBottomObstruction by animateFloatAsState(
-            if (stateContainer.controlsVisible) measuredControlsHeight else 0f,
+            if (stateContainer.controlsVisible) lyricControlsHeight else 0f,
             spring(stiffness = Spring.StiffnessMediumLow),
             label = "LyricBottomObstruction",
         )
@@ -718,7 +723,7 @@ fun AppleMusicPlayer(
                                     controlsVisible = stateContainer.controlsVisible,
                                     onToggleControls = { stateContainer.controlsVisible = it },
                                     controlsTapContainer = { playerCoordinates },
-                                    controlsHeightPx = measuredControlsHeight,
+                                    controlsHeightPx = lyricControlsHeight,
                                     controlsAutoHideBlocked =
                                         stateContainer.qualityMenuVisible || lyricToolsInteracting,
                                 )
@@ -868,16 +873,20 @@ fun AppleMusicPlayer(
                         DisposableEffect(Unit) {
                             onDispose { progressTrackTopInRoot = null }
                         }
-                        Box(Modifier.playerContentFade(controlsAlpha)
-                            // The gap that this height feeds back into moves the height by a pixel or two;
-                            // accepting every sub-pixel measurement turned that into a permanent bounce
-                            // (2026-12-11: rail top oscillating 1316 <-> 1318 px). Only a real change counts.
-                            .onSizeChanged { measured ->
-                                val next = measured.height + recoveredControlSpace
-                                if (kotlin.math.abs(next - controlsBaselineHeightPx) > controlsBaselineHysteresisPx) {
-                                    controlsBaselineHeightPx = next
-                                }
-                            }) {
+                        Column(Modifier.playerContentFade(controlsAlpha)) {
+                            if (showLyrics) {
+                                PlayerLyricTools(
+                                    playerConnection = stateContainer.playerConnection,
+                                    // Measure the playback controls first so the tools can grow into the lyrics.
+                                    modifier = Modifier.weight(1f, fill = false).fillMaxWidth()
+                                        .padding(
+                                            start = AppleMusicDimensions.progressInset,
+                                            end = AppleMusicDimensions.progressInset,
+                                            bottom = lyricToolGap,
+                                        ),
+                                    onInteractionChanged = { lyricToolsInteracting = it },
+                                )
+                            }
                             PlayerControlsSection(
                                 position = { stateContainer.sliderPosition.toLong() },
                                 duration = { stateContainer.duration },
@@ -901,25 +910,18 @@ fun AppleMusicPlayer(
                                     overlayHandler.handleMoreAction(com.ljyh.mei.ui.model.MoreAction.DOWNLOAD)
                                 },
                                 onMoreClick = { overlayHandler.showMoreAction() },
+                                modifier = Modifier.onSizeChanged { measured ->
+                                    val next = measured.height + recoveredControlSpace
+                                    val heightChange = kotlin.math.abs(next - controlsBaselineHeightPx)
+                                    if (heightChange > controlsBaselineHysteresisPx) {
+                                        controlsBaselineHeightPx = next
+                                    }
+                                },
                                 isCompact = isCompactControls,
                                 controlSpacing = with(density) { controlGap.toDp() },
                                 onProgressTrackTopChanged = { progressTrackTopInRoot = it },
                                 onQualityMenuVisibilityChanged = { stateContainer.qualityMenuVisible = it },
                                 onSeekPreviewChanged = { stateContainer.seekPreviewMs = it },
-                                aboveProgress = {
-                                    if (showLyrics) {
-                                        PlayerLyricTools(
-                                            playerConnection = stateContainer.playerConnection,
-                                            modifier = Modifier.fillMaxWidth()
-                                                .padding(
-                                                    start = AppleMusicDimensions.progressInset,
-                                                    end = AppleMusicDimensions.progressInset,
-                                                    bottom = 8.dp,
-                                                ),
-                                            onInteractionChanged = { lyricToolsInteracting = it },
-                                        )
-                                    }
-                                },
                             )
                         }
                     }

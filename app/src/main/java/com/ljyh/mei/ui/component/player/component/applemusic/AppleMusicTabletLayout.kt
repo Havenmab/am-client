@@ -63,6 +63,7 @@ import com.kyant.shapes.Capsule
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.LoopPlaybackKey
 import com.ljyh.mei.ui.component.player.component.LyricScreen
+import com.ljyh.mei.ui.component.player.component.PLAYER_ACTION_BUTTON_SIZE
 import com.ljyh.mei.ui.component.player.component.rememberLyricsAvailable
 import io.github.zennmn.lyrickt.LyricTypography
 import com.ljyh.mei.ui.component.player.component.PlayerControls
@@ -151,17 +152,6 @@ fun AppleMusicTabletLayout(
                 .playerAdditiveBlend()
                 .background(Color.White.copy(alpha = 0.3f), Capsule()),
         )
-
-        if (lyricsAvailable && showDetail && !isShowingPlaylist) {
-            PlayerLyricTools(
-                playerConnection = stateContainer.playerConnection,
-                modifier = Modifier
-                    .zIndex(2f)
-                    .align(Alignment.TopEnd)
-                    .padding(top = tabletMargin + 12.dp, end = tabletMargin),
-                vertical = true,
-            )
-        }
 
         Row(
             modifier = Modifier
@@ -390,6 +380,17 @@ fun AppleMusicTabletLayout(
                                 )
                             }
                         },
+                    )
+                }
+                if (lyricsAvailable && showDetail && !isShowingPlaylist) {
+                    PlayerLyricTools(
+                        playerConnection = stateContainer.playerConnection,
+                        modifier = Modifier
+                            .zIndex(2f)
+                            .align(Alignment.TopEnd)
+                            .padding(top = tabletMargin + 12.dp, end = actionEnd)
+                            .width(PLAYER_ACTION_BUTTON_SIZE),
+                        vertical = true,
                     )
                 }
                 Row(

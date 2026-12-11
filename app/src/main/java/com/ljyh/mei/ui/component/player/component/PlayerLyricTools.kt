@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -36,11 +35,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -73,9 +74,9 @@ import io.github.zennmn.lyrickt.LyricSong
 import io.github.zennmn.lyrickt.LyricVoice
 import kotlin.math.abs
 
-private val ToolButtonSize = 36.dp
+internal val LYRIC_TOOL_BUTTON_SIZE = 36.dp
 private val ToolIconSize = 19.dp
-private val KaraokeSliderHeight = 152.dp
+private val KaraokeSliderHeight = 132.dp
 private val AnnotationMenuGap = 8.dp
 
 private const val KARAOKE_MIN_VALUE = 0.05f
@@ -139,7 +140,7 @@ private fun PlayerLyricAnnotationButton(
         anchor = { openMenu ->
             Box(
                 modifier = Modifier
-                    .size(ToolButtonSize)
+                    .size(LYRIC_TOOL_BUTTON_SIZE)
                     .background(if (active) Color.White else Color.White.copy(alpha = 0.12f), CircleShape)
                     .clickable(
                         interactionSource = null,
@@ -206,7 +207,7 @@ private fun PlayerKaraokeButton(
     val sheet = LocalPlayerSheet.current
     var pressed by remember { mutableStateOf(false) }
     var stretch by remember { mutableFloatStateOf(0f) }
-    val sliderTravel = with(density) { (KaraokeSliderHeight - ToolButtonSize).toPx() }
+    val sliderTravel = with(density) { (KaraokeSliderHeight - LYRIC_TOOL_BUTTON_SIZE).toPx() }
     val stretchLimit = with(density) { 24.dp.toPx() }
     val expansion by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
@@ -231,114 +232,110 @@ private fun PlayerKaraokeButton(
     val currentOnPressedChanged by rememberUpdatedState(onPressedChanged)
     val label = stringResource(R.string.player_karaoke)
     val fraction = expansion.coerceIn(0f, 1f)
-    val capsuleHeight = ToolButtonSize + (KaraokeSliderHeight - ToolButtonSize) * fraction
+    val capsuleHeight = LYRIC_TOOL_BUTTON_SIZE + (KaraokeSliderHeight - LYRIC_TOOL_BUTTON_SIZE) * fraction
     val height = capsuleHeight + with(density) { abs(animatedStretch).toDp() }
-    val container = if (growDownward) {
-        Modifier.width(ToolButtonSize)
-    } else {
-        Modifier.size(ToolButtonSize)
-            .wrapContentSize(Alignment.BottomCenter, unbounded = true)
-    }
     Box(
-        modifier = container,
-        contentAlignment = if (growDownward) Alignment.TopCenter else Alignment.BottomCenter,
-    ) {
-        Box(
-            modifier = Modifier
-                .width(ToolButtonSize)
-                .height(height)
-                .semantics {
-                    contentDescription = label
-                    role = Role.Button
-                    onClick {
-                        onExpandedChange(!expanded)
+        modifier = Modifier
+            .width(LYRIC_TOOL_BUTTON_SIZE)
+            .height(height)
+            .semantics {
+                contentDescription = label
+                role = Role.Button
+                onClick {
+                    onExpandedChange(!expanded)
+                    true
+                }
+                if (expanded) {
+                    progressBarRangeInfo = ProgressBarRangeInfo(level, KARAOKE_MIN_VALUE..1f)
+                    setProgress { requested ->
+                        onValueChange(requested.coerceIn(KARAOKE_MIN_VALUE, 1f))
                         true
                     }
-                    if (expanded) {
-                        progressBarRangeInfo = ProgressBarRangeInfo(level, KARAOKE_MIN_VALUE..1f)
-                        setProgress { requested ->
-                            onValueChange(requested.coerceIn(KARAOKE_MIN_VALUE, 1f))
-                            true
-                        }
-                    }
                 }
-                .pointerInput(sheet, sliderTravel, stretchLimit) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(pass = PointerEventPass.Main)
-                        sheet?.lyricsGestureActive = true
-                        currentOnPressedChanged(true)
-                        pressed = true
-                        var moved = false
-                        var verticalDrag = false
-                        val dragBase = currentLevel
-                        var displacement = Offset.Zero
-                        try {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (change.isConsumed) break
-                                displacement += change.positionChange()
-                                if (!moved && displacement.getDistance() > viewConfiguration.touchSlop) {
-                                    moved = true
-                                    verticalDrag = abs(displacement.y) > abs(displacement.x)
-                                    if (verticalDrag) currentOnExpandedChange(true)
-                                }
-                                if (!change.pressed) {
-                                    if (!moved) {
-                                        change.consume()
-                                        currentOnExpandedChange(!currentExpanded)
-                                    }
-                                    break
-                                }
-                                if (verticalDrag) {
-                                    change.consume()
-                                    val next = dragBase - displacement.y / sliderTravel
-                                    val bounded = next.coerceIn(KARAOKE_MIN_VALUE, 1f)
-                                    currentOnValueChange(bounded)
-                                    val excess = (next - bounded) * sliderTravel
-                                    stretch = stretchLimit * excess / (abs(excess) + stretchLimit)
-                                }
+            }
+            .pointerInput(sheet, sliderTravel, stretchLimit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(pass = PointerEventPass.Main)
+                    sheet?.lyricsGestureActive = true
+                    currentOnPressedChanged(true)
+                    pressed = true
+                    var moved = false
+                    var verticalDrag = false
+                    val dragBase = currentLevel
+                    var displacement = Offset.Zero
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.isConsumed) break
+                            displacement += change.positionChange()
+                            if (!moved && displacement.getDistance() > viewConfiguration.touchSlop) {
+                                moved = true
+                                verticalDrag = abs(displacement.y) > abs(displacement.x)
+                                if (verticalDrag) currentOnExpandedChange(true)
                             }
-                        } finally {
-                            sheet?.lyricsGestureActive = false
-                            currentOnPressedChanged(false)
-                            pressed = false
-                            stretch = 0f
+                            if (!change.pressed) {
+                                if (!moved) {
+                                    change.consume()
+                                    currentOnExpandedChange(!currentExpanded)
+                                }
+                                break
+                            }
+                            if (verticalDrag) {
+                                change.consume()
+                                val next = dragBase - displacement.y / sliderTravel
+                                val bounded = next.coerceIn(KARAOKE_MIN_VALUE, 1f)
+                                currentOnValueChange(bounded)
+                                val excess = (next - bounded) * sliderTravel
+                                stretch = stretchLimit * excess / (abs(excess) + stretchLimit)
+                            }
                         }
+                    } finally {
+                        sheet?.lyricsGestureActive = false
+                        currentOnPressedChanged(false)
+                        pressed = false
+                        stretch = 0f
                     }
                 }
-                .graphicsLayer {
-                    scaleX = pressScale
-                    scaleY = pressScale
-                    transformOrigin = TransformOrigin(0.5f, if (growDownward) 0f else 1f)
-                    translationY = if (growDownward) {
-                        -animatedStretch.coerceAtLeast(0f)
-                    } else {
-                        -animatedStretch.coerceAtMost(0f)
+            }
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+                transformOrigin = TransformOrigin(0.5f, if (growDownward) 0f else 1f)
+                translationY = if (growDownward) {
+                    -animatedStretch.coerceAtLeast(0f)
+                } else {
+                    -animatedStretch.coerceAtMost(0f)
+                }
+            }
+            .drawBehind {
+                val radius = CornerRadius(size.minDimension / 2f)
+                val trackAlpha = 0.12f + 0.16f * fraction
+                val fillAlpha = trackAlpha + fraction * (1f - trackAlpha)
+                val fillTop = size.height * (1f - level)
+                // Draw both portions with the same antialiased capsule edge through the end caps.
+                if (fraction == 0f || fillTop == 0f) {
+                    drawRoundRect(Color.White.copy(alpha = fillAlpha), cornerRadius = radius)
+                } else {
+                    clipRect(bottom = fillTop) {
+                        drawRoundRect(Color.White.copy(alpha = trackAlpha), cornerRadius = radius)
+                    }
+                    clipRect(top = fillTop) {
+                        drawRoundRect(Color.White.copy(alpha = fillAlpha), cornerRadius = radius)
                     }
                 }
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.12f + 0.16f * fraction)),
-            contentAlignment = Alignment.BottomCenter,
-        ) {
-            if (fraction > 0f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(height * level)
-                        .background(Color.White.copy(alpha = 0.85f * fraction)),
-                )
-            }
-            Box(Modifier.size(ToolButtonSize), contentAlignment = Alignment.Center) {
-                KaraokeGlyph(
-                    active = expanded,
-                    tint = if (fraction > 0.5f && height * level >= ToolButtonSize / 2) {
-                        Color.Black.copy(alpha = 0.8f)
-                    } else {
-                        Color.White
-                    },
-                )
-            }
+            },
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Box(Modifier.size(LYRIC_TOOL_BUTTON_SIZE), contentAlignment = Alignment.Center) {
+            KaraokeGlyph(
+                active = expanded,
+                tint = if (fraction > 0.5f && height * level >= LYRIC_TOOL_BUTTON_SIZE / 2) {
+                    Color.Black.copy(alpha = 0.8f)
+                } else {
+                    Color.White
+                },
+            )
         }
     }
 }
