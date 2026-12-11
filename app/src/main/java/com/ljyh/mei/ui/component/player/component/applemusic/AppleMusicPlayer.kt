@@ -871,7 +871,7 @@ fun AppleMusicPlayer(
                             // (2026-12-11: rail top oscillating 1316 <-> 1318 px). Only a real change counts.
                             .onSizeChanged { measured ->
                                 val next = measured.height + recoveredControlSpace
-                                if (kotlin.math.abs(next - controlsBaselineHeightPx) > ControlsBaselineHysteresisPx) {
+                                if (kotlin.math.abs(next - controlsBaselineHeightPx) > controlsBaselineHysteresisPx) {
                                     controlsBaselineHeightPx = next
                                 }
                             }) {
