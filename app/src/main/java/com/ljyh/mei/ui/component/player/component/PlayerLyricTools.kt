@@ -36,15 +36,16 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInWindow
@@ -61,8 +62,10 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kyant.capsule.ContinuousCapsule
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.LyricRomanizationEnabledKey
 import com.ljyh.mei.constants.LyricTranslationEnabledKey
@@ -78,7 +81,8 @@ import kotlin.math.abs
 
 internal val LYRIC_TOOL_BUTTON_SIZE = 36.dp
 private val ToolIconSize = 19.dp
-private val KARAOKE_SLIDER_HEIGHT = 80.dp
+private val ANNOTATION_ICON_SIZE = 24.dp
+private val KARAOKE_SLIDER_HEIGHT = 100.dp
 private val AnnotationMenuGap = 8.dp
 
 private const val KARAOKE_MIN_VALUE = 0.05f
@@ -163,7 +167,8 @@ private fun PlayerLyricAnnotationButton(
                     contentDescription = stringResource(R.string.player_lyrics_annotations),
                     modifier = Modifier.playerIconCutout(active),
                     tint = Color.White,
-                    size = ToolIconSize,
+                    size = ANNOTATION_ICON_SIZE,
+                    weight = FontWeight.Bold,
                 )
             }
         },
@@ -215,6 +220,8 @@ private fun PlayerKaraokeButton(
     val sheet = LocalPlayerSheet.current
     var pressed by remember { mutableStateOf(false) }
     var stretch by remember { mutableFloatStateOf(0f) }
+    // A full drag preview stays expanded until the finger is lifted.
+    var dragLevel by remember { mutableStateOf<Float?>(null) }
     val sliderTravel = with(density) {
         ((KARAOKE_SLIDER_HEIGHT - LYRIC_TOOL_BUTTON_SIZE) * KARAOKE_PRESS_SCALE).toPx()
     }
@@ -234,8 +241,9 @@ private fun PlayerKaraokeButton(
         animationSpec = spring(dampingRatio = 0.55f, stiffness = 480f),
         label = "karaoke stretch",
     )
+    val displayedLevel = dragLevel ?: level
     val animatedLevel = animateFloatAsState(
-        targetValue = level,
+        targetValue = displayedLevel,
         animationSpec = if (pressed) snap() else tween(durationMillis = 300, delayMillis = 60),
         label = "karaoke level",
     )
@@ -256,7 +264,7 @@ private fun PlayerKaraokeButton(
                 role = Role.Button
                 selected = expanded
                 if (expanded) {
-                    progressBarRangeInfo = ProgressBarRangeInfo(level, KARAOKE_MIN_VALUE..1f)
+                    progressBarRangeInfo = ProgressBarRangeInfo(displayedLevel, KARAOKE_MIN_VALUE..1f)
                     setProgress { requested ->
                         onValueChange(requested.coerceIn(KARAOKE_MIN_VALUE, 1f))
                         true
@@ -276,7 +284,6 @@ private fun PlayerKaraokeButton(
                     currentOnPressedChanged(true)
                     pressed = wasExpanded
                     var dragging = false
-                    var reachedMaximum = false
                     var displacement = Offset.Zero
                     try {
                         while (true) {
@@ -284,8 +291,13 @@ private fun PlayerKaraokeButton(
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (change.isConsumed) break
                             displacement += change.positionChange()
-                            if (!change.pressed) {
-                                if (!dragging && displacement.getDistance() <= viewConfiguration.touchSlop) {
+                            val next = dragBase - displacement.y / sliderTravel
+                            val bounded = next.coerceIn(KARAOKE_MIN_VALUE, 1f)
+                            if (change.changedToUp()) {
+                                if (dragging) {
+                                    change.consume()
+                                    currentOnValueChange(bounded)
+                                } else if (displacement.getDistance() <= viewConfiguration.touchSlop) {
                                     change.consume()
                                     if (!wasExpanded) currentOnValueChange(KARAOKE_START_VALUE)
                                 }
@@ -298,40 +310,43 @@ private fun PlayerKaraokeButton(
                                 sheet?.lyricsGestureActive = true
                             }
                             change.consume()
-                            // Keep ownership through release so the drag changes Sing state once.
-                            if (reachedMaximum) continue
-                            val next = dragBase - displacement.y / sliderTravel
-                            reachedMaximum = next >= 1f
-                            currentOnValueChange(next.coerceIn(KARAOKE_MIN_VALUE, 1f))
-                            val excess = ((next - KARAOKE_MIN_VALUE) * sliderTravel).coerceAtMost(0f)
+                            dragLevel = bounded
+                            val excess = (next - bounded) * sliderTravel
                             stretch = stretchLimit * excess / (abs(excess) + stretchLimit)
                         }
                     } finally {
                         if (dragging) sheet?.lyricsGestureActive = false
                         currentOnPressedChanged(false)
                         pressed = false
+                        dragLevel = null
                         stretch = 0f
                     }
                 }
             }
             .graphicsLayer {
                 if (cutout) compositingStrategy = CompositingStrategy.Offscreen
-                if (!growDownward) translationY = -animatedStretch.coerceAtMost(0f)
-            }
-            .drawBehind {
-                val radius = CornerRadius(size.minDimension / 2f)
-                val trackAlpha = 0.12f + 0.16f * fraction
-                val fillAlpha = 0.12f + fraction * (PLAYER_ACTION_OPACITY - 0.12f)
-                val fillTop = size.height * (1f - animatedLevel.value)
-                // Draw both portions with the same antialiased capsule edge through the end caps.
-                if (fraction == 0f || fillTop == 0f) {
-                    drawRoundRect(Color.White.copy(alpha = fillAlpha), cornerRadius = radius)
+                translationY = if (growDownward) {
+                    -animatedStretch.coerceAtLeast(0f) * pressScale
                 } else {
-                    clipRect(bottom = fillTop) {
-                        drawRoundRect(Color.White.copy(alpha = trackAlpha), cornerRadius = radius)
-                    }
-                    clipRect(top = fillTop) {
-                        drawRoundRect(Color.White.copy(alpha = fillAlpha), cornerRadius = radius)
+                    -animatedStretch.coerceAtMost(0f) * pressScale
+                }
+            }
+            .drawWithCache {
+                val capsule = ContinuousCapsule.createOutline(size, layoutDirection, this)
+                val trackColor = Color.White.copy(alpha = 0.12f + 0.16f * fraction)
+                val fillColor = Color.White.copy(alpha = 0.12f + fraction * (PLAYER_ACTION_OPACITY - 0.12f))
+                onDrawBehind {
+                    val fillTop = size.height * (1f - animatedLevel.value)
+                    // Use the same outline so both portions share the curve through the end caps.
+                    if (fraction == 0f || fillTop == 0f) {
+                        drawOutline(capsule, fillColor)
+                    } else {
+                        clipRect(bottom = fillTop) {
+                            drawOutline(capsule, trackColor)
+                        }
+                        clipRect(top = fillTop) {
+                            drawOutline(capsule, fillColor)
+                        }
                     }
                 }
             },
