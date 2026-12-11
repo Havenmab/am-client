@@ -321,6 +321,8 @@ fun AppleMusicPlayer(
         val isCompactControls = isCompactHeight || isLandscape
         val defaultControlGap = with(density) { AppleMusicDimensions.controlsGap.toPx() }
         val minimumControlGap = with(density) { AppleMusicDimensions.minimumControlsGap.toPx() }
+        // A gap that adapts to this height must not chase its own sub-pixel measurement noise.
+        val controlsBaselineHysteresisPx = with(density) { 4.dp.toPx() }
         val baselineControlsHeight = controlsBaselineHeightPx.takeIf { it > 0f } ?: bottomControlsHeight
         val albumInformationHeight = albumRowSize.height.takeIf { it > 0 }?.toFloat()
             ?: with(density) { 42.sp.toPx() }
@@ -864,7 +866,15 @@ fun AppleMusicPlayer(
                             onDispose { progressTrackTopInRoot = null }
                         }
                         Box(Modifier.playerContentFade(controlsAlpha)
-                            .onSizeChanged { controlsBaselineHeightPx = it.height + recoveredControlSpace }) {
+                            // The gap that this height feeds back into moves the height by a pixel or two;
+                            // accepting every sub-pixel measurement turned that into a permanent bounce
+                            // (2026-12-11: rail top oscillating 1316 <-> 1318 px). Only a real change counts.
+                            .onSizeChanged { measured ->
+                                val next = measured.height + recoveredControlSpace
+                                if (kotlin.math.abs(next - controlsBaselineHeightPx) > ControlsBaselineHysteresisPx) {
+                                    controlsBaselineHeightPx = next
+                                }
+                            }) {
                             PlayerControlsSection(
                                 position = { stateContainer.sliderPosition.toLong() },
                                 duration = { stateContainer.duration },
