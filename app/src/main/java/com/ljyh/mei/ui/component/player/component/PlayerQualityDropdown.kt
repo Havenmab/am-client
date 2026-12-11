@@ -2,18 +2,15 @@ package com.ljyh.mei.ui.component.player.component
 
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
@@ -30,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -102,9 +100,6 @@ internal fun streamQualityTitle(quality: StreamQuality, includeSpec: Boolean = f
     return stringResource(R.string.player_quality_lossless_spec, label, quality.bitDepth, khz)
 }
 
-/** The slot the badge occupies; it is fixed so the rail above never moves when the badge appears. */
-private val BadgeSlotHeight = 22.dp
-
 /**
  * The badge under the progress bar. It names the rendition the source really served, so a lossless,
  * hi-res or Dolby Atmos stream is announced and a lossy one says nothing. Tapping it shows the
@@ -143,9 +138,7 @@ fun PlayerQualityDropdown(
     }
     AnimatedContent(
         targetState = showMixLabel,
-        // A fixed slot: the badge appears and disappears with the track's rendition, and letting the
-        // slot follow the content made the rail above it move whenever that happened.
-        modifier = modifier.height(BadgeSlotHeight),
+        modifier = modifier,
         transitionSpec = {
             val enter = if (targetState) {
                 tween<Float>(AutoMixIndicatorFadeMs, AutoMixQualityBadgeFadeMs, AutoMixIndicatorFadeEasing)
@@ -178,6 +171,11 @@ fun PlayerQualityDropdown(
         DisposableEffect(Unit) {
             onDispose { menuVisibilityChanged(false) }
         }
+        val titleAlpha = remember(title) { Animatable(0f) }
+        LaunchedEffect(titleAlpha) {
+            // Animatable follows the system animator duration scale, including disabled motion.
+            titleAlpha.animateTo(1f, tween(160))
+        }
         val detailTitle = quality?.takeIf { !isPlayingLocalSource }?.let { streamQualityTitle(it, includeSpec = true) }
 
         GlasmioMenu(
@@ -186,24 +184,14 @@ fun PlayerQualityDropdown(
             // Keep the anchor in place until the popup has finished collapsing.
             onClosed = { menuVisibilityChanged(false) },
             itemCount = (if (detailTitle != null) 1 else 0) + (if (localPlaybackInfo != null) 1 else 0) + 1,
-            fullScreen = false,
-            morphFromAnchor = false,
+            fullScreen = true,
             centerHorizontally = true,
             expandFromAnchor = Alignment.CenterHorizontally,
             viewportBounds = viewportBounds,
             anchorEnabled = !isMixing,
             anchor = { onClick ->
-                val chipScale = animateFloatAsState(
-                    if (expanded) 0.94f else 1f,
-                    spring(dampingRatio = 0.7f, stiffness = 420f),
-                    label = "quality chip press",
-                )
                 Row(
                     modifier = Modifier
-                        .graphicsLayer {
-                            scaleX = chipScale.value
-                            scaleY = chipScale.value
-                        }
                         .background(backgroundColor, ContinuousRoundedRectangle(cornerRadius))
                         .padding(horizontal = 8.dp, vertical = 2.dp)
                         .clickable(
@@ -227,7 +215,8 @@ fun PlayerQualityDropdown(
                         text = title,
                         style = style,
                         color = color,
-                        modifier = Modifier.widthIn(max = 136.dp),
+                        modifier = Modifier.widthIn(max = 136.dp)
+                            .graphicsLayer { alpha = titleAlpha.value },
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
