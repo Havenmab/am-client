@@ -315,12 +315,12 @@ fun AppleMusicPlayer(
 
         val bottomControlsHeightDp = if (isCompactHeight || isLandscape) 220.dp else 300.dp
         val bottomControlsHeight = with(density) { bottomControlsHeightDp.toPx() }
-        var controlsBaselineHeightPx by remember(screenWidth, maxHeightPx) { mutableIntStateOf(0) }
+        var controlsBaselineHeightPx by remember(screenWidth, maxHeightPx) { mutableFloatStateOf(0f) }
         var albumRowSize by remember { mutableStateOf(IntSize.Zero) }
         val isCompactControls = isCompactHeight || isLandscape
         val defaultControlGap = with(density) { AppleMusicDimensions.controlsGap.toPx() }
         val minimumControlGap = with(density) { AppleMusicDimensions.minimumControlsGap.toPx() }
-        val baselineControlsHeight = controlsBaselineHeightPx.takeIf { it > 0 }?.toFloat() ?: bottomControlsHeight
+        val baselineControlsHeight = controlsBaselineHeightPx.takeIf { it > 0f } ?: bottomControlsHeight
         val albumInformationHeight = albumRowSize.height.takeIf { it > 0 }?.toFloat()
             ?: with(density) { 42.sp.toPx() }
         val showAlbumInfo = !isCompactHeight && !isLandscape
@@ -336,13 +336,13 @@ fun AppleMusicPlayer(
         val metadataReservation = if (showAlbumInfo) albumInformationHeight + with(density) {
             AppleMusicDimensions.albumInfoBottomGap.toPx()
         } else 0f
-        // The gap adapts to the space the controls may take, and the controls' height contains that gap;
-        // measuring their height here closed the loop and made the whole block bounce by a pixel or two
-        // every frame (2026-12-11: rail top oscillating 1316 <-> 1318 px). The nominal height keeps the
-        // adaptation while the measurement stays downstream of it.
+        // The gap adapts to the space the controls may take, and their height contains that gap twice, so
+        // the measurement below adds both back before the gap is derived from it again. Keeping the sum a
+        // Float matters: rounding it to whole pixels made the block bounce by a pixel every frame
+        // (2026-12-11: rail top oscillating 1316 <-> 1318 px).
         val controlGap = if (isCompactControls) minimumControlGap else appleMusicControlGap(
             preferredArtworkSize, artworkTopLimit,
-            maxHeightPx - bottomControlsHeight - metadataReservation - minTopMargin,
+            maxHeightPx - baselineControlsHeight - metadataReservation - minTopMargin,
             defaultControlGap, minimumControlGap,
         )
         val recoveredControlSpace = if (isCompactControls) 0f else (defaultControlGap - controlGap) * 2f
@@ -863,7 +863,7 @@ fun AppleMusicPlayer(
                             onDispose { progressTrackTopInRoot = null }
                         }
                         Box(Modifier.playerContentFade(controlsAlpha)
-                            .onSizeChanged { controlsBaselineHeightPx = (it.height + recoveredControlSpace).roundToInt() }) {
+                            .onSizeChanged { controlsBaselineHeightPx = it.height + recoveredControlSpace }) {
                             PlayerControlsSection(
                                 position = { stateContainer.sliderPosition.toLong() },
                                 duration = { stateContainer.duration },
