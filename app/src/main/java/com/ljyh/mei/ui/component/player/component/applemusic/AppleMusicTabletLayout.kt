@@ -63,6 +63,7 @@ import com.kyant.shapes.Capsule
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.LoopPlaybackKey
 import com.ljyh.mei.ui.component.player.component.LyricScreen
+import com.ljyh.mei.ui.component.player.component.KARAOKE_DRAG_WIDTH
 import com.ljyh.mei.ui.component.player.component.PLAYER_ACTION_BUTTON_SIZE
 import com.ljyh.mei.ui.component.player.component.PLAYER_ACTION_OPACITY
 import com.ljyh.mei.ui.component.player.component.rememberLyricsAvailable
@@ -387,12 +388,16 @@ fun AppleMusicTabletLayout(
                     PlayerLyricTools(
                         playerConnection = stateContainer.playerConnection,
                         karaokeLevel = stateContainer.karaokeLevel,
-                        onKaraokeLevelChange = { stateContainer.karaokeLevel = it },
+                        karaokeResumeLevel = stateContainer.karaokeResumeLevel,
+                        onKaraokeLevelChange = stateContainer::updateKaraokeLevel,
                         modifier = Modifier
                             .zIndex(2f)
                             .align(Alignment.TopEnd)
-                            .padding(top = tabletMargin + 12.dp, end = actionEnd)
-                            .width(PLAYER_ACTION_BUTTON_SIZE),
+                            .padding(
+                                top = tabletMargin + 12.dp,
+                                end = actionEnd - (KARAOKE_DRAG_WIDTH - PLAYER_ACTION_BUTTON_SIZE) / 2,
+                            )
+                            .width(KARAOKE_DRAG_WIDTH),
                         vertical = true,
                     )
                 }

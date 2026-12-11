@@ -1,5 +1,7 @@
 package com.ljyh.mei.ui.component.player.component
 
+import android.view.ViewConfiguration
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.InfiniteTransition
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -64,6 +67,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kyant.capsule.ContinuousCapsule
 import com.ljyh.mei.R
@@ -78,16 +82,17 @@ import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
 import io.github.zennmn.lyrickt.LyricSong
 import io.github.zennmn.lyrickt.LyricVoice
 import kotlin.math.abs
+import kotlinx.coroutines.delay
 
 internal val LYRIC_TOOL_BUTTON_SIZE = 36.dp
-private val ToolIconSize = 19.dp
+internal val KARAOKE_DRAG_WIDTH = 72.dp
+private val KARAOKE_DRAG_HEIGHT = 156.dp
+private val KARAOKE_DRAG_GLYPH_SLOT = 56.dp
+private val KARAOKE_SLIDER_HEIGHT = 78.dp
 private val ANNOTATION_ICON_SIZE = 28.dp
-private val KARAOKE_SLIDER_HEIGHT = 100.dp
 private val AnnotationMenuGap = 8.dp
 
-private const val KARAOKE_MIN_VALUE = 0.05f
-private const val KARAOKE_START_VALUE = 0.5f
-private const val KARAOKE_PRESS_SCALE = 1.18f
+private const val KARAOKE_MIN_VALUE = 10f / 156f
 private const val INACTIVE_TOOL_OPACITY = 0.12f
 
 private fun Modifier.activeLyricToolLayer(active: Boolean): Modifier =
@@ -217,6 +222,7 @@ private fun PlayerLyricAnnotationButton(
 @Composable
 private fun PlayerKaraokeButton(
     level: Float,
+    resumeLevel: Float,
     onValueChange: (Float) -> Unit,
     onPressedChanged: (Boolean) -> Unit,
     growDownward: Boolean,
@@ -224,22 +230,28 @@ private fun PlayerKaraokeButton(
     val expanded = level < 1f
     val density = LocalDensity.current
     val sheet = LocalPlayerSheet.current
+    var holding by remember { mutableStateOf(false) }
     var pressed by remember { mutableStateOf(false) }
     var stretch by remember { mutableFloatStateOf(0f) }
     // A full drag preview stays expanded until the finger is lifted.
     var dragLevel by remember { mutableStateOf<Float?>(null) }
-    val sliderTravel = with(density) {
-        ((KARAOKE_SLIDER_HEIGHT - LYRIC_TOOL_BUTTON_SIZE) * KARAOKE_PRESS_SCALE).toPx()
+    val sliderTravel = with(density) { KARAOKE_DRAG_HEIGHT.toPx() }
+    val stretchDistance = with(density) { 300.dp.toPx() }
+    val tapTimeout = ViewConfiguration.getTapTimeout().toLong()
+    LaunchedEffect(holding, tapTimeout) {
+        if (holding) {
+            delay(tapTimeout)
+            if (holding) pressed = true
+        }
     }
-    val stretchLimit = with(density) { 24.dp.toPx() }
     val expansion by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 320f),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 350f),
         label = "karaoke expansion",
     )
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed) KARAOKE_PRESS_SCALE else 1f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 420f),
+    val pressProgress by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = 450f),
         label = "karaoke press",
     )
     val animatedStretch by animateFloatAsState(
@@ -247,48 +259,58 @@ private fun PlayerKaraokeButton(
         animationSpec = spring(dampingRatio = 0.55f, stiffness = 480f),
         label = "karaoke stretch",
     )
+    val stretchProgress = animatedStretch.coerceIn(-1f, 1f)
     val displayedLevel = dragLevel ?: level
     val animatedLevel = animateFloatAsState(
         targetValue = displayedLevel,
-        animationSpec = if (pressed) snap() else tween(durationMillis = 300, delayMillis = 60),
+        animationSpec = if (pressed) snap() else tween(
+            durationMillis = 850,
+            delayMillis = if (expanded) 350 else 0,
+            easing = CubicBezierEasing(0.75f, 0f, 0.25f, 1f),
+        ),
         label = "karaoke level",
     )
     val currentLevel by rememberUpdatedState(level)
+    val currentResumeLevel by rememberUpdatedState(resumeLevel)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
     val currentOnPressedChanged by rememberUpdatedState(onPressedChanged)
     val label = stringResource(R.string.player_karaoke)
     val fraction = expansion.coerceIn(0f, 1f)
-    val capsuleHeight = LYRIC_TOOL_BUTTON_SIZE + (KARAOKE_SLIDER_HEIGHT - LYRIC_TOOL_BUTTON_SIZE) * fraction
-    val height = (capsuleHeight + with(density) { abs(animatedStretch).toDp() }) * pressScale
+    val press = pressProgress.coerceIn(0f, 1f)
+    val capsuleHeight = lerp(LYRIC_TOOL_BUTTON_SIZE, KARAOKE_SLIDER_HEIGHT, fraction)
+    val extraHeight = 25.dp * abs(stretchProgress)
+    val height = lerp(capsuleHeight, KARAOKE_DRAG_HEIGHT, press) + extraHeight
+    val width = lerp(LYRIC_TOOL_BUTTON_SIZE, KARAOKE_DRAG_WIDTH, press) - 4.dp * abs(stretchProgress)
+    val glyphSlot = lerp(LYRIC_TOOL_BUTTON_SIZE, KARAOKE_DRAG_GLYPH_SLOT, press)
+    val glyphScale = glyphSlot / LYRIC_TOOL_BUTTON_SIZE
     val cutout = fraction > 0f
     Box(
         modifier = Modifier
-            .width(LYRIC_TOOL_BUTTON_SIZE * pressScale)
+            .width(width)
             .height(height)
             .semantics {
                 contentDescription = label
                 role = Role.Button
                 selected = expanded
+                onClick {
+                    onValueChange(if (expanded) 1f else resumeLevel)
+                    true
+                }
                 if (expanded) {
                     progressBarRangeInfo = ProgressBarRangeInfo(displayedLevel, KARAOKE_MIN_VALUE..1f)
                     setProgress { requested ->
                         onValueChange(requested.coerceIn(KARAOKE_MIN_VALUE, 1f))
                         true
                     }
-                } else {
-                    onClick {
-                        onValueChange(KARAOKE_START_VALUE)
-                        true
-                    }
                 }
             }
-            .pointerInput(sheet, sliderTravel, stretchLimit) {
+            .pointerInput(sheet, sliderTravel, stretchDistance, tapTimeout) {
                 awaitEachGesture {
                     val down = awaitFirstDown(pass = PointerEventPass.Main)
                     val dragBase = currentLevel
                     val wasExpanded = dragBase < 1f
                     currentOnPressedChanged(true)
-                    pressed = wasExpanded
+                    holding = wasExpanded
                     var dragging = false
                     var displacement = Offset.Zero
                     try {
@@ -305,7 +327,8 @@ private fun PlayerKaraokeButton(
                                     currentOnValueChange(bounded)
                                 } else if (displacement.getDistance() <= viewConfiguration.touchSlop) {
                                     change.consume()
-                                    if (!wasExpanded) currentOnValueChange(KARAOKE_START_VALUE)
+                                    val held = change.uptimeMillis - down.uptimeMillis >= tapTimeout
+                                    if (!held) currentOnValueChange(if (wasExpanded) 1f else currentResumeLevel)
                                 }
                                 break
                             }
@@ -313,16 +336,18 @@ private fun PlayerKaraokeButton(
                                 if (displacement.getDistance() <= viewConfiguration.touchSlop) continue
                                 if (!wasExpanded || abs(displacement.y) <= abs(displacement.x)) break
                                 dragging = true
+                                pressed = true
                                 sheet?.lyricsGestureActive = true
                             }
                             change.consume()
                             dragLevel = bounded
                             val excess = (next - bounded) * sliderTravel
-                            stretch = stretchLimit * excess / (abs(excess) + stretchLimit)
+                            stretch = (excess / stretchDistance).coerceIn(-1f, 1f)
                         }
                     } finally {
                         if (dragging) sheet?.lyricsGestureActive = false
                         currentOnPressedChanged(false)
+                        holding = false
                         pressed = false
                         dragLevel = null
                         stretch = 0f
@@ -331,17 +356,17 @@ private fun PlayerKaraokeButton(
             }
             .graphicsLayer {
                 translationY = if (growDownward) {
-                    -animatedStretch.coerceAtLeast(0f) * pressScale
+                    if (stretchProgress > 0f) -extraHeight.toPx() else 0f
                 } else {
-                    -animatedStretch.coerceAtMost(0f) * pressScale
+                    if (stretchProgress < 0f) extraHeight.toPx() else 0f
                 }
             }
             .activeLyricToolLayer(cutout)
             .drawWithCache {
                 val capsule = ContinuousCapsule.createOutline(size, layoutDirection, this)
                 val layerOpacity = if (cutout) PLAYER_ACTION_OPACITY else 1f
-                val trackOpacity = INACTIVE_TOOL_OPACITY + 0.16f * fraction
-                val fillOpacity = INACTIVE_TOOL_OPACITY + fraction * (PLAYER_ACTION_OPACITY - INACTIVE_TOOL_OPACITY)
+                val trackOpacity = 0.18f
+                val fillOpacity = 0.18f + fraction * (PLAYER_ACTION_OPACITY - 0.18f)
                 val trackColor = Color.White.copy(alpha = trackOpacity / layerOpacity)
                 val fillColor = Color.White.copy(alpha = fillOpacity / layerOpacity)
                 onDrawBehind {
@@ -361,12 +386,12 @@ private fun PlayerKaraokeButton(
             },
         contentAlignment = Alignment.BottomCenter,
     ) {
-        Box(Modifier.size(LYRIC_TOOL_BUTTON_SIZE * pressScale), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(glyphSlot), contentAlignment = Alignment.Center) {
             KaraokeGlyph(
                 active = expanded,
                 modifier = Modifier.graphicsLayer {
-                    scaleX = pressScale
-                    scaleY = pressScale
+                    scaleX = glyphScale
+                    scaleY = glyphScale
                 }.playerIconCutout(cutout),
             )
         }
@@ -376,15 +401,15 @@ private fun PlayerKaraokeButton(
 @Composable
 private fun KaraokeGlyph(active: Boolean, modifier: Modifier = Modifier) {
     val transition = if (active) rememberInfiniteTransition(label = "Karaoke sparkles") else null
-    Box(modifier = modifier.size(24.dp), contentAlignment = Alignment.Center) {
+    Box(modifier = modifier.size(20.dp), contentAlignment = Alignment.Center) {
         SfIcon(
             systemName = "music.mic",
             contentDescription = null,
             tint = Color.White,
-            size = ToolIconSize,
+            size = 16.dp,
         )
         KaraokeSparkle(transition, 0, Modifier.align(Alignment.TopStart).offset(y = 2.dp))
-        KaraokeSparkle(transition, 1, Modifier.align(Alignment.BottomEnd).offset(y = (-4).dp))
+        KaraokeSparkle(transition, 1, Modifier.align(Alignment.BottomEnd).offset(y = (-3).dp))
         KaraokeSparkle(transition, 2, Modifier.align(Alignment.BottomCenter).offset(x = 1.dp))
     }
 }
@@ -409,7 +434,11 @@ private fun KaraokeSparkle(
         systemName = "sparkle",
         contentDescription = null,
         tint = Color.White,
-        size = if (index == 1) 7.dp else 5.dp,
+        size = when (index) {
+            1 -> 6.dp
+            2 -> 4.dp
+            else -> 5.dp
+        },
         modifier = modifier.graphicsLayer { alpha = opacity?.value ?: 1f },
     )
 }
@@ -418,6 +447,7 @@ private fun KaraokeSparkle(
 internal fun PlayerLyricTools(
     playerConnection: PlayerConnection,
     karaokeLevel: Float,
+    karaokeResumeLevel: Float,
     onKaraokeLevelChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
     vertical: Boolean = false,
@@ -452,6 +482,7 @@ internal fun PlayerLyricTools(
     val karaokeButton: @Composable () -> Unit = {
         PlayerKaraokeButton(
             level = karaokeLevel,
+            resumeLevel = karaokeResumeLevel,
             onValueChange = onKaraokeLevelChange,
             onPressedChanged = { karaokePressed = it },
             growDownward = vertical,
@@ -471,7 +502,10 @@ internal fun PlayerLyricTools(
             Box(Modifier.align(Alignment.BottomStart)) {
                 annotationButton()
             }
-            Box(Modifier.align(Alignment.BottomEnd)) {
+            Box(
+                modifier = Modifier.align(Alignment.BottomEnd).width(KARAOKE_DRAG_WIDTH),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
                 karaokeButton()
             }
         }

@@ -122,6 +122,7 @@ import com.ljyh.mei.ui.component.player.component.LyricScreen
 import com.ljyh.mei.ui.component.player.component.rememberLyricsAvailable
 import io.github.zennmn.lyrickt.LyricTypography
 import com.ljyh.mei.ui.component.player.component.LYRIC_TOOL_BUTTON_SIZE
+import com.ljyh.mei.ui.component.player.component.KARAOKE_DRAG_WIDTH
 import com.ljyh.mei.ui.component.player.component.PlayerControlsSection
 import com.ljyh.mei.ui.component.player.component.PlayerLyricTools
 import com.ljyh.mei.ui.component.player.component.playerAdditiveLayer
@@ -878,12 +879,14 @@ fun AppleMusicPlayer(
                                 PlayerLyricTools(
                                     playerConnection = stateContainer.playerConnection,
                                     karaokeLevel = stateContainer.karaokeLevel,
-                                    onKaraokeLevelChange = { stateContainer.karaokeLevel = it },
+                                    karaokeResumeLevel = stateContainer.karaokeResumeLevel,
+                                    onKaraokeLevelChange = stateContainer::updateKaraokeLevel,
                                     // Measure the playback controls first so the tools can grow into the lyrics.
                                     modifier = Modifier.weight(1f, fill = false).fillMaxWidth()
                                         .padding(
                                             start = AppleMusicDimensions.progressInset,
-                                            end = AppleMusicDimensions.progressInset,
+                                            end = AppleMusicDimensions.progressInset -
+                                                (KARAOKE_DRAG_WIDTH - LYRIC_TOOL_BUTTON_SIZE) / 2,
                                             bottom = lyricToolGap,
                                         ),
                                     onInteractionChanged = { lyricToolsInteracting = it },
