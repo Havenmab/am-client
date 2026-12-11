@@ -72,10 +72,14 @@ import com.ljyh.mei.ui.screen.Screen
 import com.ljyh.mei.ui.theme.LocalInterfaceLetterSpacing
 import com.ljyh.mei.utils.TimeUtils.makeTimeString
 import kotlinx.coroutines.delay
+import timber.log.Timber
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlin.math.abs
 import kotlin.math.roundToLong
+
+/** How often the rail's inputs are reported while the player is visible. */
+private const val RAIL_REPORT_INTERVAL_MS = 1_000L
 
 private val autoMixGlowRadius = 4.dp
 private val autoMixGlowOutsets = (autoMixGlowRadius * 2).let {
@@ -146,6 +150,22 @@ internal fun AppleMusicProgressSlider(
                 center - with(density) { thickness.value.toPx() } * scale.value / 2f
             }
         }.filterNotNull().distinctUntilChanged().collect { trackTopListener?.invoke(it) }
+    }
+    // A rail that vibrates means one of its inputs flaps; one throttled line per second names it.
+    LaunchedEffect(Unit) {
+        var updates = 0
+        var reportedAt = android.os.SystemClock.uptimeMillis()
+        snapshotFlow { Triple(displayDuration, rail.positionMs, streamQuality?.format()) }
+            .collect { sample ->
+                updates++
+                val now = android.os.SystemClock.uptimeMillis()
+                if (now - reportedAt < RAIL_REPORT_INTERVAL_MS) return@collect
+                Timber.tag("AppleMusicRail").d(
+                    "rail updates=%d duration=%s position=%s quality=%s", updates, sample.first, sample.second, sample.third,
+                )
+                updates = 0
+                reportedAt = now
+            }
     }
     LaunchedEffect(pendingSeek) {
         if (pendingSeek != null) {
