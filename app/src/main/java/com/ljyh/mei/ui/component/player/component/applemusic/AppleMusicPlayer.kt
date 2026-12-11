@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -123,7 +122,6 @@ import com.ljyh.mei.ui.component.player.component.LyricScreen
 import com.ljyh.mei.ui.component.player.component.rememberLyricsAvailable
 import io.github.zennmn.lyrickt.LyricTypography
 import com.ljyh.mei.ui.component.player.component.PlayerControlsSection
-import com.ljyh.mei.ui.component.player.component.PlayerLyricTools
 import com.ljyh.mei.ui.component.player.component.playerAdditiveLayer
 import com.ljyh.mei.ui.component.player.overlay.PlayerOverlayHandler
 import com.ljyh.mei.ui.component.player.state.PlayerStateContainer
@@ -877,15 +875,6 @@ fun AppleMusicPlayer(
                                     controlsBaselineHeightPx = next
                                 }
                             }) {
-                            // 歌词工具按钮浮在进度条上方，只在歌词页出现，跟随控制区的显隐一起淡入淡出。
-                            if (showLyrics) PlayerLyricTools(
-                                playerConnection = stateContainer.playerConnection,
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .fillMaxWidth()
-                                    .padding(horizontal = AppleMusicDimensions.progressInset)
-                                    .offset(y = -46.dp),
-                            )
                             PlayerControlsSection(
                                 position = { stateContainer.sliderPosition.toLong() },
                                 duration = { stateContainer.duration },

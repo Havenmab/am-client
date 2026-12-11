@@ -56,7 +56,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import com.kyant.shapes.Capsule
@@ -67,7 +66,6 @@ import com.ljyh.mei.ui.component.player.component.rememberLyricsAvailable
 import io.github.zennmn.lyrickt.LyricTypography
 import com.ljyh.mei.ui.component.player.component.PlayerControls
 import com.ljyh.mei.ui.component.player.component.PlayerPageActionButton
-import com.ljyh.mei.ui.component.player.component.PlayerLyricTools
 import com.ljyh.mei.ui.component.player.component.PlayerProgressSection
 import com.ljyh.mei.ui.component.player.overlay.PlayerOverlayHandler
 import com.ljyh.mei.ui.component.player.state.PlayerStateContainer
@@ -150,20 +148,6 @@ fun AppleMusicTabletLayout(
                 .size(width = 58.dp, height = 4.dp)
                 .playerAdditiveBlend()
                 .background(Color.White.copy(alpha = 0.3f), Capsule()),
-        )
-
-        // 平板：两枚歌词工具按钮固定在右上角，唱歌在上、翻译/发音在下；菜单向下弹出。
-        PlayerLyricTools(
-            playerConnection = stateContainer.playerConnection,
-            // 压在下面的内容之上才点得到。
-            modifier = Modifier
-                .zIndex(2f)
-                .align(Alignment.TopEnd)
-                .padding(top = tabletMargin + 12.dp, end = tabletMargin),
-            stackVertically = true,
-            menuOpensDownward = true,
-            growDownward = true,
-            viewportBounds = controlPaneBounds,
         )
 
         Row(
