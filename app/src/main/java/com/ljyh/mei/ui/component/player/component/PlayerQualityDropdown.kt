@@ -6,6 +6,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -190,8 +193,17 @@ fun PlayerQualityDropdown(
             viewportBounds = viewportBounds,
             anchorEnabled = !isMixing,
             anchor = { onClick ->
+                val chipScale = animateFloatAsState(
+                    if (expanded) 0.94f else 1f,
+                    spring(dampingRatio = 0.7f, stiffness = 420f),
+                    label = "quality chip press",
+                )
                 Row(
                     modifier = Modifier
+                        .graphicsLayer {
+                            scaleX = chipScale.value
+                            scaleY = chipScale.value
+                        }
                         .background(backgroundColor, ContinuousRoundedRectangle(cornerRadius))
                         .padding(horizontal = 8.dp, vertical = 2.dp)
                         .clickable(

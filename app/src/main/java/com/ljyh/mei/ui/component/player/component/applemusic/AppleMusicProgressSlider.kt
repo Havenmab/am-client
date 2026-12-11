@@ -25,6 +25,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -151,21 +153,35 @@ internal fun AppleMusicProgressSlider(
             }
         }.filterNotNull().distinctUntilChanged().collect { trackTopListener?.invoke(it) }
     }
-    // A rail that vibrates means one of its inputs flaps; one throttled line per second names it.
+    // A rail that vibrates means an input flaps. One throttled line per second reports how often the
+    // position moved, how often it moved backwards and how wide it swung, which names the cause.
+    var railTopInRoot by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         var updates = 0
+        var backwards = 0
+        var lowest = Long.MAX_VALUE
+        var highest = Long.MIN_VALUE
+        var previous = -1L
         var reportedAt = android.os.SystemClock.uptimeMillis()
-        snapshotFlow { Triple(displayDuration, rail.positionMs, streamQuality?.format()) }
-            .collect { sample ->
-                updates++
-                val now = android.os.SystemClock.uptimeMillis()
-                if (now - reportedAt < RAIL_REPORT_INTERVAL_MS) return@collect
-                Timber.tag("AppleMusicRail").d(
-                    "rail updates=%d duration=%s position=%s quality=%s", updates, sample.first, sample.second, sample.third,
-                )
-                updates = 0
-                reportedAt = now
-            }
+        snapshotFlow { rail.positionMs to railTopInRoot }.collect { (position, top) ->
+            updates++
+            if (previous >= 0L && position < previous) backwards++
+            previous = position
+            lowest = minOf(lowest, position)
+            highest = maxOf(highest, position)
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - reportedAt < RAIL_REPORT_INTERVAL_MS) return@collect
+            Timber.tag("AppleMusicRail").d(
+                "rail updates=%d backwards=%d span=%dms duration=%dms quality=%s top=%.1f",
+                updates, backwards, (highest - lowest).coerceAtLeast(0L), displayDuration, streamQuality?.format(),
+                top,
+            )
+            updates = 0
+            backwards = 0
+            lowest = Long.MAX_VALUE
+            highest = Long.MIN_VALUE
+            reportedAt = now
+        }
     }
     LaunchedEffect(pendingSeek) {
         if (pendingSeek != null) {
@@ -191,7 +207,7 @@ internal fun AppleMusicProgressSlider(
         return true
     }
 
-    Column(modifier) {
+    Column(modifier.onGloballyPositioned { railTopInRoot = it.positionInRoot().y }) {
         Box(
             modifier = Modifier.fillMaxWidth().height(20.dp)
                 .semantics {
