@@ -327,7 +327,7 @@ private fun PlayerKaraokeButton(
                                     currentOnValueChange(bounded)
                                 } else if (displacement.getDistance() <= viewConfiguration.touchSlop) {
                                     change.consume()
-                                    val held = change.uptimeMillis - down.uptimeMillis >= tapTimeout
+                                    val held = wasExpanded && change.uptimeMillis - down.uptimeMillis >= tapTimeout
                                     if (!held) currentOnValueChange(if (wasExpanded) 1f else currentResumeLevel)
                                 }
                                 break
