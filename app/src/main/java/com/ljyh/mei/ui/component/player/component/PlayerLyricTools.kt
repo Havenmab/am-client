@@ -24,6 +24,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -38,8 +47,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -52,8 +59,6 @@ import com.ljyh.mei.constants.LyricTranslationEnabledKey
 import com.ljyh.mei.playback.PlayerConnection
 import com.ljyh.mei.utils.rememberPreference
 import io.github.neoruaa.glasmio.icons.SfIcon
-import io.github.neoruaa.glasmio.ui.GlasmioMenu
-import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
 import io.github.zennmn.lyrickt.LyricSong
 
 /** 歌词里是否有可用翻译：任一行（含背景声部）带翻译文本即算。 */
@@ -75,7 +80,10 @@ internal const val KaraokeMinValue = 0.05f
 
 /**
  * 显示翻译/发音的圆形按钮。两项都不可用时调用方不放置它；一项不可用时该项在菜单里变灰。
- * 有任意一项开启时按钮底色由近乎透明变为填充、图标反相；菜单从按钮右侧展开，不会盖住按钮本身。
+ * 有任意一项开启时按钮底色由近乎透明变为填充、图标反相。
+ *
+ * 菜单由这里自己定位：库的锚定弹窗只能把面板贴在锚点上下边缘，要么盖住按钮，要么跑到屏幕另一头；
+ * 它的全屏形变弹窗又会接管整屏触摸。这里用一个盖在按钮正上方的小 Popup，位置与按钮一一对应。
  */
 @Composable
 internal fun PlayerLyricAnnotationButton(
@@ -91,72 +99,143 @@ internal fun PlayerLyricAnnotationButton(
 ) {
     if (!translationAvailable && !romanizationAvailable) return
     var expanded by remember { mutableStateOf(false) }
-    var anchorBounds by remember { mutableStateOf(Rect.Zero) }
-    val gapPx = with(LocalDensity.current) { MenuGap.toPx() }
     val active = (translationEnabled && translationAvailable) || (romanizationEnabled && romanizationAvailable)
-    GlasmioMenu(
-        expanded = expanded,
-        onExpandedChange = { expanded = it },
-        itemCount = 2,
-        fullScreen = false,
-        morphFromAnchor = false,
-        centerHorizontally = false,
-        alignToAnchorStart = true,
-        expandFromAnchor = Alignment.Start,
-        forceBelowAnchor = menuOpensDownward,
-        // 锚点放到按钮右侧，菜单就从右边展开，按钮本身仍然可见。
-        externalAnchorBounds = anchorBounds
-            .takeIf { it.width > 0f }
-            ?.let { Rect(it.right + gapPx, it.top, it.right + gapPx, it.bottom) },
-        viewportBounds = viewportBounds,
-        anchor = { openMenu ->
-            Box(
-                modifier = modifier
-                    .size(LyricToolButtonSize)
-                    .onGloballyPositioned { anchorBounds = it.boundsInWindow() }
-                    .clip(CircleShape)
-                    .background(if (active) Color.White else Color.White.copy(alpha = 0.12f))
-                    .clickable(
-                        interactionSource = null,
-                        indication = null,
-                        role = androidx.compose.ui.semantics.Role.Button,
-                        onClick = openMenu,
+    Box(modifier = modifier.size(LyricToolButtonSize)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .background(if (active) Color.White else Color.White.copy(alpha = 0.12f))
+                .clickable(
+                    interactionSource = null,
+                    indication = null,
+                    role = androidx.compose.ui.semantics.Role.Button,
+                    onClick = { expanded = !expanded },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            SfIcon(
+                systemName = if (active) "character.bubble.fill" else "character.bubble",
+                contentDescription = stringResource(R.string.player_lyrics_annotations),
+                tint = if (active) Color.Black else Color.White,
+                size = ToolIconSize,
+            )
+        }
+        if (expanded) {
+            LyricAnnotationMenuPopup(
+                opensDownward = menuOpensDownward,
+                viewportBounds = viewportBounds,
+                onDismiss = { expanded = false },
+                entries = listOf(
+                    LyricAnnotationMenuEntry(
+                        label = stringResource(
+                            if (romanizationEnabled) R.string.player_hide_pronunciation else R.string.player_show_pronunciation,
+                        ),
+                        systemName = "character.bubble",
+                        enabled = romanizationAvailable,
+                        onClick = { onRomanizationChange(!romanizationEnabled) },
                     ),
-                contentAlignment = Alignment.Center,
-            ) {
-                SfIcon(
-                    systemName = if (active) "character.bubble.fill" else "character.bubble",
-                    contentDescription = stringResource(R.string.player_lyrics_annotations),
-                    tint = if (active) Color.Black else Color.White,
-                    size = ToolIconSize,
-                )
+                    LyricAnnotationMenuEntry(
+                        label = stringResource(
+                            if (translationEnabled) R.string.player_hide_translation else R.string.player_show_translation,
+                        ),
+                        systemName = "character.bubble.fill",
+                        enabled = translationAvailable,
+                        onClick = { onTranslationChange(!translationEnabled) },
+                    ),
+                ),
+            )
+        }
+    }
+}
+
+private class LyricAnnotationMenuEntry(
+    val label: String,
+    val systemName: String,
+    val enabled: Boolean,
+    val onClick: () -> Unit,
+)
+
+/** 在按钮正上方（或平板的正下方）展开的小面板，不覆盖按钮本身。 */
+@Composable
+private fun LyricAnnotationMenuPopup(
+    opensDownward: Boolean,
+    viewportBounds: Rect?,
+    onDismiss: () -> Unit,
+    entries: List<LyricAnnotationMenuEntry>,
+) {
+    val density = LocalDensity.current
+    val gapPx = with(density) { MenuGap.toPx() }
+    val provider = remember(opensDownward, gapPx, viewportBounds) {
+        object : androidx.compose.ui.window.PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: androidx.compose.ui.unit.IntRect,
+                windowSize: androidx.compose.ui.unit.IntSize,
+                layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+                popupContentSize: androidx.compose.ui.unit.IntSize,
+            ): androidx.compose.ui.unit.IntOffset {
+                val left = anchorBounds.left
+                    .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
+                val top = if (opensDownward) {
+                    anchorBounds.bottom + gapPx.toInt()
+                } else {
+                    anchorBounds.top - popupContentSize.height - gapPx.toInt()
+                }.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0))
+                return androidx.compose.ui.unit.IntOffset(left, top)
             }
-        },
-    ) { childBackdrop, close ->
-        GlasmioMenuItem(
-            title = stringResource(
-                if (romanizationEnabled) R.string.player_hide_pronunciation else R.string.player_show_pronunciation,
-            ),
-            onClick = {
-                onRomanizationChange(!romanizationEnabled)
-                close()
-            },
-            systemName = "character.bubble",
-            enabled = romanizationAvailable,
-            backdrop = childBackdrop,
-        )
-        GlasmioMenuItem(
-            title = stringResource(
-                if (translationEnabled) R.string.player_hide_translation else R.string.player_show_translation,
-            ),
-            onClick = {
-                onTranslationChange(!translationEnabled)
-                close()
-            },
-            systemName = "character.bubble.fill",
-            enabled = translationAvailable,
-            backdrop = childBackdrop,
-        )
+        }
+    }
+    androidx.compose.ui.window.Popup(
+        popupPositionProvider = provider,
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.PopupProperties(
+            focusable = true,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+            clippingEnabled = false,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .clip(ContinuousRoundedRectangle(20.dp))
+                .background(Color(0xF21C1C1F))
+                .padding(vertical = 6.dp, horizontal = 4.dp),
+        ) {
+            entries.forEach { entry ->
+                Row(
+                    modifier = Modifier
+                        .then(
+                            if (entry.enabled) {
+                                Modifier.clickable(
+                                    interactionSource = null,
+                                    indication = null,
+                                    role = androidx.compose.ui.semantics.Role.Button,
+                                ) {
+                                    entry.onClick()
+                                    onDismiss()
+                                }
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    SfIcon(
+                        systemName = entry.systemName,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = if (entry.enabled) 0.95f else 0.35f),
+                        size = 18.dp,
+                    )
+                    Text(
+                        text = entry.label,
+                        color = Color.White.copy(alpha = if (entry.enabled) 0.95f else 0.35f),
+                        fontSize = 16.sp,
+                    )
+                }
+            }
+        }
     }
 }
 
