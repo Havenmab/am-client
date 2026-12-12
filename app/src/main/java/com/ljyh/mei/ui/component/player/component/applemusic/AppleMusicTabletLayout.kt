@@ -71,6 +71,8 @@ import io.github.zennmn.lyrickt.LyricTypography
 import com.ljyh.mei.ui.component.player.component.PlayerControls
 import com.ljyh.mei.ui.component.player.component.PlayerPageActionButton
 import com.ljyh.mei.ui.component.player.component.PlayerProgressSection
+import com.ljyh.mei.sing.KaraokeEnabledKey
+import com.ljyh.mei.sing.KaraokeLevelKey
 import com.ljyh.mei.ui.component.player.component.PlayerLyricTools
 import com.ljyh.mei.ui.component.player.overlay.PlayerOverlayHandler
 import com.ljyh.mei.ui.component.player.state.PlayerStateContainer
@@ -385,6 +387,14 @@ fun AppleMusicTabletLayout(
                     )
                 }
                 if (lyricsAvailable && showDetail && !isShowingPlaylist) {
+                    // 唱歌按钮就是开关与档位：写进偏好，音频处理器按快照生效。
+                    val karaokeEnabledPreference = rememberPreference(KaraokeEnabledKey, false)
+                    val karaokeLevelPreference = rememberPreference(KaraokeLevelKey, 1f)
+                    LaunchedEffect(stateContainer.karaokeLevel) {
+                        val level = stateContainer.karaokeLevel
+                        karaokeLevelPreference.value = level
+                        karaokeEnabledPreference.value = level < 1f
+                    }
                     PlayerLyricTools(
                         playerConnection = stateContainer.playerConnection,
                         karaokeLevel = stateContainer.karaokeLevel,

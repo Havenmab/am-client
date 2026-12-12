@@ -124,6 +124,9 @@ import io.github.zennmn.lyrickt.LyricTypography
 import com.ljyh.mei.ui.component.player.component.LYRIC_TOOL_BUTTON_SIZE
 import com.ljyh.mei.ui.component.player.component.KARAOKE_DRAG_WIDTH
 import com.ljyh.mei.ui.component.player.component.PlayerControlsSection
+import com.ljyh.mei.sing.KaraokeEnabledKey
+import com.ljyh.mei.sing.KaraokeLevelKey
+import com.ljyh.mei.utils.rememberPreference
 import com.ljyh.mei.ui.component.player.component.PlayerLyricTools
 import com.ljyh.mei.ui.component.player.component.playerAdditiveLayer
 import com.ljyh.mei.ui.component.player.overlay.PlayerOverlayHandler
@@ -876,6 +879,14 @@ fun AppleMusicPlayer(
                         }
                         Column(Modifier.playerContentFade(controlsAlpha)) {
                             if (showLyrics) {
+                                // 唱歌按钮就是开关与档位：写进偏好，音频处理器按快照生效。
+                                val karaokeEnabledPreference = rememberPreference(KaraokeEnabledKey, false)
+                                val karaokeLevelPreference = rememberPreference(KaraokeLevelKey, 1f)
+                                LaunchedEffect(stateContainer.karaokeLevel) {
+                                    val level = stateContainer.karaokeLevel
+                                    karaokeLevelPreference.value = level
+                                    karaokeEnabledPreference.value = level < 1f
+                                }
                                 PlayerLyricTools(
                                     playerConnection = stateContainer.playerConnection,
                                     karaokeLevel = stateContainer.karaokeLevel,

@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 /** 唱歌开关（默认关闭）。 */
 internal val KaraokeEnabledKey = booleanPreferencesKey("karaoke.enabled")
 
-/** 人声衰减档位 0…1：1 表示人声全消、只留伴奏。 */
+/** 人声保留比例 0…1：1 = 原声，0 = 只剩伴奏（由播放器的唱歌按钮写入）。 */
 internal val KaraokeLevelKey = floatPreferencesKey("karaoke.level")
 
 /** 模型文件名：放在应用私有目录 karaoke/ 下，由用户自行导入。 */

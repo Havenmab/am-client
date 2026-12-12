@@ -1341,11 +1341,6 @@
     <string name="player_hide_translation">隐藏翻译</string>
     <string name="player_karaoke">唱歌</string>
     <string name="settings_karaoke">唱歌（人声分离）</string>
-    <string name="karaoke_group_playback">播放</string>
-    <string name="karaoke_enable">启用</string>
-    <string name="karaoke_enable_detail">播放时削弱人声，需要先导入分离模型。</string>
-    <string name="karaoke_level">人声衰减</string>
-    <string name="karaoke_level_value">削弱 %1$d%% 的人声</string>
     <string name="karaoke_group_model">模型</string>
     <string name="karaoke_model_status">已导入：%1$s MB</string>
     <string name="karaoke_model_hint">选择 Band-SCNet 的 ONNX 文件，会复制到应用私有目录，不会上传。</string>
@@ -1354,5 +1349,4 @@
     <string name="karaoke_import_done">模型已导入</string>
     <string name="karaoke_import_failed">模型导入失败</string>
     <string name="karaoke_import_too_small">文件太小，不像模型文件</string>
-    <string name="karaoke_note">模型不随应用分发，也不由本应用再分发；你导入的模型由你自行负责其来源与许可。</string>
 </resources>

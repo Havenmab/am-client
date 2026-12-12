@@ -8,7 +8,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import timber.log.Timber
 
-/** 唱歌（人声分离）的设置快照；只读，热路径每次比较不分配。 */
+/** 唱歌（人声分离）的设置快照。level 是"人声保留比例"：1 = 原声，0 = 只剩伴奏。 */
 internal data class KaraokeSettings(
     val enabled: Boolean = false,
     val level: Float = DEFAULT_LEVEL,
@@ -116,8 +116,9 @@ internal class KaraokeVocalProcessor(
         engine.analyze(block, spectralIn)
         stem.process(spectralIn, spectralOut)
         engine.synthesize(spectralOut, vocals, accompaniment)
-        // 人声按档位线性衰减、伴奏保持：两者相加约等于原声，能量不忽大忽小。
-        val vocalGain = 1f - level
+        // level 是"人声保留比例"：1 = 原声，0 = 只剩伴奏。人声按它线性缩放、伴奏保持，
+        // 两者相加在 1 附近，能量不会忽大忽小。
+        val vocalGain = level
         for (index in block.indices) {
             block[index] = accompaniment[index] + vocals[index] * vocalGain
         }
