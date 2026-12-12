@@ -72,7 +72,12 @@ internal class KaraokeSettingsState(
 internal object KaraokeRuntimeState {
     private val current = AtomicReference(KaraokeSettings())
 
-    /** 开关跳变回调：参数是新的 enabled。播放端在这里做一次位置不变的 seek 来冲掉缓冲。 */
+    private val mutableEnabled = MutableStateFlow(false)
+
+    /** 供界面观察的开关状态（拖动强度的逐帧更新不会触发重组，只有开关跳变才发）。 */
+    val enabled: StateFlow<Boolean> = mutableEnabled.asStateFlow()
+
+    /** 开关跳变回调：参数是新的 enabled。播放端在这里做一次输出重建来冲掉缓冲。 */
     @Volatile
     var onEnabledTransition: ((Boolean) -> Unit)? = null
 
@@ -98,6 +103,8 @@ internal object KaraokeRuntimeState {
 
     private fun apply(settings: KaraokeSettings) {
         val previous = current.getAndSet(settings)
+        // StateFlow 只在值真正变化时发：拖动强度时不会反复通知界面。
+        mutableEnabled.value = settings.enabled
         if (previous.enabled != settings.enabled) {
             onEnabledTransition?.invoke(settings.enabled)
         }
