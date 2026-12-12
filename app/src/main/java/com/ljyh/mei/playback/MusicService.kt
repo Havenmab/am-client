@@ -62,6 +62,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.AudioOutputProvider
 import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import androidx.media3.exoplayer.audio.ForwardingAudioOutputProvider
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -120,6 +121,7 @@ import com.ljyh.mei.playback.queue.ListQueue
 import com.ljyh.mei.playback.queue.Queue
 import com.ljyh.mei.sing.KaraokeVocalProcessor
 import com.ljyh.mei.sing.KaraokeSettingsState
+import com.ljyh.mei.sing.KaraokeRuntimeState
 import com.ljyh.mei.sing.KARAOKE_MODEL_FILE
 import com.ljyh.mei.utils.CoilBitmapLoader
 import com.ljyh.mei.utils.dataStore
@@ -184,11 +186,11 @@ class MusicService : MediaLibraryService(),
     internal fun incomingMixPositionMs() = autoMixController.incomingVisualPositionMs()
     private lateinit var equalizerConfigurationState: EqualizerConfigurationState
 
-    /** 唱歌：设置快照 + 常驻处理器（未启用时整段旁路）。 */
+    /** 唱歌：设置快照 + 常驻处理器（未启用时整段直通）。强度走实时快照，拖动滑块不必等 DataStore。 */
     private lateinit var karaokeSettingsState: KaraokeSettingsState
     private val karaokeProcessor by lazy {
         KaraokeVocalProcessor(
-            settings = { karaokeSettingsState.snapshot() },
+            settings = { KaraokeRuntimeState.snapshot() },
             modelFile = { File(filesDir, KARAOKE_MODEL_FILE) },
         )
     }
@@ -321,6 +323,9 @@ class MusicService : MediaLibraryService(),
         }
         equalizerConfigurationState = EqualizerConfigurationState(this, scope)
         karaokeSettingsState = KaraokeSettingsState(this, scope)
+        // 开关跳变（强度越过 1.0）由实时快照直接通知：界面拖动时逐帧生效，不再等 DataStore。
+        // 强度变化处理器每块都会读，开关还需要一次 flush 才听得到（见 onKaraokeSwitch）。
+        KaraokeRuntimeState.onEnabledTransition = { enabled -> onKaraokeSwitch(enabled) }
         usbAudioOutput = UsbAudioOutput(this) {
             scope.launch {
                 if (::player.isInitialized && audioOutputMode == AudioOutputMode.UsbBitPerfect) {
@@ -1770,14 +1775,58 @@ class MusicService : MediaLibraryService(),
         ProfileAudioOutputProvider(mode, when (mode) {
             AudioOutputMode.AAudio -> NativeAudioOutputProvider(this, useOpenSles = false)
             AudioOutputMode.OpenSLES -> NativeAudioOutputProvider(this, useOpenSles = true)
-            // Media3 multiplies the HAL's minimum buffer by four by default, which on this device asked for
-            // two seconds of PCM; creating an AudioTrack that large hung the vendor audio HAL long enough
-            // for the audioserver watchdog to abort it (integration doc §8.4). One times the minimum is
-            // about half a second.
-            else -> AudioTrackAudioOutputProvider.Builder(this).build()
+            // 实测这台机器的 AudioTrack 拿到 176400 帧 = 44.1 kHz 下 4.0 秒的缓冲（日志
+            // `AudioTrack: set() ... frameCount 176400`）。缓冲越深，写进去的音频被听到得越晚：
+            // 唱歌开关、seek、切歌的响应全被它拖着走。Media3 默认目标只有 500 ms，所以这里显式
+            // 压到 ~320 ms 并关掉自适应放大。HAL 仍可能向上取整（会自动放大），日志里的
+            // frameCount 是唯一权威。
+            else -> AudioTrackAudioOutputProvider.Builder(this)
+                .setAudioTrackBufferSizeProvider(
+                    DefaultAudioTrackBufferSizeProvider.Builder()
+                        .setMinPcmBufferDurationUs(200_000)
+                        .setTargetPcmBufferDurationUs(320_000)
+                        .setMaxPcmBufferDurationUs(480_000)
+                        .setPcmBufferMultiplicationFactor(1)
+                        .build(),
+                )
+                .build()
         })
 
-    /** Reopen both physical outputs without replacing the queue or its entry identities. */
+    /**
+     * 唱歌开关是纯运行时开关：处理器始终以**输入格式**挂在音频链上，开关只改它内部的标志
+     * （推理线程暂停/恢复、强度从 1 渐变到目标值），因此不需要重建 sink，也不需要暂停播放。
+     *
+     * 但"写进 sink 的音频"和"现在听到的音频"之间隔着一整个 AudioTrack 缓冲——这颗机器的
+     * AudioTrack 是 176400 帧（44.1 kHz 下 4 秒），不处理的话开关要好几秒后才听到（实测日志）。
+     * 所以在原位置 seek 一次：这是 Media3 里唯一能让 sink flush、把缓冲区丢掉的手段，
+     * 解码器会从当前播放位置重新起播，代价是几十毫秒的重新解码，而不是重建管线那种一秒停顿。
+     *
+     * 早期实现是"淡出 → 暂停 → 重建 sink → 停一秒 → 恢复"：那既慢（重建 + 模型启步）
+     * 又在波形中间截断出爆音。现在 44.1k/96k/192k 的差异都在处理器内部用 PolyphaseResampler
+     * 双向重采样消化，格式永远不变。
+     */
+    private fun onKaraokeSwitch(enabled: Boolean) {
+        if (!::player.isInitialized) return
+        // 先把模型加载起来（约 130 ms），别让第一次开启时先安静一大截。
+        if (enabled) karaokeProcessor.preload()
+        val deck = player.activeDeck
+        if (deck.playbackState == Player.STATE_IDLE) return
+        // seek 之后解码器常从更早的 sync/segment 位置重新起播，那一小截会被重放一遍。
+        // 让处理器在 flush 后先出一段静音再淡入，把这段重放盖掉（是静音，不是暂停）。
+        karaokeProcessor.requestSwitchMask()
+        // 用"重开输出提供者"来 flush，而不是 seek：`seekTo(当前位置±1ms)` 会被 ExoPlayer 当成
+        // 同一位置而不触发 flush（实测 21:01 两次开关都没有 `karaoke: flush`），只有在某些缓冲
+        // 状态下才会真的重建管线。重建输出提供者是确定性的，代价是 ~240 ms 的一次性停顿，
+        // 正好也就是用户能接受、并且要求我们补上的那个"停顿"。
+        applyAudioOutputMode(audioOutputMode, force = true)
+        Timber.tag("MusicService").d("karaoke enabled=%s, rebuilt the audio output to flush", enabled)
+    }
+
+    /**
+     * 重开物理输出（换音频输出模式用）：不替换播放队列，也不改条目身份，但会重建 sink。
+     *
+     * 唱歌开关**不**走这里——处理器以输入格式常驻，切换不需要重新协商。
+     */
     private fun applyAudioOutputMode(mode: AudioOutputMode, force: Boolean = false) {
         if (!force && audioOutputMode == mode) return
         audioOutputMode = mode

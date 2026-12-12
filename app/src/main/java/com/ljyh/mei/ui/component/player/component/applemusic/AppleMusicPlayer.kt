@@ -892,6 +892,7 @@ fun AppleMusicPlayer(
                                     karaokeLevel = stateContainer.karaokeLevel,
                                     karaokeResumeLevel = stateContainer.karaokeResumeLevel,
                                     onKaraokeLevelChange = stateContainer::updateKaraokeLevel,
+                                    onKaraokeLevelPreview = stateContainer::previewKaraokeLevel,
                                     // Measure the playback controls first so the tools can grow into the lyrics.
                                     modifier = Modifier.weight(1f, fill = false).fillMaxWidth()
                                         .padding(

@@ -227,6 +227,7 @@ private fun PlayerKaraokeButton(
     level: Float,
     resumeLevel: Float,
     onValueChange: (Float) -> Unit,
+    onLevelPreview: (Float) -> Unit,
     onPressedChanged: (Boolean) -> Unit,
     growDownward: Boolean,
 ) {
@@ -276,6 +277,7 @@ private fun PlayerKaraokeButton(
     val currentLevel by rememberUpdatedState(level)
     val currentResumeLevel by rememberUpdatedState(resumeLevel)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
+    val currentOnLevelPreview by rememberUpdatedState(onLevelPreview)
     val currentOnPressedChanged by rememberUpdatedState(onPressedChanged)
     val label = stringResource(R.string.player_karaoke)
     val fraction = expansion.coerceIn(0f, 1f)
@@ -352,6 +354,8 @@ private fun PlayerKaraokeButton(
                             }
                             change.consume()
                             dragLevel = bounded
+                            // 拖动过程中就把强度推给音频线程：松手才生效会明显"跟手"不良。
+                            currentOnLevelPreview(bounded)
                             val excess = (next - bounded) * sliderTravel
                             stretch = (excess / stretchDistance).coerceIn(-1f, 1f)
                         }
@@ -448,6 +452,7 @@ internal fun PlayerLyricTools(
     modifier: Modifier = Modifier,
     vertical: Boolean = false,
     onInteractionChanged: (Boolean) -> Unit = {},
+    onKaraokeLevelPreview: (Float) -> Unit = {},
 ) {
     val lyricState by playerConnection.service.lyricManager.state.collectAsStateWithLifecycle()
     val song = lyricState.song
@@ -480,6 +485,7 @@ internal fun PlayerLyricTools(
             level = karaokeLevel,
             resumeLevel = karaokeResumeLevel,
             onValueChange = onKaraokeLevelChange,
+            onLevelPreview = onKaraokeLevelPreview,
             onPressedChanged = { karaokePressed = it },
             growDownward = vertical,
         )

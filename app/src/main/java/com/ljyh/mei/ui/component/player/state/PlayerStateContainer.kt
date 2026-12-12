@@ -27,6 +27,7 @@ import com.ljyh.mei.data.model.room.Playlist
 import com.ljyh.mei.data.network.Resource
 import com.ljyh.mei.playback.PlayerConnection
 import com.ljyh.mei.playback.nextPlaybackMediaItemIndex
+import com.ljyh.mei.sing.KaraokeRuntimeState
 import com.ljyh.mei.ui.component.player.PlayerViewModel
 import com.ljyh.mei.ui.component.utils.LifecycleStartedEffect
 import com.ljyh.mei.utils.rememberPreference
@@ -111,6 +112,15 @@ class PlayerStateContainer internal constructor(
             karaokeResumePreference.value = level
         }
         karaokeLevel = level
+    }
+
+    /**
+     * 拖动中的强度预览：直接把新强度推给音频线程，**不落盘、不重建**。
+     *
+     * 松手才走 [updateKaraokeLevel] 去写偏好；拖动过程只求"手上动，耳朵跟着动"。
+     */
+    internal fun previewKaraokeLevel(level: Float) {
+        KaraokeRuntimeState.previewLevel(level)
     }
 
     internal fun refreshProgress() {

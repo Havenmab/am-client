@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -400,6 +401,7 @@ fun AppleMusicTabletLayout(
                         karaokeLevel = stateContainer.karaokeLevel,
                         karaokeResumeLevel = stateContainer.karaokeResumeLevel,
                         onKaraokeLevelChange = stateContainer::updateKaraokeLevel,
+                        onKaraokeLevelPreview = stateContainer::previewKaraokeLevel,
                         modifier = Modifier
                             .zIndex(2f)
                             .align(Alignment.TopEnd)
