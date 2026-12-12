@@ -118,6 +118,9 @@ import com.ljyh.mei.playback.CacheManager.findFullyCachedPlaybackKey
 import com.ljyh.mei.playback.CacheManager.removePlaybackEntries
 import com.ljyh.mei.playback.queue.ListQueue
 import com.ljyh.mei.playback.queue.Queue
+import com.ljyh.mei.sing.KaraokeVocalProcessor
+import com.ljyh.mei.sing.KaraokeSettingsState
+import com.ljyh.mei.sing.KARAOKE_MODEL_FILE
 import com.ljyh.mei.utils.CoilBitmapLoader
 import com.ljyh.mei.utils.dataStore
 import com.ljyh.mei.utils.get
@@ -125,6 +128,7 @@ import com.ljyh.mei.utils.toEnum
 import com.ljyh.mei.widget.MusicWidgets
 import com.ljyh.mei.widget.WidgetLyrics
 import dagger.hilt.android.AndroidEntryPoint
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -179,6 +183,15 @@ class MusicService : MediaLibraryService(),
     internal val autoMixTracks get() = autoMixController.mixTracks
     internal fun incomingMixPositionMs() = autoMixController.incomingVisualPositionMs()
     private lateinit var equalizerConfigurationState: EqualizerConfigurationState
+
+    /** 唱歌：设置快照 + 常驻处理器（未启用时整段旁路）。 */
+    private lateinit var karaokeSettingsState: KaraokeSettingsState
+    private val karaokeProcessor by lazy {
+        KaraokeVocalProcessor(
+            settings = { karaokeSettingsState.snapshot() },
+            modelFile = { File(filesDir, KARAOKE_MODEL_FILE) },
+        )
+    }
     private lateinit var usbAudioOutput: UsbAudioOutput
     val audioOutputStatus get() = usbAudioOutput.status
     private var audioOutputMode = AudioOutputMode.AudioTrack
@@ -307,6 +320,7 @@ class MusicService : MediaLibraryService(),
             }
         }
         equalizerConfigurationState = EqualizerConfigurationState(this, scope)
+        karaokeSettingsState = KaraokeSettingsState(this, scope)
         usbAudioOutput = UsbAudioOutput(this) {
             scope.launch {
                 if (::player.isInitialized && audioOutputMode == AudioOutputMode.UsbBitPerfect) {
@@ -1569,6 +1583,7 @@ class MusicService : MediaLibraryService(),
         autoMixController.release()
         if (::audioPlayer.isInitialized) audioPlayer.release()
         equalizerConfigurationState.release()
+        karaokeSettingsState.release()
 
         closeAudioEffectSession()
         player.release()
@@ -1849,7 +1864,7 @@ class MusicService : MediaLibraryService(),
                     .setAudioProcessorChain(
                         DefaultAudioSink.DefaultAudioProcessorChain(
                             if (mode == AudioOutputMode.UsbBitPerfect) emptyArray()
-                            else arrayOf(TenBandEqualizerProcessor(equalizerConfigurationState)),
+                            else arrayOf(TenBandEqualizerProcessor(equalizerConfigurationState), karaokeProcessor),
                             SilenceSkippingAudioProcessor(2_000_000, 0.01f, 2_000_000, 0, 256),
                             SonicAudioProcessor(),
                         ),
