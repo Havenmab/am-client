@@ -21,7 +21,8 @@ internal data class KaraokeSettings(
 /**
  * 实时人声分离处理器：把 Band-SCNet 接进 Media3 的音频处理链。
  *
- * 只有「启用 + 模型可加载 + 输入是立体声 16bit/float」时才工作，其余情况 [isActive] 为 false，
+ * 只有「启用 + 模型可加载 + 输入是立体声 16bit/float」时才工作；否则 onConfigure 返回
+ * AudioFormat.NOT_SET，Media3 会把这个处理器当成不存在的节点整段旁路。
  * 由 DefaultAudioSink 整段旁路——处理器链里常驻一格不应该改变任何现有播放行为。
  *
  * 模型固定 48 kHz，其它采样率在这里线性重采样；每块 4096 帧，模型推理完成后进 FIFO，
@@ -32,7 +33,6 @@ internal class KaraokeVocalProcessor(
     private val settings: () -> KaraokeSettings,
     private val modelFile: () -> File,
 ) : BaseAudioProcessor() {
-    private var processing = false
     private var inputRate = BandscnetDsp.SAMPLE_RATE
     private var outputRate = BandscnetDsp.SAMPLE_RATE
     private var encoder = 0
@@ -60,18 +60,13 @@ internal class KaraokeVocalProcessor(
         val supported = inputAudioFormat.channelCount == CHANNELS &&
             (inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT || inputAudioFormat.encoding == C.ENCODING_PCM_16BIT)
         if (!state.enabled || !supported || !file.isFile) {
-            processing = false
-            return inputAudioFormat
+            return AudioProcessor.AudioFormat.NOT_SET
         }
-        val engine = ensureEngine(file) ?: run {
-            processing = false
-            return inputAudioFormat
-        }
+        val engine = ensureEngine(file) ?: return AudioProcessor.AudioFormat.NOT_SET
         level = state.level.coerceIn(0f, 1f)
         encoder = inputAudioFormat.encoding
         inputRate = inputAudioFormat.sampleRate
         outputRate = BandscnetDsp.SAMPLE_RATE
-        processing = true
         engine.reset()
         model?.reset()
         resetStreamState()
@@ -79,10 +74,7 @@ internal class KaraokeVocalProcessor(
         return AudioProcessor.AudioFormat(outputRate, inputAudioFormat.channelCount, inputAudioFormat.encoding)
     }
 
-    override fun isActive(): Boolean = processing
-
     override fun queueInput(inputBuffer: ByteBuffer) {
-        if (!processing) return
         val engine = dsp ?: return
         val stem = model ?: return
         val bytesPerFrame = CHANNELS * bytesPerSample(encoder)
@@ -108,13 +100,14 @@ internal class KaraokeVocalProcessor(
     }
 
     override fun onFlush() {
+        failed = false
         dsp?.reset()
         model?.reset()
         resetStreamState()
     }
 
     override fun onReset() {
-        processing = false
+        failed = false
         releaseEngine()
         resetStreamState()
     }

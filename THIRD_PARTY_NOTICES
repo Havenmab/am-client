@@ -151,3 +151,14 @@ https://www.apache.org/licenses/LICENSE-2.0
 
 JUnit is licensed under the Eclipse Public License 1.0:
 https://www.eclipse.org/legal/epl-v10.html
+
+---
+
+Band-SCNet streaming STFT front/back end (app/src/main/cpp/sing/bandscnet_dsp.*)
+Ported from sing-for-android, Copyright (c) 22cms, GPL-3.0.
+This project is distributed under AGPL-3.0-only; see https://github.com/22cms/sing-for-android
+
+---
+
+kissfft (app/src/main/cpp/sing/kissfft/)
+Copyright (c) 2003-2010 Mark Borgerding, BSD-3-Clause.
