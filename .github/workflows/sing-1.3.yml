@@ -2,6 +2,8 @@ name: Build sing-for-android 1.3
 
 on:
   workflow_dispatch:
+  push:
+    branches: [build/sing-1.3]
 
 permissions:
   contents: read
