@@ -162,6 +162,11 @@ fun PlaySetting(
                     enabled = !usbBitPerfect,
                     onClick = { Screen.EqualizerSettings.navigate(navController) },
                 )
+                GlasmioListRow(
+                    title = stringResource(R.string.settings_karaoke),
+                    systemName = "music.mic",
+                    onClick = { Screen.KaraokeSettings.navigate(navController) },
+                )
                 ToggleRow(stringResource(R.string.loop_playback), "arrow.trianglehead.2.clockwise.rotate.90", loopPlayback, onLoopPlaybackChange)
                 ToggleRow(
                     stringResource(R.string.allow_concurrent_playback), "waveform",

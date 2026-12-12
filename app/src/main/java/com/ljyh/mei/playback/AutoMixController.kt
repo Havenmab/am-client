@@ -126,6 +126,12 @@ class AutoMixController internal constructor(
         activeTransition?.incomingDeck?.currentPosition ?: player.activeDeck.currentPosition
 
     private var configuration = AutoMixRuntimeConfiguration()
+
+    /**
+     * 唱歌（人声分离）是否正在启用。启用期间自动混音整条链路停摆：
+     * 预取待机 deck、智能分析、监视循环都不再跑，已经在进行的过渡会被取消。
+     */
+    @Volatile private var karaokeActive = false
     private var preparedMediaId: String? = null
     private var preparedTargetIndex = C.INDEX_UNSET
     private var preparedIncomingStartMs = 0L
@@ -169,27 +175,49 @@ class AutoMixController internal constructor(
                     smartPlan = null
                     smartPlanResolved = false
                 }
-                monitorJob?.cancel()
-                monitorJob = null
-                if (!configuration.enabled) {
-                    resetRetryState()
-                    cancelTransition(prepareAfterCancel = false)
-                } else if (configuration != previous) {
-                    if (isTransitioning) {
-                        cancelTransition(prepareAfterCancel = true)
-                    } else {
-                        prepareNext(force = true)
-                    }
-                } else {
-                    prepareNext()
-                }
-                if (configuration.enabled) {
-                    monitorJob = scope.launch {
-                        while (isActive) {
-                            monitorPosition()
-                            delay(autoMixMonitorInterval(player.duration - player.currentPosition, player.isPlaying, isTransitioning))
-                        }
-                    }
+                applyEffectiveState(previous)
+            }
+        }
+    }
+
+    /**
+     * 唱歌（人声分离）启用期间禁用自动混音；关掉唱歌后自动恢复（不改用户的自动混音设置）。
+     *
+     * 交叉淡入淡出要同时驱动两路音频，而人声分离是一条线性处理器链 + 一个推理线程：两首歌叠在
+     * 一起会让模型争 CPU 掉帧，切换那一刻的 flush/静音遮掩也会直接破坏淡入淡出的包络。
+     * 所以唱歌期间只做单曲播放。
+     */
+    internal fun setKaraokeActive(active: Boolean) {
+        if (karaokeActive == active) return
+        karaokeActive = active
+        Timber.tag("AutoMix").d("karaoke active=%s, auto mix %s", active, if (active) "suspended" else "resumed")
+        applyEffectiveState(previous = configuration)
+    }
+
+    /** 用户开关 + 非 USB 独占 + 当前没有在唱歌，才是真的启用。 */
+    private val effectiveEnabled: Boolean get() = configuration.enabled && !karaokeActive
+
+    /** 按"当前是否真的启用"重新安排预取、智能分析与监视循环。 */
+    private fun applyEffectiveState(previous: AutoMixRuntimeConfiguration) {
+        monitorJob?.cancel()
+        monitorJob = null
+        if (!effectiveEnabled) {
+            resetRetryState()
+            cancelTransition(prepareAfterCancel = false)
+        } else if (configuration != previous) {
+            if (isTransitioning) {
+                cancelTransition(prepareAfterCancel = true)
+            } else {
+                prepareNext(force = true)
+            }
+        } else {
+            prepareNext()
+        }
+        if (effectiveEnabled) {
+            monitorJob = scope.launch {
+                while (isActive) {
+                    monitorPosition()
+                    delay(autoMixMonitorInterval(player.duration - player.currentPosition, player.isPlaying, isTransitioning))
                 }
             }
         }
@@ -338,7 +366,7 @@ class AutoMixController internal constructor(
         force: Boolean = false,
         isScheduledRetry: Boolean = false,
     ) {
-        if (released || !configuration.enabled || isTransitioning ||
+        if (released || !effectiveEnabled || isTransitioning ||
             player.repeatMode == Player.REPEAT_MODE_ONE || player.mediaItemCount < 2
         ) {
             if (!isTransitioning) clearStandby(resetRetry = true)
@@ -447,7 +475,7 @@ class AutoMixController internal constructor(
     }
 
     private fun monitorPosition() {
-        if (released || !configuration.enabled || isTransitioning || !player.isPlaying) return
+        if (released || !effectiveEnabled || isTransitioning || !player.isPlaying) return
         if (player.repeatMode == Player.REPEAT_MODE_ONE) return
         val duration = player.duration
         if (duration <= 0L || duration == C.TIME_UNSET) return
@@ -475,7 +503,7 @@ class AutoMixController internal constructor(
     }
 
     private fun ensureSmartPlan(outgoingDurationMs: Long) {
-        if (!configuration.enabled || configuration.mode != AutoMixMode.Smart || !player.isPlaying ||
+        if (!effectiveEnabled || configuration.mode != AutoMixMode.Smart || !player.isPlaying ||
             smartPlan != null || smartPlanResolved || preparedTargetIndex < 0
         ) return
         val outgoing = player.currentMediaItem ?: return
@@ -508,7 +536,7 @@ class AutoMixController internal constructor(
                     pair = pair,
                 )
                 currentCoroutineContext().ensureActive()
-                if (configuration.enabled && configuration.mode == AutoMixMode.Smart && player.isPlaying &&
+                if (effectiveEnabled && configuration.mode == AutoMixMode.Smart && player.isPlaying &&
                     generation == sourceGeneration && preparation == preparationGeneration &&
                     preparedMediaId == incoming.mediaId &&
                     preparedTargetIndex == incomingIndex &&

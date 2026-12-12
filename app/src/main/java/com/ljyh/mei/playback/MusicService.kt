@@ -466,6 +466,8 @@ class MusicService : MediaLibraryService(),
             appleAudioAnalysis = appleAudioAnalysis,
             streaming = { appleStreaming.streamDataSource(verbose = false) },
         )
+        // 唱歌开着的时候自动混音必须停（关掉唱歌会自动恢复，不改用户的设置）。
+        autoMixController.setKaraokeActive(KaraokeRuntimeState.snapshot().enabled)
         audioPlayer = AudioPlayer(player) {
             autoMixController.isTransitioning || audioOutputMode == AudioOutputMode.UsbBitPerfect
         }
@@ -1807,6 +1809,11 @@ class MusicService : MediaLibraryService(),
      */
     private fun onKaraokeSwitch(enabled: Boolean) {
         if (!::player.isInitialized) return
+        // 唱歌期间禁用自动混音：交叉淡入淡出要同时驱动两路音频，会和人声分离抢 CPU，
+        // 切换时的 flush/静音遮掩也会破坏淡入淡出包络。关掉唱歌后自动恢复。
+        if (::autoMixController.isInitialized) {
+            autoMixController.setKaraokeActive(enabled)
+        }
         // 先把模型加载起来（约 130 ms），别让第一次开启时先安静一大截。
         if (enabled) karaokeProcessor.preload()
         val deck = player.activeDeck

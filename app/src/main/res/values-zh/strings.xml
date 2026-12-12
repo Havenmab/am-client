@@ -1340,7 +1340,7 @@
     <string name="player_hide_pronunciation">隐藏发音</string>
     <string name="player_hide_translation">隐藏翻译</string>
     <string name="player_karaoke">唱歌</string>
-    <string name="settings_karaoke">唱歌（人声分离）</string>
+    <string name="settings_karaoke">唱歌</string>
     <string name="karaoke_group_model">模型</string>
     <string name="karaoke_model_status">已导入：%1$s MB</string>
     <string name="karaoke_model_hint">选择 Band-SCNet 的 ONNX 文件，会复制到应用私有目录，不会上传。</string>
