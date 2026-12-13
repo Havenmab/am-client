@@ -55,6 +55,13 @@
 5. **USB BitPerfect 模式**绕过 DefaultAudioSink 的处理器链：该模式下一律旁路，
    并在设置里说明。
 
+6. **每个 deck 一个处理器实例**。自动混音有两个 ExoPlayer deck，各自的 AudioSink 都会
+   把处理器挂进链里；Media3 的 AudioProcessor 内部持有输出缓冲与待处理队列，一个实例被两个
+   sink 共用时，一边 configure/flush 会把另一边正在写的 buffer 清掉，播放线程随后拿到的
+   ByteBuffer 位置/上限全乱（实测：`newPosition > limit (24064 > 16384)`、`getShort(index, limit=0)`），
+   备用 deck 一起播就判失败、自动混音整段失效。实例本身很轻，模型是懒加载的，
+   只有开关时才需要预热当前 deck 那个。
+
 ## 5. 许可
 
 - bandscnet_dsp.{h,cpp}、JNI 契约来自 sing-for-android（**GPL-3.0**）；本项目是 **AGPL-3.0-only**，

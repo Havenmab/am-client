@@ -186,14 +186,23 @@ class MusicService : MediaLibraryService(),
     internal fun incomingMixPositionMs() = autoMixController.incomingVisualPositionMs()
     private lateinit var equalizerConfigurationState: EqualizerConfigurationState
 
-    /** 唱歌：设置快照 + 常驻处理器（未启用时整段直通）。强度走实时快照，拖动滑块不必等 DataStore。 */
+    /** 唱歌：设置快照 + 每个 deck 一个处理器（未启用时整段直通）。强度走实时快照，拖动滑块不必等 DataStore。 */
     private lateinit var karaokeSettingsState: KaraokeSettingsState
-    private val karaokeProcessor by lazy {
-        KaraokeVocalProcessor(
+
+    /**
+     * 唱歌处理器按 deck 各建一个。Media3 的 AudioProcessor 内部带着输出缓冲与待处理队列，
+     * 两个 sink 共用一个实例时，一边 configure/flush 会清掉另一边正在写的 buffer：播放线程
+     * 随后拿到的 ByteBuffer 位置/上限全乱，AutoMix 备用 deck 起播时就会报
+     * `newPosition > limit` 和 `getBuffer(index, limit=0)`，整首歌被判失败。
+     * 处理器本身很轻，模型是懒加载的。
+     */
+    private val karaokeProcessors = arrayOfNulls<KaraokeVocalProcessor>(2)
+
+    private fun createKaraokeProcessor(deckSlot: Int): KaraokeVocalProcessor =
+        karaokeProcessors[deckSlot] ?: KaraokeVocalProcessor(
             settings = { KaraokeRuntimeState.snapshot() },
             modelFile = { File(filesDir, KARAOKE_MODEL_FILE) },
-        )
-    }
+        ).also { karaokeProcessors[deckSlot] = it }
     private lateinit var usbAudioOutput: UsbAudioOutput
     val audioOutputStatus get() = usbAudioOutput.status
     private var audioOutputMode = AudioOutputMode.AudioTrack
@@ -355,7 +364,7 @@ class MusicService : MediaLibraryService(),
                     .setLoadErrorHandlingPolicy(MusicLoadErrorHandlingPolicy()),
             )
             //渲染器工厂
-            .setRenderersFactory(createRenderersFactory())
+            .setRenderersFactory(createRenderersFactory(deckSlot = 0))
             //处理音频焦点变化和音频播放行为
             .setHandleAudioBecomingNoisy(true)
             //设置音频的唤醒模式，保证设备在网络连接上不进入休眠状态。
@@ -374,7 +383,7 @@ class MusicService : MediaLibraryService(),
                 DefaultMediaSourceFactory(createDataSourceFactory())
                     .setLoadErrorHandlingPolicy(MusicLoadErrorHandlingPolicy()),
             )
-            .setRenderersFactory(createRenderersFactory())
+            .setRenderersFactory(createRenderersFactory(deckSlot = 1))
             .setHandleAudioBecomingNoisy(false)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setAudioAttributes(playbackAudioAttributes, false)
@@ -1814,13 +1823,14 @@ class MusicService : MediaLibraryService(),
         if (::autoMixController.isInitialized) {
             autoMixController.setKaraokeActive(enabled)
         }
-        // 先把模型加载起来（约 130 ms），别让第一次开启时先安静一大截。
-        if (enabled) karaokeProcessor.preload()
+        // 先把模型加载起来（约 130 ms），别让第一次开启时先安静一大截。只预热当前 deck 的
+        // 处理器：唱歌期间自动混音是停的，另一路不会出声，预热它只会白占一份模型内存。
+        if (enabled) karaokeProcessors[player.activeDeckSlot]?.preload()
         val deck = player.activeDeck
         if (deck.playbackState == Player.STATE_IDLE) return
         // seek 之后解码器常从更早的 sync/segment 位置重新起播，那一小截会被重放一遍。
         // 让处理器在 flush 后先出一段静音再淡入，把这段重放盖掉（是静音，不是暂停）。
-        karaokeProcessor.requestSwitchMask()
+        karaokeProcessors.forEach { it?.requestSwitchMask() }
         // 用"重开输出提供者"来 flush，而不是 seek：`seekTo(当前位置±1ms)` 会被 ExoPlayer 当成
         // 同一位置而不触发 flush（实测 21:01 两次开关都没有 `karaoke: flush`），只有在某些缓冲
         // 状态下才会真的重建管线。重建输出提供者是确定性的，代价是 ~240 ms 的一次性停顿，
@@ -1877,8 +1887,10 @@ class MusicService : MediaLibraryService(),
      */
     private val vanillaAudioForDiagnosis = false
 
-    private fun createRenderersFactory() =
-        object : DefaultRenderersFactory(this) {
+    private fun createRenderersFactory(deckSlot: Int): DefaultRenderersFactory {
+        // 每个 deck 一个唱歌处理器实例，理由见 karaokeProcessors 的注释。
+        val karaokeProcessor = createKaraokeProcessor(deckSlot)
+        return object : DefaultRenderersFactory(this) {
             /**
              * Android ships no ALAC decoder, so Apple Music's lossless rendition is decoded by the engine's
              * native decoder; Dolby Atmos (E-AC-3) is added after the platform renderers, which cannot take it.
@@ -1930,6 +1942,7 @@ class MusicService : MediaLibraryService(),
                 } else fallback
             }
         }.setEnableDecoderFallback(true)
+    }
 
     inner class MusicBinder : Binder() {
         val service: MusicService
