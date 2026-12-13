@@ -146,6 +146,13 @@ internal class KaraokeVocalProcessor(
     @Volatile private var vocalEnergyAccumulator = 0.0
     @Volatile private var inputEnergyAccumulator = 0.0
 
+    // ---- 输出连续性诊断：定位"偶尔卡一下 + 爆音"到底出在哪一步 ----
+    @Volatile private var emptyOutputCalls = 0L
+    @Volatile private var trimmedCalls = 0L
+    @Volatile private var dryReentries = 0L
+    @Volatile private var minReadableFrames = Long.MAX_VALUE
+    @Volatile private var flowWindowStartMs = 0L
+
     /**
      * 预加载模型：拨开关时先调一次，把 ORT 会话的建立（实测约 130 ms）挪到用户开始听之前，
      * 免得第一次开启时先安静一大截。
@@ -311,17 +318,12 @@ internal class KaraokeVocalProcessor(
         val framesOut48: Int
         lock.withLock {
             pushInputLocked(pushPcm, frames48)
-            // 只输出**人声轨已经算到**的帧，并且**留一块余量**（[READ_MARGIN_FRAMES]）：
-            // 人声轨是一块一块（85 ms）产出的，把余量抽干的话每个块边界都会出现"这一拍没数据"，
-            // 高解析度曲目上（设备缓冲时间更短）就会听成偶尔卡一下 + 恢复时的爆音。
-            // 正在对齐人声轨时不做延迟：那时没有人声可减，直接吐原声。
-            // **不能在这里 hold**：Media3 的 sink 没有反压，处理器只要不产数据，它就会继续把解码
-            // 结果灌进 ring（实测 66 ms 灌进 86016 帧），接着就是 ring 溢出丢帧。
-            val limit = if (!active || !stemArmed) {
-                inWrite
-            } else {
-                minOf(inWrite, stemReadyEnd - READ_MARGIN_FRAMES)
-            }
+            // 只输出**人声轨已经算到**的帧。人声轨是每 85 ms 一整块（4096 帧）算出来的，
+            // 而 sink 大约每 20–50 ms 来要一次数据；如果把可用的都一次抽干，下一次调用就会
+            // 没有数据可给（实测每秒 20 次空输出），听感就是"一跳一跳 + 恢复时爆音"。
+            // 所以每次只吐"刚推进来的量"的 1.5 倍，靠 ring 里的积压吸收块边界；积压超过 4 秒
+            // （暂停恢复/seek 之后）才放开快速排空。
+            val limit = if (!active || !stemArmed) inWrite else minOf(inWrite, stemReadyEnd)
             var readable = limit - outRead
             if (readable <= 0L && active) {
                 // 模型真的跟不上（正常一块 ~18 ms，留 250 ms 余量）：退回原声，别把 sink 饿死。
@@ -334,10 +336,8 @@ internal class KaraokeVocalProcessor(
             } else {
                 starveSinceMs = 0L
             }
-            // 一次尽量把可输出的都吐出去：上游可能是几千帧的大块（暂停后恢复、seek 之后），
-            // 每次只给一小块会让 ring 越积越深，延迟和丢帧都是这么来的。
             // 多声道一次给 8192 帧就够：12 声道 × 32768 帧的输出缓冲对 sink 太大。
-            val outCap = if (channels > CHANNELS) MULTICHANNEL_OUT_FRAMES.toLong() else MAX_OUT_FRAMES.toLong()
+            val hardCap = if (channels > CHANNELS) MULTICHANNEL_OUT_FRAMES.toLong() else MAX_OUT_FRAMES.toLong()
             // 关键：一次最多只产出"这一拍真正能写进 sink 的量"。
             // 高解析度曲目（96/192 kHz）下，48 kHz 域的 32768 帧等于 2~4 倍的设备帧；
             // 如果先产出再按 `sourceFrames - outputFrames` 截断，多出来的处理结果会被丢掉，
@@ -348,12 +348,38 @@ internal class KaraokeVocalProcessor(
             } else {
                 budgetDev * BandscnetDsp.SAMPLE_RATE / inputRate
             }
-            val wanted = minOf(readable, outCap, budget48).coerceAtLeast(0L).toInt()
+            val backlog = inWrite - outRead
+            val smoothCap = frames48.toLong() + frames48 / 2
+            val cap = if (backlog > DRAIN_THRESHOLD_FRAMES) hardCap else minOf(smoothCap, hardCap)
+            val wanted = minOf(readable, cap, budget48).coerceAtLeast(0L).toInt()
             framesOut48 = wanted
             if (wanted > 0) {
                 renderMixLocked(wanted)
                 applyMaskLocked(wanted)
                 outRead += wanted
+            }
+            if (wanted == 0) emptyOutputCalls++
+            if (readable < minReadableFrames) minReadableFrames = readable
+        }
+        // 每秒一条：只在真的出现空输出/被截断/掉回原声时才打，用来定位"卡一下 + 爆音"。
+        val nowMs = SystemClock.elapsedRealtime()
+        if (nowMs - flowWindowStartMs >= 1_000L) {
+            flowWindowStartMs = nowMs
+            if (emptyOutputCalls > 0L || trimmedCalls > 0L || dryReentries > 0L) {
+                Timber.tag(TAG).d(
+                    "karaoke flow: empty=%d trimmed=%d dryReentry=%d minReadable=%d backlog=%d procLag=%d stemLag=%d",
+                    emptyOutputCalls,
+                    trimmedCalls,
+                    dryReentries,
+                    if (minReadableFrames == Long.MAX_VALUE) 0L else minReadableFrames,
+                    inWrite - outRead,
+                    inWrite - inProcessed,
+                    inWrite - stemReadyEnd,
+                )
+                emptyOutputCalls = 0L
+                trimmedCalls = 0L
+                dryReentries = 0L
+                minReadableFrames = Long.MAX_VALUE
             }
         }
         if (framesOut48 == 0) {
@@ -383,6 +409,7 @@ internal class KaraokeVocalProcessor(
         }
         // 输出帧数不超过已消费的源帧数：累计不漂移，段的末尾也不会多吐。
         val allowed = minOf((sourceFrames - outputFrames).coerceAtLeast(0L), produced.toLong()).toInt()
+        if (allowed < produced) trimmedCalls++
         writeOutput(outPcm, allowed)
         outputFrames += allowed
     }
@@ -511,6 +538,7 @@ internal class KaraokeVocalProcessor(
                 }
             } else {
                 // 没算到（或已关闭）：原声。重新进入分离时要重新淡入。
+                if (canSeparate && wetFadeStart != Long.MIN_VALUE) dryReentries++
                 wetFadeStart = Long.MIN_VALUE
                 for (channel in 0 until channelCount) {
                     val slot = ((position * channelCount + channel) and ringMask).toInt()
@@ -1061,11 +1089,10 @@ internal class KaraokeVocalProcessor(
         const val STARVE_LIMIT_MS = 250L
 
         /**
-         * 读取游标始终落后人声轨一块（4096 帧，48 kHz 下 85 ms）。
-         * 人声轨按块产出，余量抽干后每个块边界都会有一拍没有数据；高解析度曲目上设备缓冲时间更短，
-         * 这会听成"偶尔卡一下 + 爆音"。留一块余量后输出是连续的。
+         * 积压超过这个量（48 kHz 下 4 秒）就放开快速排空：暂停恢复、seek 之后 ring 里可能堆着
+         * 好几秒音频，平滑输出会追不上，需要一次性吐出去。
          */
-        const val READ_MARGIN_FRAMES = 4_096L
+        const val DRAIN_THRESHOLD_FRAMES = 4L * BandscnetDsp.SAMPLE_RATE
 
         /** 单次最多输出多少帧：要能一次吃下上游的大块（几十秒缓冲恢复时会出现），否则 ring 会积压。 */
         const val MAX_OUT_FRAMES = 32_768
@@ -1081,9 +1108,9 @@ internal class KaraokeVocalProcessor(
 
         /**
          * 切换遮掩：静音长度与随后的淡入长度（48 kHz 下的帧数）。
-         * 400–500 ms 正好覆盖 flush 之后"还没对齐人声轨"的那段原声，以及 seek 重解码重放的那一小截。
+         * 只盖住"seek 重解码重放的那一小截"，太长会让开关听起来像一次明显停顿。
          */
-        const val MASK_MS = 500L
+        const val MASK_MS = 300L
         val MASK_FRAMES = MASK_MS * BandscnetDsp.SAMPLE_RATE / 1000
         const val ENTRY_FADE_MS = 80L
         val ENTRY_FADE_FRAMES = ENTRY_FADE_MS * BandscnetDsp.SAMPLE_RATE / 1000
