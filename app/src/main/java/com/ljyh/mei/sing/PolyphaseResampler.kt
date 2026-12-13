@@ -69,6 +69,15 @@ internal class PolyphaseResampler(
                 inputAbs++
             }
             if (inputAbs <= lastNeeded) break
+            if (base - HALF + 1 < historyAbsStart) {
+                // 输出位置已经落到输入历史之外（上游一次喂了太多，或刚刚 reset）：这一帧没有样本
+                // 可用，出静音并让输出游标追上。以前这里会越界访问 history，96 kHz 曲目上崩过。
+                output[produced * CHANNELS] = 0f
+                output[produced * CHANNELS + 1] = 0f
+                produced++
+                outputAbs++
+                continue
+            }
             interpolate(position, base, output, produced)
             produced++
             outputAbs++
@@ -97,6 +106,13 @@ internal class PolyphaseResampler(
             while (inputAbs <= lastNeeded) {
                 append(0f, 0f)
                 inputAbs++
+            }
+            if (base - HALF + 1 < historyAbsStart) {
+                output[produced * CHANNELS] = 0f
+                output[produced * CHANNELS + 1] = 0f
+                produced++
+                outputAbs++
+                continue
             }
             interpolate(position, base, output, produced)
             produced++
@@ -149,7 +165,7 @@ internal class PolyphaseResampler(
         var left = 0f
         var right = 0f
         val firstAbsolute = base - HALF + 1
-        var slot = (historyStart + (firstAbsolute - historyAbsStart).toInt()) % TAPS
+        var slot = (historyStart + (firstAbsolute - historyAbsStart).toInt()).mod(TAPS)
         for (tap in 0 until TAPS) {
             val weight = current[tap] + (next[tap] - current[tap]) * blend
             left += history[slot * CHANNELS] * weight

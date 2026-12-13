@@ -311,12 +311,17 @@ internal class KaraokeVocalProcessor(
         val framesOut48: Int
         lock.withLock {
             pushInputLocked(pushPcm, frames48)
+            // 只输出**人声轨已经算到**的帧，并且**留一块余量**（[READ_MARGIN_FRAMES]）：
+            // 人声轨是一块一块（85 ms）产出的，把余量抽干的话每个块边界都会出现"这一拍没数据"，
+            // 高解析度曲目上（设备缓冲时间更短）就会听成偶尔卡一下 + 恢复时的爆音。
             // 正在对齐人声轨时不做延迟：那时没有人声可减，直接吐原声。
             // **不能在这里 hold**：Media3 的 sink 没有反压，处理器只要不产数据，它就会继续把解码
             // 结果灌进 ring（实测 66 ms 灌进 86016 帧），接着就是 ring 溢出丢帧。
-            // 好在"从 flush 到 stems armed"只有 ~20 ms 墙钟时间，对应约 0.4 s 音频，正好被
-            // [MASK_MS] 的静音盖住。
-            val limit = if (!active || !stemArmed) inWrite else minOf(inWrite, stemReadyEnd)
+            val limit = if (!active || !stemArmed) {
+                inWrite
+            } else {
+                minOf(inWrite, stemReadyEnd - READ_MARGIN_FRAMES)
+            }
             var readable = limit - outRead
             if (readable <= 0L && active) {
                 // 模型真的跟不上（正常一块 ~18 ms，留 250 ms 余量）：退回原声，别把 sink 饿死。
@@ -333,7 +338,17 @@ internal class KaraokeVocalProcessor(
             // 每次只给一小块会让 ring 越积越深，延迟和丢帧都是这么来的。
             // 多声道一次给 8192 帧就够：12 声道 × 32768 帧的输出缓冲对 sink 太大。
             val outCap = if (channels > CHANNELS) MULTICHANNEL_OUT_FRAMES.toLong() else MAX_OUT_FRAMES.toLong()
-            val wanted = minOf(readable, outCap).coerceAtLeast(0L).toInt()
+            // 关键：一次最多只产出"这一拍真正能写进 sink 的量"。
+            // 高解析度曲目（96/192 kHz）下，48 kHz 域的 32768 帧等于 2~4 倍的设备帧；
+            // 如果先产出再按 `sourceFrames - outputFrames` 截断，多出来的处理结果会被丢掉，
+            // 输出游标和重采样器的状态从此对不上——听感就是不停欠载、暂停/播放抽搐。
+            val budgetDev = (sourceFrames - outputFrames).coerceAtLeast(0L)
+            val budget48 = if (down == null && up == null) {
+                budgetDev
+            } else {
+                budgetDev * BandscnetDsp.SAMPLE_RATE / inputRate
+            }
+            val wanted = minOf(readable, outCap, budget48).coerceAtLeast(0L).toInt()
             framesOut48 = wanted
             if (wanted > 0) {
                 renderMixLocked(wanted)
@@ -1044,6 +1059,13 @@ internal class KaraokeVocalProcessor(
 
         /** 模型跟不上时，允许 sink 靠存量撑多久才退回原声。一块 ≈ 18 ms，留足余量。 */
         const val STARVE_LIMIT_MS = 250L
+
+        /**
+         * 读取游标始终落后人声轨一块（4096 帧，48 kHz 下 85 ms）。
+         * 人声轨按块产出，余量抽干后每个块边界都会有一拍没有数据；高解析度曲目上设备缓冲时间更短，
+         * 这会听成"偶尔卡一下 + 爆音"。留一块余量后输出是连续的。
+         */
+        const val READ_MARGIN_FRAMES = 4_096L
 
         /** 单次最多输出多少帧：要能一次吃下上游的大块（几十秒缓冲恢复时会出现），否则 ring 会积压。 */
         const val MAX_OUT_FRAMES = 32_768
