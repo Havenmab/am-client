@@ -58,6 +58,10 @@ internal class BandscnetDsp : AutoCloseable {
         /** 每次分析/合成的立体声帧数。 */
         const val BLOCK = 4_096
 
+        /** 一块里的 STFT 帧数与频点数（FFT 2048 → 1024 个 bin，Nyquist 丢弃）。 */
+        const val FRAMES = 8
+        const val BINS = 1_024
+
         /** 模型输入的 float 数：1024 bin × 8 帧 × 4 平面。 */
         const val INPUT_SIZE = 32_768
 

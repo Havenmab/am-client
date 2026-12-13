@@ -26,6 +26,7 @@ add_custom_command(TARGET beatnet_native POST_BUILD
 # deterministic 48 kHz STFT / overlap-add contract around it.
 add_library(bandscnet_dsp SHARED
     sing/bandscnet_dsp.cpp
+    sing/mask_dsp.cpp
     sing/bandscnet_jni.cpp
     sing/kissfft/kiss_fft.c
     sing/kissfft/kiss_fftr.c)

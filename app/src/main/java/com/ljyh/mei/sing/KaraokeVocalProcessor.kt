@@ -63,8 +63,8 @@ internal class KaraokeVocalProcessor(
     private val work = lock.newCondition()
     private val inferenceLock = ReentrantLock(true)
 
-    private val inRing = FloatArray(RING_FRAMES * CHANNELS)
-    private val stemRing = FloatArray(RING_FRAMES * CHANNELS)
+    private var inRing = FloatArray(RING_FRAMES * CHANNELS)
+    private var stemRing = FloatArray(RING_FRAMES * CHANNELS)
     private var inWrite = 0L
     private var inProcessed = 0L
     private var stemReadyEnd = 0L
@@ -100,11 +100,24 @@ internal class KaraokeVocalProcessor(
     private var source = FloatArray(0)
     private var buf48 = FloatArray(0)
     private var devMix = FloatArray(0)
-    private val mix48 = FloatArray(MAX_OUT_FRAMES * CHANNELS)
-    private val block = FloatArray(BandscnetDsp.BLOCK * CHANNELS)
-    private val vocal = FloatArray(BandscnetDsp.BLOCK * CHANNELS)
+
+    /** 当前流的声道数：2 = 立体声直通模型；>2 = 杜比全景声那类多声道 PCM。 */
+    private var channels = CHANNELS
+
+    /** ring 的帧容量与掩码按声道数变化（多声道时压缩到 2^17 控制内存）。 */
+    private var ringFrames = RING_FRAMES
+    private var ringMask = (RING_FRAMES * CHANNELS - 1).toLong()
+
+    private var mix48 = FloatArray(MAX_OUT_FRAMES * CHANNELS)
+    private var block = FloatArray(BandscnetDsp.BLOCK * CHANNELS)
+    private var vocal = FloatArray(BandscnetDsp.BLOCK * CHANNELS)
     private val spectralIn = FloatArray(BandscnetDsp.INPUT_SIZE)
     private val spectralOut = FloatArray(BandscnetDsp.OUTPUT_SIZE)
+
+    /** 多声道：模型只看下混出来的立体声，掩码再套回每个声道。 */
+    private var maskDsp: MaskDsp? = null
+    private var downmix = FloatArray(BandscnetDsp.BLOCK * CHANNELS)
+    private val maskScratch = FloatArray(MaskDsp.MASK_SIZE)
 
     private var eosTail: ByteBuffer? = null
 
@@ -129,6 +142,10 @@ internal class KaraokeVocalProcessor(
     @Volatile private var inferenceBlocks = 0L
     @Volatile private var dryFrames = 0L
 
+    /** 人声估计与输入的能量累计，用来算"模型在这段素材上找到了多少人声"。 */
+    @Volatile private var vocalEnergyAccumulator = 0.0
+    @Volatile private var inputEnergyAccumulator = 0.0
+
     /**
      * 预加载模型：拨开关时先调一次，把 ORT 会话的建立（实测约 130 ms）挪到用户开始听之前，
      * 免得第一次开启时先安静一大截。
@@ -145,36 +162,77 @@ internal class KaraokeVocalProcessor(
         maskRequested = true
     }
 
-    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {        val supported = inputAudioFormat.channelCount == CHANNELS &&
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        val inputChannels = inputAudioFormat.channelCount
+        val multichannel = inputChannels > CHANNELS
+        val supported = inputChannels in CHANNELS..MAX_CHANNELS &&
             (inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT ||
                 inputAudioFormat.encoding == C.ENCODING_PCM_16BIT) &&
-            inputAudioFormat.sampleRate in MIN_RATE..MAX_RATE
+            inputAudioFormat.sampleRate in MIN_RATE..MAX_RATE &&
+            // 多声道只在模型采样率上支持：重采样器是立体声专用的，Atmos 也永远是 48 kHz。
+            (!multichannel || inputAudioFormat.sampleRate == BandscnetDsp.SAMPLE_RATE)
         val file = modelFile()
         if (!supported || !file.isFile) {
             // 没有模型/格式不支持：整段旁路，链路里等于没这个节点。
+            // 这里必须打一行：杜比全景声（E-AC-3 JOC）被平台解码器解成多声道 PCM 时，
+            // 处理器就是因为声道数不受支持而整段旁路的——日志是唯一能看出这件事的地方。
+            Timber.tag(TAG).d(
+                "karaoke bypassed: %d Hz %d ch enc=%d model=%s",
+                inputAudioFormat.sampleRate,
+                inputChannels,
+                inputAudioFormat.encoding,
+                if (file.isFile) "present" else "missing",
+            )
             releaseEngine()
             return AudioProcessor.AudioFormat.NOT_SET
         }
         encoder = inputAudioFormat.encoding
         inputRate = inputAudioFormat.sampleRate
-        frameBytes = CHANNELS * if (encoder == C.ENCODING_PCM_FLOAT) Float.SIZE_BYTES else Short.SIZE_BYTES
+        channels = inputChannels
+        ringFrames = if (multichannel) MULTICHANNEL_RING_FRAMES else RING_FRAMES
+        ringMask = (ringFrames * channels - 1).toLong()
+        frameBytes = channels * if (encoder == C.ENCODING_PCM_FLOAT) Float.SIZE_BYTES else Short.SIZE_BYTES
         // 换了格式/换了曲目：允许重新尝试加载模型（用户可能刚导入文件）。
         engineFailed = false
         try {
-            down = if (inputRate == BandscnetDsp.SAMPLE_RATE) null else PolyphaseResampler(inputRate, BandscnetDsp.SAMPLE_RATE)
-            up = if (inputRate == BandscnetDsp.SAMPLE_RATE) null else PolyphaseResampler(BandscnetDsp.SAMPLE_RATE, inputRate)
+            inRing = FloatArray(ringFrames * channels)
+            stemRing = FloatArray(ringFrames * channels)
+            mix48 = FloatArray(MAX_OUT_FRAMES * channels)
+            block = FloatArray(BandscnetDsp.BLOCK * channels)
+            vocal = FloatArray(BandscnetDsp.BLOCK * channels)
+            downmix = FloatArray(BandscnetDsp.BLOCK * CHANNELS)
+            maskDsp?.close()
+            maskDsp = if (multichannel) MaskDsp(channels) else null
+            down = if (!multichannel && inputRate != BandscnetDsp.SAMPLE_RATE) {
+                PolyphaseResampler(inputRate, BandscnetDsp.SAMPLE_RATE)
+            } else {
+                null
+            }
+            up = if (!multichannel && inputRate != BandscnetDsp.SAMPLE_RATE) {
+                PolyphaseResampler(BandscnetDsp.SAMPLE_RATE, inputRate)
+            } else {
+                null
+            }
             resetStreamState()
         } catch (error: Throwable) {
             // onConfigure 抛异常会让 ExoPlayer 直接报播放错误：唱歌出问题绝不能拖垮播放。
             Timber.tag(TAG).e(error, "karaoke configure failed; bypassing")
             down = null
             up = null
+            maskDsp?.close()
+            maskDsp = null
             releaseEngine()
             return AudioProcessor.AudioFormat.NOT_SET
         }
         // 关键：原样返回输入格式。sink 因此永远不需要为唱歌重建。
-        Timber.tag(TAG).d("karaoke ready: %d Hz %d ch enc=%d", inputRate, CHANNELS, encoder)
-        return AudioProcessor.AudioFormat(inputRate, CHANNELS, encoder)
+        Timber.tag(TAG).d(
+            "karaoke ready: %d Hz %d ch enc=%d (%s)",
+            inputRate,
+            channels,
+            encoder,
+            if (multichannel) "multichannel mask" else "stereo",
+        )
+        return AudioProcessor.AudioFormat(inputRate, channels, encoder)
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -273,7 +331,9 @@ internal class KaraokeVocalProcessor(
             }
             // 一次尽量把可输出的都吐出去：上游可能是几千帧的大块（暂停后恢复、seek 之后），
             // 每次只给一小块会让 ring 越积越深，延迟和丢帧都是这么来的。
-            val wanted = minOf(readable, MAX_OUT_FRAMES.toLong()).coerceAtLeast(0L).toInt()
+            // 多声道一次给 8192 帧就够：12 声道 × 32768 帧的输出缓冲对 sink 太大。
+            val outCap = if (channels > CHANNELS) MULTICHANNEL_OUT_FRAMES.toLong() else MAX_OUT_FRAMES.toLong()
+            val wanted = minOf(readable, outCap).coerceAtLeast(0L).toInt()
             framesOut48 = wanted
             if (wanted > 0) {
                 renderMixLocked(wanted)
@@ -384,6 +444,8 @@ internal class KaraokeVocalProcessor(
 
     override fun onReset() {
         releaseEngine()
+        maskDsp?.close()
+        maskDsp = null
         lock.withLock {
             generation++
             engaged = false
@@ -418,24 +480,27 @@ internal class KaraokeVocalProcessor(
         val step = 1f / GAIN_RAMP_FRAMES
         val canSeparate = active && stemArmed && dsp != null && model != null
         val stemEnd = stemReadyEnd
+        val channelCount = channels
         var position = outRead
         var current = gain
         var dry = 0L
         for (index in 0 until frames) {
-            val slot = ((position * CHANNELS) and RING_MASK).toInt()
-            val inputLeft = inRing[slot]
-            val inputRight = inRing[slot + 1]
+            val outBase = index * channelCount
             if (canSeparate && position < stemEnd) {
                 if (wetFadeStart == Long.MIN_VALUE) wetFadeStart = position
                 val fade = ((position - wetFadeStart + 1).toFloat() / WET_FADE_FRAMES).coerceIn(0f, 1f)
                 val amount = (1f - current) * fade
-                mix48[index * CHANNELS] = inputLeft - amount * stemRing[slot]
-                mix48[index * CHANNELS + 1] = inputRight - amount * stemRing[slot + 1]
+                for (channel in 0 until channelCount) {
+                    val slot = ((position * channelCount + channel) and ringMask).toInt()
+                    mix48[outBase + channel] = inRing[slot] - amount * stemRing[slot]
+                }
             } else {
                 // 没算到（或已关闭）：原声。重新进入分离时要重新淡入。
                 wetFadeStart = Long.MIN_VALUE
-                mix48[index * CHANNELS] = inputLeft
-                mix48[index * CHANNELS + 1] = inputRight
+                for (channel in 0 until channelCount) {
+                    val slot = ((position * channelCount + channel) and ringMask).toInt()
+                    mix48[outBase + channel] = inRing[slot]
+                }
                 if (canSeparate) dry++
             }
             current += if (target > current) minOf(step, target - current) else -minOf(step, current - target)
@@ -453,16 +518,15 @@ internal class KaraokeVocalProcessor(
      */
     private fun applyMaskLocked(frames: Int) {
         if (maskFrames <= 0L && entryFadeFrames <= 0L) return
+        val channelCount = channels
         for (index in 0 until frames) {
-            val left = index * CHANNELS
+            val base = index * channelCount
             if (maskFrames > 0L) {
-                mix48[left] = 0f
-                mix48[left + 1] = 0f
+                for (channel in 0 until channelCount) mix48[base + channel] = 0f
                 maskFrames--
             } else if (entryFadeFrames > 0L) {
                 val factor = 1f - entryFadeFrames / ENTRY_FADE_FRAMES.toFloat()
-                mix48[left] *= factor
-                mix48[left + 1] *= factor
+                for (channel in 0 until channelCount) mix48[base + channel] *= factor
                 entryFadeFrames--
             }
         }
@@ -480,22 +544,24 @@ internal class KaraokeVocalProcessor(
         )
     }
 
-    private fun pushInputLocked(pcm: FloatArray, frames: Int) {        if (frames <= 0) return
+    private fun pushInputLocked(pcm: FloatArray, frames: Int) {
+        if (frames <= 0) return
         val used = inWrite - outRead
-        val room = (RING_FRAMES - used).coerceAtLeast(0L)
+        val room = (ringFrames - used).coerceAtLeast(0L)
         val count = minOf(frames.toLong(), room).toInt()
         if (count < frames) {
             Timber.tag(TAG).w("karaoke ring full: dropping %d of %d frames", frames - count, frames)
         }
-        for (i in 0 until count * CHANNELS) {
-            inRing[((inWrite * CHANNELS + i) and RING_MASK).toInt()] = pcm[i]
+        val channelCount = channels
+        for (i in 0 until count * channelCount) {
+            inRing[((inWrite * channelCount + i) and ringMask).toInt()] = pcm[i]
         }
         inWrite += count
         work.signalAll()
     }
 
     private fun readInput(inputBuffer: ByteBuffer, frames: Int): FloatArray {
-        val count = frames * CHANNELS
+        val count = frames * channels
         if (source.size < count) source = FloatArray(count)
         inputBuffer.order(ByteOrder.nativeOrder())
         if (encoder == C.ENCODING_PCM_FLOAT) {
@@ -528,7 +594,7 @@ internal class KaraokeVocalProcessor(
 
     private fun putSamples(out: ByteBuffer, pcm: FloatArray, frames: Int) {
         out.order(ByteOrder.nativeOrder())
-        val count = frames * CHANNELS
+        val count = frames * channels
         if (encoder == C.ENCODING_PCM_FLOAT) {
             for (index in 0 until count) out.putFloat(pcm[index])
         } else {
@@ -740,6 +806,8 @@ internal class KaraokeVocalProcessor(
         inferenceLock.withLock {
             closeQuietly { dsp?.reset() }
             closeQuietly { model?.reset() }
+            // 多声道的掩码前端也有重叠相加历史，重新对齐时要一起清掉，否则开头会带上一段的残留。
+            closeQuietly { maskDsp?.reset() }
         }
         lock.withLock {
             if (running) {
@@ -757,27 +825,40 @@ internal class KaraokeVocalProcessor(
     private fun runInference(start: Long, blockGeneration: Long): Boolean {
         val engine = dsp ?: return false
         val model = model ?: return false
+        val channelCount = channels
+        val multichannel = channelCount > CHANNELS
         lock.withLock {
             if (!running || blockGeneration != generation) return false
             val available = ((inWrite - start).coerceAtLeast(0L))
                 .coerceAtMost(BandscnetDsp.BLOCK.toLong()).toInt()
             for (index in 0 until available) {
-                val slot = (((start + index) * CHANNELS) and RING_MASK).toInt()
-                block[index * CHANNELS] = inRing[slot]
-                block[index * CHANNELS + 1] = inRing[slot + 1]
+                val base = index * channelCount
+                for (channel in 0 until channelCount) {
+                    val slot = (((start + index) * channelCount + channel) and ringMask).toInt()
+                    block[base + channel] = inRing[slot]
+                }
             }
-            var index = available * CHANNELS
+            var index = available * channelCount
             while (index < block.size) {
                 block[index] = 0f
                 index++
             }
+            if (multichannel) downmixBlockLocked(BandscnetDsp.BLOCK)
         }
         val startedAt = System.nanoTime()
         try {
             inferenceLock.withLock {
-                engine.analyze(block, spectralIn)
-                model.process(spectralIn, spectralOut)
-                engine.synthesize(spectralOut, vocal, null)
+                if (multichannel) {
+                    // 模型只吃立体声：喂下混，拿回来的是"下混里有多少人声"。
+                    engine.analyze(downmix, spectralIn)
+                    model.process(spectralIn, spectralOut)
+                    computeMaskLocked()
+                    maskDsp?.apply(block, maskScratch, vocal)
+                } else {
+                    engine.analyze(block, spectralIn)
+                    model.process(spectralIn, spectralOut)
+                    engine.synthesize(spectralOut, vocal, null)
+                }
             }
         } catch (error: Throwable) {
             Timber.tag(TAG).e(error, "karaoke inference failed; bypassing")
@@ -788,20 +869,100 @@ internal class KaraokeVocalProcessor(
         val elapsed = System.nanoTime() - startedAt
         inferenceNanos += elapsed
         inferenceBlocks += 1
+        // 人声估计相对输入的能量：模型在这段素材上"能不能找到人声"的唯一客观指标。
+        // 杜比全景声的 5.1 下混如果落在这里只有 -40 dB 之类，就说明问题在素材而不在链路。
+        var inputEnergy = 0.0
+        var vocalEnergy = 0.0
+        for (index in block.indices) {
+            val sample = block[index]
+            inputEnergy += sample.toDouble() * sample
+            val estimate = vocal[index]
+            vocalEnergy += estimate.toDouble() * estimate
+        }
+        vocalEnergyAccumulator += vocalEnergy
+        inputEnergyAccumulator += inputEnergy
         if (inferenceBlocks % 64L == 0L) {
             val averageMs = inferenceNanos / 1e6 / inferenceBlocks
             val budgetMs = BandscnetDsp.BLOCK * 1000.0 / BandscnetDsp.SAMPLE_RATE
+            val vocalDb = 10.0 * kotlin.math.log10(
+                (vocalEnergyAccumulator / inputEnergyAccumulator.coerceAtLeast(1e-12)).coerceAtLeast(1e-12),
+            )
             Timber.tag(TAG).d(
-                "karaoke timing: inference=%.1f ms/block (budget %.1f ms), dry=%.0f%%",
+                "karaoke timing: inference=%.1f ms/block (budget %.1f ms), dry=%.0f%%, vocal=%+.1f dB",
                 averageMs,
                 budgetMs,
                 dryFrames * 100.0 / (64.0 * BandscnetDsp.BLOCK),
+                vocalDb,
             )
+            vocalEnergyAccumulator = 0.0
+            inputEnergyAccumulator = 0.0
             inferenceNanos = 0L
             inferenceBlocks = 0L
             dryFrames = 0L
         }
         return true
+    }
+
+    /**
+     * 多声道 → 立体声下混，只给模型看（模型只认立体声）。
+     *
+     * 声道顺序按 Android/Dolby 解码器的惯例：FL, FR, FC, LFE, BL, BR, [SL, SR], [TFL, TFR, TBL, TBR]。
+     * 权重用 BS.775 那一套（中置 −3 dB、环绕 −6 dB、高度 −9 dB，LFE 不进下混），整体再乘
+     * [DOWNMIX_SCALE]，让模型看到的电平接近普通立体声。
+     */
+    private fun downmixBlockLocked(frames: Int) {
+        val channelCount = channels
+        for (index in 0 until frames) {
+            var left = 0f
+            var right = 0f
+            val base = index * channelCount
+            for (channel in 0 until channelCount) {
+                val sample = block[base + channel]
+                when (channel) {
+                    0 -> left += sample
+                    1 -> right += sample
+                    2 -> {
+                        left += CENTER_WEIGHT * sample
+                        right += CENTER_WEIGHT * sample
+                    }
+                    3 -> Unit // LFE 不参与下混
+                    else -> {
+                        val weight = if (channel >= 8) HEIGHT_WEIGHT else SURROUND_WEIGHT
+                        if (channel % 2 == 0) left += weight * sample else right += weight * sample
+                    }
+                }
+            }
+            downmix[index * 2] = left * DOWNMIX_SCALE
+            downmix[index * 2 + 1] = right * DOWNMIX_SCALE
+        }
+    }
+
+    /**
+     * 从模型输出的频谱算"每个 bin、每一帧里人声占多少"（0…1）。
+     *
+     * 张量布局和 [BandscnetDsp] 一致：`index = bin * (FRAMES * 16) + frame * 16 + plane`，
+     * plane = group * 4 + channel * 2 + (0 = 实部, 1 = 虚部)；group 0 是人声，group 1…3 是伴奏。
+     */
+    private fun computeMaskLocked() {
+        val stride = BandscnetDsp.FRAMES * MASK_PLANES
+        var index = 0
+        for (bin in 0 until BandscnetDsp.BINS) {
+            for (frame in 0 until BandscnetDsp.FRAMES) {
+                val base = bin * stride + frame * MASK_PLANES
+                val vocal = magnitudeAt(base) + magnitudeAt(base + 2)
+                var accompaniment = 0f
+                for (group in 1..3) {
+                    accompaniment += magnitudeAt(base + group * 4) + magnitudeAt(base + group * 4 + 2)
+                }
+                maskScratch[index++] = vocal / (vocal + accompaniment + 1e-6f)
+            }
+        }
+    }
+
+    private fun magnitudeAt(offset: Int): Float {
+        val re = spectralOut[offset]
+        val im = spectralOut[offset + 1]
+        return kotlin.math.sqrt(re * re + im * im)
     }
 
     /**
@@ -812,12 +973,15 @@ internal class KaraokeVocalProcessor(
      */
     private fun writeStemsLocked(start: Long) {
         val first = start - BandscnetDsp.LATENCY_SAMPLES
+        val channelCount = channels
         for (index in 0 until BandscnetDsp.BLOCK) {
             val position = first + index
             if (position < 0L || position < stemReadyEnd) continue
-            val slot = ((position * CHANNELS) and RING_MASK).toInt()
-            stemRing[slot] = vocal[index * CHANNELS]
-            stemRing[slot + 1] = vocal[index * CHANNELS + 1]
+            val base = index * channelCount
+            for (channel in 0 until channelCount) {
+                val slot = ((position * channelCount + channel) and ringMask).toInt()
+                stemRing[slot] = vocal[base + channel]
+            }
         }
     }
 
@@ -842,6 +1006,7 @@ internal class KaraokeVocalProcessor(
         }
         down?.reset()
         up?.reset()
+        maskDsp?.reset()
         eosTail = null
         armMaskIfRequested()
     }
@@ -849,6 +1014,19 @@ internal class KaraokeVocalProcessor(
     private companion object {
         const val TAG = "KaraokeProcessor"
         const val CHANNELS = 2
+
+        /** 多声道上限：Atmos 是 7.1.4 的 12 声道，留一点余量给 16 声道的变体。 */
+        const val MAX_CHANNELS = 16
+
+        /** 模型输出张量的每个 (bin, frame) 有 4 组 × 4 个平面。 */
+        const val MASK_PLANES = 16
+
+        /** 多声道下混权重（BS.775）与整体缩放，只影响喂给模型的立体声。 */
+        const val CENTER_WEIGHT = 0.707f
+        const val SURROUND_WEIGHT = 0.5f
+        const val HEIGHT_WEIGHT = 0.35f
+        const val DOWNMIX_SCALE = 0.5f
+
         const val MIN_RATE = 8_000
         const val MAX_RATE = 192_000
         const val SHORT_TO_FLOAT = 1f / 32768f
@@ -857,7 +1035,12 @@ internal class KaraokeVocalProcessor(
 
         /** ring 容量（帧）：2^18 ≈ 5.5 s，够吸收一次上游大块突发（暂停恢复/seek 之后）。 */
         const val RING_FRAMES = 1 shl 18
-        val RING_MASK = (RING_FRAMES * CHANNELS - 1).toLong()
+
+        /** 多声道时的 ring 容量（帧）：2^17 ≈ 2.7 s，12 声道下内存减半。 */
+        const val MULTICHANNEL_RING_FRAMES = 1 shl 17
+
+        /** 多声道单次输出上限（帧）：12 声道 × 32768 帧的缓冲对 sink 太大。 */
+        const val MULTICHANNEL_OUT_FRAMES = 8_192
 
         /** 模型跟不上时，允许 sink 靠存量撑多久才退回原声。一块 ≈ 18 ms，留足余量。 */
         const val STARVE_LIMIT_MS = 250L

@@ -7,12 +7,17 @@
 #include <jni.h>
 
 #include "bandscnet_dsp.h"
+#include "mask_dsp.h"
 
 namespace {
 
 /// The caller checks the Java array lengths, so a null handle is the only case to drop.
 sing::BandscnetDsp* dspOf(jlong handle) {
     return reinterpret_cast<sing::BandscnetDsp*>(handle);
+}
+
+sing::MaskDsp* maskOf(jlong handle) {
+    return reinterpret_cast<sing::MaskDsp*>(handle);
 }
 
 }  // namespace
@@ -83,6 +88,61 @@ Java_com_ljyh_mei_sing_BandscnetDsp_nativeSynthesize(
     if (accompanimentData != nullptr) {
         env->ReleaseFloatArrayElements(accompaniment, accompanimentData, 0);
     }
+}
+
+}  // extern "C"
+
+// ---------------------------------------------------------------------------
+// MaskDsp: applies the model's stereo vocal ratio to every channel of a
+// multichannel (Dolby Atmos / E-AC-3 JOC) block. Same library, same FFT grid.
+// ---------------------------------------------------------------------------
+
+extern "C" {
+
+JNIEXPORT jlong JNICALL
+Java_com_ljyh_mei_sing_MaskDsp_nativeCreate(JNIEnv* /*env*/, jobject /*thiz*/, jint channels) {
+    if (channels <= 0) return 0;
+    return reinterpret_cast<jlong>(new sing::MaskDsp(static_cast<int>(channels)));
+}
+
+JNIEXPORT void JNICALL
+Java_com_ljyh_mei_sing_MaskDsp_nativeDestroy(JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {
+    delete maskOf(handle);
+}
+
+JNIEXPORT void JNICALL
+Java_com_ljyh_mei_sing_MaskDsp_nativeReset(JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {
+    if (auto* dsp = maskOf(handle)) dsp->reset();
+}
+
+JNIEXPORT void JNICALL
+Java_com_ljyh_mei_sing_MaskDsp_nativeApply(
+        JNIEnv* env, jobject /*thiz*/, jlong handle, jfloatArray pcm, jfloatArray mask,
+        jfloatArray out) {
+    auto* dsp = maskOf(handle);
+    if (dsp == nullptr || pcm == nullptr || mask == nullptr || out == nullptr) return;
+    const jsize frames = static_cast<jsize>(sing::MaskDsp::BLOCK * dsp->channels());
+    if (env->GetArrayLength(pcm) < frames || env->GetArrayLength(out) < frames ||
+        env->GetArrayLength(mask) < sing::MaskDsp::MASK_SIZE) {
+        return;
+    }
+    jfloat* pcmData = env->GetFloatArrayElements(pcm, nullptr);
+    if (pcmData == nullptr) return;
+    jfloat* maskData = env->GetFloatArrayElements(mask, nullptr);
+    if (maskData == nullptr) {
+        env->ReleaseFloatArrayElements(pcm, pcmData, JNI_ABORT);
+        return;
+    }
+    jfloat* outData = env->GetFloatArrayElements(out, nullptr);
+    if (outData == nullptr) {
+        env->ReleaseFloatArrayElements(pcm, pcmData, JNI_ABORT);
+        env->ReleaseFloatArrayElements(mask, maskData, JNI_ABORT);
+        return;
+    }
+    dsp->apply(pcmData, maskData, outData);
+    env->ReleaseFloatArrayElements(pcm, pcmData, JNI_ABORT);
+    env->ReleaseFloatArrayElements(mask, maskData, JNI_ABORT);
+    env->ReleaseFloatArrayElements(out, outData, 0);
 }
 
 }  // extern "C"
