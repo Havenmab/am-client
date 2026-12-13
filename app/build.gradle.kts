@@ -358,6 +358,9 @@ dependencies {
     implementation(project(":lyrics"))
     implementation(libs.provider)
     implementation(libs.superlyricapi)
+
+    // Band-SCNet 推理（唱歌）：仅打包 arm64-v8a，见 abiFilters。
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.31.0")
     implementation(libs.zoomable)
     implementation(libs.timber)
     implementation(libs.compose.cloudy)

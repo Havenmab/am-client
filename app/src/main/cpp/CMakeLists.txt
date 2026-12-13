@@ -20,3 +20,24 @@ set_target_properties(beatnet_native PROPERTIES
     CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
 add_custom_command(TARGET beatnet_native POST_BUILD
     COMMAND ${CMAKE_STRIP} --strip-unneeded $<TARGET_FILE:beatnet_native>)
+
+# Band-SCNet streaming STFT front/back end (ported from sing-for-android, GPL-3.0).
+# The model runs in ONNX Runtime on the Kotlin side; this library only owns the
+# deterministic 48 kHz STFT / overlap-add contract around it.
+add_library(bandscnet_dsp SHARED
+    sing/bandscnet_dsp.cpp
+    sing/mask_dsp.cpp
+    sing/bandscnet_jni.cpp
+    sing/kissfft/kiss_fft.c
+    sing/kissfft/kiss_fftr.c)
+target_include_directories(bandscnet_dsp PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/sing
+    ${CMAKE_CURRENT_SOURCE_DIR}/sing/kissfft)
+target_compile_features(bandscnet_dsp PRIVATE cxx_std_17)
+target_compile_options(bandscnet_dsp PRIVATE
+    -O3 -ffast-math -fvisibility=hidden -fdata-sections -ffunction-sections)
+target_link_options(bandscnet_dsp PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
+set_target_properties(bandscnet_dsp PROPERTIES
+    CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
+add_custom_command(TARGET bandscnet_dsp POST_BUILD
+    COMMAND ${CMAKE_STRIP} --strip-unneeded $<TARGET_FILE:bandscnet_dsp>)

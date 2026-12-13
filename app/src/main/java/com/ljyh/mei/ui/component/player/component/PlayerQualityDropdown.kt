@@ -40,6 +40,7 @@ import com.kyant.capsule.ContinuousRoundedRectangle
 import com.ljyh.mei.R
 import com.ljyh.mei.playback.LocalPlaybackInfo
 import com.ljyh.mei.playback.StreamQuality
+import com.ljyh.mei.sing.KaraokeRuntimeState
 import com.ljyh.mei.ui.local.LocalPlayerConnection
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
@@ -101,9 +102,19 @@ internal fun streamQualityTitle(quality: StreamQuality, includeSpec: Boolean = f
 }
 
 /**
+ * 进度条下方那枚徽标当前该显示什么：音质、自动混音、还是唱歌。
+ *
+ * 三者互斥：唱歌开着时自动混音会被挂起（见 AutoMixController.setKaraokeActive），
+ * 所以唱歌优先级最高，退出唱歌后自然回到音质或混音状态。
+ */
+private enum class ProgressBadgeMode { Quality, AutoMix, Karaoke }
+
+/**
  * The badge under the progress bar. It names the rendition the source really served, so a lossless,
  * hi-res or Dolby Atmos stream is announced and a lossy one says nothing. Tapping it shows the
  * rendition's details, offers a downloaded copy of the track, and leads to the audio quality settings.
+ *
+ * 同一枚位置还会被自动混音的"混音中"和唱歌的"唱歌"占用（见 [ProgressBadgeMode]）。
  */
 @Composable
 fun PlayerQualityDropdown(
@@ -123,6 +134,7 @@ fun PlayerQualityDropdown(
     val connection = LocalPlayerConnection.current
     val mixStatus = connection?.autoMixStatus?.collectAsStateWithLifecycle()
     val isMixing by rememberIsAutoMixing(mixStatus)
+    val karaokeEnabled by KaraokeRuntimeState.enabled.collectAsStateWithLifecycle()
     var showMixLabel by remember { mutableStateOf(false) }
     var mixedAt by remember { mutableLongStateOf(0L) }
     LaunchedEffect(isMixing) {
@@ -136,28 +148,42 @@ fun PlayerQualityDropdown(
             showMixLabel = false
         }
     }
+    // 唱歌期间让位给"唱歌"标签，退出后音质徽标自动回来。唱歌优先：两者互斥（唱歌时自动混音已挂起）。
+    val badgeMode = when {
+        karaokeEnabled -> ProgressBadgeMode.Karaoke
+        showMixLabel -> ProgressBadgeMode.AutoMix
+        else -> ProgressBadgeMode.Quality
+    }
     AnimatedContent(
-        targetState = showMixLabel,
+        targetState = badgeMode,
         modifier = modifier,
         transitionSpec = {
-            val enter = if (targetState) {
+            val entering = targetState != ProgressBadgeMode.Quality
+            val enter = if (entering) {
                 tween<Float>(AutoMixIndicatorFadeMs, AutoMixQualityBadgeFadeMs, AutoMixIndicatorFadeEasing)
             } else {
                 tween(AutoMixQualityBadgeFadeMs, AutoMixIndicatorFadeMs)
             }
-            val exit = if (targetState) {
+            val exit = if (entering) {
                 tween<Float>(AutoMixQualityBadgeFadeMs)
             } else {
-                tween(AutoMixIndicatorFadeMs, easing = AutoMixIndicatorFadeEasing)
+                tween<Float>(AutoMixIndicatorFadeMs, easing = AutoMixIndicatorFadeEasing)
             }
             (fadeIn(enter) togetherWith fadeOut(exit)) using null
         },
         contentAlignment = Alignment.Center,
         label = "Player progress badge",
-    ) { showMix ->
-        if (showMix) {
-            if (mixStatus != null) AutoMixProgressBadge(mixStatus, style)
-            return@AnimatedContent
+    ) { mode ->
+        when (mode) {
+            ProgressBadgeMode.AutoMix -> {
+                if (mixStatus != null) AutoMixProgressBadge(mixStatus, style)
+                return@AnimatedContent
+            }
+            ProgressBadgeMode.Karaoke -> {
+                KaraokeProgressBadge(style)
+                return@AnimatedContent
+            }
+            ProgressBadgeMode.Quality -> Unit
         }
         val onlineTitle = quality?.takeIf { it.showsBadge }?.let { streamQualityTitle(it) }
         val title = if (isPlayingLocalSource) localPlaybackQualityTitle(localPlaybackInfo) else onlineTitle

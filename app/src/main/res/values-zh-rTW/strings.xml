@@ -1297,4 +1297,13 @@
     <string name="player_hide_pronunciation">隱藏發音</string>
     <string name="player_hide_translation">隱藏翻譯</string>
     <string name="player_karaoke">唱歌</string>
+    <string name="settings_karaoke">唱歌</string>
+    <string name="karaoke_group_model">模型</string>
+    <string name="karaoke_model_status">已匯入：%1$s MB</string>
+    <string name="karaoke_model_hint">選擇 Band-SCNet 的 ONNX 檔案，會複製到應用私有目錄，不會上傳。</string>
+    <string name="karaoke_import">匯入 ONNX 模型</string>
+    <string name="karaoke_remove_model">移除模型</string>
+    <string name="karaoke_import_done">模型已匯入</string>
+    <string name="karaoke_import_failed">模型匯入失敗</string>
+    <string name="karaoke_import_too_small">檔案太小，不像模型檔案</string>
 </resources>

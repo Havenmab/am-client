@@ -1345,4 +1345,13 @@
     <string name="player_hide_pronunciation">Hide pronunciation</string>
     <string name="player_hide_translation">Hide translation</string>
     <string name="player_karaoke">Sing</string>
+    <string name="settings_karaoke">Sing</string>
+    <string name="karaoke_group_model">Model</string>
+    <string name="karaoke_model_status">Imported: %1$s MB</string>
+    <string name="karaoke_model_hint">Pick a Band-SCNet ONNX file. It is copied into the app\'s private storage and never uploaded.</string>
+    <string name="karaoke_import">Import ONNX model</string>
+    <string name="karaoke_remove_model">Remove model</string>
+    <string name="karaoke_import_done">Model imported</string>
+    <string name="karaoke_import_failed">Could not import the model</string>
+    <string name="karaoke_import_too_small">That file is too small to be a model</string>
 </resources>

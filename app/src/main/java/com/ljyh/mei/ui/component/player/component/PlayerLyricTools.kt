@@ -77,6 +77,7 @@ import com.ljyh.mei.R
 import com.ljyh.mei.constants.LyricRomanizationEnabledKey
 import com.ljyh.mei.constants.LyricTranslationEnabledKey
 import com.ljyh.mei.playback.PlayerConnection
+import com.ljyh.mei.sing.KaraokeSettings
 import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
 import com.ljyh.mei.utils.rememberPreference
 import io.github.neoruaa.glasmio.icons.SfIcon
@@ -95,7 +96,7 @@ private val KARAOKE_DRAG_HEIGHT = KARAOKE_SLIDER_HEIGHT * KARAOKE_PRESS_SCALE
 private val ANNOTATION_ICON_SIZE = 28.dp
 private val AnnotationMenuGap = 8.dp
 
-private const val KARAOKE_MIN_VALUE = 10f / 156f
+private val KARAOKE_MIN_VALUE = KaraokeSettings.MIN_LEVEL
 private const val INACTIVE_TOOL_OPACITY = 0.12f
 
 private fun Modifier.activeLyricToolLayer(active: Boolean): Modifier =
@@ -227,6 +228,7 @@ private fun PlayerKaraokeButton(
     level: Float,
     resumeLevel: Float,
     onValueChange: (Float) -> Unit,
+    onLevelPreview: (Float) -> Unit,
     onPressedChanged: (Boolean) -> Unit,
     growDownward: Boolean,
 ) {
@@ -276,6 +278,7 @@ private fun PlayerKaraokeButton(
     val currentLevel by rememberUpdatedState(level)
     val currentResumeLevel by rememberUpdatedState(resumeLevel)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
+    val currentOnLevelPreview by rememberUpdatedState(onLevelPreview)
     val currentOnPressedChanged by rememberUpdatedState(onPressedChanged)
     val label = stringResource(R.string.player_karaoke)
     val fraction = expansion.coerceIn(0f, 1f)
@@ -352,6 +355,8 @@ private fun PlayerKaraokeButton(
                             }
                             change.consume()
                             dragLevel = bounded
+                            // 拖动过程中就把强度推给音频线程：松手才生效会明显"跟手"不良。
+                            currentOnLevelPreview(bounded)
                             val excess = (next - bounded) * sliderTravel
                             stretch = (excess / stretchDistance).coerceIn(-1f, 1f)
                         }
@@ -448,6 +453,7 @@ internal fun PlayerLyricTools(
     modifier: Modifier = Modifier,
     vertical: Boolean = false,
     onInteractionChanged: (Boolean) -> Unit = {},
+    onKaraokeLevelPreview: (Float) -> Unit = {},
 ) {
     val lyricState by playerConnection.service.lyricManager.state.collectAsStateWithLifecycle()
     val song = lyricState.song
@@ -480,6 +486,7 @@ internal fun PlayerLyricTools(
             level = karaokeLevel,
             resumeLevel = karaokeResumeLevel,
             onValueChange = onKaraokeLevelChange,
+            onLevelPreview = onKaraokeLevelPreview,
             onPressedChanged = { karaokePressed = it },
             growDownward = vertical,
         )

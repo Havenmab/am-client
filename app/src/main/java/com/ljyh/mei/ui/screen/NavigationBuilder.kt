@@ -47,6 +47,7 @@ import com.ljyh.mei.ui.screen.setting.LocalMcpSettings
 import com.ljyh.mei.ui.screen.setting.PlaySetting
 import com.ljyh.mei.ui.screen.setting.AudioQualitySettings
 import com.ljyh.mei.ui.screen.setting.EqualizerSettings
+import com.ljyh.mei.ui.screen.setting.KaraokeSettingsScreen
 import com.ljyh.mei.ui.screen.setting.LyricsSettings
 import com.ljyh.mei.ui.screen.setting.SettingScreen
 import com.ljyh.mei.ui.screen.log.LogScreen
@@ -127,6 +128,9 @@ fun NavGraphBuilder.navigationBuilder(
     }
     composable(Screen.EqualizerSettings.route) {
         EqualizerSettings()
+    }
+    composable(Screen.KaraokeSettings.route) {
+        KaraokeSettingsScreen()
     }
 
     composable(Screen.DownloadSettings.route) {
@@ -383,6 +387,7 @@ fun navigationEntry(
         path == Screen.PlaySettings.route -> PlaySetting(scrollBehavior)
         path == Screen.AudioQualitySettings.route -> AudioQualitySettings()
         path == Screen.EqualizerSettings.route -> EqualizerSettings()
+        path == Screen.KaraokeSettings.route -> KaraokeSettingsScreen()
         path == Screen.DownloadSettings.route -> DownloadSetting(scrollBehavior)
         path == Screen.StorageManagement.route -> StorageManagementScreen()
         path == Screen.AppleMusicAccount.route -> AppleMusicAccountScreen()

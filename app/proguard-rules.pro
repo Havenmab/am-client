@@ -188,3 +188,13 @@
 # libandroidappmusic.so is a JavaCPP build: it resolves these classes while it loads.
 -keep class org.bytedeco.javacpp.** { *; }
 -dontwarn org.bytedeco.**
+
+# ONNX Runtime 的 Java 侧对象由 native 代码按签名反射构造（libonnxruntime4j_jni.so 里
+# OrtSession.getInputInfo 会 NewObject(NodeInfo, "<init>(String, ValueInfo)")）。
+# R8 一旦裁掉/重命名这些构造函数，ART 会在 native 帧里直接 abort：
+#   Abort message: 'No pending exception expected: java.lang.NoSuchMethodError:
+#     no non-static method "Lai/onnxruntime/NodeInfo;.<init>(Ljava/lang/String;Lai/onnxruntime/ValueInfo;)V"'
+# 实测 release 点"唱歌"必崩（模型加载时读 inputInfo），所以整个包都保留。
+-keep class ai.onnxruntime.** { *; }
+-keepclassmembers class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
