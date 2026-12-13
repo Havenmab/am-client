@@ -13,6 +13,21 @@
 
 用 Android Studio 的话：Settings → SDK Manager 勾上上面四个包即可；命令行则用 sdkmanager。
 
+### 0.1 aarch64 Linux 主机
+
+官方 SDK 的 Linux 主机工具只有 x86-64（`aapt2`、NDK 的 clang、SDK 的 CMake 都是）。
+在 aarch64 主机上有两条路，2026-12-13 在本机实测可用：
+
+1. **aapt2 用静态 aarch64 版**（[android-sdk-tools](https://github.com/Lzhiyong/android-sdk-tools)
+   的 `android-sdk-tools-static-aarch64.zip`，从 AOSP 源码构建、静态链接），加
+   `-Pandroid.aapt2FromMavenOverride=<path>/aapt2`。资源链接比模拟快约 3.4 倍（95 s vs 323 s）。
+2. **其余 x86 工具用 qemu 透明模拟**：`apt install qemu-user`，加 `amd64` 源装
+   `libc6:amd64 libstdc++6:amd64`，再手动注册 binfmt（`/proc/sys/fs/binfmt_misc/register`，
+   `P` 标志，interpreter `/usr/bin/qemu-x86_64`）。NDK 的 clang / CMake 就能直接跑。
+   注意 `ports.ubuntu.com` 没有 amd64 索引，amd64 源要指向 `archive.ubuntu.com`。
+
+首次全量构建约 35 分钟（全部模拟），换 aapt2 后资源管线 95 s；native 编译是剩余大头。
+
 ## 1. 准备仓库
 
     git clone https://github.com/Havenmab/am-client.git
@@ -75,7 +90,10 @@ CI 的四个 secret（AMCLIENT_RELEASE_*）就是把上面第一行那套东西�
 - -Pmei.extractNativeLibs=true：压缩 native 库（56 MB 版本）；设成 false 回到 95 MB 不压缩版；
 - -x lintVital*：和 CI 一样跳过 lintVital（它很慢，且 release 构建不需要它拦）；
 - 有正式 keystore 时去掉 -Pmei.releaseDebugSigned=true；
-- 第一次构建会下载 Gradle 9.6.0 和全部依赖，约 5–15 分钟（看网速）。
+- 第一次构建会下载 Gradle 9.6.0 和全部依赖，约 5–15 分钟（看网速）；
+- 只编 arm64-v8a：`settings.gradle.kts` 会把 `android.injected.build.abi=arm64-v8a`
+  写进 Glasmio 副本的 `gradle.properties`，否则它会替 arm64-v8a/armeabi-v7a/x86/x86_64
+  各跑一遍 CMake（app 自己早就只留 arm64-v8a，是子工程在编全套）。
 
 产物：app/build/outputs/apk/release/app-release.apk
 
