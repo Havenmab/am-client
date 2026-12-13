@@ -219,6 +219,7 @@ fun AppleMusicTabletLayout(
                                         it.album, it.artists, it.coverUrl,
                                         anchorBounds = playerMetadataAnchorBounds(headerTextCoordinates, headerRowCoordinates),
                                         viewportBounds = controlPaneBounds,
+                                        trackRef = it.trackRef,
                                     )
                                 },
                                 titleStyle = albumTitleStyle,

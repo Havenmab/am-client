@@ -20,6 +20,8 @@ sealed interface OverlayState {
         val playlistTitle: String? = null,
         val playlistId: Long? = null,
         val viewportBounds: Rect? = null,
+        /** Which track this sheet belongs to, so missing album/artist refs can be resolved. */
+        val trackRef: TrackRef? = null,
     ) : OverlayState
     data class SongInfo(val metadata: MediaMetadata): OverlayState
     data object MoreAction: OverlayState

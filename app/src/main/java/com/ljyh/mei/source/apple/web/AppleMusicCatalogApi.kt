@@ -63,7 +63,7 @@ class AppleMusicCatalogApi @Inject constructor(
             val id = resourceId(ref)
             if (isAppleLibraryKey(id)) return libraryTrack(ref, id)
             val storefront = http.storefront()
-            http.get("/v1/catalog/$storefront/songs/$id", mapOf("include" to "artists,albums"))
+            http.get("/v1/catalog/$storefront/songs/$id", TRACK_INCLUDE)
         } catch (error: SourceException) {
             if (error.code == SourceErrorCode.NOT_FOUND) return null
             throw error
@@ -94,6 +94,18 @@ class AppleMusicCatalogApi @Inject constructor(
         } catch (error: SourceException) {
             if (error.code == SourceErrorCode.NOT_FOUND) return null
             throw error
+        }
+        // The row itself never carries album/artist relationships; its catalog twin does, and the
+        // player's "go to artist / album" menu needs those ids.
+        val twin = row.appleCatalogId()
+        if (twin != null) {
+            val catalog = try {
+                http.get("/v1/catalog/${http.storefront()}/songs/$twin", TRACK_INCLUDE)
+            } catch (error: SourceException) {
+                if (error.code != SourceErrorCode.NOT_FOUND) throw error
+                null
+            }
+            catalog?.children("data")?.firstOrNull()?.let { mapper.track(it) }?.let { return it.copy(ref = ref) }
         }
         return mapper.track(row)?.copy(ref = ref)
     }
@@ -429,6 +441,16 @@ class AppleMusicCatalogApi @Inject constructor(
 
     private companion object {
         const val TAG = "AppleMusic"
+
+        /**
+         * A song read only needs the album and artist ids the player's navigation menu opens; the
+         * untrimmed includes carry about 100 KB of artwork and editorial notes per song.
+         */
+        val TRACK_INCLUDE = mapOf(
+            "include" to "artists,albums",
+            "fields[albums]" to "name",
+            "fields[artists]" to "name",
+        )
 
         /**
          * amp-api clamps an artist song list to 20 rows and answers 400 above it, so the host page size

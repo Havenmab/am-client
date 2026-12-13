@@ -126,7 +126,8 @@ internal fun NarrowLandscapePlayer(
                 onTitleClick = {
                     overlay.showAlbumArtist(track.album, track.artists, track.coverUrl,
                         anchorBounds = playerMetadataAnchorBounds(titleTextCoordinates, titleRowCoordinates),
-                        viewportBounds = rightCoordinates?.takeIf { it.isAttached }?.boundsInWindow())
+                        viewportBounds = rightCoordinates?.takeIf { it.isAttached }?.boundsInWindow(),
+                        trackRef = track.trackRef)
                 },
                 onTextPositioned = { titleTextCoordinates = it },
                 onRowPositioned = { titleRowCoordinates = it },

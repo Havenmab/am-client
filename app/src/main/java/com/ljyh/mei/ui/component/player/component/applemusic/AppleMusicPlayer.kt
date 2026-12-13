@@ -666,6 +666,7 @@ fun AppleMusicPlayer(
                                                                     overlayHandler.showAlbumArtist(
                                                                         metadata.album, metadata.artists, metadata.coverUrl,
                                                                         anchorBounds = playerMetadataAnchorBounds(headerTextCoordinates, headerRowCoordinates),
+                                                                        trackRef = metadata.trackRef,
                                                                     )
                                                                 },
                                                                 enabled = active && inlineHeaderVisible,
@@ -773,6 +774,7 @@ fun AppleMusicPlayer(
                                         metadata.artists,
                                         metadata.coverUrl,
                                         anchorBounds = playerMetadataAnchorBounds(albumTextCoordinates, albumRowCoordinates),
+                                        trackRef = metadata.trackRef,
                                     )
                                 },
                                 enabled = sheetExpanded && !showDetail && albumInteractive,
@@ -820,6 +822,7 @@ fun AppleMusicPlayer(
                                     metadata.artists,
                                     metadata.coverUrl,
                                     anchorBounds = playerMetadataAnchorBounds(headerTextCoordinates, headerRowCoordinates),
+                                    trackRef = metadata.trackRef,
                                 )
                             },
                             enabled = sheetExpanded && showDetail && headerInteractive && !showQueue,

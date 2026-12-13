@@ -12,6 +12,8 @@ import com.ljyh.mei.source.core.SourceFeatureClient
 import com.ljyh.mei.source.core.SourceHomeFeedCache
 import com.ljyh.mei.source.core.SourceHomeCacheOwner
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -133,6 +135,9 @@ class SourceContentViewModel @Inject constructor(
     private var pagination: Job? = null
     private var albumPagination: Job? = null
     private var artistLogoJob: Job? = null
+    private val navigationTracks = Collections.synchronizedMap(HashMap<TrackRef, Track>())
+    private val navigationMisses: MutableSet<TrackRef> =
+        Collections.newSetFromMap(ConcurrentHashMap<TrackRef, Boolean>())
     private var artistShelvesJob: Job? = null
     private var albumShelvesJob: Job? = null
     private var albumVersionsJob: Job? = null
@@ -315,6 +320,29 @@ class SourceContentViewModel @Inject constructor(
 
     fun dismissMessage() { mutableMessage.value = null }
     fun provider(id: String = state.value.providerId): MusicProvider? = registry.provider(id)
+
+    /**
+     * Resolves the catalog row behind a queue item for the player's "go to artist / album" menu.
+     * Album and playlist track lists only carry display names, and rows restored from the local
+     * table keep no refs at all, so the menu has nothing to navigate with until this lookup runs.
+     * One request per track; hits and misses are both cached so a row is never re-requested.
+     */
+    internal suspend fun navigationTrack(ref: TrackRef): Track? {
+        navigationTracks[ref]?.let { return it }
+        if (navigationMisses.contains(ref)) return null
+        val catalog = registry.provider(ref.providerId) as? CatalogCapability
+        val track = catalog?.let { provider ->
+            try {
+                provider.getTrack(ref)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
+        if (track == null) navigationMisses += ref else navigationTracks[ref] = track
+        return track
+    }
 
     fun loadMore() = loadMore(DEFAULT_PAGE_SIZE)
 

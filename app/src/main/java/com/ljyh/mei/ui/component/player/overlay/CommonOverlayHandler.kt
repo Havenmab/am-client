@@ -7,6 +7,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -89,11 +90,28 @@ fun CommonOverlayHandler(
                 Screen.Artist.navigate(navController) { addPath(id.toString()) }
                 collapsePlayer()
             }
+            // Album and playlist listings only carry display names, and rows restored from the local
+            // table carry no refs at all; resolve the catalog ids before the menu can offer them.
+            val resolved by produceState(initialValue = overlay, overlay) {
+                value = overlay
+                val ref = overlay.trackRef ?: return@produceState
+                if (overlay.album.ref != null && overlay.artists.all { it.ref != null }) return@produceState
+                val track = sourceViewModel.navigationTrack(ref) ?: return@produceState
+                value = overlay.copy(
+                    album = if (overlay.album.ref != null) overlay.album else overlay.album.copy(ref = track.album.ref),
+                    artists = overlay.artists.map { artist ->
+                        artist.takeIf { it.ref != null } ?: artist.copy(
+                            ref = track.artists.firstOrNull { it.name.equals(artist.name, ignoreCase = true) }?.ref
+                                ?: track.artists.singleOrNull()?.ref,
+                        )
+                    },
+                )
+            }
             val anchor = overlay.anchorBounds
             if (anchor != null) {
                 PlayerNavigationMenu(
-                    album = overlay.album,
-                    artists = overlay.artists,
+                    album = resolved.album,
+                    artists = resolved.artists,
                     playlistTitle = overlay.playlistTitle,
                     anchorBounds = anchor,
                     menuAnchorState = overlayHandler.navigationMenuAnchor,
@@ -119,8 +137,8 @@ fun CommonOverlayHandler(
             } else {
                 AlbumArtistBottomSheet(
                     coverUrl = overlay.cover,
-                    albumInfo = overlay.album,
-                    artistList = overlay.artists,
+                    albumInfo = resolved.album,
+                    artistList = resolved.artists,
                     onAlbumClick = onAlbumClick,
                     onArtistClick = onArtistClick,
                     onDismissRequest = overlayHandler::dismiss,
