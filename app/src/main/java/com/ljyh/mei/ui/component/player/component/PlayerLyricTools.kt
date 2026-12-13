@@ -77,6 +77,7 @@ import com.ljyh.mei.R
 import com.ljyh.mei.constants.LyricRomanizationEnabledKey
 import com.ljyh.mei.constants.LyricTranslationEnabledKey
 import com.ljyh.mei.playback.PlayerConnection
+import com.ljyh.mei.sing.KaraokeSettings
 import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
 import com.ljyh.mei.utils.rememberPreference
 import io.github.neoruaa.glasmio.icons.SfIcon
@@ -95,7 +96,7 @@ private val KARAOKE_DRAG_HEIGHT = KARAOKE_SLIDER_HEIGHT * KARAOKE_PRESS_SCALE
 private val ANNOTATION_ICON_SIZE = 28.dp
 private val AnnotationMenuGap = 8.dp
 
-private const val KARAOKE_MIN_VALUE = 10f / 156f
+private val KARAOKE_MIN_VALUE = KaraokeSettings.MIN_LEVEL
 private const val INACTIVE_TOOL_OPACITY = 0.12f
 
 private fun Modifier.activeLyricToolLayer(active: Boolean): Modifier =

@@ -19,6 +19,9 @@ internal data class KaraokeSettings(
 ) {
     companion object {
         const val DEFAULT_LEVEL = 1f
+
+        /** 滑块视觉上的最低位置（约 6.4%）。音频侧把"到底"当成 0，见 vocalGainFor。 */
+        const val MIN_LEVEL = 10f / 156f
     }
 }
 
@@ -518,7 +521,7 @@ internal class KaraokeVocalProcessor(
      * 模型还没算到的位置输出原声；从"原声"重新进入"分离"时按 [WET_FADE_FRAMES] 淡入。
      */
     private fun renderMixLocked(frames: Int) {
-        val target = settings().level.coerceIn(0f, 1f)
+        val target = vocalGainFor(settings().level)
         val step = 1f / GAIN_RAMP_FRAMES
         val canSeparate = active && stemArmed && dsp != null && model != null
         val stemEnd = stemReadyEnd
@@ -551,6 +554,17 @@ internal class KaraokeVocalProcessor(
         }
         gain = current
         if (dry > 0L) dryFrames += dry
+    }
+
+    /**
+     * 滑块位置 → 实际的人声保留比例。
+     *
+     * **测试改动**：滑块视觉上留了一点余量（最底部是 [KaraokeSettings.MIN_LEVEL]，约 6.4%），
+     * 但音频侧把"到底"当成 0 —— 也就是拖到底就是完全消除人声，其它位置仍是原来的线性关系。
+     */
+    private fun vocalGainFor(level: Float): Float {
+        val bounded = level.coerceIn(0f, 1f)
+        return if (bounded <= KaraokeSettings.MIN_LEVEL + 1e-4f) 0f else bounded
     }
 
     /**
