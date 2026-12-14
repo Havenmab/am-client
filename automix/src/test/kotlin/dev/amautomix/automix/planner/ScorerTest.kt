@@ -1,0 +1,90 @@
+package dev.amautomix.automix.planner
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+
+class ScorerTest {
+    private val tolerance = 1e-12
+    private val scorer = Scorer(TonalityGate.REQUIRE_POSITIVE)
+
+    @Test
+    fun hiphopFamilyUsesBaseOneHundredAndUnknownStylesAreUnscored() {
+        // 15/18 -> 100.0 (dig-scoring.md §7)
+        assertEquals(100.0, scorer.score(15, false, 1.0, 0.0, 1), tolerance)
+        assertEquals(75.0, scorer.score(15, true, 1.0, 0.0, 1), tolerance)
+        // styles outside the beat-matched families are not scored here
+        assertEquals(0.0, scorer.score(1, false, 1.0, 0.0, 1), tolerance)
+    }
+
+    @Test
+    fun styleNineFactorsIncludeMatchedBarsEligibilityCrossing() {
+        assertEquals(50.0, scorer.score(9, false, 1.0, 0.0, 1), tolerance)
+        // matched_bars <= 7 -> zero (0x2c0b70ef8)
+        assertEquals(0.0, scorer.score(9, false, 1.0, 0.0, 1, matchedBars = 7), tolerance)
+        assertEquals(50.0, scorer.score(9, false, 1.0, 0.0, 1, matchedBars = 8), tolerance)
+        // crossing zeroes the score
+        assertEquals(0.0, scorer.score(9, false, 1.0, 0.0, 1, crossing = true), tolerance)
+        // tonality gate (tag 0) zeroes the score
+        assertEquals(0.0, scorer.score(9, false, 1.0, 0.0, 0), tolerance)
+    }
+
+    @Test
+    fun styleEightAndTwelveUseBaseTwenty() {
+        assertEquals(20.0, scorer.score(8, false, 1.0, 0.0, 1), tolerance)
+        assertEquals(20.0, scorer.score(12, false, null, 0.0, 1), tolerance)
+    }
+
+    @Test
+    fun styleNineIsTonalityGatedByDefault() {
+        // dig-scoring.md §8.2: style 9 carries the F2 tonality result as a 0/1 factor.
+        assertEquals(50.0, scorer.score(9, false, 1.0, 0.0, 1), tolerance)
+        assertEquals(0.0, scorer.score(9, false, 1.0, 0.0, 0), tolerance)
+        // styles 8 / 12 have no tonality constraint
+        assertEquals(20.0, scorer.score(8, false, 1.0, 0.0, 0), tolerance)
+        assertEquals(20.0, scorer.score(12, false, null, 0.0, 0), tolerance)
+    }
+
+    @Test
+    fun barFactorFollowsRelationshipTable() {
+        assertEquals(1.0, scorer.barFactor(32, 8, 1), tolerance)   // 32 beats / 4 = 8 bars / 8
+        assertEquals(0.5, scorer.barFactor(32, 8, 0), tolerance)   // relationship 0 -> x0.5
+        assertEquals(2.0, scorer.barFactor(32, 8, 2), tolerance)   // relationship 2 -> x2
+        assertEquals(0.25, scorer.barFactor(32, 16, 1), tolerance) // targetBars 16
+    }
+
+    @Test
+    fun styleSeventeenFactorModel() {
+        // 75 * [tempo=1, tonality=1, vocals=1, loudness=0.8] + 0.001*2
+        assertEquals(60.002, scorer.score(17, false, 0.8, 2.0, 1), tolerance)
+        // vocals factor 0.75 applies on iOS (dig-scoring.md §3.4)
+        assertEquals(56.25, scorer.score(17, true, null, 0.0, 1), tolerance)
+        assertEquals(0.0, scorer.score(17, false, 0.8, 2.0, 0), tolerance)
+        // tempo factor 0 zeroes the score
+        assertEquals(0.0, scorer.score(17, false, 0.8, 2.0, 1, tempoCompatible = false), tolerance)
+    }
+
+    @Test
+    fun baseTableFollowsIosBinary() {
+        assertEquals(20.0, scorer.baseOf(8), tolerance)
+        assertEquals(50.0, scorer.baseOf(9), tolerance)
+        assertEquals(20.0, scorer.baseOf(12), tolerance)
+        assertEquals(75.0, scorer.baseOf(17), tolerance)
+        assertEquals(17.0, scorer.baseOf(19), tolerance)
+        assertEquals(100.0, scorer.baseOf(15), tolerance)
+        assertEquals(100.0, scorer.baseOf(18), tolerance)
+        assertEquals(50.0, scorer.baseOf(16), tolerance)
+        assertEquals(50.0, scorer.baseOf(20), tolerance)
+    }
+
+    @Test
+    fun styleNineteenUsesVocalsOnly() {
+        assertEquals(12.748, scorer.score(19, true, 0.1, -2.0, 0), tolerance)
+        assertEquals(17.0, scorer.score(19, false, 0.1, 0.0, 0), tolerance)
+    }
+
+    @Test
+    fun negativeProductSkipsEndpointBonus() {
+        // style 15 has base 100.0; loudness -1 -> product -100, no +0.001*overlap
+        assertEquals(-100.0, scorer.score(15, false, -1.0, 5.0, 1), tolerance)
+    }
+}

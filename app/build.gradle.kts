@@ -273,6 +273,7 @@ dependencies {
     // Vendored Cadence engine (app/cadence/backend/**, see docs/cadence-engine-integration.md):
     // its models are @Serializable and its publish step writes through SAF documents.
     implementation(libs.kotlinx.serialization.json)
+    implementation(project(":automix"))
     implementation(libs.androidx.documentfile)
 
     implementation(libs.oboe)

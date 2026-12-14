@@ -30,7 +30,32 @@ data class AppleAudioAnalysis(
     val acousticness: Double? = null,
     val melodicness: Double? = null,
     val valence: Double? = null,
+    /** Tonic and mode of the opening / closing section; Apple reports three key snapshots. */
+    val keyBeginning: String? = null,
+    val keyEnding: String? = null,
+    val loudnessBeginning: Double? = null,
+    val loudnessEnding: Double? = null,
+    /** Vocal-activity regions; Apple publishes these alongside the beat grid. */
+    val vocalActivity: List<AppleVocalRegion> = emptyList(),
 )
+
+/** One vocal-activity region from Apple's analysis (times in ms, strength bucket as published). */
+data class AppleVocalRegion(
+    val startMs: Long,
+    val endMs: Long,
+    val strength: String?,
+) {
+    /** 0..4 for very-low..very-high; null for a bucket this build does not know. */
+    val strengthRank: Int?
+        get() = when (strength?.lowercase()) {
+            "very-low" -> 0
+            "low" -> 1
+            "medium" -> 2
+            "high" -> 3
+            "very-high" -> 4
+            else -> null
+        }
+}
 
 @Singleton
 class AppleMusicAudioAnalysisSource @Inject constructor(
@@ -95,9 +120,10 @@ class AppleMusicAudioAnalysisSource @Inject constructor(
         if (beatTimes.isEmpty()) return null
         val bpm = attributes.child("bpm") ?: return null
         val main = bpm.doubleNumber("main")?.takeIf { it > 0 } ?: return null
-        val key = attributes.child("key")?.child("main")
-            ?.let { mainKey -> listOfNotNull(mainKey.text("tonic"), mainKey.text("mode")).joinToString(" ") }
+        fun keyOf(section: String): String? = attributes.child("key")?.child(section)
+            ?.let { part -> listOfNotNull(part.text("tonic"), part.text("mode")).joinToString(" ") }
             ?.takeIf(String::isNotBlank)
+        val key = keyOf("main")
         return AppleAudioAnalysis(
             bpm = main,
             bpmBeginning = bpm.doubleNumber("beginning"),
@@ -112,6 +138,15 @@ class AppleMusicAudioAnalysisSource @Inject constructor(
             acousticness = attributes.child("acousticness")?.doubleNumber("main"),
             melodicness = attributes.child("melodicness")?.doubleNumber("main"),
             valence = attributes.child("valence")?.doubleNumber("main"),
+            keyBeginning = keyOf("beginning"),
+            keyEnding = keyOf("ending"),
+            loudnessBeginning = attributes.child("loudness")?.child("beginning")?.doubleNumber("value"),
+            loudnessEnding = attributes.child("loudness")?.child("ending")?.doubleNumber("value"),
+            vocalActivity = attributes.children("vocalActivity").mapNotNull { row ->
+                val start = row.wholeNumber("startInMilliseconds") ?: return@mapNotNull null
+                val end = row.wholeNumber("endInMilliseconds") ?: return@mapNotNull null
+                AppleVocalRegion(start, end, row.text("strength"))
+            }.sortedBy(AppleVocalRegion::startMs),
         )
     }
 
