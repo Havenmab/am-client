@@ -228,4 +228,57 @@ class AutoMixFilterTest {
         assertFalse(manual.remixFilterAHighPass)
         assertTrue(manual.copy(remixFilterAType = 1).remixFilterAHighPass)
     }
+
+    // --- task-38: the extracted filter DSP used inside AutoMixEffectDsp ---
+
+    @Test
+    fun mainFilterDspRunsTheHighPassThenTheLowPass() {
+        // TahoeDsp27.processSubBlock L499-505: hp1 then lp1. The old AutoMixFilterProcessor ran the
+        // low-pass first; the extracted filter DSP follows the native order.
+        val dsp = AutoMixFilterDsp()
+        dsp.configure(sampleRate, 1)
+        dsp.apply(AutoMixFilterSettings(lowPassHz = 500f, highPassHz = 2_000f))
+        assertFalse(dsp.isBypassed)
+        val highPassState = AutoMixBiquadState()
+        val lowPassState = AutoMixBiquadState()
+        val hp = AutoMixBiquadCoefficients.highPass(2_000.0, 0.0, sampleRate)
+        val lp = AutoMixBiquadCoefficients.lowPass(500.0, 0.0, sampleRate)
+        for (index in 0 until 1_000) {
+            val input = sin(2.0 * PI * 300.0 * index / sampleRate).toFloat()
+            val expected = lowPassState.process(highPassState.process(input, hp), lp)
+            assertEquals("frame $index", expected, dsp.process(input, 0), 1e-6f)
+        }
+    }
+
+    @Test
+    fun extractedFilterDspAppliesTheMainPairThenTheRemixPair() {
+        // The standalone AutoMixFilterProcessor order is preserved for callers that still insert
+        // it directly: main pair, then remix Filter A/B.
+        val dsp = AutoMixFilterDsp()
+        dsp.configure(sampleRate, 1)
+        dsp.apply(
+            AutoMixFilterSettings(
+                highPassHz = 100f,
+                lowPassHz = 6_000f,
+                remixFilterAHz = 1_000f,
+                remixFilterAType = 0,
+            )
+        )
+        val mainHighPass = AutoMixBiquadState()
+        val mainLowPass = AutoMixBiquadState()
+        val remix = AutoMixBiquadState()
+        val hp = AutoMixBiquadCoefficients.highPass(100.0, 0.0, sampleRate)
+        val lp = AutoMixBiquadCoefficients.lowPass(6_000.0, 0.0, sampleRate)
+        val remixLp = AutoMixBiquadCoefficients.remix(false, 1_000.0, 0.0, sampleRate)
+        for (index in 0 until 1_000) {
+            val input = if (index == 0) 1f else 0f
+            val expected = remix.process(mainLowPass.process(mainHighPass.process(input, hp), lp), remixLp)
+            assertEquals("frame $index", expected, dsp.process(input, 0), 1e-6f)
+        }
+        // the defaults bypass every filter
+        val idle = AutoMixFilterDsp()
+        idle.configure(sampleRate, 1)
+        idle.apply(AutoMixFilterSettings())
+        assertTrue(idle.isBypassed)
+    }
 }

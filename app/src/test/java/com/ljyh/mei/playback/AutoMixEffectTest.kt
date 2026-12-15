@@ -1,7 +1,11 @@
 package com.ljyh.mei.playback
 
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
 import dev.amautomix.automix.scheduler.AutomationPoint
 import dev.amautomix.automix.scheduler.LaneTrack
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -566,5 +570,127 @@ class AutoMixEffectTest {
         val sampled = autoMixEffectAt(0.5f, AutoMixStyleEffects(10.0, fallback, AutoMixLaneEffect()), fallback)!!
         assertEquals(0.5f, sampled.gaterNoiseLevel, 1e-4f)
         assertEquals(0.5f, sampled.gaterNoiseCutoff, 1e-4f)
+    }
+
+    // --- task-38: the lane filters now sit at their native nodes inside AutoMixEffectDsp ---
+
+    @Test
+    fun remixFiltersRunAfterTheRepeater() {
+        // TahoeDsp27.processSubBlock L395-435: the repeater captures/plays back ahead of FilterA/B
+        // (pre-FX). An impulse looped one beat later must come back with the same first filtered
+        // sample as the direct path; with the old pre-repeater filter it was filtered twice and
+        // came back as b0*b0.
+        val dsp = AutoMixEffectDsp()
+        dsp.configure(sampleRate, 1)
+        dsp.apply(
+            AutoMixEffectSettings(
+                repeaterOn = true,
+                repeaterRate = 4f, // REPEATER_BEATS[4] = 0.5 beat = 12 000 frames at 120 bpm
+                repeaterMix = 1f,
+                beatsPerMinute = 120f,
+            )
+        )
+        dsp.applyFilters(AutoMixFilterSettings(remixFilterAHz = 1_000f, remixFilterAType = 0))
+        val loopFrames = 12_000
+        val output = FloatArray(loopFrames + 200) { index -> dsp.process(if (index == 0) 1f else 0f, 0) }
+        val b0 = AutoMixBiquadCoefficients.remix(false, 1_000.0, 0.0, sampleRate).b0
+        assertEquals("first filtered impulse", b0, output[0], 1e-6f)
+        assertEquals("loop replay filtered once", b0, output[loopFrames], 1e-5f)
+        assertTrue(
+            "pre-repeater filtering would replay b0*b0, got " + output[loopFrames],
+            kotlin.math.abs(output[loopFrames] - b0 * b0) > 1e-3f,
+        )
+    }
+
+    @Test
+    fun remixFiltersRunBeforeTheGater() {
+        // AURemixFX: Filter A/B run ahead of the gater (TahoeDsp27 L428-451). The reference feeds
+        // the filtered impulse into a gater-only DSP; a filter placed after the gater would not
+        // match (the gate is time-varying, so the two orders do not commute).
+        val gaterSettings = AutoMixEffectSettings(
+            gaterOn = true,
+            gaterRateHz = 15f, // REMIX_LFO_BEATS[15] = 0.0625 beat -> 1 500 frames at 120 bpm
+            gaterDepth = 1f,
+            gaterPulseWidth = 0.5f,
+            beatsPerMinute = 120f,
+        )
+        val combined = AutoMixEffectDsp()
+        combined.configure(sampleRate, 1)
+        combined.apply(gaterSettings)
+        combined.applyFilters(AutoMixFilterSettings(remixFilterAHz = 1_000f, remixFilterAType = 0))
+        val gaterOnly = AutoMixEffectDsp()
+        gaterOnly.configure(sampleRate, 1)
+        gaterOnly.apply(gaterSettings)
+        val coefficients = AutoMixBiquadCoefficients.remix(false, 1_000.0, 0.0, sampleRate)
+        val filter = AutoMixBiquadState()
+        for (index in 0 until 2_000) {
+            val input = if (index == 0) 1f else 0f
+            val filtered = filter.process(input, coefficients)
+            assertEquals("frame $index", gaterOnly.process(filtered, 0), combined.process(input, 0), 1e-5f)
+        }
+    }
+
+    @Test
+    fun mainFiltersRunAfterTheRemixSection() {
+        // The main AUHP1/AULP1 sit after the whole AURemixFX section (TahoeDsp27 L494-510), so the
+        // main low-pass filters the gated signal, not the gater's input.
+        val gaterSettings = AutoMixEffectSettings(
+            gaterOn = true,
+            gaterRateHz = 15f,
+            gaterDepth = 1f,
+            gaterPulseWidth = 0.5f,
+            beatsPerMinute = 120f,
+        )
+        val combined = AutoMixEffectDsp()
+        combined.configure(sampleRate, 1)
+        combined.apply(gaterSettings)
+        combined.applyFilters(AutoMixFilterSettings(lowPassHz = 1_000f))
+        val gaterOnly = AutoMixEffectDsp()
+        gaterOnly.configure(sampleRate, 1)
+        gaterOnly.apply(gaterSettings)
+        val coefficients = AutoMixBiquadCoefficients.lowPass(1_000.0, 0.0, sampleRate)
+        val filter = AutoMixBiquadState()
+        for (index in 0 until 2_000) {
+            val input = if (index == 0) 1f else 0f
+            val gated = gaterOnly.process(input, 0)
+            assertEquals("frame $index", filter.process(gated, coefficients), combined.process(input, 0), 1e-5f)
+        }
+    }
+
+    @Test
+    fun effectProcessorAppliesTheFilterStateAtTheRemixNodes() {
+        // The processor takes the same AutoMixFilterState the controller writes and drives the
+        // filter pair from inside the effect chain (MusicService no longer inserts
+        // AutoMixFilterProcessor). Repeater + remix LP verifies the state is picked up and that the
+        // loop is filtered once, after the repeater.
+        val effectState = AutoMixEffectState()
+        val filterState = AutoMixFilterState()
+        effectState.apply(
+            AutoMixEffectSettings(
+                repeaterOn = true,
+                repeaterRate = 4f,
+                repeaterMix = 1f,
+                beatsPerMinute = 120f,
+            )
+        )
+        filterState.apply(AutoMixFilterSettings(remixFilterAHz = 1_000f, remixFilterAType = 0))
+        val processor = AutoMixEffectProcessor(effectState, filterState)
+        processor.configure(AudioProcessor.AudioFormat(sampleRate, 1, C.ENCODING_PCM_FLOAT))
+        val frames = 12_200
+        val input = ByteBuffer.allocateDirect(frames * Float.SIZE_BYTES).order(ByteOrder.nativeOrder())
+        input.putFloat(1f)
+        for (index in 1 until frames) input.putFloat(0f)
+        input.flip()
+        processor.queueInput(input)
+        val output = processor.getOutput().order(ByteOrder.nativeOrder())
+        val b0 = AutoMixBiquadCoefficients.remix(false, 1_000.0, 0.0, sampleRate).b0
+        assertEquals("direct filtered sample", b0, output.float, 1e-6f)
+        var loopSample = Float.NaN
+        for (index in 1 until frames) {
+            val value = output.float
+            if (index == 12_000) loopSample = value
+        }
+        assertEquals("loop replay filtered once", b0, loopSample, 1e-5f)
+        processor.reset()
     }
 }

@@ -1942,8 +1942,11 @@ class MusicService : MediaLibraryService(),
                             if (mode == AudioOutputMode.UsbBitPerfect) emptyArray()
                             else arrayOf(
                                 TenBandEqualizerProcessor(equalizerConfigurationState),
-                                AutoMixFilterProcessor(autoMixFilterStates[deckSlot]),
-                                AutoMixEffectProcessor(autoMixEffectStates[deckSlot]),
+                                // AutoMixFilterProcessor is not inserted any more (task-38): the main
+                                // LP/HP and remix Filter A/B run inside AutoMixEffectProcessor at
+                                // their native nodes (after the repeater / after the remix section),
+                                // keeping Gain1 -> AURemixFX -> main filters in one circuit.
+                                AutoMixEffectProcessor(autoMixEffectStates[deckSlot], autoMixFilterStates[deckSlot]),
                                 karaokeProcessor,
                             ),
                             SilenceSkippingAudioProcessor(2_000_000, 0.01f, 2_000_000, 0, 256),

@@ -175,12 +175,19 @@ class AutoMixEffectState {
 }
 
 /**
- * The pure DSP of the AutoMix chain. Per frame:
- *   channel-local REMIX_FX modulation (flanger -> gater -> repeater)
- *   -> REMIX_FX reverb (AUReverb2, stereo-coupled, inline dry/wet)
+ * The pure DSP of the AutoMix chain, in the TahoeDsp27.processSubBlock order. Per frame:
+ *   Gain1 (player_gain)
+ *   -> AURemixFX: repeater -> Filter A -> Filter B -> gater -> flanger
+ *      -> remix reverb (AUReverb2, stereo-coupled, inline dry/wet)
+ *   -> main lane filters: AUHP1 -> AULP1
  *   -> dry (fx_mixer_dry)
  *   -> send (send_mixer_gain) -> delay (dry/wet, time, feedback, one-pole LP)
  *      -> AUX_REVERB (AUReverb2) -> wet (fx_mixer_wet)
+ *
+ * The lane and remix filters come from [AutoMixFilterDsp] so the remix pair sits after the
+ * repeater and the main pair after the whole remix section, as in the native graph. The native
+ * remix TapeDelay between the flanger and the remix reverb is not modelled (no reachable style
+ * opens it).
  *
  * The reverbs are the Apple AUReverb2 port ([AutoMixReverb2]) instead of the earlier in-house
  * Schroeder reverb ([AutoMixReverbDsp] stays in AutoMixReverb.kt for comparison). AUReverb2
@@ -205,6 +212,7 @@ internal class AutoMixEffectDsp {
     private val flanger = AutoMixFlangerDsp()
     private val gater = AutoMixGaterDsp()
     private val repeater = AutoMixRepeaterDsp()
+    private val filters = AutoMixFilterDsp()
     private var auxReverbActive = false
     private var reverb2: AutoMixReverb2? = null
     private var auxStage: AutoMixSmartReverbReturn? = null
@@ -237,6 +245,7 @@ internal class AutoMixEffectDsp {
         flangerPhase = 0f
         gater.flush()
         repeater.configure(sampleRate, channelCount)
+        filters.configure(sampleRate, channelCount)
         reverb2 = AutoMixReverb2(sampleRate.toDouble())
         auxStage = AutoMixSmartReverbReturn(sampleRate.toDouble())
         auxSample = null
@@ -288,6 +297,15 @@ internal class AutoMixEffectDsp {
         )
         auxReverbActive = newSettings.wetGain > BYPASS_EPSILON && newSettings.auxReverbDryWet > BYPASS_EPSILON
         auxSample = if (auxReverbActive) buildAuxSample(newSettings) else null
+    }
+
+    /**
+     * Applies the lane filter settings inside the effect chain: remix Filter A/B after the
+     * repeater and the main LP/HP after the remix section, at the native nodes. Defaults bypass
+     * all four filters.
+     */
+    fun applyFilters(newSettings: AutoMixFilterSettings) {
+        filters.apply(newSettings)
     }
 
     /**
@@ -352,6 +370,7 @@ internal class AutoMixEffectDsp {
         flangerPhase = 0f
         gater.flush()
         repeater.flush()
+        filters.flush()
         if (reverbPrepared) reverb2?.reset()
         auxStage?.reset()
         lfoSyncPositive = false
@@ -378,16 +397,14 @@ internal class AutoMixEffectDsp {
             flangerPhase = 0f
         }
         lfoSyncPositive = syncPositive
-        // 1. channel-local AURemixFX modulation in the native order (TahoeDsp27.processSubBlock):
-        //    Repeater -> Gater -> Flanger. The lane filters (AUFilter/AUHP1/AULP1) and the remix
-        //    Filter A/B run in AutoMixFilterProcessor, which is ahead of this chain in the deck
-        //    pipeline; the native graph puts Filter A/B after the repeater and the lane filters
-        //    after the whole remix section (documented deviation - the processor order is fixed in
-        //    MusicService).
+        // 1. channel-local AURemixFX in the native order (TahoeDsp27.processSubBlock L395-470):
+        //    Repeater -> Filter A -> Filter B -> Gater -> Flanger. The native repeater captures its
+        //    loop ahead of the remix filters (pre-FX), so the filters act on the loop output too;
+        //    Gain1 (player_gain) is the first stage of the lane graph.
         for (channel in 0 until channels) {
-            // Gain1 (player_gain) is the first stage of the lane graph, before AURemixFX.
             var value = inputs[channel] * active.inputGain
             value = repeater.process(value, channel)
+            value = filters.processRemix(value, channel)
             value = gater.process(value, channel, sampleRate, channel == channels - 1)
             if (flangerActive) value = flanger.process(value, channel, flangerPhase)
             frameValues[channel] = value
@@ -410,6 +427,11 @@ internal class AutoMixEffectDsp {
             } else {
                 for (channel in 0 until channels) frameValues[channel] *= active.reverbDry
             }
+        }
+        // 2b. Main lane filters (AUHP1 -> AULP1) after the whole remix section, in front of the
+        //     dry/send split (TahoeDsp27.processSubBlock L494-510).
+        for (channel in 0 until channels) {
+            frameValues[channel] = filters.processMain(frameValues[channel], channel)
         }
         // 3. dry, and the send/delay path when the wet path is open
         var anyWet = false
@@ -488,19 +510,28 @@ internal class AutoMixEffectDsp {
 }
 
 /**
- * The AutoMix AUX_DELAY / send chain as a per-deck audio processor, inserted after
- * [AutoMixFilterProcessor]. It is bit-transparent while no style opens the wet path
- * (fx_mixer_wet stays 0, as in the DSPGraph default), and resets its delay memory whenever a
- * transition ends (the controller resets the shared [AutoMixEffectState]).
+ * The whole AutoMix DSP of one deck as a per-deck audio processor, inserted after
+ * [TenBandEqualizerProcessor] and before the karaoke processor. It owns the lane filters too
+ * ([AutoMixFilterProcessor] is no longer inserted in the chain), so the native circuit order holds
+ * in one place:
+ *   Gain1 (player_gain) -> repeater -> Filter A/B -> gater -> flanger -> remix reverb
+ *   -> main AUHP1/AULP1 -> dry/send -> delay -> aux reverb -> wet.
+ * It is bit-transparent while no style opens the wet path and both filters are bypassed
+ * (fx_mixer_wet stays 0, as in the DSPGraph default), and resets its memory whenever a
+ * transition ends (the controller resets the shared [AutoMixEffectState] and
+ * [AutoMixFilterState]).
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class AutoMixEffectProcessor(
     private val state: AutoMixEffectState,
+    /** The same per-deck filter state the controller writes; null keeps all filters bypassed. */
+    private val filterState: AutoMixFilterState? = null,
 ) : BaseAudioProcessor() {
     private var sampleRate = 0
     private var channelCount = 0
     private var encoding = C.ENCODING_INVALID
     private var applied: AutoMixEffectSettings? = null
+    private var appliedFilters: AutoMixFilterSettings? = null
     private var frameInput = FloatArray(2)
     private var frameOutput = FloatArray(2)
     private val dsp = AutoMixEffectDsp()
@@ -515,6 +546,7 @@ class AutoMixEffectProcessor(
         frameInput = FloatArray(channelCount)
         frameOutput = FloatArray(channelCount)
         applied = null
+        appliedFilters = null
         dsp.configure(sampleRate, channelCount)
         return inputAudioFormat
     }
@@ -565,6 +597,7 @@ class AutoMixEffectProcessor(
         channelCount = 0
         encoding = C.ENCODING_INVALID
         applied = null
+        appliedFilters = null
         frameInput = FloatArray(2)
         frameOutput = FloatArray(2)
         dsp.flush()
@@ -572,8 +605,15 @@ class AutoMixEffectProcessor(
 
     private fun refreshConfiguration() {
         val settings = state.snapshot()
-        if (settings == applied) return
-        applied = settings
-        dsp.apply(settings)
+        if (settings != applied) {
+            applied = settings
+            dsp.apply(settings)
+        }
+        val filters = filterState?.snapshot()
+        if (filters != appliedFilters) {
+            appliedFilters = filters
+            // A missing filter state keeps all four filters on their bypass defaults.
+            dsp.applyFilters(filters ?: AutoMixFilterSettings())
+        }
     }
 }

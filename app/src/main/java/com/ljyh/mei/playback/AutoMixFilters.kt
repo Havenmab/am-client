@@ -229,20 +229,18 @@ internal class AutoMixBiquadState {
 }
 
 /**
- * The AutoMix style filters (LOW_PASS / HI_PASS lanes) as a per-deck audio processor.
+ * The pure DSP of the AutoMix lane filters (TahoeDsp27.processSubBlock): the main LOW_PASS /
+ * HI_PASS pair and the AURemixFX Filter A/B pair, each with its own per-channel biquad memory.
  *
- * It is inserted next to [TenBandEqualizerProcessor] on both decks; the transition loop writes
- * cutoffs into the deck's [AutoMixFilterState] and this processor applies a low-pass and a
- * high-pass biquad. Values at (or past) the DSPGraph defaults bypass the matching filter, so a deck
- * with no transition running is bit-transparent.
+ * [AutoMixEffectDsp] drives this inside the deck's effect chain so the filters sit at the native
+ * nodes: repeater -> [processRemix] (Filter A -> Filter B) -> gater -> flanger -> remix reverb
+ * -> [processMain] (AUHP1 -> AULP1) -> dry/send. [AutoMixFilterProcessor] keeps the old standalone
+ * placement (both pairs in one processor ahead of the effect chain) for callers that still insert
+ * it directly.
  */
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-class AutoMixFilterProcessor(
-    private val state: AutoMixFilterState,
-) : BaseAudioProcessor() {
+internal class AutoMixFilterDsp {
     private var sampleRate = 0
     private var channelCount = 0
-    private var encoding = C.ENCODING_INVALID
     private var applied: AutoMixFilterSettings? = null
     private var appliedSampleRate = 0
     private var bypassed = true
@@ -258,66 +256,19 @@ class AutoMixFilterProcessor(
     private var highPassState = arrayOf<AutoMixBiquadState>()
     private var remixFilterAState = arrayOf<AutoMixBiquadState>()
     private var remixFilterBState = arrayOf<AutoMixBiquadState>()
-    private var channelCursor = 0
 
-    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (inputAudioFormat.encoding !in setOf(C.ENCODING_PCM_16BIT, C.ENCODING_PCM_FLOAT)) {
-            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
-        }
-        sampleRate = inputAudioFormat.sampleRate
-        channelCount = inputAudioFormat.channelCount
-        encoding = inputAudioFormat.encoding
+    /** True while all four filters are bypassed (the default settings). */
+    val isBypassed: Boolean get() = bypassed
+
+    fun configure(sampleRate: Int, channelCount: Int) {
+        this.sampleRate = sampleRate
+        this.channelCount = channelCount
         lowPassState = Array(channelCount) { AutoMixBiquadState() }
         highPassState = Array(channelCount) { AutoMixBiquadState() }
         remixFilterAState = Array(channelCount) { AutoMixBiquadState() }
         remixFilterBState = Array(channelCount) { AutoMixBiquadState() }
-        channelCursor = 0
         appliedSampleRate = 0
         applied = null
-        bypassed = true
-        return inputAudioFormat
-    }
-
-    override fun queueInput(inputBuffer: ByteBuffer) {
-        if (!inputBuffer.hasRemaining()) return
-
-        val output = replaceOutputBuffer(inputBuffer.remaining()).order(ByteOrder.nativeOrder())
-        inputBuffer.order(ByteOrder.nativeOrder())
-        refreshConfiguration()
-        if (bypassed) {
-            output.put(inputBuffer)
-            output.flip()
-            return
-        }
-        when (encoding) {
-            C.ENCODING_PCM_FLOAT -> while (inputBuffer.remaining() >= Float.SIZE_BYTES) {
-                output.putFloat(process(inputBuffer.float, channelCursor))
-                channelCursor = (channelCursor + 1) % channelCount
-            }
-            C.ENCODING_PCM_16BIT -> while (inputBuffer.remaining() >= Short.SIZE_BYTES) {
-                val sample = inputBuffer.short / Short.MAX_VALUE.toFloat()
-                val rendered = (process(sample, channelCursor).coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()
-                output.putShort(rendered)
-                channelCursor = (channelCursor + 1) % channelCount
-            }
-        }
-        output.flip()
-    }
-
-    override fun onFlush() {
-        lowPassState.forEach { it.reset() }
-        highPassState.forEach { it.reset() }
-        remixFilterAState.forEach { it.reset() }
-        remixFilterBState.forEach { it.reset() }
-        channelCursor = 0
-    }
-
-    override fun onReset() {
-        sampleRate = 0
-        channelCount = 0
-        encoding = C.ENCODING_INVALID
-        applied = null
-        appliedSampleRate = 0
         bypassed = true
         lowPassActive = false
         highPassActive = false
@@ -327,15 +278,16 @@ class AutoMixFilterProcessor(
         highPass = AutoMixBiquadCoefficients.PASSTHROUGH
         remixFilterA = AutoMixBiquadCoefficients.PASSTHROUGH
         remixFilterB = AutoMixBiquadCoefficients.PASSTHROUGH
-        lowPassState = arrayOf()
-        highPassState = arrayOf()
-        remixFilterAState = arrayOf()
-        remixFilterBState = arrayOf()
-        channelCursor = 0
     }
 
-    private fun refreshConfiguration() {
-        val settings = state.snapshot()
+    /**
+     * Updates the coefficients when [settings] or the sample rate changed. The transition envelope
+     * moves cutoffs every 20 ms; the biquad delay memory must carry over, resetting it on every
+     * tick would restart the filter from zero 50 times a second. Only a filter switching back on
+     * starts from clean memory.
+     */
+    fun apply(settings: AutoMixFilterSettings) {
+        if (sampleRate <= 0 || channelCount <= 0) return
         if (settings == applied && sampleRate == appliedSampleRate) return
         applied = settings
         appliedSampleRate = sampleRate
@@ -350,8 +302,8 @@ class AutoMixFilterProcessor(
             settings.highPassHz < sampleRate * 0.45f
         // TahoeDsp27.configureRemixFilter: a low-pass is active below 19.5 kHz, a high-pass above
         // 22 Hz (the thresholds the native effect reports as enabled).
-        val shapeA = remixFilterShape(settings.remixFilterAType, settings.remixFilterAHz)
-        val shapeB = remixFilterShape(settings.remixFilterBType, settings.remixFilterBHz)
+        val shapeA = remixFilterShapeOf(settings.remixFilterAType, settings.remixFilterAHz)
+        val shapeB = remixFilterShapeOf(settings.remixFilterBType, settings.remixFilterBHz)
         remixFilterAActive = shapeA != null
         remixFilterBActive = shapeB != null
         bypassed = !lowPassActive && !highPassActive && !remixFilterAActive && !remixFilterBActive
@@ -372,32 +324,126 @@ class AutoMixFilterProcessor(
         remixFilterB = shapeB?.let {
             AutoMixBiquadCoefficients.remix(it.first, it.second, settings.remixFilterBResonance.toDouble(), sampleRate)
         } ?: AutoMixBiquadCoefficients.PASSTHROUGH
-        // The envelope moves cutoffs every 20 ms. The coefficients change, but the delay memory
-        // must carry over; resetting it on every tick would restart the filter from zero 50 times a
-        // second. Only a filter switching back on starts from clean memory.
         if (lowPassActive && !wasLowPassActive) lowPassState.forEach { it.reset() }
         if (highPassActive && !wasHighPassActive) highPassState.forEach { it.reset() }
         if (remixFilterAActive && !wasRemixFilterAActive) remixFilterAState.forEach { it.reset() }
         if (remixFilterBActive && !wasRemixFilterBActive) remixFilterBState.forEach { it.reset() }
     }
 
-    /**
-     * Resolves an AURemixFX filter A/B pair to the actual biquad: (highPass, cutoffHz), or null when
-     * the native effect would leave it off. TahoeDsp27.configureRemixFilter:
-     *  - type 0 = LP, 1 = HP, 2 = combined DJ filter: norm = log10(min(fc, 20000)/20)/3; below 0.5 it
-     *    is a low-pass at 20*10^(3*(2*norm)) = fc^2 / 20, above it a high-pass at
-     *    20*10^(3*(2*norm-1)) = fc^2 / 20000;
-     *  - enabled when LP < 19.5 kHz or HP > 22 Hz.
-     */
-    private fun remixFilterShape(type: Int, cutoffHz: Float): Pair<Boolean, Double>? =
-        remixFilterShapeOf(type, cutoffHz)
-
-    private fun process(input: Float, channel: Int): Float {
+    /** Main lane filters in the native order: AUHP1 then AULP1 (TahoeDsp27.processSubBlock L499-505). */
+    fun processMain(input: Float, channel: Int): Float {
         var value = input
-        if (lowPassActive) value = lowPassState[channel].process(value, lowPass)
         if (highPassActive) value = highPassState[channel].process(value, highPass)
+        if (lowPassActive) value = lowPassState[channel].process(value, lowPass)
+        return value
+    }
+
+    /** AURemixFX Filter A then Filter B (TahoeDsp27.processSubBlock L428-435). */
+    fun processRemix(input: Float, channel: Int): Float {
+        var value = input
         if (remixFilterAActive) value = remixFilterAState[channel].process(value, remixFilterA)
         if (remixFilterBActive) value = remixFilterBState[channel].process(value, remixFilterB)
         return value
+    }
+
+    /** Legacy single-processor order: main filters, then the remix pair. */
+    fun process(input: Float, channel: Int): Float = processRemix(processMain(input, channel), channel)
+
+    fun flush() {
+        lowPassState.forEach { it.reset() }
+        highPassState.forEach { it.reset() }
+        remixFilterAState.forEach { it.reset() }
+        remixFilterBState.forEach { it.reset() }
+    }
+
+    fun reset() {
+        sampleRate = 0
+        channelCount = 0
+        applied = null
+        appliedSampleRate = 0
+        bypassed = true
+        lowPassActive = false
+        highPassActive = false
+        remixFilterAActive = false
+        remixFilterBActive = false
+        lowPass = AutoMixBiquadCoefficients.PASSTHROUGH
+        highPass = AutoMixBiquadCoefficients.PASSTHROUGH
+        remixFilterA = AutoMixBiquadCoefficients.PASSTHROUGH
+        remixFilterB = AutoMixBiquadCoefficients.PASSTHROUGH
+        lowPassState = arrayOf()
+        highPassState = arrayOf()
+        remixFilterAState = arrayOf()
+        remixFilterBState = arrayOf()
+    }
+}
+
+/**
+ * The AutoMix style filters as a standalone per-deck audio processor: the transition loop writes
+ * cutoffs into the deck's [AutoMixFilterState] and this processor applies the main low-pass /
+ * high-pass and the remix Filter A/B biquads. Values at (or past) the DSPGraph defaults bypass the
+ * matching filter, so a deck with no transition running is bit-transparent.
+ *
+ * **Not inserted in the deck chain any more** (task-38): [AutoMixEffectDsp] drives
+ * [AutoMixFilterDsp] inside the effect chain so remix Filter A/B run after the repeater and the
+ * main LP/HP after the remix section, as in TahoeDsp27. This wrapper keeps the old standalone
+ * placement (both pairs ahead of the effect chain) for callers and tests that still use it
+ * directly.
+ */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+class AutoMixFilterProcessor(
+    private val state: AutoMixFilterState,
+) : BaseAudioProcessor() {
+    private var channelCount = 0
+    private var encoding = C.ENCODING_INVALID
+    private var channelCursor = 0
+    private val dsp = AutoMixFilterDsp()
+
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        if (inputAudioFormat.encoding !in setOf(C.ENCODING_PCM_16BIT, C.ENCODING_PCM_FLOAT)) {
+            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        }
+        channelCount = inputAudioFormat.channelCount
+        encoding = inputAudioFormat.encoding
+        channelCursor = 0
+        dsp.configure(inputAudioFormat.sampleRate, channelCount)
+        return inputAudioFormat
+    }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        if (!inputBuffer.hasRemaining()) return
+
+        val output = replaceOutputBuffer(inputBuffer.remaining()).order(ByteOrder.nativeOrder())
+        inputBuffer.order(ByteOrder.nativeOrder())
+        dsp.apply(state.snapshot())
+        if (dsp.isBypassed) {
+            output.put(inputBuffer)
+            output.flip()
+            return
+        }
+        when (encoding) {
+            C.ENCODING_PCM_FLOAT -> while (inputBuffer.remaining() >= Float.SIZE_BYTES) {
+                output.putFloat(dsp.process(inputBuffer.float, channelCursor))
+                channelCursor = (channelCursor + 1) % channelCount
+            }
+            C.ENCODING_PCM_16BIT -> while (inputBuffer.remaining() >= Short.SIZE_BYTES) {
+                val sample = inputBuffer.short / Short.MAX_VALUE.toFloat()
+                val rendered = (dsp.process(sample, channelCursor).coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()
+                output.putShort(rendered)
+                channelCursor = (channelCursor + 1) % channelCount
+            }
+        }
+        output.flip()
+    }
+
+    override fun onFlush() {
+        dsp.flush()
+        channelCursor = 0
+    }
+
+    override fun onReset() {
+        channelCount = 0
+        encoding = C.ENCODING_INVALID
+        channelCursor = 0
+        dsp.reset()
     }
 }
