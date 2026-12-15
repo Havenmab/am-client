@@ -30,6 +30,7 @@ import dev.amautomix.automix.planner.LoudnessProvider
 import dev.amautomix.automix.planner.PlannerInput
 import dev.amautomix.automix.planner.PlannedTransition
 import dev.amautomix.automix.planner.StrategyFamily
+import dev.amautomix.automix.scheduler.RateSchedule
 import dev.amautomix.automix.render.DspParameter
 import dev.amautomix.automix.render.LaneProgram
 import dev.amautomix.automix.render.PureDataRenderer
@@ -52,6 +53,12 @@ data class CupertinoTrack(
     val windowStartMs: Long,
     /** Phrase / section boundaries from the StructuralFeatures model, when it has ran. */
     val structure: AutoMixStructure? = null,
+    /**
+     * InstrumentActivity rows (vocals/drums/bass/others), when it has ran. The controller path
+     * carries them inside [structure] (the structure scan includes a budgeted instrument scan);
+     * this field lets tests and other callers pass them directly.
+     */
+    val instrument: AutoMixInstrumentActivity? = null,
 )
 
 /**
@@ -74,7 +81,10 @@ data class CupertinoAutoMixDecision(
  * What comes from where:
  *  - beats / downbeats / bpm: Apple's audio-analysis when it answered (whole song), otherwise the
  *    local BeatNet window; either way the times are already song-local.
- *  - key -> tonalityTag, vocalActivity -> leadingVocals, bpm beginning/ending -> tempo segments.
+ *  - key -> tonalityTag, bpm beginning/ending -> tempo segments; vocal activity: Apple's
+ *    audio-analysis vocalActivity first, otherwise (when it is missing) the InstrumentActivity
+ *    model's significant-vocal intervals (strength rank 3), for leadingVocals and the vocal
+ *    crossing regions.
  *  - phrases / sections: not in Apple's public analysis, so they are derived on a bar grid
  *    (8-bar phrases, 16-bar sections) and the section starts also mark Downbeat.sectionBoundary,
  *    which is what the lastSection candidate grids anchor on.
@@ -91,6 +101,9 @@ object CupertinoAutoMixBridge {
     private const val SIGNAL_FRAMES_PER_SECOND = 50.0
     private const val MIN_RATE = 0.5
     private const val MAX_RATE = 2.0
+
+    /** Strength rank for an InstrumentActivity significant-vocal interval: 3 = "high". */
+    private const val MODEL_VOCAL_STRENGTH = 3
 
     fun plan(
         outgoing: CupertinoTrack,
@@ -111,8 +124,8 @@ object CupertinoAutoMixBridge {
             incomingGenres = incoming.genreIds,
             tonalityTag = tonalityTag(outgoing.apple, incoming.apple),
             leadingVocals = leadingVocals(incoming, incomingInfo),
-            leadVocals = vocalRegions(outgoing.apple),
-            followVocals = vocalRegions(incoming.apple),
+            leadVocals = vocalRegions(outgoing),
+            followVocals = vocalRegions(incoming),
         )
         val decision = planner.plan(input) ?: return null
         val rates = tempoRideRates(
@@ -128,14 +141,9 @@ object CupertinoAutoMixBridge {
     }
 
     /**
-     * Tempo-ride rates, ported from am_apple_beat_matched_rates (tempo_relationship.c):
-     *   ratio         = multiplier * inIntervals / outIntervals
-     *   adjustedSpan  = inSpan / ratio
-     *   outgoingEnd   = outSpan / adjustedSpan
-     *   incomingInit  = adjustedSpan / outSpan
-     *   incomingStart = ramp(incomingInit -> 1) over [in.start - adjustedSpan, in.end] at in.start
-     * The native ramp carries curve tag 128, which is Apple's linear automation curve
-     * (apple-automation-ramp.md), so sampling it at in.start is the linear interpolation below.
+     * Tempo-ride rates, ported from am_apple_beat_matched_rates (tempo_relationship.c:309 and
+     * now shared with the rate schedule in RateSchedule.beatMatchedRates). The native ramp is
+     * Apple's continuous automation curve tag 128, i.e. linear (ramp-reverse finding).
      */
     internal fun tempoRideRates(
         outgoingIntervals: Double,
@@ -146,23 +154,21 @@ object CupertinoAutoMixBridge {
         incomingEndSec: Double,
         multiplier: Double
     ): Pair<Double, Double> {
-        if (outgoingSpan <= 0.0 || incomingSpan <= 0.0 || outgoingIntervals <= 0.0 ||
-            incomingIntervals <= 0.0 || !(multiplier > 0.0)
-        ) return 1.0 to 1.0
-        val ratio = multiplier * incomingIntervals / outgoingIntervals
-        if (!(ratio > 0.0) || !ratio.isFinite()) return 1.0 to 1.0
-        val adjustedSpan = incomingSpan / ratio
-        val outgoingEndRate = outgoingSpan / adjustedSpan
-        val incomingInitial = adjustedSpan / outgoingSpan
-        val windowStart = incomingStartSec - adjustedSpan
-        val windowEnd = incomingEndSec
-        val incomingStartRate = if (windowEnd <= windowStart) {
-            incomingInitial
-        } else {
-            val progress = ((incomingStartSec - windowStart) / (windowEnd - windowStart)).coerceIn(0.0, 1.0)
-            incomingInitial + (1.0 - incomingInitial) * progress
+        val relationshipIndex = when {
+            multiplier < 1.0 -> 0
+            multiplier > 1.0 -> 2
+            else -> 1
         }
-        return outgoingEndRate to incomingStartRate
+        val rates = RateSchedule.beatMatchedRates(
+            outgoingStart = 0.0,
+            outgoingEnd = outgoingSpan,
+            incomingStart = incomingStartSec,
+            incomingEnd = incomingEndSec,
+            outgoingIntervals = outgoingIntervals,
+            incomingIntervals = incomingIntervals,
+            relationshipIndex = relationshipIndex
+        ) ?: return 1.0 to 1.0
+        return rates.outgoingEnd to rates.incomingStart
     }
 
     /**
@@ -348,12 +354,38 @@ object CupertinoAutoMixBridge {
      * time. The native check uses the beat four beats before the candidate start; the planner
      * input carries one flag for the pair, so the first phrase boundary stands in.
      */
-    private fun leadingVocals(incoming: CupertinoTrack, info: TransitionInfo): Boolean {
-        val regions = vocalRegions(incoming.apple)
+    internal fun leadingVocals(incoming: CupertinoTrack, info: TransitionInfo): Boolean {
+        val regions = vocalRegions(incoming)
         if (regions.isEmpty()) return false
         val reference = info.firstPhraseStartTime ?: 0.0
         return LoudnessModel.leadingVocals(regions, reference)
     }
+
+    /**
+     * Vocal regions for one side of the pair. Apple's audio-analysis vocalActivity comes first;
+     * only when it is empty (or the API did not answer) do the InstrumentActivity model's
+     * significant-vocal intervals stand in. The model's rows are the raw activations of
+     * [AutoMixInstrumentActivity]; a significant interval maps to strength rank 3 ("high"), the
+     * lowest bucket [VocalActivityRegion.isSignificant] accepts. Note the model scan may cover
+     * only the first part of the song when the structure scan was slow (see
+     * BeatNetAutoMixAnalyzer.structure): that is the part the leading-vocal check reads, while a
+     * crossing lookup past the scanned window behaves like "no vocal region" (sentinel 5).
+     */
+    internal fun vocalRegions(track: CupertinoTrack): List<VocalActivityRegion> {
+        val apple = vocalRegions(track.apple)
+        if (apple.isNotEmpty()) return apple
+        val instrument = instrumentOf(track) ?: return emptyList()
+        return instrument.vocalIntervals().map { interval ->
+            VocalActivityRegion(
+                start = interval.startSeconds,
+                end = interval.endSeconds,
+                strength = MODEL_VOCAL_STRENGTH,
+            )
+        }
+    }
+
+    private fun instrumentOf(track: CupertinoTrack): AutoMixInstrumentActivity? =
+        track.instrument ?: track.structure?.instrument
 
     internal fun vocalRegions(apple: AppleAudioAnalysis?): List<VocalActivityRegion> =
         apple?.vocalActivity.orEmpty().mapNotNull { region ->
@@ -420,7 +452,7 @@ object CupertinoAutoMixBridge {
         val outExitRate = rates.first.coerceIn(MIN_RATE, MAX_RATE)
         val incomingStartRate = rates.second.coerceIn(MIN_RATE, MAX_RATE)
         val styleRender = style?.let { def -> styleRender(def, decision, outgoingSpan) }
-        val ramp = style?.let(::tsRampWindow) ?: (0f to 1f)
+        val ramp = style?.let { tsRampWindow(it, decision.outgoing.startSec, decision.outgoing.endSec, outExitRate) } ?: (0f to 1f)
         return CupertinoAutoMixDecision(
             plan = SmartAutoMixPlan(
                 outgoingStartMs = outgoingStartMs,
@@ -549,13 +581,26 @@ object CupertinoAutoMixBridge {
      * The style's ts_rate ramp window normalised to transition progress (the native ts_rate
      * anchors are relative to the region): some styles finish their tempo ride at 50% or 75%.
      */
-    private fun tsRampWindow(style: StyleDef): Pair<Float, Float> {
-        val automation = style.lane(true)
-            .firstOrNull { it.name == "TIME_STRETCHING" }
-            ?.automations?.firstOrNull { it.parameterId == "ts_rate" }
+    /**
+     * Rate ramp window in transition progress (am_apple_resolve_style_rate_ramp, fallback_style.c:147):
+     * the TIME_STRETCHING placement inside the candidate region first, then the ts_rate anchors
+     * inside that window. The 27.2.1 styles place TIME_STRETCHING over the whole region, so the
+     * window equals the old ts_rate relative anchors for the reachable styles; offset placements
+     * (style 10: 0.75..1, style 11: 0.5..1) are now resolved correctly.
+     */
+    internal fun tsRampWindow(
+        style: StyleDef,
+        regionStartSec: Double,
+        regionEndSec: Double,
+        endRate: Double
+    ): Pair<Float, Float> {
+        val placement = RateSchedule.ratePlacement(style, outgoing = true) ?: return 0f to 1f
+        val ramp = RateSchedule.resolveStyleRateRamp(placement, regionStartSec, regionEndSec, 1.0, endRate)
             ?: return 0f to 1f
-        val start = automation.startTime.relative.toFloat().coerceIn(0f, 1f)
-        val end = automation.endTime.relative.toFloat().coerceIn(start, 1f)
+        val span = regionEndSec - regionStartSec
+        if (!(span > 0.0)) return 0f to 1f
+        val start = ((ramp.songStart - regionStartSec) / span).toFloat().coerceIn(0f, 1f)
+        val end = ((ramp.songEnd - regionStartSec) / span).toFloat().coerceIn(start, 1f)
         return start to end
     }
 

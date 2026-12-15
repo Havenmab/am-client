@@ -6,6 +6,7 @@ import com.ljyh.mei.playback.BeatNetTrackAnalysis
 import com.ljyh.mei.playback.autoMixEffectAt
 import com.ljyh.mei.playback.autoMixFilterAt
 import com.ljyh.mei.source.apple.web.AppleAudioAnalysis
+import com.ljyh.mei.source.apple.web.AppleVocalRegion
 import dev.amautomix.automix.catalog.StyleCatalog
 import dev.amautomix.automix.model.Tonality
 import dev.amautomix.automix.model.TonalityMode
@@ -59,6 +60,83 @@ class CupertinoAutoMixBridgeTest {
         durationMs = durationMs,
         windowStartMs = (durationMs - 32_000L).coerceAtLeast(0L),
     )
+
+    /** InstrumentActivity rows for a track: vocals 0.7 inside [intervals] (seconds), 0.1 elsewhere. */
+    private fun instrumentVocals(
+        durationMs: Long,
+        intervals: List<Pair<Double, Double>>,
+    ): AutoMixInstrumentActivity {
+        val frames = (durationMs / 1000.0 / AutoMixMelFrontend.FRAME_SECONDS).toInt()
+        val vocals = FloatArray(frames) { 0.1f }
+        for ((start, end) in intervals) {
+            val from = (start / AutoMixMelFrontend.FRAME_SECONDS).toInt().coerceAtLeast(0)
+            val to = (end / AutoMixMelFrontend.FRAME_SECONDS).toInt().coerceAtMost(frames)
+            for (index in from until to) vocals[index] = 0.7f
+        }
+        return AutoMixInstrumentActivity(
+            vocals = vocals,
+            drums = FloatArray(frames) { 0.2f },
+            bass = FloatArray(frames) { 0.2f },
+            others = FloatArray(frames) { 0.1f },
+        )
+    }
+
+    @Test
+    fun instrumentActivitySuppliesVocalRegionsWhenAppleVocalActivityIsMissing() {
+        // Apple's audio-analysis answered without vocalActivity; the model's significant-vocal
+        // intervals stand in as region strength 3 ("high").
+        val activity = instrumentVocals(120_000L, listOf(10.0 to 20.0))
+        val expected = activity.vocalIntervals()
+        assertEquals(1, expected.size)
+        val track = track(120_000L).copy(
+            structure = AutoMixStructure(emptyList(), emptyList(), 120.0, instrument = activity),
+        )
+        val regions = CupertinoAutoMixBridge.vocalRegions(track)
+
+        assertEquals(1, regions.size)
+        assertTrue(regions[0].isSignificant)
+        assertEquals(3, regions[0].strength)
+        assertEquals(expected[0].startSeconds, regions[0].start, 1e-12)
+        assertEquals(expected[0].endSeconds, regions[0].end, 1e-12)
+        // the 0.5 s moving average trims the plateau edges: 10.05 .. 19.95 s for a 10..20 s plateau
+        assertEquals(10.05, regions[0].start, 0.1)
+        assertEquals(19.95, regions[0].end, 0.1)
+    }
+
+    @Test
+    fun appleVocalActivityWinsOverTheInstrumentModel() {
+        val apple = appleGrid(120_000L).copy(
+            vocalActivity = listOf(AppleVocalRegion(startMs = 0L, endMs = 4_000L, strength = "high")),
+        )
+        val model = instrumentVocals(120_000L, listOf(10.0 to 20.0))
+        val track = track(120_000L, apple = apple).copy(
+            structure = AutoMixStructure(emptyList(), emptyList(), 120.0, instrument = model),
+        )
+
+        val regions = CupertinoAutoMixBridge.vocalRegions(track)
+
+        assertEquals(1, regions.size)
+        assertEquals(0.0, regions[0].start, 1e-12)
+        assertEquals(4.0, regions[0].end, 1e-12)
+        assertEquals(3, regions[0].strength)
+    }
+
+    @Test
+    fun leadingVocalsFallsBackToTheInstrumentActivityModel() {
+        val info = CupertinoAutoMixBridge.transitionInfo(track(120_000L))
+        fun trackWithVocals(intervals: List<Pair<Double, Double>>) = track(120_000L).copy(
+            structure = AutoMixStructure(
+                emptyList(), emptyList(), 120.0,
+                instrument = instrumentVocals(120_000L, intervals),
+            ),
+        )
+        // a significant vocal interval starting at 0 s -> leading vocals
+        assertTrue(CupertinoAutoMixBridge.leadingVocals(trackWithVocals(listOf(0.0 to 6.0)), info))
+        // a vocal interval in the middle of the song does not start at the reference time
+        assertFalse(CupertinoAutoMixBridge.leadingVocals(trackWithVocals(listOf(10.0 to 20.0)), info))
+        // without any vocal data (Apple's vocalActivity is empty here) the flag stays false
+        assertFalse(CupertinoAutoMixBridge.leadingVocals(track(120_000L), info))
+    }
 
     @Test
     fun structureComesFromTheAppleGridWithDerivedPhrasesAndSections() {
@@ -434,5 +512,21 @@ class CupertinoAutoMixBridgeTest {
         assertNotNull(CupertinoAutoMixBridge.plan(withLoudness(120_000L, -20f), withLoudness(90_000L, -20f), catalog))
         // -50 dB: below the -30 dB average floor, every outgoing candidate is rejected
         assertNull(CupertinoAutoMixBridge.plan(withLoudness(120_000L, -50f), withLoudness(90_000L, -20f), catalog))
+    }
+
+    @Test
+    fun rateRampWindowFollowsTheStyleTsRateAnchors() {
+        // am_apple_resolve_style_rate_ramp: TIME_STRETCHING placement first, then ts_rate anchors.
+        // The 27.2.1 reachable styles place TIME_STRETCHING over the whole region.
+        val style8 = CupertinoAutoMixBridge.tsRampWindow(catalog.byId(8)!!, 10.0, 30.0, 2.0)
+        assertEquals(0f, style8.first, 1e-6f)
+        assertEquals(1f, style8.second, 1e-6f)
+        // styles 15 / 16 finish the tempo ride early (ts_rate end 0.75 / 0.5)
+        assertEquals(0.75f, CupertinoAutoMixBridge.tsRampWindow(catalog.byId(15)!!, 10.0, 30.0, 2.0).second, 1e-6f)
+        assertEquals(0.5f, CupertinoAutoMixBridge.tsRampWindow(catalog.byId(16)!!, 10.0, 30.0, 2.0).second, 1e-6f)
+        // style 10 places TIME_STRETCHING at 0.75..1: the window starts there, not at 0
+        val style10 = CupertinoAutoMixBridge.tsRampWindow(catalog.byId(10)!!, 4.0, 12.0, 2.0)
+        assertEquals(0.75f, style10.first, 1e-6f)
+        assertEquals(1f, style10.second, 1e-6f)
     }
 }

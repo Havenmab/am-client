@@ -334,10 +334,36 @@ class AutoMixEffectTest {
         )
         val output = FloatArray(20_000) { index -> dsp.process(if (index == 0) 1f else 0f, 0) }
 
-        assertEquals(0f, output[0], 1e-4f)
+        // The AUX branch is AutoMixSmartReverbReturn now: the dry delay mix stays in the wet branch
+        // and the filtered AUReverb2 return is added on top, so frame 0 is the send/delay sample
+        // and the tail arrives after the shortest ring (389 frames at 48 kHz).
+        assertEquals(1f, output[0], 1e-4f)
         var energy = 0.0
         for (index in 1_200 until 6_000) energy += output[index] * output[index].toDouble()
         assertTrue("aux reverb wet energy " + energy, energy > 1e-4)
+    }
+
+    @Test
+    fun auxReverbDryWetZeroLeavesTheWetBranchWithoutAReturn() {
+        // fx_reverb_dry_wet = 0 feeds AUReverb2's wet_percent 0 (reverb off, return stage emits dry).
+        val dsp = AutoMixEffectDsp()
+        dsp.configure(sampleRate, 1)
+        dsp.apply(
+            AutoMixEffectSettings(
+                dryGain = 0f,
+                wetGain = 1f,
+                sendGain = 1f,
+                delayDryWet = 0f,
+                auxReverbDryWet = 0f,
+                auxReverbSeconds = 2f,
+            )
+        )
+        val output = FloatArray(20_000) { index -> dsp.process(if (index == 0) 1f else 0f, 0) }
+
+        assertEquals(1f, output[0], 1e-4f)
+        var energy = 0.0
+        for (index in 1_200 until 6_000) energy += output[index] * output[index].toDouble()
+        assertTrue("no reverb when dry_wet is 0: " + energy, energy < 1e-6)
     }
 
     @Test

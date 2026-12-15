@@ -11,6 +11,12 @@ data class AutoMixStructure(
     val phrases: List<Double>,
     val sections: List<Double>,
     val durationSeconds: Double,
+    /**
+     * InstrumentActivity scan of the song (vocals/drums/bass/others rows), when it ran. It rides
+     * on the structure result because the controller forwards only this object into the planner
+     * bridge; null when the instrument model was skipped (time budget) or failed.
+     */
+    val instrument: AutoMixInstrumentActivity? = null,
 )
 
 /**

@@ -4,6 +4,9 @@ import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import com.ljyh.mei.playback.automix.AutoMixReverb2
+import com.ljyh.mei.playback.automix.AutoMixSmartReverbDefaults
+import com.ljyh.mei.playback.automix.AutoMixSmartReverbReturn
+import com.ljyh.mei.playback.automix.AutoMixSmartReverbSample
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -179,11 +182,10 @@ internal class AutoMixEffectDsp {
     private val repeater = AutoMixRepeaterDsp()
     private var auxReverbActive = false
     private var reverb2: AutoMixReverb2? = null
-    private var auxReverb2: AutoMixReverb2? = null
+    private var auxStage: AutoMixSmartReverbReturn? = null
+    private var auxSample: AutoMixSmartReverbSample? = null
     private var reverbPrepared = false
-    private var auxReverbPrepared = false
     private var reverbSecondsApplied = Float.NaN
-    private var auxReverbSecondsApplied = Float.NaN
 
     private var frameValues = FloatArray(2)
     private var frameDelayedMix = FloatArray(2)
@@ -191,7 +193,6 @@ internal class AutoMixEffectDsp {
     private val reverbOutputs = FloatArray(2)
     private val reverbScratch = FloatArray(16)
     private val auxReverbOutputs = FloatArray(2)
-    private val auxReverbScratch = FloatArray(16)
     private val monoInput = FloatArray(1)
     private val monoOutput = FloatArray(1)
 
@@ -211,11 +212,10 @@ internal class AutoMixEffectDsp {
         gater.flush()
         repeater.configure(sampleRate, channelCount)
         reverb2 = AutoMixReverb2(sampleRate.toDouble())
-        auxReverb2 = AutoMixReverb2(sampleRate.toDouble())
+        auxStage = AutoMixSmartReverbReturn(sampleRate.toDouble())
+        auxSample = null
         reverbPrepared = false
-        auxReverbPrepared = false
         reverbSecondsApplied = Float.NaN
-        auxReverbSecondsApplied = Float.NaN
         apply(settings)
     }
 
@@ -247,7 +247,7 @@ internal class AutoMixEffectDsp {
             on = newSettings.repeaterOn,
         )
         auxReverbActive = newSettings.wetGain > BYPASS_EPSILON && newSettings.auxReverbDryWet > BYPASS_EPSILON
-        if (auxReverbActive) ensureAuxReverb(newSettings.auxReverbSeconds)
+        auxSample = if (auxReverbActive) buildAuxSample(newSettings) else null
     }
 
     /**
@@ -278,26 +278,30 @@ internal class AutoMixEffectDsp {
         }
     }
 
-    /** The AUX_REVERB branch: the same AUReverb2 defaults, driven by fx_reverb_dry_wet/decay. */
-    private fun ensureAuxReverb(seconds: Float) {
-        val reverb = auxReverb2 ?: AutoMixReverb2(sampleRate.toDouble()).also { auxReverb2 = it }
-        val low = seconds.coerceAtLeast(MIN_REVERB_SECONDS)
-        if (!auxReverbPrepared) {
-            reverb.initialize(
+    /**
+     * The AUX_REVERB branch runs through [AutoMixSmartReverbReturn] (AUReverb2 with its own
+     * wet_percent / gain_db, then the wet recovery, HP2 10 Hz, LP2 22 kHz, Gain4 = the caller's
+     * wetGain and the separate dry delay path). fx_reverb_dry_wet (0..1) feeds AUReverb2's
+     * wet_percent; the C's return stage recovers the wet-only signal before adding the dry back,
+     * so any value > 0 yields the full filtered wet return and 0 switches the reverb off
+     * (return_process_sample). The sample is rebuilt in [apply] only when the settings change,
+     * so the render path allocates nothing.
+     */
+    private fun buildAuxSample(settings: AutoMixEffectSettings): AutoMixSmartReverbSample {
+        val low = settings.auxReverbSeconds.coerceAtLeast(MIN_REVERB_SECONDS)
+        return AutoMixSmartReverbSample(
+            reverb = AutoMixSmartReverbDefaults(
+                wetPercent = (settings.auxReverbDryWet * 100f).coerceIn(0f, 100f),
+                gainDb = 0f,
                 minimumDelay = REVERB_MIN_DELAY_SECONDS,
                 maximumDelay = REVERB_MAX_DELAY_SECONDS,
-                seed = REVERB_SEED,
                 lowDecay = low,
                 highDecay = low * HIGH_DECAY_RATIO,
-                wetPercent = 100f,
-                gainDb = 0f,
-            )
-            auxReverbPrepared = true
-            auxReverbSecondsApplied = seconds
-        } else if (seconds != auxReverbSecondsApplied) {
-            reverb.update(low, low * HIGH_DECAY_RATIO, 100f, 0f)
-            auxReverbSecondsApplied = seconds
-        }
+                seed = REVERB_SEED.toFloat(),
+            ),
+            sendGain = 1f,
+            returnGain = 1f,
+        )
     }
 
     fun flush() {
@@ -309,7 +313,7 @@ internal class AutoMixEffectDsp {
         gater.flush()
         repeater.flush()
         if (reverbPrepared) reverb2?.reset()
-        if (auxReverbPrepared) auxReverb2?.reset()
+        auxStage?.reset()
     }
 
     /**
@@ -372,14 +376,15 @@ internal class AutoMixEffectDsp {
         }
         // 4. AUX_REVERB in the wet branch, then the wet gain
         if (auxReverbActive) {
-            val aux = auxReverb2
-            if (aux != null) {
+            val stage = auxStage
+            val sample = auxSample
+            if (stage != null && sample != null) {
                 val leftMix = frameDelayedMix[0]
                 val rightMix = if (channels >= 2) frameDelayedMix[1] else frameDelayedMix[0]
-                aux.renderFrame(leftMix, rightMix, auxReverbOutputs, auxReverbScratch)
+                // SmartReverbReturn = AUReverb2 -> wet recovery -> HP2 -> LP2 -> Gain4 + dry delay.
+                stage.processReturnFrame(sample, leftMix, rightMix, leftMix, rightMix, auxReverbOutputs)
                 for (channel in 0 until channels) {
-                    val wet = auxReverbOutputs[if (channel == 0) 0 else if (channel == 1) 1 else 0]
-                    val mixed = frameDelayedMix[channel] * (1f - active.auxReverbDryWet) + wet * active.auxReverbDryWet
+                    val mixed = auxReverbOutputs[if (channel == 0) 0 else if (channel == 1) 1 else 0]
                     outputs[channel] = frameDry[channel] + mixed * active.wetGain
                 }
             } else {

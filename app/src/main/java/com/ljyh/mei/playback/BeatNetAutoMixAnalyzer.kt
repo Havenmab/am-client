@@ -15,6 +15,8 @@ import androidx.media3.datasource.cache.CacheDataSource
 import com.ljyh.mei.source.api.TrackRefCodec
 import com.ljyh.mei.source.apple.engine.AppleStreaming
 import com.ljyh.mei.source.apple.web.AppleMusicAudioAnalysisSource
+import com.ljyh.mei.playback.automix.AutoMixInstrumentActivity
+import com.ljyh.mei.playback.automix.AutoMixInstrumentAnalyzer
 import com.ljyh.mei.playback.automix.AutoMixMelFrontend
 import com.ljyh.mei.playback.automix.AutoMixStructure
 import com.ljyh.mei.playback.automix.AutoMixStructureAnalyzer
@@ -79,10 +81,92 @@ class BeatNetAutoMixAnalyzer(
     private val structureCache = object : LinkedHashMap<String, AutoMixStructure?>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AutoMixStructure?>?) = size > 8
     }
+    private val instrumentCache = object : LinkedHashMap<String, AutoMixInstrumentActivity?>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AutoMixInstrumentActivity?>?) = size > 8
+    }
     private var structureAnalyzerInstance: AutoMixStructureAnalyzer? = null
+    private var instrumentAnalyzerInstance: AutoMixInstrumentAnalyzer? = null
 
     private fun structureAnalyzer(): AutoMixStructureAnalyzer =
         structureAnalyzerInstance ?: AutoMixStructureAnalyzer(context).also { structureAnalyzerInstance = it }
+
+    private fun instrumentAnalyzer(): AutoMixInstrumentAnalyzer =
+        instrumentAnalyzerInstance ?: AutoMixInstrumentAnalyzer(context).also { instrumentAnalyzerInstance = it }
+
+    /**
+     * Decodes a song into the 24 kHz mono PCM both MusicUnderstanding models read, capped at
+     * [MAX_STRUCTURE_FRAMES] frames. The decoder only yields 32 s windows, so the song is decoded
+     * in [STRUCTURE_CHUNK_MS] pieces and the 22.05 kHz result is resampled to 24 kHz.
+     */
+    private suspend fun decodeModelAudio(source: ResolvedMediaSource, durationMs: Long): FloatArray? {
+        val totalMs = durationMs.coerceAtMost(STRUCTURE_DURATION_MS)
+        if (totalMs < MIN_STRUCTURE_DURATION_MS) return null
+        val chunks = ArrayList<FloatArray>()
+        var positionMs = 0L
+        while (positionMs < totalMs) {
+            val step = minOf(STRUCTURE_CHUNK_MS, totalMs - positionMs)
+            val decoded = try {
+                withContext(Dispatchers.IO) { audioDecoder.decode(source, positionMs, step) }
+            } catch (error: Exception) {
+                if (positionMs == 0L) throw error
+                break
+            }
+            chunks.add(decoded)
+            positionMs += step
+        }
+        currentCoroutineContext().ensureActive()
+        var audio = FloatArray(chunks.sumOf { it.size })
+        var offset = 0
+        for (chunk in chunks) {
+            chunk.copyInto(audio, offset)
+            offset += chunk.size
+        }
+        chunks.clear()
+        audio = AutoMixMelFrontend.resample(audio, BeatNetPcmBuffer.SAMPLE_RATE, AutoMixMelFrontend.SAMPLE_RATE)
+        val maxSamples = (MAX_STRUCTURE_FRAMES - 1) * AutoMixMelFrontend.HOP
+        if (audio.size > maxSamples) audio = audio.copyOf(maxSamples)
+        return audio
+    }
+
+    /**
+     * Runs the InstrumentActivity model over the first [frames] frames of 24 kHz [audio]
+     * (128 mel bins, unlike StructuralFeatures' 256). Null when it declines or throws.
+     */
+    private fun analyzeInstrument(audio: FloatArray, frames: Int): AutoMixInstrumentActivity? {
+        if (frames < AutoMixInstrumentAnalyzer.MIN_FRAMES) return null
+        val total = AutoMixMelFrontend.frameCount(audio.size)
+        val samples = (frames - 1) * AutoMixMelFrontend.HOP
+        val slice = if (frames >= total) audio else audio.copyOf(samples)
+        val mel = AutoMixMelFrontend.mel(slice, AutoMixInstrumentAnalyzer.MEL_BINS)
+        return instrumentAnalyzer().analyze(mel, minOf(frames, AutoMixMelFrontend.frameCount(slice.size)))
+    }
+
+    /**
+     * Runs the InstrumentActivity model over a song (whole song, capped at 6000 frames) and
+     * returns its per-frame vocals/drums/bass/others rows; cached per media id. Not on the
+     * structure path - [structure] includes a budgeted scan of its own.
+     */
+    internal suspend fun instrument(
+        mediaId: String,
+        source: ResolvedMediaSource,
+        durationMs: Long,
+    ): AutoMixInstrumentActivity? {
+        synchronized(instrumentCache) { instrumentCache[mediaId] }?.let { return it }
+        val result = try {
+            withContext(Dispatchers.Default) {
+                val audio = decodeModelAudio(source, durationMs) ?: return@withContext null
+                val frames = AutoMixMelFrontend.frameCount(audio.size)
+                analyzeInstrument(audio, frames)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Timber.tag(TAG).w(error, "InstrumentActivity analysis failed for " + mediaId)
+            null
+        }
+        synchronized(instrumentCache) { instrumentCache[mediaId] = result }
+        return result
+    }
 
     /**
      * Runs the StructuralFeatures model over a song (the first [STRUCTURE_DURATION_MS]) and returns
@@ -100,37 +184,38 @@ class BeatNetAutoMixAnalyzer(
         synchronized(structureCache) { structureCache[mediaId] }?.let { return it }
         val result = try {
             withContext(Dispatchers.Default) {
-                val totalMs = durationMs.coerceAtMost(STRUCTURE_DURATION_MS)
-                if (totalMs < MIN_STRUCTURE_DURATION_MS) return@withContext null
-                val chunks = ArrayList<FloatArray>()
-                var positionMs = 0L
-                while (positionMs < totalMs) {
-                    val step = minOf(STRUCTURE_CHUNK_MS, totalMs - positionMs)
-                    val decoded = try {
-                        withContext(Dispatchers.IO) { audioDecoder.decode(source, positionMs, step) }
-                    } catch (error: Exception) {
-                        if (positionMs == 0L) throw error
-                        break
-                    }
-                    chunks.add(decoded)
-                    positionMs += step
-                }
-                currentCoroutineContext().ensureActive()
-                var audio = FloatArray(chunks.sumOf { it.size })
-                var offset = 0
-                for (chunk in chunks) {
-                    chunk.copyInto(audio, offset)
-                    offset += chunk.size
-                }
-                chunks.clear()
-                audio = AutoMixMelFrontend.resample(audio, BeatNetPcmBuffer.SAMPLE_RATE, AutoMixMelFrontend.SAMPLE_RATE)
-                val maxSamples = (MAX_STRUCTURE_FRAMES - 1) * AutoMixMelFrontend.HOP
-                if (audio.size > maxSamples) audio = audio.copyOf(maxSamples)
+                val startedAt = System.nanoTime()
+                val audio = decodeModelAudio(source, durationMs) ?: return@withContext null
                 val frames = AutoMixMelFrontend.frameCount(audio.size)
                 val mel = AutoMixMelFrontend.mel(audio, 256)
                 currentCoroutineContext().ensureActive()
                 val bpm = providerAnalysis?.analysis(TrackRefCodec.decode(mediaId))?.bpm ?: 120.0
-                structureAnalyzer().analyze(mel, frames, bpm)
+                val structure = structureAnalyzer().analyze(mel, frames, bpm)
+                // InstrumentActivity rides along when the structural part left room inside the
+                // controller's 15 s budget (aarch64 server: 6000-frame structural ~1.1 s, the
+                // instrument model ~0.8 s; a phone is several times slower). A slow structural
+                // scan only gets the first 60 s of instrument rows, an even slower one none - the
+                // structure result is never put at risk by the extra scan.
+                if (structure == null) return@withContext null
+                val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
+                val instrumentFrames = when {
+                    elapsedMs <= INSTRUMENT_FAST_BUDGET_MS -> minOf(frames, MAX_STRUCTURE_FRAMES)
+                    elapsedMs <= INSTRUMENT_SLOW_BUDGET_MS -> minOf(frames, INSTRUMENT_PARTIAL_FRAMES)
+                    else -> 0
+                }
+                val instrument = if (instrumentFrames > 0) {
+                    try {
+                        analyzeInstrument(audio, instrumentFrames)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Timber.tag(TAG).w(error, "InstrumentActivity scan failed for " + mediaId)
+                        null
+                    }
+                } else {
+                    null
+                }
+                structure.copy(instrument = instrument)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -206,8 +291,11 @@ class BeatNetAutoMixAnalyzer(
     override fun close() {
         synchronized(cache) { cache.clear() }
         synchronized(structureCache) { structureCache.clear() }
+        synchronized(instrumentCache) { instrumentCache.clear() }
         structureAnalyzerInstance?.close()
         structureAnalyzerInstance = null
+        instrumentAnalyzerInstance?.close()
+        instrumentAnalyzerInstance = null
     }
 
     companion object {
@@ -216,6 +304,11 @@ class BeatNetAutoMixAnalyzer(
         internal const val STRUCTURE_DURATION_MS = 299_000L
         internal const val MIN_STRUCTURE_DURATION_MS = 20_000L
         private const val STRUCTURE_CHUNK_MS = 30_000L
+
+        /** Structural time after which only the first [INSTRUMENT_PARTIAL_FRAMES] get instrument rows. */
+        private const val INSTRUMENT_FAST_BUDGET_MS = 2_500L
+        private const val INSTRUMENT_SLOW_BUDGET_MS = 6_000L
+        private const val INSTRUMENT_PARTIAL_FRAMES = 1_200
         private const val MAX_STRUCTURE_FRAMES = 6_000
         private const val TAG = "BeatNetAutoMixAnalyzer"
         private const val MIN_TRUSTED_BEATS = 8

@@ -48,6 +48,14 @@ class AutoMixSmartReverbReturn(val sampleRate: Double) {
         AutoMixStyle8Filter.coefficients(AutoMixFilterKind.HIGHPASS, 10.0f, 0.0f, sampleRate),
         AutoMixStyle8Filter.coefficients(AutoMixFilterKind.LOWPASS, 22000.0f, 0.0f, sampleRate),
     )
+    private var appliedLowDecay = Float.NaN
+    private var appliedHighDecay = Float.NaN
+    private var appliedWetPercent = Float.NaN
+    private var appliedGainDb = Float.NaN
+    private val frameReverb = FloatArray(2)
+    private val frameScratch = FloatArray(16)
+    private val frameInput = FloatArray(1)
+    private val frameOutput = FloatArray(1)
     private val inputHistory = Array(2) { Array(2) { DoubleArray(2) } }
     private val inputOutputHistory = Array(2) { Array(2) { DoubleArray(2) } }
     private val returnHistory = Array(2) { Array(2) { DoubleArray(2) } }
@@ -146,6 +154,66 @@ class AutoMixSmartReverbReturn(val sampleRate: Double) {
         return processReturn(
             sample, sendLeft, sendRight, dryLeftOut, dryRightOut, outputLeft, outputRight, frames,
         )
+    }
+
+    /**
+     * One stereo frame of the return stage, for the per-frame AutoMix effect chain:
+     * AUReverb2 at [sample] (wet_percent / gain_db / decay, initialised on first use and updated
+     * on change), the wet recovery, HP2 -> LP2 and the dry mix. [out] receives the left result at
+     * index 0 and the right one at index 1. Same state and coefficients as [processReturn] with
+     * frames = 1, without per-frame allocation.
+     */
+    fun processReturnFrame(
+        sample: AutoMixSmartReverbSample,
+        sendLeft: Float,
+        sendRight: Float,
+        dryLeft: Float,
+        dryRight: Float,
+        out: FloatArray,
+    ) {
+        require(out.size >= 2) { "processReturnFrame needs two output slots" }
+        val defaults = sample.reverb
+        if (!reverb.isInitialized) {
+            reverb.initialize(
+                defaults.minimumDelay, defaults.maximumDelay, defaults.seed.toInt(),
+                defaults.lowDecay, defaults.highDecay, defaults.wetPercent, defaults.gainDb,
+            )
+            appliedLowDecay = defaults.lowDecay
+            appliedHighDecay = defaults.highDecay
+            appliedWetPercent = defaults.wetPercent
+            appliedGainDb = defaults.gainDb
+        } else if (defaults.lowDecay != appliedLowDecay || defaults.highDecay != appliedHighDecay) {
+            reverb.update(defaults.lowDecay, defaults.highDecay, defaults.wetPercent, defaults.gainDb)
+            appliedLowDecay = defaults.lowDecay
+            appliedHighDecay = defaults.highDecay
+            appliedWetPercent = defaults.wetPercent
+            appliedGainDb = defaults.gainDb
+        } else if (defaults.wetPercent != appliedWetPercent || defaults.gainDb != appliedGainDb) {
+            reverb.mix(defaults.wetPercent, defaults.gainDb)
+            appliedWetPercent = defaults.wetPercent
+            appliedGainDb = defaults.gainDb
+        }
+        reverb.renderFrame(sendLeft, sendRight, frameReverb, frameScratch)
+        val wetFraction = defaults.wetPercent * 0.01f
+        for (channel in 0 until 2) {
+            val send = if (channel == 0) sendLeft else sendRight
+            val dry = if (channel == 0) dryLeft else dryRight
+            val recovered = if (wetFraction > 1e-6f) {
+                (frameReverb[channel] - send * (1.0f - wetFraction)) / wetFraction
+            } else {
+                0.0f
+            }
+            frameInput[0] = recovered
+            AutoMixStyle8Filter.process(
+                1, frameInput, 1, frameOutput, 1,
+                coefficients[0], returnHistory[0][channel], returnOutputHistory[0][channel],
+            )
+            AutoMixStyle8Filter.process(
+                1, frameOutput, 1, frameInput, 1,
+                coefficients[1], returnHistory[1][channel], returnOutputHistory[1][channel],
+            )
+            out[channel] = dry + frameInput[0] * sample.returnGain
+        }
     }
 
     /** Clears the filter histories (the reverb itself is reset by [reverbResetter]). */
