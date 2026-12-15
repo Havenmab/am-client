@@ -241,4 +241,37 @@ class CupertinoAutoMixBridgeTest {
         assertNotNull(incomingLowPass)
         assertTrue(incomingLowPass!!.valueAt(filters.durationSeconds) > 10_000.0)
     }
+
+    @Test
+    fun reverbOnlyStyleLeavesTheSendChainAlone() {
+        // The pop family's winner here is style 20 (reverb): it opens the wet path in the DSPGraph,
+        // but this build has no reverb yet, so the bridge must not turn it into a delay.
+        val decision = CupertinoAutoMixBridge.plan(
+            outgoing = track(120_000L, genres = setOf(14)),
+            incoming = track(90_000L, genres = setOf(14)),
+            catalog = catalog,
+        )
+
+        assertNotNull(decision)
+        assertEquals(20, decision!!.styleId)
+        assertNull(decision.plan.styleEffects)
+    }
+
+    @Test
+    fun hipHopDelayStyleCarriesTheSendChain() {
+        val decision = CupertinoAutoMixBridge.plan(
+            outgoing = track(120_000L, genres = setOf(15)),
+            incoming = track(90_000L, genres = setOf(15)),
+            catalog = catalog,
+        )
+
+        assertNotNull(decision)
+        decision!!
+        val effects = decision.plan.styleEffects
+        assertEquals("winner style " + decision.styleId, 15, decision.styleId)
+        assertNotNull(effects)
+        assertTrue(effects!!.outgoing.hasDelay)
+        assertNotNull(effects.outgoing.delayDryWet)
+        assertTrue(effects.incoming.isEmpty)
+    }
 }

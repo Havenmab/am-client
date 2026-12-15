@@ -1,0 +1,209 @@
+package com.ljyh.mei.playback
+
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.BaseAudioProcessor
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.PI
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * The AutoMix send/delay chain of one deck, in DSPGraph terms:
+ *   input -> send (send_mixer_gain) -> delay (dry/wet, time, feedback, LP) -> wet (fx_mixer_wet)
+ *   input -> dry (fx_mixer_dry)
+ * Defaults are the DSPGraph ones: dry 1, wet 0 (the wet path is muted until a style opens it).
+ */
+data class AutoMixEffectSettings(
+    val dryGain: Float = 1f,
+    val wetGain: Float = 0f,
+    val sendGain: Float = 1f,
+    val delayDryWet: Float = 1f,
+    val delaySeconds: Float = 0.3f,
+    val delayFeedback: Float = 0.35f,
+    val delayLowPassHz: Float = 2500f,
+)
+
+/** Live effect settings of one deck: the transition loop writes, the audio thread reads. */
+class AutoMixEffectState {
+    @Volatile var dryGain: Float = 1f
+    @Volatile var wetGain: Float = 0f
+    @Volatile var sendGain: Float = 1f
+    @Volatile var delayDryWet: Float = 1f
+    @Volatile var delaySeconds: Float = 0.3f
+    @Volatile var delayFeedback: Float = 0.35f
+    @Volatile var delayLowPassHz: Float = 2500f
+
+    fun apply(settings: AutoMixEffectSettings) {
+        dryGain = settings.dryGain
+        wetGain = settings.wetGain
+        sendGain = settings.sendGain
+        delayDryWet = settings.delayDryWet
+        delaySeconds = settings.delaySeconds
+        delayFeedback = settings.delayFeedback
+        delayLowPassHz = settings.delayLowPassHz
+    }
+
+    fun reset() = apply(AutoMixEffectSettings())
+
+    fun snapshot(): AutoMixEffectSettings = AutoMixEffectSettings(
+        dryGain = dryGain,
+        wetGain = wetGain,
+        sendGain = sendGain,
+        delayDryWet = delayDryWet,
+        delaySeconds = delaySeconds,
+        delayFeedback = delayFeedback,
+        delayLowPassHz = delayLowPassHz,
+    )
+}
+
+/**
+ * The pure DSP of the send/delay chain: one delay line per channel with feedback and a one-pole
+ * low-pass in the loop, plus the dry/wet mix. Kept separate from the Media3 processor so the
+ * arithmetic can be exercised in plain JVM tests.
+ */
+internal class AutoMixEffectDsp {
+    private var sampleRate = 0
+    private var channelCount = 0
+    private var maxDelaySamples = 0
+    private var delaySamples = 0
+    private var lowPassCoefficient = 1f
+    private var writeCursor = 0
+    private var buffer = FloatArray(0)
+    private var lowPassState = FloatArray(0)
+    private var bypassed = true
+    private var settings = AutoMixEffectSettings()
+
+    fun configure(sampleRate: Int, channelCount: Int) {
+        this.sampleRate = sampleRate
+        this.channelCount = channelCount
+        maxDelaySamples = max(2, (sampleRate * MAX_DELAY_SECONDS).roundToInt())
+        buffer = FloatArray(channelCount * maxDelaySamples)
+        lowPassState = FloatArray(channelCount)
+        writeCursor = 0
+        apply(settings)
+    }
+
+    fun apply(newSettings: AutoMixEffectSettings) {
+        settings = newSettings
+        if (sampleRate <= 0) return
+        delaySamples = (newSettings.delaySeconds.coerceIn(MIN_DELAY_SECONDS, MAX_DELAY_SECONDS) * sampleRate)
+            .roundToInt().coerceIn(1, maxDelaySamples - 1)
+        val cutoff = newSettings.delayLowPassHz.coerceIn(20f, sampleRate * 0.45f)
+        lowPassCoefficient = (1.0 - exp(-2.0 * PI * cutoff / sampleRate)).toFloat()
+        bypassed = newSettings.wetGain < BYPASS_EPSILON
+    }
+
+    fun flush() {
+        buffer.fill(0f)
+        lowPassState.fill(0f)
+        writeCursor = 0
+    }
+
+    fun process(input: Float, channel: Int): Float {
+        val active = settings
+        val dry = input * active.dryGain
+        if (bypassed || channelCount <= 0) return dry
+        val base = channel * maxDelaySamples
+        var readIndex = writeCursor - delaySamples
+        if (readIndex < 0) readIndex += maxDelaySamples
+        val delayed = buffer[base + readIndex]
+        val filtered = lowPassState[channel] + lowPassCoefficient * (delayed - lowPassState[channel])
+        lowPassState[channel] = filtered
+        buffer[base + writeCursor] = input * active.sendGain + filtered * active.delayFeedback
+        val send = input * active.sendGain
+        val delayedMix = send * (1f - active.delayDryWet) + filtered * active.delayDryWet
+        if (channel == channelCount - 1) {
+            writeCursor += 1
+            if (writeCursor >= maxDelaySamples) writeCursor = 0
+        }
+        return dry + delayedMix * active.wetGain
+    }
+
+    companion object {
+        const val MAX_DELAY_SECONDS: Float = 2f
+        const val MIN_DELAY_SECONDS: Float = 0.005f
+        const val BYPASS_EPSILON: Float = 0.0001f
+    }
+}
+
+/**
+ * The AutoMix AUX_DELAY / send chain as a per-deck audio processor, inserted after
+ * [AutoMixFilterProcessor]. It is bit-transparent while no style opens the wet path
+ * (fx_mixer_wet stays 0, as in the DSPGraph default), and resets its delay memory whenever a
+ * transition ends (the controller resets the shared [AutoMixEffectState]).
+ */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+class AutoMixEffectProcessor(
+    private val state: AutoMixEffectState,
+) : BaseAudioProcessor() {
+    private var sampleRate = 0
+    private var channelCount = 0
+    private var encoding = C.ENCODING_INVALID
+    private var applied: AutoMixEffectSettings? = null
+    private var channelCursor = 0
+    private val dsp = AutoMixEffectDsp()
+
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        if (inputAudioFormat.encoding !in setOf(C.ENCODING_PCM_16BIT, C.ENCODING_PCM_FLOAT)) {
+            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        }
+        sampleRate = inputAudioFormat.sampleRate
+        channelCount = inputAudioFormat.channelCount
+        encoding = inputAudioFormat.encoding
+        channelCursor = 0
+        applied = null
+        dsp.configure(sampleRate, channelCount)
+        return inputAudioFormat
+    }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        if (!inputBuffer.hasRemaining()) return
+
+        val output = replaceOutputBuffer(inputBuffer.remaining()).order(ByteOrder.nativeOrder())
+        inputBuffer.order(ByteOrder.nativeOrder())
+        refreshConfiguration()
+        when (encoding) {
+            C.ENCODING_PCM_FLOAT -> while (inputBuffer.remaining() >= Float.SIZE_BYTES) {
+                output.putFloat(process(inputBuffer.float))
+            }
+            C.ENCODING_PCM_16BIT -> while (inputBuffer.remaining() >= Short.SIZE_BYTES) {
+                val sample = inputBuffer.short / Short.MAX_VALUE.toFloat()
+                val rendered = (process(sample).coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()
+                output.putShort(rendered)
+            }
+        }
+        output.flip()
+    }
+
+    override fun onFlush() {
+        channelCursor = 0
+        dsp.flush()
+    }
+
+    override fun onReset() {
+        sampleRate = 0
+        channelCount = 0
+        encoding = C.ENCODING_INVALID
+        applied = null
+        channelCursor = 0
+        dsp.flush()
+    }
+
+    private fun refreshConfiguration() {
+        val settings = state.snapshot()
+        if (settings == applied) return
+        applied = settings
+        dsp.apply(settings)
+    }
+
+    private fun process(sample: Float): Float {
+        val rendered = dsp.process(sample, channelCursor)
+        channelCursor += 1
+        if (channelCursor >= channelCount) channelCursor = 0
+        return rendered
+    }
+}

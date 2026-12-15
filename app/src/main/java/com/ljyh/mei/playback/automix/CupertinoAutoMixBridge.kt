@@ -1,6 +1,8 @@
 package com.ljyh.mei.playback.automix
 
+import com.ljyh.mei.playback.AutoMixLaneEffect
 import com.ljyh.mei.playback.AutoMixLaneFilter
+import com.ljyh.mei.playback.AutoMixStyleEffects
 import com.ljyh.mei.playback.AutoMixStyleFilters
 import com.ljyh.mei.playback.AutoMixStyleGains
 import com.ljyh.mei.playback.BeatNetTrackAnalysis
@@ -300,6 +302,7 @@ object CupertinoAutoMixBridge {
                 styleFilters = styleRender?.filters,
                 rateRampStart = ramp.first,
                 rateRampEnd = ramp.second,
+                styleEffects = styleRender?.effects,
             ),
             styleId = decision.styleId,
             styleName = decision.styleName,
@@ -313,6 +316,7 @@ object CupertinoAutoMixBridge {
     private class StyleRender(
         val gains: AutoMixStyleGains?,
         val filters: AutoMixStyleFilters?,
+        val effects: AutoMixStyleEffects?,
     )
 
     /**
@@ -345,8 +349,33 @@ object CupertinoAutoMixBridge {
             outgoing = laneFilter(program.outgoing),
             incoming = laneFilter(program.incoming),
         ).takeIf { !it.outgoing.isEmpty || !it.incoming.isEmpty }
-        if (gains == null && filters == null) return null
-        return StyleRender(gains, filters)
+        val effects = AutoMixStyleEffects(
+            durationSeconds = transitionSeconds,
+            outgoing = laneEffect(program.outgoing),
+            incoming = laneEffect(program.incoming),
+        ).takeIf { !it.outgoing.isEmpty || !it.incoming.isEmpty }
+        if (gains == null && filters == null && effects == null) return null
+        return StyleRender(gains, filters, effects)
+    }
+
+    /**
+     * The lane's dry/wet send chain, only when the style actually uses AUX_DELAY: styles whose
+     * wet path is a reverb (no delay) stay on the plain dry signal until reverb is implemented.
+     */
+    private fun laneEffect(lane: LaneProgram): AutoMixLaneEffect {
+        val delayDryWet = lane.track(DspParameter.FX_DELAY_DRY_WET)
+        val delayTime = lane.track(DspParameter.FX_DELAY_DELAY_TIME)
+        val delayFeedback = lane.track(DspParameter.FX_DELAY_FEEDBACK)
+        if (delayDryWet == null && delayTime == null && delayFeedback == null) return AutoMixLaneEffect()
+        return AutoMixLaneEffect(
+            dryGain = lane.track(DspParameter.FX_MIXER_DRY),
+            wetGain = lane.track(DspParameter.FX_MIXER_WET),
+            sendGain = lane.track(DspParameter.SEND_MIXER_GAIN),
+            delayDryWet = delayDryWet,
+            delayTime = delayTime,
+            delayFeedback = delayFeedback,
+            delayLowPassHz = lane.track(DspParameter.FX_DELAY_LP_CUTOFF_FREQUENCY),
+        )
     }
 
     /**

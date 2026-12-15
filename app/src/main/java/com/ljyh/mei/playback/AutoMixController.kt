@@ -96,6 +96,8 @@ class AutoMixController internal constructor(
     streaming: (() -> androidx.media3.datasource.DataSource)? = null,
     /** Per-deck AutoMix filter states, indexed by deck slot; null when filters are unavailable. */
     private val autoMixFilters: List<AutoMixFilterState>? = null,
+    /** Per-deck AutoMix send/delay states, indexed by deck slot; null when unavailable. */
+    private val autoMixEffects: List<AutoMixEffectState>? = null,
 ) : Player.Listener {
     private data class ActiveTransition(
         val outgoingDeck: ExoPlayer,
@@ -115,6 +117,7 @@ class AutoMixController internal constructor(
         val incomingSlot: Int,
         val styleGains: AutoMixStyleGains? = null,
         val styleFilters: AutoMixStyleFilters? = null,
+        val styleEffects: AutoMixStyleEffects? = null,
         val rateRampStart: Float = 0f,
         val rateRampEnd: Float = 1f,
         var wantsPlayback: Boolean,
@@ -701,6 +704,7 @@ class AutoMixController internal constructor(
             incomingSlot = incomingSlot,
             styleGains = plan?.styleGains,
             styleFilters = plan?.styleFilters,
+            styleEffects = plan?.styleEffects,
             rateRampStart = plan?.rateRampStart ?: 0f,
             rateRampEnd = plan?.rateRampEnd ?: 1f,
             wantsPlayback = wantsPlayback,
@@ -777,10 +781,24 @@ class AutoMixController internal constructor(
         autoMixFilterAt(progress, filters, filters.incoming)?.let { settings ->
             states.getOrNull(transition.incomingSlot)?.apply(settings)
         }
+        applyStyleEffects(transition, progress)
+    }
+
+    /** Writes the style's send/delay chain (only lanes that use AUX_DELAY) onto the deck processors. */
+    private fun applyStyleEffects(transition: ActiveTransition, progress: Float) {
+        val effects = transition.styleEffects ?: return
+        val states = autoMixEffects ?: return
+        autoMixEffectAt(progress, effects, effects.outgoing)?.let { settings ->
+            states.getOrNull(transition.outgoingSlot)?.apply(settings)
+        }
+        autoMixEffectAt(progress, effects, effects.incoming)?.let { settings ->
+            states.getOrNull(transition.incomingSlot)?.apply(settings)
+        }
     }
 
     private fun resetAutoMixFilters() {
         autoMixFilters?.forEach { it.reset() }
+        autoMixEffects?.forEach { it.reset() }
     }
 
     private fun finishTransition(wantsPlayback: Boolean) {

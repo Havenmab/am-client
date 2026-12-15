@@ -81,6 +81,8 @@ data class SmartAutoMixPlan(
     /** The style's ts_rate ramp window in transition progress (0..1); a full ramp by default. */
     val rateRampStart: Float = 0f,
     val rateRampEnd: Float = 1f,
+    /** The style's SEND_MIXER / AUX_DELAY chain, when that lane uses a delay (see autoMixEffectAt). */
+    val styleEffects: AutoMixStyleEffects? = null,
 )
 
 /**
@@ -129,6 +131,57 @@ internal fun autoMixFilterAt(
         lowPassHz = lane.lowPassHz?.valueAt(t)?.toFloat() ?: AutoMixFilterState.DEFAULT_LOW_PASS_HZ,
         lowPassResonance = lane.lowPassResonance?.valueAt(t)?.toFloat() ?: 0f,
         highPassHz = lane.highPassHz?.valueAt(t)?.toFloat() ?: AutoMixFilterState.DEFAULT_HIGH_PASS_HZ,
+    )
+}
+
+/**
+ * One lane's send/delay automation from the chosen style; times are transition-relative seconds.
+ * Tracks the style does not mention stay null and take the DSPGraph defaults.
+ */
+data class AutoMixLaneEffect(
+    val dryGain: LaneTrack? = null,
+    val wetGain: LaneTrack? = null,
+    val sendGain: LaneTrack? = null,
+    val delayDryWet: LaneTrack? = null,
+    val delayTime: LaneTrack? = null,
+    val delayFeedback: LaneTrack? = null,
+    val delayLowPassHz: LaneTrack? = null,
+) {
+    val isEmpty: Boolean
+        get() = dryGain == null && wetGain == null && sendGain == null && delayDryWet == null &&
+            delayTime == null && delayFeedback == null && delayLowPassHz == null
+
+    /** The dry/wet percentages in the style JSON (0..100) are scaled to 0..1 here. */
+    val hasDelay: Boolean get() = delayDryWet != null || delayTime != null || delayFeedback != null
+}
+
+/** Both lanes' send/delay automation for one transition. */
+data class AutoMixStyleEffects(
+    val durationSeconds: Double,
+    val outgoing: AutoMixLaneEffect,
+    val incoming: AutoMixLaneEffect,
+)
+
+/**
+ * Samples a lane's send/delay chain at [progress] (0..1); null when the style leaves the lane's
+ * dry/wet chain alone (the DSPGraph defaults apply: full dry, muted wet).
+ */
+internal fun autoMixEffectAt(
+    progress: Float,
+    effects: AutoMixStyleEffects,
+    lane: AutoMixLaneEffect,
+): AutoMixEffectSettings? {
+    if (lane.isEmpty) return null
+    val t = progress.coerceIn(0f, 1f) * effects.durationSeconds
+    fun value(track: LaneTrack?, fallback: Float): Float = track?.valueAt(t)?.toFloat() ?: fallback
+    return AutoMixEffectSettings(
+        dryGain = value(lane.dryGain, 1f),
+        wetGain = value(lane.wetGain, 0f),
+        sendGain = value(lane.sendGain, 1f),
+        delayDryWet = (value(lane.delayDryWet, 100f) / 100f).coerceIn(0f, 1f),
+        delaySeconds = value(lane.delayTime, 0.3f).coerceIn(0.005f, 2f),
+        delayFeedback = (value(lane.delayFeedback, 35f) / 100f).coerceIn(0f, 0.95f),
+        delayLowPassHz = value(lane.delayLowPassHz, 2500f).coerceIn(20f, 20000f),
     )
 }
 
