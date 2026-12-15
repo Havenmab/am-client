@@ -139,8 +139,9 @@ class AutoMixEffectTest {
             return sum
         }
 
-        // the first comb delays are ~1.2k-1.7k samples at 48 kHz, so nothing comes out before that
-        assertTrue(energy(0, 1_000) < 1e-6)
+        // AUReverb2's shortest ring is 389 frames at 48 kHz (0.008 s catalogue minimum delay), so
+        // nothing comes out before that (the old Schroeder reverb started at ~1.2k samples).
+        assertTrue(energy(0, 300) < 1e-6)
         val early = energy(1_000, 6_000)
         assertTrue("early tail energy " + early, early > 1e-4)
         val late = energy(18_000, 23_000)

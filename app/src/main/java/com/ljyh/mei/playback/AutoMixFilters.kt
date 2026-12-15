@@ -3,12 +3,11 @@ package com.ljyh.mei.playback
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
+import com.ljyh.mei.playback.automix.AutoMixFilterKind
+import com.ljyh.mei.playback.automix.AutoMixStyle8Filter
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.min
-import kotlin.math.sin
 
 /** Which filter values a transition wants on one deck; the DSPGraph defaults bypass both filters. */
 data class AutoMixFilterSettings(
@@ -76,7 +75,19 @@ class AutoMixFilterState {
     }
 }
 
-/** RBJ biquad coefficients, normalised by a0. */
+/**
+ * Apple's Tahoe biquad coefficients, already divided by a0.
+ *
+ * The design is the DSP graph's (And-Mix apple-schedule/style8_filter.c, ported as
+ * [AutoMixStyle8Filter]): normalized = 2*max(cutoff,10)/sampleRate; angle = min(normalized,0.99)*pi;
+ * Q = 10^(resonance*0.05) (resonance 0..1); omega = min(angle, 3.1101767270538954);
+ * alpha = sin(omega)/(2Q); a1 = -2cos(omega)/(1+alpha); a2 = (1-alpha)/(1+alpha);
+ * b0 = b2 = numerator/(1+alpha); b1 = middle/(1+alpha) with
+ * numerator = (1-cos)/2 (LP) or (1+cos)/2 (HP) and middle = +/-2*numerator.
+ *
+ * This replaces the earlier RBJ guess (Q = 0.7071 + resonance*9.3, cutoff clamped at 0.45*fs).
+ * The field order stays (b0, b1, b2, a1, a2) for the existing callers/tests.
+ */
 internal data class AutoMixBiquadCoefficients(
     val b0: Float,
     val b1: Float,
@@ -87,60 +98,68 @@ internal data class AutoMixBiquadCoefficients(
     companion object {
         val PASSTHROUGH = AutoMixBiquadCoefficients(1f, 0f, 0f, 0f, 0f)
 
-        fun lowPass(cutoffHz: Double, resonance: Double, sampleRate: Int): AutoMixBiquadCoefficients {
-            if (sampleRate <= 0 || cutoffHz <= 0.0 || cutoffHz >= sampleRate * 0.45) return PASSTHROUGH
-            val w0 = 2.0 * PI * cutoffHz / sampleRate
-            val alpha = sin(w0) / (2.0 * qOf(resonance))
-            val cosW0 = cos(w0)
-            val a0 = 1.0 + alpha
-            return AutoMixBiquadCoefficients(
-                b0 = ((1.0 - cosW0) * 0.5 / a0).toFloat(),
-                b1 = ((1.0 - cosW0) / a0).toFloat(),
-                b2 = ((1.0 - cosW0) * 0.5 / a0).toFloat(),
-                a1 = (-2.0 * cosW0 / a0).toFloat(),
-                a2 = ((1.0 - alpha) / a0).toFloat(),
-            )
-        }
+        fun lowPass(cutoffHz: Double, resonance: Double, sampleRate: Int): AutoMixBiquadCoefficients =
+            of(AutoMixFilterKind.LOWPASS, cutoffHz, resonance, sampleRate)
 
-        fun highPass(cutoffHz: Double, resonance: Double, sampleRate: Int): AutoMixBiquadCoefficients {
-            if (sampleRate <= 0 || cutoffHz <= 0.0 || cutoffHz >= sampleRate * 0.45) return PASSTHROUGH
-            val w0 = 2.0 * PI * cutoffHz / sampleRate
-            val alpha = sin(w0) / (2.0 * qOf(resonance))
-            val cosW0 = cos(w0)
-            val a0 = 1.0 + alpha
-            return AutoMixBiquadCoefficients(
-                b0 = ((1.0 + cosW0) * 0.5 / a0).toFloat(),
-                b1 = (-(1.0 + cosW0) / a0).toFloat(),
-                b2 = ((1.0 + cosW0) * 0.5 / a0).toFloat(),
-                a1 = (-2.0 * cosW0 / a0).toFloat(),
-                a2 = ((1.0 - alpha) / a0).toFloat(),
-            )
-        }
+        fun highPass(cutoffHz: Double, resonance: Double, sampleRate: Int): AutoMixBiquadCoefficients =
+            of(AutoMixFilterKind.HIGHPASS, cutoffHz, resonance, sampleRate)
 
         /**
-         * AULowpass/AUHighpass expose resonance 0..1; 0 is a Butterworth response (Q 0.707) and 1 is
-         * a hard peak (Q 10). This mapping is an approximation - the native coefficient formula was
-         * not recovered.
+         * A cutoff <= 0 means "this filter is off" for the AutoMix settings; the Apple formula
+         * itself clamps the cutoff to at least 10 Hz.
          */
-        private fun qOf(resonance: Double): Double = 0.7071 + resonance.coerceIn(0.0, 1.0) * 9.3
+        private fun of(
+            kind: AutoMixFilterKind,
+            cutoffHz: Double,
+            resonance: Double,
+            sampleRate: Int,
+        ): AutoMixBiquadCoefficients {
+            if (sampleRate <= 0 || cutoffHz <= 0.0) return PASSTHROUGH
+            val apple = AutoMixStyle8Filter.coefficients(
+                kind = kind,
+                cutoff = cutoffHz.toFloat(),
+                resonance = resonance.toFloat(),
+                sampleRate = sampleRate.toDouble(),
+            )
+            // Apple order is a1, a2, b0, b1, b2.
+            return AutoMixBiquadCoefficients(
+                b0 = apple[2].toFloat(),
+                b1 = apple[3].toFloat(),
+                b2 = apple[4].toFloat(),
+                a1 = apple[0].toFloat(),
+                a2 = apple[1].toFloat(),
+            )
+        }
     }
 }
 
-/** One channel of transposed direct-form-II biquad state. */
+/**
+ * One channel of the Apple direct-form-I biquad (the C's am_apple_style8_filter_process):
+ *   y[n] = b0*x[n] + b1*x[n-1] + b2*x[n-2] - a1*y[n-1] - a2*y[n-2]
+ * with the two previous inputs/outputs kept in double precision, as in the reference.
+ */
 internal class AutoMixBiquadState {
-    private var z1: Float = 0f
-    private var z2: Float = 0f
+    private var x1: Double = 0.0
+    private var x2: Double = 0.0
+    private var y1: Double = 0.0
+    private var y2: Double = 0.0
 
     fun process(input: Float, coefficients: AutoMixBiquadCoefficients): Float {
-        val y = coefficients.b0 * input + z1
-        z1 = coefficients.b1 * input - coefficients.a1 * y + z2
-        z2 = coefficients.b2 * input - coefficients.a2 * y
-        return y
+        val x = input.toDouble()
+        val y = coefficients.b0 * x + coefficients.b1 * x1 + coefficients.b2 * x2 -
+            coefficients.a1 * y1 - coefficients.a2 * y2
+        x2 = x1
+        x1 = x
+        y2 = y1
+        y1 = y
+        return y.toFloat()
     }
 
     fun reset() {
-        z1 = 0f
-        z2 = 0f
+        x1 = 0.0
+        x2 = 0.0
+        y1 = 0.0
+        y2 = 0.0
     }
 }
 

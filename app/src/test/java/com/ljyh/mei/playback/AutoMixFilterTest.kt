@@ -34,6 +34,35 @@ class AutoMixFilterTest {
     }
 
     @Test
+    fun coefficientsFollowTheAppleBiquadFormula() {
+        // And-Mix apple-schedule/style8_filter.c (= AutoMixStyle8Filter): Q = 10^(resonance*0.05),
+        // cutoff clamped to >= 10 Hz, coefficients normalized by a0 (a1, a2, b0, b1, b2).
+        val lowPass = AutoMixBiquadCoefficients.lowPass(1_000.0, 0.0, 44_100)
+        assertEquals(-1.848496916f, lowPass.a1, 1e-6f)
+        assertEquals(0.867418586f, lowPass.a2, 1e-6f)
+        assertEquals(0.004730417f, lowPass.b0, 1e-6f)
+        assertEquals(0.009460835f, lowPass.b1, 1e-6f)
+        assertEquals(0.004730417f, lowPass.b2, 1e-6f)
+
+        // HP 5 kHz, resonance 0.5 -> Q = 10^0.025, 48 kHz
+        val highPass = AutoMixBiquadCoefficients.highPass(5_000.0, 0.5, 48_000)
+        assertEquals(-1.232533378f, highPass.a1, 1e-6f)
+        assertEquals(0.553574322f, highPass.a2, 1e-6f)
+        assertEquals(0.696526925f, highPass.b0, 1e-6f)
+        assertEquals(-1.393053850f, highPass.b1, 1e-6f)
+        assertEquals(0.696526925f, highPass.b2, 1e-6f)
+
+        // the Apple formula clamps the cutoff to at least 10 Hz (the old RBJ guess bypassed at 0.45*fs)
+        val clamped = AutoMixBiquadCoefficients.lowPass(5.0, 0.0, 44_100)
+        val tenHz = AutoMixBiquadCoefficients.lowPass(10.0, 0.0, 44_100)
+        assertEquals(tenHz.b0, clamped.b0, 0.0f)
+        assertEquals(tenHz.a1, clamped.a1, 0.0f)
+
+        // a non-positive cutoff means "filter off" for the AutoMix settings
+        assertEquals(AutoMixBiquadCoefficients.PASSTHROUGH, AutoMixBiquadCoefficients.lowPass(0.0, 0.0, 44_100))
+    }
+
+    @Test
     fun filterAtSamplesInTransitionSeconds() {
         val lowPass = LaneTrack(
             instructionName = "LOW_PASS",

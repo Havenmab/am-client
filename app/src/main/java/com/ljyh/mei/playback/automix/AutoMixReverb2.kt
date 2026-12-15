@@ -202,9 +202,8 @@ class AutoMixReverb2(
 
     /**
      * tahoe_reverb_stereo_render: processes [frames] stereo frames. Output
-     * arrays may alias the inputs (the C code writes the wet/dry mix into
-     * separate buffers; aliasing is safe because each frame reads its dry
-     * values before writing).
+     * arrays may alias the inputs (each frame reads its dry values before it
+     * writes its outputs).
      */
     fun render(
         left: FloatArray,
@@ -215,50 +214,81 @@ class AutoMixReverb2(
     ) {
         require(frames >= 0) { "frames must not be negative" }
         if (frames == 0) return
+        val outputs = FloatArray(2)
         val lanes = FloatArray(DELAY_COUNT)
         for (frame in 0 until frames) {
-            for (index in 0 until DELAY_COUNT) {
-                val readIndex = readFrames[index] and masks[index]
-                readFrames[index]++
-                val read = rings[index][readIndex]
-                val lane = read * ringGains[index] + historyGains[index] * histories[index]
-                lanes[index] = lane
-                histories[index] = lane
-            }
-            // 16-point Walsh-Hadamard transform (in place).
-            var span = 1
-            while (span < DELAY_COUNT) {
-                var group = 0
-                while (group < DELAY_COUNT) {
-                    for (index in group until group + span) {
-                        val a = lanes[index]
-                        val b = lanes[index + span]
-                        lanes[index] = a + b
-                        lanes[index + span] = a - b
-                    }
-                    group += span * 2
-                }
-                span *= 2
-            }
-            val wetLeft = (lanes[1] * currentGain + previousGain * previousLeft) * wetGain
-            val wetRight = (lanes[2] * currentGain + previousGain * previousRight) * wetGain
-            previousLeft = lanes[1]
-            previousRight = lanes[2]
-            val dryLeft = left[frame]
-            val dryRight = if (channelCount >= 2) right[frame] else dryLeft
-            leftOut[frame] = dryLeft + (wetLeft - dryLeft) * wetFraction
-            if (channelCount >= 2) {
-                rightOut[frame] = dryRight + (wetRight - dryRight) * wetFraction
-            } else {
-                rightOut[frame] = leftOut[frame]
-            }
-            val excitation = (dryLeft + dryRight) * 0.5f
-            for (index in 0 until DELAY_COUNT) {
-                val writeIndex = writeFrames[index] and masks[index]
-                writeFrames[index]++
-                rings[index][writeIndex] = excitation + lanes[index]
-            }
+            renderFrameInternal(left[frame], if (channelCount >= 2) right[frame] else left[frame], outputs, lanes)
+            leftOut[frame] = outputs[0]
+            rightOut[frame] = if (channelCount >= 2) outputs[1] else outputs[0]
         }
+    }
+
+    /**
+     * One stereo frame for a streaming effect chain: [out] receives the left result at index 0
+     * and the right result at index 1 (a mono instance mirrors the left result). [scratch] is a
+     * 16-float work array the caller may reuse to avoid a per-frame allocation.
+     */
+    fun renderFrame(
+        left: Float,
+        right: Float,
+        out: FloatArray,
+        scratch: FloatArray = FloatArray(DELAY_COUNT),
+    ) {
+        require(out.size >= 2) { "renderFrame needs two output slots" }
+        require(scratch.size >= DELAY_COUNT) { "renderFrame needs a 16-float scratch buffer" }
+        renderFrameInternal(left, if (channelCount >= 2) right else left, out, scratch)
+    }
+
+    private fun renderFrameInternal(left: Float, right: Float, out: FloatArray, lanes: FloatArray) {
+        for (index in 0 until DELAY_COUNT) {
+            val readIndex = readFrames[index] and masks[index]
+            readFrames[index]++
+            val read = rings[index][readIndex]
+            val lane = read * ringGains[index] + historyGains[index] * histories[index]
+            lanes[index] = lane
+            histories[index] = lane
+        }
+        // 16-point Walsh-Hadamard transform (in place).
+        var span = 1
+        while (span < DELAY_COUNT) {
+            var group = 0
+            while (group < DELAY_COUNT) {
+                for (index in group until group + span) {
+                    val a = lanes[index]
+                    val b = lanes[index + span]
+                    lanes[index] = a + b
+                    lanes[index + span] = a - b
+                }
+                group += span * 2
+            }
+            span *= 2
+        }
+        val wetLeft = (lanes[1] * currentGain + previousGain * previousLeft) * wetGain
+        val wetRight = (lanes[2] * currentGain + previousGain * previousRight) * wetGain
+        previousLeft = lanes[1]
+        previousRight = lanes[2]
+        val dryLeft = left
+        val dryRight = right
+        val outLeft = dryLeft + (wetLeft - dryLeft) * wetFraction
+        val outRight = dryRight + (wetRight - dryRight) * wetFraction
+        out[0] = outLeft
+        out[1] = if (channelCount >= 2) outRight else outLeft
+        val excitation = (dryLeft + dryRight) * 0.5f
+        for (index in 0 until DELAY_COUNT) {
+            val writeIndex = writeFrames[index] and masks[index]
+            writeFrames[index]++
+            rings[index][writeIndex] = excitation + lanes[index]
+        }
+    }
+
+    /**
+     * Re-derives decay and mix in place without dropping the ring history (the C
+     * generation-change path in tahoe_reverb_stereo_process). Call after [prepare].
+     */
+    fun update(lowDecay: Float, highDecay: Float, wetPercent: Float, gainDb: Float) {
+        decay(lowDecay, highDecay, 1f)
+        normalizedWetGain = wetGain
+        mix(wetPercent, gainDb, normalizedWetGain)
     }
 
     companion object {

@@ -3,6 +3,7 @@ package com.ljyh.mei.playback
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
+import com.ljyh.mei.playback.automix.AutoMixReverb2
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -146,9 +147,18 @@ class AutoMixEffectState {
 }
 
 /**
- * The pure DSP of the send/delay chain: one delay line per channel with feedback and a one-pole
- * low-pass in the loop, plus the dry/wet mix. Kept separate from the Media3 processor so the
- * arithmetic can be exercised in plain JVM tests.
+ * The pure DSP of the AutoMix chain. Per frame:
+ *   channel-local REMIX_FX modulation (flanger -> gater -> repeater)
+ *   -> REMIX_FX reverb (AUReverb2, stereo-coupled, inline dry/wet)
+ *   -> dry (fx_mixer_dry)
+ *   -> send (send_mixer_gain) -> delay (dry/wet, time, feedback, one-pole LP)
+ *      -> AUX_REVERB (AUReverb2) -> wet (fx_mixer_wet)
+ *
+ * The reverbs are the Apple AUReverb2 port ([AutoMixReverb2]) instead of the earlier in-house
+ * Schroeder reverb ([AutoMixReverbDsp] stays in AutoMixReverb.kt for comparison). AUReverb2
+ * couples the stereo pair (it excites all 16 rings from the average of both channels), so the
+ * deck path drives this class frame-wise through [processFrame]; [process] is the single-channel
+ * streaming entry the mono unit tests use.
  */
 internal class AutoMixEffectDsp {
     private var sampleRate = 0
@@ -164,12 +174,26 @@ internal class AutoMixEffectDsp {
     private var flangerActive = false
     private var flangerPhase = 0f
     private var settings = AutoMixEffectSettings()
-    private val reverb = AutoMixReverbDsp()
     private val flanger = AutoMixFlangerDsp()
     private val gater = AutoMixGaterDsp()
     private val repeater = AutoMixRepeaterDsp()
     private var auxReverbActive = false
-    private val auxReverb = AutoMixReverbDsp()
+    private var reverb2: AutoMixReverb2? = null
+    private var auxReverb2: AutoMixReverb2? = null
+    private var reverbPrepared = false
+    private var auxReverbPrepared = false
+    private var reverbSecondsApplied = Float.NaN
+    private var auxReverbSecondsApplied = Float.NaN
+
+    private var frameValues = FloatArray(2)
+    private var frameDelayedMix = FloatArray(2)
+    private var frameDry = FloatArray(2)
+    private val reverbOutputs = FloatArray(2)
+    private val reverbScratch = FloatArray(16)
+    private val auxReverbOutputs = FloatArray(2)
+    private val auxReverbScratch = FloatArray(16)
+    private val monoInput = FloatArray(1)
+    private val monoOutput = FloatArray(1)
 
     fun configure(sampleRate: Int, channelCount: Int) {
         this.sampleRate = sampleRate
@@ -178,12 +202,20 @@ internal class AutoMixEffectDsp {
         buffer = FloatArray(channelCount * maxDelaySamples)
         lowPassState = FloatArray(channelCount)
         writeCursor = 0
-        reverb.configure(sampleRate, channelCount)
+        val frameSize = max(channelCount, 2)
+        frameValues = FloatArray(frameSize)
+        frameDelayedMix = FloatArray(frameSize)
+        frameDry = FloatArray(frameSize)
         flanger.configure(sampleRate, channelCount)
         flangerPhase = 0f
         gater.flush()
         repeater.configure(sampleRate, channelCount)
-        auxReverb.configure(sampleRate, channelCount)
+        reverb2 = AutoMixReverb2(sampleRate.toDouble())
+        auxReverb2 = AutoMixReverb2(sampleRate.toDouble())
+        reverbPrepared = false
+        auxReverbPrepared = false
+        reverbSecondsApplied = Float.NaN
+        auxReverbSecondsApplied = Float.NaN
         apply(settings)
     }
 
@@ -197,7 +229,7 @@ internal class AutoMixEffectDsp {
         bypassed = newSettings.wetGain < BYPASS_EPSILON
         reverbActive = newSettings.reverbOn && newSettings.reverbSend > BYPASS_EPSILON &&
             newSettings.reverbWet > BYPASS_EPSILON
-        reverb.apply(newSettings.reverbSeconds)
+        if (reverbActive) ensureReverb(newSettings.reverbSeconds)
         flangerActive = newSettings.flangerOn && newSettings.flangerMix > BYPASS_EPSILON
         flanger.apply(
             rateHz = newSettings.flangerRate,
@@ -215,60 +247,179 @@ internal class AutoMixEffectDsp {
             on = newSettings.repeaterOn,
         )
         auxReverbActive = newSettings.wetGain > BYPASS_EPSILON && newSettings.auxReverbDryWet > BYPASS_EPSILON
-        auxReverb.apply(newSettings.auxReverbSeconds)
+        if (auxReverbActive) ensureAuxReverb(newSettings.auxReverbSeconds)
+    }
+
+    /**
+     * Prepares the REMIX_FX AUReverb2 on first use and re-derives its decay when the style's
+     * reverb time changes (the C generation-change path keeps the ring history). The REMIX_FX
+     * JSON only carries one decay time, so the delay range/seed fall back to the catalogue
+     * defaults (0.008..0.05 s, seed 1) and the high-frequency decay is half the decay time - the
+     * 1.0 : 0.5 ratio of the smart-reverb defaults - which keeps the rings damped.
+     */
+    private fun ensureReverb(seconds: Float) {
+        val reverb = reverb2 ?: AutoMixReverb2(sampleRate.toDouble()).also { reverb2 = it }
+        val low = seconds.coerceAtLeast(MIN_REVERB_SECONDS)
+        if (!reverbPrepared) {
+            reverb.initialize(
+                minimumDelay = REVERB_MIN_DELAY_SECONDS,
+                maximumDelay = REVERB_MAX_DELAY_SECONDS,
+                seed = REVERB_SEED,
+                lowDecay = low,
+                highDecay = low * HIGH_DECAY_RATIO,
+                wetPercent = 100f,
+                gainDb = 0f,
+            )
+            reverbPrepared = true
+            reverbSecondsApplied = seconds
+        } else if (seconds != reverbSecondsApplied) {
+            reverb.update(low, low * HIGH_DECAY_RATIO, 100f, 0f)
+            reverbSecondsApplied = seconds
+        }
+    }
+
+    /** The AUX_REVERB branch: the same AUReverb2 defaults, driven by fx_reverb_dry_wet/decay. */
+    private fun ensureAuxReverb(seconds: Float) {
+        val reverb = auxReverb2 ?: AutoMixReverb2(sampleRate.toDouble()).also { auxReverb2 = it }
+        val low = seconds.coerceAtLeast(MIN_REVERB_SECONDS)
+        if (!auxReverbPrepared) {
+            reverb.initialize(
+                minimumDelay = REVERB_MIN_DELAY_SECONDS,
+                maximumDelay = REVERB_MAX_DELAY_SECONDS,
+                seed = REVERB_SEED,
+                lowDecay = low,
+                highDecay = low * HIGH_DECAY_RATIO,
+                wetPercent = 100f,
+                gainDb = 0f,
+            )
+            auxReverbPrepared = true
+            auxReverbSecondsApplied = seconds
+        } else if (seconds != auxReverbSecondsApplied) {
+            reverb.update(low, low * HIGH_DECAY_RATIO, 100f, 0f)
+            auxReverbSecondsApplied = seconds
+        }
     }
 
     fun flush() {
         buffer.fill(0f)
         lowPassState.fill(0f)
         writeCursor = 0
-        reverb.flush()
         flanger.flush()
         flangerPhase = 0f
         gater.flush()
         repeater.flush()
-        auxReverb.flush()
+        if (reverbPrepared) reverb2?.reset()
+        if (auxReverbPrepared) auxReverb2?.reset()
     }
 
-    fun process(input: Float, channel: Int): Float {
+    /**
+     * Processes one frame of [channelCount] interleaved samples: inputs -> outputs. Outputs may
+     * alias inputs. AUReverb2 needs both channels of a frame, so the deck path uses this instead
+     * of the per-channel entry point.
+     */
+    fun processFrame(inputs: FloatArray, outputs: FloatArray) {
+        val channels = channelCount
+        if (channels <= 0 || sampleRate <= 0) {
+            for (channel in 0 until channels) outputs[channel] = inputs[channel]
+            return
+        }
         val active = settings
-        var value = input
-        if (flangerActive) {
-            value = flanger.process(value, channel, flangerPhase)
-            if (channel == channelCount - 1) flangerPhase = flanger.advance(flangerPhase)
+        // 1. channel-local REMIX_FX modulation
+        for (channel in 0 until channels) {
+            var value = inputs[channel]
+            if (flangerActive) value = flanger.process(value, channel, flangerPhase)
+            value = gater.process(value, channel, sampleRate, channel == channels - 1)
+            value = repeater.process(value, channel)
+            frameValues[channel] = value
         }
-        value = gater.process(value, channel, sampleRate, channel == channelCount - 1)
-        value = repeater.process(value, channel)
+        if (flangerActive) flangerPhase = flanger.advance(flangerPhase)
+        // 2. REMIX_FX reverb (AUReverb2: 100% wet, mixed here by dry/wet)
         if (reverbActive) {
-            value = value * active.reverbDry + reverb.process(value * active.reverbSend, channel) * active.reverbWet
+            val reverb = reverb2
+            if (reverb != null) {
+                val leftValue = frameValues[0]
+                val rightValue = if (channels >= 2) frameValues[1] else frameValues[0]
+                reverb.renderFrame(leftValue, rightValue, reverbOutputs, reverbScratch)
+                for (channel in 0 until channels) {
+                    val wet = reverbOutputs[if (channel == 0) 0 else if (channel == 1) 1 else 0]
+                    frameValues[channel] = frameValues[channel] * active.reverbDry + wet * active.reverbWet
+                }
+            } else {
+                for (channel in 0 until channels) frameValues[channel] *= active.reverbDry
+            }
         }
-        val dry = value * active.dryGain
-        if (bypassed || channelCount <= 0) return dry
-        val base = channel * maxDelaySamples
-        var readIndex = writeCursor - delaySamples
-        if (readIndex < 0) readIndex += maxDelaySamples
-        val delayed = buffer[base + readIndex]
-        val filtered = lowPassState[channel] + lowPassCoefficient * (delayed - lowPassState[channel])
-        lowPassState[channel] = filtered
-        buffer[base + writeCursor] = value * active.sendGain + filtered * active.delayFeedback
-        val send = value * active.sendGain
-        val delayedMix = send * (1f - active.delayDryWet) + filtered * active.delayDryWet
-        val wetSignal = if (auxReverbActive) {
-            delayedMix * (1f - active.auxReverbDryWet) + auxReverb.process(delayedMix, channel) * active.auxReverbDryWet
+        // 3. dry, and the send/delay path when the wet path is open
+        var anyWet = false
+        for (channel in 0 until channels) {
+            val value = frameValues[channel]
+            val dry = value * active.dryGain
+            frameDry[channel] = dry
+            if (bypassed) continue
+            anyWet = true
+            val base = channel * maxDelaySamples
+            var readIndex = writeCursor - delaySamples
+            if (readIndex < 0) readIndex += maxDelaySamples
+            val delayed = buffer[base + readIndex]
+            val filtered = lowPassState[channel] + lowPassCoefficient * (delayed - lowPassState[channel])
+            lowPassState[channel] = filtered
+            val send = value * active.sendGain
+            buffer[base + writeCursor] = send + filtered * active.delayFeedback
+            frameDelayedMix[channel] = send * (1f - active.delayDryWet) + filtered * active.delayDryWet
+        }
+        if (!anyWet) {
+            for (channel in 0 until channels) outputs[channel] = frameDry[channel]
+            return
+        }
+        // 4. AUX_REVERB in the wet branch, then the wet gain
+        if (auxReverbActive) {
+            val aux = auxReverb2
+            if (aux != null) {
+                val leftMix = frameDelayedMix[0]
+                val rightMix = if (channels >= 2) frameDelayedMix[1] else frameDelayedMix[0]
+                aux.renderFrame(leftMix, rightMix, auxReverbOutputs, auxReverbScratch)
+                for (channel in 0 until channels) {
+                    val wet = auxReverbOutputs[if (channel == 0) 0 else if (channel == 1) 1 else 0]
+                    val mixed = frameDelayedMix[channel] * (1f - active.auxReverbDryWet) + wet * active.auxReverbDryWet
+                    outputs[channel] = frameDry[channel] + mixed * active.wetGain
+                }
+            } else {
+                for (channel in 0 until channels) {
+                    outputs[channel] = frameDry[channel] + frameDelayedMix[channel] * active.wetGain
+                }
+            }
         } else {
-            delayedMix
+            for (channel in 0 until channels) {
+                outputs[channel] = frameDry[channel] + frameDelayedMix[channel] * active.wetGain
+            }
         }
-        if (channel == channelCount - 1) {
-            writeCursor += 1
-            if (writeCursor >= maxDelaySamples) writeCursor = 0
+        writeCursor += 1
+        if (writeCursor >= maxDelaySamples) writeCursor = 0
+    }
+
+    /**
+     * Single-channel streaming entry kept for the mono unit tests: AUReverb2 couples the stereo
+     * pair, so a multi-channel instance must be driven through [processFrame].
+     */
+    fun process(input: Float, channel: Int): Float {
+        check(channelCount == 1) {
+            "AutoMixEffectDsp with " + channelCount + " channels must be driven with processFrame"
         }
-        return dry + wetSignal * active.wetGain
+        monoInput[0] = input
+        processFrame(monoInput, monoOutput)
+        return monoOutput[0]
     }
 
     companion object {
         const val MAX_DELAY_SECONDS: Float = 2f
         const val MIN_DELAY_SECONDS: Float = 0.005f
         const val BYPASS_EPSILON: Float = 0.0001f
+
+        /** AUReverb2 catalogue defaults (smart reverb sample): 0.008..0.05 s, seed 1. */
+        private const val REVERB_MIN_DELAY_SECONDS: Float = 0.008f
+        private const val REVERB_MAX_DELAY_SECONDS: Float = 0.05f
+        private const val REVERB_SEED: Int = 1
+        private const val HIGH_DECAY_RATIO: Float = 0.5f
+        private const val MIN_REVERB_SECONDS: Float = 0.05f
     }
 }
 
@@ -286,7 +437,8 @@ class AutoMixEffectProcessor(
     private var channelCount = 0
     private var encoding = C.ENCODING_INVALID
     private var applied: AutoMixEffectSettings? = null
-    private var channelCursor = 0
+    private var frameInput = FloatArray(2)
+    private var frameOutput = FloatArray(2)
     private val dsp = AutoMixEffectDsp()
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
@@ -296,7 +448,8 @@ class AutoMixEffectProcessor(
         sampleRate = inputAudioFormat.sampleRate
         channelCount = inputAudioFormat.channelCount
         encoding = inputAudioFormat.encoding
-        channelCursor = 0
+        frameInput = FloatArray(channelCount)
+        frameOutput = FloatArray(channelCount)
         applied = null
         dsp.configure(sampleRate, channelCount)
         return inputAudioFormat
@@ -308,21 +461,38 @@ class AutoMixEffectProcessor(
         val output = replaceOutputBuffer(inputBuffer.remaining()).order(ByteOrder.nativeOrder())
         inputBuffer.order(ByteOrder.nativeOrder())
         refreshConfiguration()
+        val channels = channelCount
+        if (channels <= 0) {
+            output.put(inputBuffer)
+            output.flip()
+            return
+        }
+        // AUReverb2 couples the stereo pair, so the deck is processed frame by frame.
         when (encoding) {
-            C.ENCODING_PCM_FLOAT -> while (inputBuffer.remaining() >= Float.SIZE_BYTES) {
-                output.putFloat(process(inputBuffer.float))
+            C.ENCODING_PCM_FLOAT -> {
+                while (inputBuffer.remaining() >= Float.SIZE_BYTES * channels) {
+                    for (channel in 0 until channels) frameInput[channel] = inputBuffer.float
+                    dsp.processFrame(frameInput, frameOutput)
+                    for (channel in 0 until channels) output.putFloat(frameOutput[channel])
+                }
             }
-            C.ENCODING_PCM_16BIT -> while (inputBuffer.remaining() >= Short.SIZE_BYTES) {
-                val sample = inputBuffer.short / Short.MAX_VALUE.toFloat()
-                val rendered = (process(sample).coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()
-                output.putShort(rendered)
+            C.ENCODING_PCM_16BIT -> {
+                while (inputBuffer.remaining() >= Short.SIZE_BYTES * channels) {
+                    for (channel in 0 until channels) {
+                        frameInput[channel] = inputBuffer.short / Short.MAX_VALUE.toFloat()
+                    }
+                    dsp.processFrame(frameInput, frameOutput)
+                    for (channel in 0 until channels) {
+                        output.putShort((frameOutput[channel].coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort())
+                    }
+                }
             }
         }
+        while (inputBuffer.hasRemaining() && output.hasRemaining()) output.put(inputBuffer.get())
         output.flip()
     }
 
     override fun onFlush() {
-        channelCursor = 0
         dsp.flush()
     }
 
@@ -331,7 +501,8 @@ class AutoMixEffectProcessor(
         channelCount = 0
         encoding = C.ENCODING_INVALID
         applied = null
-        channelCursor = 0
+        frameInput = FloatArray(2)
+        frameOutput = FloatArray(2)
         dsp.flush()
     }
 
@@ -340,12 +511,5 @@ class AutoMixEffectProcessor(
         if (settings == applied) return
         applied = settings
         dsp.apply(settings)
-    }
-
-    private fun process(sample: Float): Float {
-        val rendered = dsp.process(sample, channelCursor)
-        channelCursor += 1
-        if (channelCursor >= channelCount) channelCursor = 0
-        return rendered
     }
 }
