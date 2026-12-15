@@ -148,6 +148,14 @@ class AutoMixPlanner(
                             ) {
                                 continue
                             }
+                            // 25G83 0x27ecc9568 (TahoeSmartCrossFade.evaluateOutgoingLoudnessGate):
+                            // the outgoing region must average above -30 dB with |fade rate| < 1 dB/s.
+                            if (!loudness.outgoingLoudnessPasses(
+                                    input.outgoing, effectiveOutgoing.startSec, effectiveOutgoing.endSec
+                                )
+                            ) {
+                                continue
+                            }
                             val matchedBars = matchedBars(effectiveOutgoing, effectiveIncoming, multiplier)
                             if (!satisfiesMatchedBars(family, recipeBars, effectiveOutgoing, matchedBars)) continue
                             val loudnessRatio = loudness.trailingLoudnessRatio(
@@ -156,8 +164,13 @@ class AutoMixPlanner(
                                 endSec = effectiveIncoming.endSec,
                                 leadingVocals = input.leadingVocals
                             ) ?: input.trailingLoudnessRatio
+                            // TahoeDuration.BoundaryTable.scaledCandidate: the style 8 bar count is
+                            // taken from the relationship-scaled incoming candidate; when that
+                            // boundary does not exist the prepared candidate stands in.
+                            val scaledIncoming = scaledIncoming(effectiveIncoming, relationshipIndex, input.incoming)
+                                ?: effectiveIncoming
                             val bars = scorer.candidateBars(
-                                effectiveOutgoing.bars, effectiveIncoming.bars, relationshipIndex
+                                effectiveOutgoing.bars, scaledIncoming.bars, relationshipIndex
                             )
                             val score = scorer.score(
                                 styleId = styleId,
@@ -459,6 +472,41 @@ class AutoMixPlanner(
         multiplier < 1.0 -> 0
         multiplier > 1.0 -> 2
         else -> 1
+    }
+
+    /**
+     * TahoeDuration.BoundaryTable.scaledCandidate (with am_apple_scaled_incoming_boundary): the
+     * incoming start is snapped to the incoming boundary grid scaled by the relationship:
+     *   SAME   -> unchanged
+     *   HALF   -> new start = endBar - min(2 * bars, endBar) on the downbeat grid
+     *   DOUBLE -> new start = endBeat - spanBeats / 2 on the beat grid
+     * Returns null when that boundary does not exist (the caller keeps the prepared candidate,
+     * matching TahoePlanner27: if (scaledIn == null) scaledIn = effIn). Our candidates carry
+     * downbeat indices only, so the double case snaps to the downbeat at or before that beat.
+     */
+    internal fun scaledIncoming(incoming: Candidate, relationshipIndex: Int, info: TransitionInfo): Candidate? {
+        val downbeats = info.downbeatList
+        return when (relationshipIndex) {
+            0 -> {
+                val end = incoming.lastIndex.toLong()
+                val scaled = minOf(incoming.bars.toLong() * 2, end)
+                val target = end - scaled
+                val index = downbeats.indexOfFirst { it.barIndex.toLong() == target }
+                if (index < 0) null else incoming.copy(firstIndex = index, startSec = downbeats[index].time)
+            }
+            2 -> {
+                val beats = info.beats
+                val firstBeat = beats.indexOfFirst { it.time >= incoming.startSec - EPSILON }
+                val lastBeat = beats.indexOfLast { it.time <= incoming.endSec + EPSILON }
+                if (firstBeat < 0 || lastBeat <= firstBeat) return null
+                val target = lastBeat - (lastBeat - firstBeat) / 2
+                if (target <= firstBeat) return incoming
+                val time = beats[target].time
+                val index = downbeats.indexOfLast { it.time <= time + EPSILON }
+                if (index < 0) null else incoming.copy(firstIndex = index, startSec = downbeats[index].time)
+            }
+            else -> incoming
+        }
     }
 
     /** TahoeDuration.prepareBeatPair: trim the outgoing window to its last [recipeBars] bars. */

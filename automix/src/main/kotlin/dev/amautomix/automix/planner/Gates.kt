@@ -112,6 +112,12 @@ interface LoudnessProvider {
         leadingVocals: Boolean
     ): Double?
 
+    /**
+     * Outgoing loudness gate (TahoeSmartCrossFade.evaluateOutgoingLoudnessGate, 25G83
+     * 0x27ecc9568). Default true: without a loudness map the native gate passes.
+     */
+    fun outgoingLoudnessPasses(info: TransitionInfo, startSec: Double, endSec: Double): Boolean = true
+
     companion object {
         val NONE: LoudnessProvider = object : LoudnessProvider {
             override fun trailingLoudnessRatio(

@@ -1,9 +1,11 @@
 package dev.amautomix.automix.planner
 
 import dev.amautomix.automix.catalog.StyleCatalog
+import dev.amautomix.automix.model.Beat
 import dev.amautomix.automix.model.Downbeat
 import dev.amautomix.automix.model.Phrase
 import dev.amautomix.automix.model.Section
+import dev.amautomix.automix.model.StableRange
 import dev.amautomix.automix.model.TempoSegment
 import dev.amautomix.automix.model.TransitionInfo
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -32,6 +34,9 @@ class PlannerTest {
             Section(index * barSeconds, minOf((index + 8) * barSeconds, durationSeconds), index / 8)
         }
         return TransitionInfo(
+            beats = (0 until (durationSeconds / (barSeconds / 4)).toInt()).map { index ->
+                Beat(time = index * (barSeconds / 4), index = index)
+            },
             downbeats = downbeats,
             phrases = listOf(Phrase(0.0, durationSeconds, 0)),
             sections = sections,
@@ -268,5 +273,74 @@ class PlannerTest {
         val twelve = planner.styleTwelveIncoming(outgoing, incoming, 1, song)!!
         assertEquals(4, twelve.firstIndex)
         assertEquals(20, twelve.lastIndex)
+    }
+
+    @Test
+    fun outgoingLoudnessGateCanRejectCandidates() {
+        val rejecting = object : LoudnessProvider {
+            override fun trailingLoudnessRatio(
+                incoming: TransitionInfo, startSec: Double, endSec: Double, leadingVocals: Boolean
+            ): Double? = null
+
+            override fun outgoingLoudnessPasses(
+                info: TransitionInfo, startSec: Double, endSec: Double
+            ): Boolean = false
+        }
+        val planner = AutoMixPlanner(StyleCatalog.EMPTY, loudness = rejecting)
+        assertTrue(planner.evaluate(danceInput()).isEmpty())
+        assertNull(planner.plan(danceInput()))
+
+        // only windows starting at or after 80 s pass: the survivors all start there
+        val seeing = object : LoudnessProvider {
+            override fun trailingLoudnessRatio(
+                incoming: TransitionInfo, startSec: Double, endSec: Double, leadingVocals: Boolean
+            ): Double? = null
+
+            override fun outgoingLoudnessPasses(
+                info: TransitionInfo, startSec: Double, endSec: Double
+            ): Boolean = startSec >= 80.0 - 1e-9
+        }
+        val gated = AutoMixPlanner(StyleCatalog.EMPTY, loudness = seeing).evaluate(danceInput())
+        assertTrue(gated.isNotEmpty())
+        assertTrue(gated.all { it.outgoing.startSec >= 80.0 - 1e-9 })
+    }
+
+    @Test
+    fun scaledIncomingSnapsTheStartToTheRelationshipBoundary() {
+        val planner = AutoMixPlanner(StyleCatalog.EMPTY)
+        val song = makeSong()
+        val downbeats = song.downbeatList
+        val incoming = Candidate(8, 24, downbeats[8].time, downbeats[24].time) // 16 bars, 16..48 s
+        // same tempo: the scaled candidate is the prepared one
+        assertEquals(incoming, planner.scaledIncoming(incoming, 1, song))
+        // half: start bar = endBar - min(2 * bars, endBar) -> bar 0 here
+        val half = planner.scaledIncoming(incoming, 0, song)!!
+        assertEquals(0, half.firstIndex)
+        assertEquals(24, half.lastIndex)
+        assertEquals(downbeats[0].time, half.startSec, tolerance)
+        // double: start beat = endBeat - span / 2 -> beat at 32 s -> bar 16
+        val doubled = planner.scaledIncoming(incoming, 2, song)!!
+        assertEquals(16, doubled.firstIndex)
+        assertEquals(24, doubled.lastIndex)
+        assertEquals(downbeats[16].time, doubled.startSec, tolerance)
+    }
+
+    @Test
+    fun stabilityMapKeepsStableWindowsAndDropsUnstableOnes() {
+        val planner = AutoMixPlanner(StyleCatalog.EMPTY)
+        val stable = makeSong().copy(beatStabilityMap = listOf(StableRange(0.0, 120.0)))
+        val kept = planner.generateCandidates(stable, StrategyFamily.BEAT_MATCHED_DANCE, 16)
+        assertTrue(kept.isNotEmpty())
+        assertEquals(planner.generateCandidates(makeSong(), StrategyFamily.BEAT_MATCHED_DANCE, 16), kept)
+
+        // a hole in the beat grid (missing beats around 60..110 s) breaks the 0.031 s interval
+        // tolerance inside every outgoing window, so the native grid drops all of them
+        val holes = setOf(60.0, 70.0, 80.0, 90.0, 100.0, 110.0)
+        val holey = stable.copy(beats = stable.beats.filter { beat -> holes.none { kotlin.math.abs(beat.time - it) < 1e-9 } })
+        assertTrue(planner.nativeCandidates(holey, StrategyFamily.BEAT_MATCHED_DANCE, false, 120.0).isEmpty())
+
+        // a stability map that does not cover the candidate end bars drops them as well
+        val narrow = makeSong().copy(beatStabilityMap = listOf(StableRange(0.0, 10.0)))
+        assertTrue(planner.nativeCandidates(narrow, StrategyFamily.BEAT_MATCHED_DANCE, false, 120.0).isEmpty())
     }
 }

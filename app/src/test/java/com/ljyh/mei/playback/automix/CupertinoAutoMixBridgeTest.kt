@@ -1,6 +1,7 @@
 package com.ljyh.mei.playback.automix
 
 import com.ljyh.mei.playback.AutoMixFilterState
+import com.ljyh.mei.playback.AutoMixWindowSignals
 import com.ljyh.mei.playback.BeatNetTrackAnalysis
 import com.ljyh.mei.playback.autoMixEffectAt
 import com.ljyh.mei.playback.autoMixFilterAt
@@ -73,6 +74,10 @@ class CupertinoAutoMixBridgeTest {
         // 60 bars -> phrases start at 0, 8, ..., 56 (8); sections every 8 bars too (8)
         assertEquals(8, info.phrases.size)
         assertEquals(8, info.sections.size)
+        // the tempo segments (one constant bpm) become the beat stability map: one full range
+        assertEquals(1, info.beatStabilityMap.size)
+        assertEquals(0.0, info.beatStabilityMap[0].startTime, 1e-9)
+        assertEquals(120.0, info.beatStabilityMap[0].endTime, 1e-9)
         assertEquals(120.0, info.averageTempo, 1e-9)
         assertEquals(120.0, info.planningDurationSeconds, 1e-9)
     }
@@ -404,5 +409,30 @@ class CupertinoAutoMixBridgeTest {
         assertTrue(info.downbeats[24].sectionBoundary)
         assertFalse(info.downbeats[16].sectionBoundary)
         assertEquals(3, info.downbeats.count { it.sectionBoundary })
+    }
+
+    @Test
+    fun outgoingLoudnessGateUsesTheBeatNetLoudnessCurve() {
+        fun withLoudness(durationMs: Long, level: Float): CupertinoTrack {
+            val base = track(durationMs)
+            return base.copy(
+                analysis = base.analysis.copy(
+                    signals = AutoMixWindowSignals(
+                        regionStartMs = base.windowStartMs,
+                        energy = FloatArray(1600),
+                        loudnessDb = FloatArray(1600) { level },
+                        low = FloatArray(1600),
+                        mid = FloatArray(1600),
+                        high = FloatArray(1600),
+                        novelty = FloatArray(1600),
+                    )
+                )
+            )
+        }
+
+        // -20 dB across the outgoing tail window: the gate passes and the pair still plans
+        assertNotNull(CupertinoAutoMixBridge.plan(withLoudness(120_000L, -20f), withLoudness(90_000L, -20f), catalog))
+        // -50 dB: below the -30 dB average floor, every outgoing candidate is rejected
+        assertNull(CupertinoAutoMixBridge.plan(withLoudness(120_000L, -50f), withLoudness(90_000L, -20f), catalog))
     }
 }

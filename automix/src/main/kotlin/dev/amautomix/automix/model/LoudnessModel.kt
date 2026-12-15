@@ -162,4 +162,40 @@ object LoudnessModel {
         val inRange = samples.filter { it.songTime >= start && it.songTime <= endTime }
         return inRange.firstOrNull { it.value > ceiling } ?: inRange.lastOrNull()
     }
+
+    /**
+     * Outgoing candidate loudness gate (25G83 0x27ecc9568 / TahoeSmartCrossFade
+     * evaluateOutgoingLoudnessGate): the samples whose songTime lies in [start, end] must exist
+     * (no samples fails), have an arithmetic mean above -30 dB and a least-squares fade rate
+     * with |slope| < 1.0 dB/s. An empty or reversed range passes (native: non-finite start/end).
+     */
+    fun outgoingLoudnessGate(samples: List<LoudnessSample>, start: Double, end: Double): Boolean {
+        if (!(end > start)) return true
+        val region = samples.filter { it.songTime >= start && it.songTime <= end }
+        if (region.isEmpty()) return false
+        val average = region.sumOf { it.value } / region.size
+        if (!isAverageLoudnessSignificant(average)) return false
+        val slope = fadeRate(region)
+        return !(slope.isFinite() && isFadeRateSignificant(slope))
+    }
+
+    /** Least-squares slope in dB/s; NaN when the time variance is zero (TahoeSmartCrossFade). */
+    fun fadeRate(samples: List<LoudnessSample>): Double {
+        var sumTime = 0.0
+        var sumLevel = 0.0
+        var sumTimeSquared = 0.0
+        var sumTimeLevel = 0.0
+        var count = 0
+        for (sample in samples) {
+            val time = sample.songTime
+            val level = sample.value
+            sumTime += time
+            sumLevel += level
+            sumTimeSquared += time * time
+            sumTimeLevel += time * level
+            count++
+        }
+        val denominator = count * sumTimeSquared - sumTime * sumTime
+        return if (denominator == 0.0) Double.NaN else (count * sumTimeLevel - sumTime * sumLevel) / denominator
+    }
 }

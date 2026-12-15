@@ -16,6 +16,7 @@ import dev.amautomix.automix.model.LoudnessModel
 import dev.amautomix.automix.model.LoudnessSample
 import dev.amautomix.automix.model.Phrase
 import dev.amautomix.automix.model.Section
+import dev.amautomix.automix.model.StableRange
 import dev.amautomix.automix.model.TempoSegment
 import dev.amautomix.automix.model.Tonality
 import dev.amautomix.automix.model.TonalityMode
@@ -102,7 +103,7 @@ object CupertinoAutoMixBridge {
         val incomingInfo = transitionInfo(incoming)
         if (outgoingInfo.downbeatList.size < 2 || incomingInfo.downbeatList.size < 2) return null
 
-        val planner = AutoMixPlanner(catalog = catalog, loudness = loudnessProvider(incoming))
+        val planner = AutoMixPlanner(catalog = catalog, loudness = loudnessProvider(outgoing, incoming))
         val input = PlannerInput(
             outgoing = outgoingInfo,
             incoming = incomingInfo,
@@ -217,7 +218,23 @@ object CupertinoAutoMixBridge {
             beatsPerBar = 4,
             expectedStereoDuration = durationSeconds,
             tempoSegments = tempoSegments(apple, durationSeconds, bpm),
+            beatStabilityMap = beatStabilityMap(apple, durationSeconds, bpm),
         )
+    }
+
+    /**
+     * TahoeFlexEvent.stableRanges: the beat stability map the candidate builder runs its stable
+     * suffix over comes from the song's tempo segments (each constant-tempo segment is one range).
+     * Apple's analysis gives one bpm for the whole song, so this is one range over the full
+     * duration; without an Apple grid the map stays empty and the planner keeps the nominal
+     * window (documented deviation: the native candidate builder would yield no candidate).
+     */
+    private fun beatStabilityMap(
+        apple: AppleAudioAnalysis?,
+        durationSeconds: Double,
+        bpm: Double
+    ): List<StableRange> = tempoSegments(apple, durationSeconds, bpm).map { segment ->
+        StableRange(startTime = segment.startTime, endTime = segment.endTime)
     }
 
     private fun sectionStartBars(barsMs: List<Long>): Set<Int> {
@@ -346,14 +363,22 @@ object CupertinoAutoMixBridge {
             )
         }
 
-    /** trailingLoudnessRatio from the incoming song's 50 fps loudness curve, when the window has it. */
-    private fun loudnessProvider(track: CupertinoTrack): LoudnessProvider {
-        val signals = track.analysis.signals ?: return LoudnessProvider.NONE
-        val windowSeconds = track.windowStartMs / 1000.0
-        val samples = signals.loudnessDb.mapIndexed { index, value ->
-            LoudnessSample(value.toDouble(), windowSeconds + index / SIGNAL_FRAMES_PER_SECOND)
+    /**
+     * Loudness inputs from the two BeatNet 50 fps loudnessDb windows: the incoming curve feeds
+     * trailingLoudnessRatio and the outgoing curve feeds the outgoing loudness gate
+     * (TahoeSmartCrossFade.evaluateOutgoingLoudnessGate, 25G83 0x27ecc9568).
+     */
+    private fun loudnessProvider(outgoing: CupertinoTrack, incoming: CupertinoTrack): LoudnessProvider {
+        fun curves(track: CupertinoTrack): List<LoudnessSample>? {
+            val signals = track.analysis.signals ?: return null
+            val windowSeconds = track.windowStartMs / 1000.0
+            return signals.loudnessDb.mapIndexed { index, value ->
+                LoudnessSample(value.toDouble(), windowSeconds + index / SIGNAL_FRAMES_PER_SECOND)
+            }.takeIf { it.isNotEmpty() }
         }
-        if (samples.isEmpty()) return LoudnessProvider.NONE
+        val incomingSamples = curves(incoming)
+        val outgoingSamples = curves(outgoing)
+        if (incomingSamples == null && outgoingSamples == null) return LoudnessProvider.NONE
         return object : LoudnessProvider {
             override fun trailingLoudnessRatio(
                 incoming: TransitionInfo,
@@ -361,8 +386,21 @@ object CupertinoAutoMixBridge {
                 endSec: Double,
                 leadingVocals: Boolean,
             ): Double? {
+                val samples = incomingSamples ?: return null
                 val times = LoudnessModel.windowTimes(startSec, endSec)
                 return LoudnessModel.trailingLoudnessRatio(samples, times[0], times[1], times[1], times[2])
+            }
+
+            override fun outgoingLoudnessPasses(
+                info: TransitionInfo,
+                startSec: Double,
+                endSec: Double
+            ): Boolean {
+                val samples = outgoingSamples ?: return true
+                // The BeatNet curve only covers its 32 s window; regions outside the window have
+                // no loudness data, so they pass like a missing map does natively.
+                if (samples.none { it.songTime >= startSec && it.songTime <= endSec }) return true
+                return LoudnessModel.outgoingLoudnessGate(samples, startSec, endSec)
             }
         }
     }
