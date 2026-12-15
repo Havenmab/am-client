@@ -6,6 +6,9 @@ import dev.amautomix.automix.scheduler.AutomationPoint
 import dev.amautomix.automix.scheduler.LaneTrack
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.PI
+import kotlin.math.sin
+import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -692,5 +695,246 @@ class AutoMixEffectTest {
         }
         assertEquals("loop replay filtered once", b0, loopSample, 1e-5f)
         processor.reset()
+    }
+
+    // --- task-40: remix TapeDelay and AUFilter peak EQ (unreachable in the 27.2.1 style catalog) ---
+
+    @Test
+    fun tapeDelayAndPeakEqAreSampledFromTheLane() {
+        val delayOn = LaneTrack("REMIX_FX", "remixfx_delay_on", listOf(AutomationPoint(0.0, 0.0), AutomationPoint(10.0, 1.0)))
+        val delayRate = LaneTrack("REMIX_FX", "remixfx_delay_rate", listOf(AutomationPoint(0.0, 10.0), AutomationPoint(10.0, 23.0)))
+        val delayFeedback = LaneTrack("REMIX_FX", "remixfx_delay_feedback", listOf(AutomationPoint(0.0, 0.0), AutomationPoint(10.0, 1.0)))
+        val delayLevel = LaneTrack("REMIX_FX", "remixfx_delay_level", listOf(AutomationPoint(0.0, 0.0), AutomationPoint(10.0, 0.8)))
+        val peakHz = LaneTrack("FILTER", "Fcf1", listOf(AutomationPoint(0.0, 2_500.0), AutomationPoint(10.0, 1_000.0)))
+        val peakGain = LaneTrack("FILTER", "Fcg1", listOf(AutomationPoint(0.0, 0.0), AutomationPoint(10.0, 6.0)))
+        val peakBandwidth = LaneTrack("FILTER", "Fbw1", listOf(AutomationPoint(0.0, 2.0), AutomationPoint(10.0, 1.0)))
+        val lane = AutoMixLaneEffect(
+            tapeDelayOn = delayOn,
+            tapeDelayRate = delayRate,
+            tapeDelayFeedback = delayFeedback,
+            tapeDelayLevel = delayLevel,
+            peakEqHz = peakHz,
+            peakEqGainDb = peakGain,
+            peakEqBandwidthOctaves = peakBandwidth,
+        )
+        val effects = AutoMixStyleEffects(10.0, lane, AutoMixLaneEffect())
+
+        val start = autoMixEffectAt(0f, effects, lane)!!
+        assertFalse(start.tapeDelayOn)
+        assertEquals(10f, start.tapeDelayRate, 1e-3f)
+        assertEquals(0f, start.tapeDelayFeedback, 1e-4f)
+        assertEquals(0f, start.tapeDelayLevel, 1e-4f)
+        assertEquals(2_500f, start.peakEqHz, 1e-2f)
+        assertEquals(0f, start.peakEqGainDb, 1e-4f)
+        assertEquals(2f, start.peakEqBandwidthOctaves, 1e-4f)
+
+        val end = autoMixEffectAt(1f, effects, lane)!!
+        assertTrue(end.tapeDelayOn)
+        assertEquals(23f, end.tapeDelayRate, 1e-3f)
+        // TahoeDsp27 L324 clamps remixfx_delay_feedback to 0.90 (a style value above it saturates).
+        assertEquals(0.90f, end.tapeDelayFeedback, 1e-4f)
+        assertEquals(0.8f, end.tapeDelayLevel, 1e-4f)
+        assertEquals(1_000f, end.peakEqHz, 1e-2f)
+        assertEquals(6f, end.peakEqGainDb, 1e-4f)
+        assertEquals(1f, end.peakEqBandwidthOctaves, 1e-4f)
+
+        // DSPGraph defaults: delay off at rate index 10, 0 feedback/level; peak EQ 2500 Hz / 0 dB / 2 oct
+        val defaults = AutoMixEffectSettings()
+        assertFalse(defaults.tapeDelayOn)
+        assertEquals(10f, defaults.tapeDelayRate, 0f)
+        assertEquals(0f, defaults.tapeDelayFeedback, 0f)
+        assertEquals(0f, defaults.tapeDelayLevel, 0f)
+        assertEquals(2_500f, defaults.peakEqHz, 0f)
+        assertEquals(0f, defaults.peakEqGainDb, 0f)
+        assertEquals(2f, defaults.peakEqBandwidthOctaves, 0f)
+    }
+
+    @Test
+    fun tapeDelayReplaysAtTheDivisorTime() {
+        // remixfx_delay_rate 10 -> TAPE_DELAY_DIVISORS[10] = 32/3 -> 4/(32/3) = 3/8 beat;
+        // 120 bpm -> 0.1875 s = 9000 frames at 48 kHz. Level 1 makes the wet tap sqrt(2) * the
+        // delayed sample (TahoeDsp27 L482) and feedback 0 keeps it a single echo.
+        val dsp = AutoMixEffectDsp()
+        dsp.configure(sampleRate, 1)
+        dsp.apply(AutoMixEffectSettings(tapeDelayOn = true, tapeDelayLevel = 1f, beatsPerMinute = 120f))
+        val delayFrames = 9_000
+        val output = FloatArray(delayFrames + 100) { index -> dsp.process(if (index == 0) 1f else 0f, 0) }
+        assertEquals("dry impulse", 1f, output[0], 1e-6f)
+        assertEquals("nothing before the tap", 0f, output[delayFrames - 1], 1e-6f)
+        assertEquals("wet tap one delay later", 1.4142135f, output[delayFrames], 1e-4f)
+    }
+
+    @Test
+    fun tapeDelayFeedbackIsDampedAtEightKilohertz() {
+        // TahoeDsp27 L476-479: the feedback path is one-pole LP at min(8 kHz, 0.45 sr). The spec's
+        // Core27Check.verifyRemixFilterType2AndTapeDelayDamping compares 400 Hz and 14 kHz tail
+        // energies at rate 9 (0.5 beat = 12000 frames at 120 bpm), feedback 0.7, level 0.5 and
+        // requires low > 1.8 * high.
+        fun tailEnergy(freq: Double): Double {
+            val dsp = AutoMixEffectDsp()
+            dsp.configure(sampleRate, 1)
+            dsp.apply(
+                AutoMixEffectSettings(
+                    tapeDelayOn = true,
+                    tapeDelayRate = 9f,
+                    tapeDelayFeedback = 0.7f,
+                    tapeDelayLevel = 0.5f,
+                    beatsPerMinute = 120f,
+                )
+            )
+            val frames = sampleRate
+            var energy = 0.0
+            for (index in 0 until frames) {
+                val input = if (index < sampleRate / 4) {
+                    (0.25 * sin(2.0 * PI * freq * index / sampleRate)).toFloat()
+                } else {
+                    0f
+                }
+                val output = dsp.process(input, 0)
+                if (index >= sampleRate / 2) energy += output * output.toDouble()
+            }
+            return energy
+        }
+        val low = tailEnergy(400.0)
+        val high = tailEnergy(14_000.0)
+        assertTrue("8 kHz damping: low=" + low + " high=" + high, low > high * 1.8)
+    }
+
+    @Test
+    fun tapeDelayRunsAfterTheFlanger() {
+        // The tape delay is inside AURemixFX after the flanger (TahoeDsp27 L453-485), so it must
+        // receive the flanged signal: delay(flanger(x)), not flanger(delay(x)).
+        val flangerSettings = AutoMixEffectSettings(
+            flangerOn = true,
+            flangerRate = 2f,
+            flangerDepth = 0.5f,
+            flangerCenter = 0.5f,
+            flangerFeedback = 0.3f,
+            flangerMix = 0.6f,
+        )
+        val delaySettings = AutoMixEffectSettings(
+            tapeDelayOn = true,
+            tapeDelayLevel = 1f,
+            tapeDelayFeedback = 0.5f,
+            beatsPerMinute = 120f,
+        )
+        val combined = AutoMixEffectDsp()
+        combined.configure(sampleRate, 1)
+        combined.apply(
+            flangerSettings.copy(
+                tapeDelayOn = true,
+                tapeDelayLevel = 1f,
+                tapeDelayFeedback = 0.5f,
+                beatsPerMinute = 120f,
+            )
+        )
+        val flangerOnly = AutoMixEffectDsp()
+        flangerOnly.configure(sampleRate, 1)
+        flangerOnly.apply(flangerSettings)
+        val delayOnly = AutoMixEffectDsp()
+        delayOnly.configure(sampleRate, 1)
+        delayOnly.apply(delaySettings)
+        for (index in 0 until 3_000) {
+            val input = if (index == 0) 1f else 0f
+            val expected = delayOnly.process(flangerOnly.process(input, 0), 0)
+            assertEquals("frame $index", expected, combined.process(input, 0), 1e-5f)
+        }
+    }
+
+    @Test
+    fun tapeDelayRunsBeforeTheRemixReverb() {
+        // TahoeDsp27 L472-491: the TapeDelay is before the remix AUReverb2, so the reference is
+        // reverb(delay(x)); a delay after the reverb would not match.
+        val delaySettings = AutoMixEffectSettings(
+            tapeDelayOn = true,
+            tapeDelayLevel = 1f,
+            tapeDelayFeedback = 0.5f,
+            beatsPerMinute = 120f,
+        )
+        val reverbSettings = AutoMixEffectSettings(
+            reverbOn = true,
+            reverbSend = 1f,
+            reverbDry = 0f,
+            reverbWet = 1f,
+            reverbSeconds = 2f,
+        )
+        val combined = AutoMixEffectDsp()
+        combined.configure(sampleRate, 1)
+        combined.apply(
+            delaySettings.copy(
+                reverbOn = true,
+                reverbSend = 1f,
+                reverbDry = 0f,
+                reverbWet = 1f,
+                reverbSeconds = 2f,
+            )
+        )
+        val delayOnly = AutoMixEffectDsp()
+        delayOnly.configure(sampleRate, 1)
+        delayOnly.apply(delaySettings)
+        val reverbOnly = AutoMixEffectDsp()
+        reverbOnly.configure(sampleRate, 1)
+        reverbOnly.apply(reverbSettings)
+        for (index in 0 until 3_000) {
+            val input = if (index == 0) 1f else 0f
+            val expected = reverbOnly.process(delayOnly.process(input, 0), 0)
+            assertEquals("frame $index", expected, combined.process(input, 0), 1e-5f)
+        }
+    }
+
+    @Test
+    fun peakEqBoostsAtFcf1ByFcg1Db() {
+        // AUFilter (TahoeDsp27 L239-244 / Biquad.configurePeak L694-704; Core27Check): Fcf1
+        // 1000 Hz, Fcg1 6 dB, Fbw1 2 octaves -> ~2.0x at 1 kHz and ~flat at 100 Hz; 0 dB is the
+        // identity.
+        fun gainAt(frequency: Double, settings: AutoMixEffectSettings): Double {
+            val dsp = AutoMixEffectDsp()
+            dsp.configure(sampleRate, 1)
+            dsp.apply(settings)
+            val frames = sampleRate / 5
+            var inputEnergy = 0.0
+            var outputEnergy = 0.0
+            for (index in 0 until frames) {
+                val input = sin(2.0 * PI * frequency * index / sampleRate).toFloat()
+                val output = dsp.process(input, 0)
+                if (index >= frames / 2) {
+                    inputEnergy += input * input.toDouble()
+                    outputEnergy += output * output.toDouble()
+                }
+            }
+            return sqrt(outputEnergy / inputEnergy)
+        }
+        val eq = AutoMixEffectSettings(peakEqHz = 1_000f, peakEqGainDb = 6f, peakEqBandwidthOctaves = 2f)
+        val peak = gainAt(1_000.0, eq)
+        assertTrue("6 dB peak at 1 kHz: " + peak, peak > 1.98 && peak < 2.01)
+        val low = gainAt(100.0, eq)
+        assertTrue("100 Hz mostly flat: " + low, low <= 1.05)
+        val flat = gainAt(
+            1_000.0,
+            AutoMixEffectSettings(peakEqHz = 1_000f, peakEqGainDb = 0f, peakEqBandwidthOctaves = 2f),
+        )
+        assertEquals(1.0, flat, 1e-3)
+    }
+
+    @Test
+    fun flushClearsTapeDelayAndPeakEqMemory() {
+        val dsp = AutoMixEffectDsp()
+        dsp.configure(sampleRate, 1)
+        dsp.apply(
+            AutoMixEffectSettings(
+                tapeDelayOn = true,
+                tapeDelayLevel = 1f,
+                tapeDelayFeedback = 0.5f,
+                peakEqHz = 1_000f,
+                peakEqGainDb = 6f,
+                peakEqBandwidthOctaves = 2f,
+            )
+        )
+        // Charge both memories, flush, then silence must stay silent (no echo, no filter tail).
+        dsp.process(1f, 0)
+        dsp.flush()
+        for (index in 0 until 20_000) {
+            assertEquals("frame $index", 0f, dsp.process(0f, 0), 1e-6f)
+        }
     }
 }

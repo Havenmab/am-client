@@ -803,8 +803,10 @@ object CupertinoAutoMixBridge {
     }
 
     /**
-     * The lane's dry/wet send chain, only when the style actually uses AUX_DELAY: styles whose
-     * wet path is a reverb (no delay) stay on the plain dry signal until reverb is implemented.
+     * The lane's AutoMix effect tracks: the send/delay chain, AURemixFX (filters, repeater, gater,
+     * flanger, TapeDelay, reverb), the AUFilter peak EQ and INPUT_GAIN. A missing track stays null
+     * and the DSP keeps its DSPGraph default; no current 27.2.1 style carries remixfx_delay_* or
+     * the peak-EQ (FILTER) parameters, so those collections stay null in the catalog.
      */
     internal fun laneEffect(lane: LaneProgram): AutoMixLaneEffect {
         val delayDryWet = lane.track(DspParameter.FX_DELAY_DRY_WET)
@@ -822,11 +824,23 @@ object CupertinoAutoMixBridge {
         val lfoPhaseSync = lane.track("remixfx_lfo_phase_sync")
         val gaterNoiseLevel = lane.track("remixfx_gater_noise_level")
         val gaterNoiseCutoff = lane.track("remixfx_gater_noise_cutoff")
+        // REMIX_FX TapeDelay (TahoeDsp27 L322-325); unreachable in the 24-style catalog.
+        val tapeDelayOn = lane.track("remixfx_delay_on")
+        val tapeDelayRate = lane.track("remixfx_delay_rate")
+        val tapeDelayFeedback = lane.track("remixfx_delay_feedback")
+        val tapeDelayLevel = lane.track("remixfx_delay_level")
+        // AUFilter peak EQ (TahoeDsp27 L114/L239-242); unreachable in the 24-style catalog.
+        val peakEqHz = lane.track("Fcf1")
+        val peakEqGainDb = lane.track("Fcg1")
+        val peakEqBandwidthOctaves = lane.track("Fbw1")
         if (delayDryWet == null && delayTime == null && delayFeedback == null &&
             reverbOn == null && reverbSend == null && reverbWet == null &&
             flangerOn == null && flangerMix == null && gaterOn == null && repeaterOn == null &&
             auxReverbDryWet == null && playerGain == null && lfoPhaseSync == null &&
-            gaterNoiseLevel == null && gaterNoiseCutoff == null
+            gaterNoiseLevel == null && gaterNoiseCutoff == null &&
+            tapeDelayOn == null && tapeDelayRate == null && tapeDelayFeedback == null &&
+            tapeDelayLevel == null &&
+            peakEqHz == null && peakEqGainDb == null && peakEqBandwidthOctaves == null
         ) {
             return AutoMixLaneEffect()
         }
@@ -856,6 +870,13 @@ object CupertinoAutoMixBridge {
             repeaterRate = lane.track("remixfx_repeater_rate"),
             repeaterMix = lane.track("remixfx_repeater_mix"),
             beatsPerMinute = lane.track("remixfx_beats_per_minute"),
+            tapeDelayOn = tapeDelayOn,
+            tapeDelayRate = tapeDelayRate,
+            tapeDelayFeedback = tapeDelayFeedback,
+            tapeDelayLevel = tapeDelayLevel,
+            peakEqHz = peakEqHz,
+            peakEqGainDb = peakEqGainDb,
+            peakEqBandwidthOctaves = peakEqBandwidthOctaves,
             auxReverbDryWet = auxReverbDryWet,
             auxReverbSeconds = lane.track("fx_reverb_low_frequency_decay_time"),
             playerGain = playerGain,

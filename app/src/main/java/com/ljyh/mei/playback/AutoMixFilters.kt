@@ -7,8 +7,14 @@ import com.ljyh.mei.playback.automix.AutoMixFilterKind
 import com.ljyh.mei.playback.automix.AutoMixStyle8Filter
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.ln
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sinh
 
 /**
  * AURemixFX filter shape (TahoeDsp27.configureRemixFilter, 0x2ad623e70): the filter type 0 = LP,
@@ -139,6 +145,9 @@ internal data class AutoMixBiquadCoefficients(
     val a2: Float,
 ) {
     companion object {
+        /** Apple biquad filterAngle upper clamp (TahoeDsp27.Biquad.MAX_ANGLE). */
+        private const val MAX_ANGLE: Double = 3.1101767270538954
+
         val PASSTHROUGH = AutoMixBiquadCoefficients(1f, 0f, 0f, 0f, 0f)
 
         fun lowPass(cutoffHz: Double, resonance: Double, sampleRate: Int): AutoMixBiquadCoefficients =
@@ -149,9 +158,9 @@ internal data class AutoMixBiquadCoefficients(
 
         /**
          * AURemixFX Filter A/B (And-Mix TahoeDsp27.configureRemixFilter, 0x2ad623e70..0x2ad623f44):
-         * type 0 = LP, 1 = HP (type 2, the combined DJ LP/HP, is not sampled by the bridge), and
-         * resonance is a 0..0.95 factor mapped to Q = 0.70710678 / (1 - 0.82 * resonance), not the
-         * dB formula of the main lane filters.
+         * type 0 = LP, 1 = HP, 2 = combined DJ LP/HP (sampled by the bridge), and resonance is a
+         * 0..0.95 factor mapped to Q = 0.70710678 / (1 - 0.82 * resonance), not the dB formula of
+         * the main lane filters.
          */
         fun remix(highPass: Boolean, cutoffHz: Double, resonance: Double, sampleRate: Int): AutoMixBiquadCoefficients {
             if (sampleRate <= 0 || cutoffHz <= 0.0) return PASSTHROUGH
@@ -167,6 +176,47 @@ internal data class AutoMixBiquadCoefficients(
                 b0 = apple[2].toFloat(), b1 = apple[3].toFloat(), b2 = apple[4].toFloat(),
                 a1 = apple[0].toFloat(), a2 = apple[1].toFloat(),
             )
+        }
+
+        /**
+         * AUFilter peak EQ (TahoeDsp27.Biquad.configurePeak, L694-704): Fcf1 = centre Hz (clamped to
+         * >= 10 Hz and angle <= 3.1101767270538954 rad, the same filterAngle as the other Apple
+         * biquads), Fcg1 = gain in dB (amplitude = 10^(gainDb/40)), Fbw1 = bandwidth in octaves.
+         * The filter is the RBJ peaking-EQ form; at 0 dB it is the identity.
+         */
+        fun peak(
+            cutoffHz: Double,
+            gainDb: Double,
+            bandwidthOctaves: Double,
+            sampleRate: Int,
+        ): AutoMixBiquadCoefficients {
+            if (sampleRate <= 0 || !cutoffHz.isFinite() || !gainDb.isFinite() ||
+                !bandwidthOctaves.isFinite()
+            ) {
+                return PASSTHROUGH
+            }
+            val omega = min(2.0 * PI * max(10.0, cutoffHz) / sampleRate, MAX_ANGLE)
+            val sinOmega = sin(omega)
+            val amplitude = 10.0.pow(gainDb / 40.0)
+            val alpha = sinOmega * sinh(0.5 * ln(2.0) * bandwidthOctaves * omega / sinOmega)
+            val a0 = 1.0 + alpha / amplitude
+            if (!a0.isFinite() || a0 == 0.0) return PASSTHROUGH
+            val invA0 = 1.0 / a0
+            val cosOmega = cos(omega)
+            val coefficients = AutoMixBiquadCoefficients(
+                b0 = ((1.0 + alpha * amplitude) * invA0).toFloat(),
+                b1 = (-2.0 * cosOmega * invA0).toFloat(),
+                b2 = ((1.0 - alpha * amplitude) * invA0).toFloat(),
+                a1 = (-2.0 * cosOmega * invA0).toFloat(),
+                a2 = ((1.0 - alpha / amplitude) * invA0).toFloat(),
+            )
+            return if (coefficients.b0.isFinite() && coefficients.b1.isFinite() &&
+                coefficients.b2.isFinite() && coefficients.a1.isFinite() && coefficients.a2.isFinite()
+            ) {
+                coefficients
+            } else {
+                PASSTHROUGH
+            }
         }
 
         /**

@@ -10,6 +10,7 @@ import com.ljyh.mei.playback.automix.AutoMixSmartReverbSample
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
+import kotlin.math.ceil
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
@@ -59,9 +60,21 @@ data class AutoMixEffectSettings(
     val repeaterRate: Float = 2f,
     val repeaterMix: Float = 0f,
     val beatsPerMinute: Float = 120f,
+    /**
+     * REMIX_FX TapeDelay (remixfx_delay_*), after the flanger and before the remix reverb: on,
+     * rate index into the 24-entry divisor table, feedback 0..0.90 and level 0..1.
+     */
+    val tapeDelayOn: Boolean = false,
+    val tapeDelayRate: Float = 10f,
+    val tapeDelayFeedback: Float = 0f,
+    val tapeDelayLevel: Float = 0f,
     /** AUX_REVERB in the wet branch (after the delay): dry/wet 0..1 and decay seconds. */
     val auxReverbDryWet: Float = 0f,
     val auxReverbSeconds: Float = 2f,
+    /** AUFilter peak EQ (Fcg1/Fcf1/Fbw1): centre Hz, gain dB and bandwidth octaves. */
+    val peakEqHz: Float = 2500f,
+    val peakEqGainDb: Float = 0f,
+    val peakEqBandwidthOctaves: Float = 2f,
     /** remixfx_lfo_phase_sync: on the rising edge the gater and flanger LFO phases restart. */
     val lfoPhaseSync: Boolean = false,
 )
@@ -97,8 +110,15 @@ class AutoMixEffectState {
     @Volatile var repeaterRate: Float = 2f
     @Volatile var repeaterMix: Float = 0f
     @Volatile var beatsPerMinute: Float = 120f
+    @Volatile var tapeDelayOn: Boolean = false
+    @Volatile var tapeDelayRate: Float = 10f
+    @Volatile var tapeDelayFeedback: Float = 0f
+    @Volatile var tapeDelayLevel: Float = 0f
     @Volatile var auxReverbDryWet: Float = 0f
     @Volatile var auxReverbSeconds: Float = 2f
+    @Volatile var peakEqHz: Float = 2500f
+    @Volatile var peakEqGainDb: Float = 0f
+    @Volatile var peakEqBandwidthOctaves: Float = 2f
     @Volatile var lfoPhaseSync: Boolean = false
 
     fun apply(settings: AutoMixEffectSettings) {
@@ -131,8 +151,15 @@ class AutoMixEffectState {
         repeaterRate = settings.repeaterRate
         repeaterMix = settings.repeaterMix
         beatsPerMinute = settings.beatsPerMinute
+        tapeDelayOn = settings.tapeDelayOn
+        tapeDelayRate = settings.tapeDelayRate
+        tapeDelayFeedback = settings.tapeDelayFeedback
+        tapeDelayLevel = settings.tapeDelayLevel
         auxReverbDryWet = settings.auxReverbDryWet
         auxReverbSeconds = settings.auxReverbSeconds
+        peakEqHz = settings.peakEqHz
+        peakEqGainDb = settings.peakEqGainDb
+        peakEqBandwidthOctaves = settings.peakEqBandwidthOctaves
         lfoPhaseSync = settings.lfoPhaseSync
     }
 
@@ -168,8 +195,15 @@ class AutoMixEffectState {
         repeaterRate = repeaterRate,
         repeaterMix = repeaterMix,
         beatsPerMinute = beatsPerMinute,
+        tapeDelayOn = tapeDelayOn,
+        tapeDelayRate = tapeDelayRate,
+        tapeDelayFeedback = tapeDelayFeedback,
+        tapeDelayLevel = tapeDelayLevel,
         auxReverbDryWet = auxReverbDryWet,
         auxReverbSeconds = auxReverbSeconds,
+        peakEqHz = peakEqHz,
+        peakEqGainDb = peakEqGainDb,
+        peakEqBandwidthOctaves = peakEqBandwidthOctaves,
         lfoPhaseSync = lfoPhaseSync,
     )
 }
@@ -177,17 +211,19 @@ class AutoMixEffectState {
 /**
  * The pure DSP of the AutoMix chain, in the TahoeDsp27.processSubBlock order. Per frame:
  *   Gain1 (player_gain)
- *   -> AURemixFX: repeater -> Filter A -> Filter B -> gater -> flanger
+ *   -> AURemixFX: repeater -> Filter A -> Filter B -> gater -> flanger -> remix TapeDelay
  *      -> remix reverb (AUReverb2, stereo-coupled, inline dry/wet)
- *   -> main lane filters: AUHP1 -> AULP1
+ *   -> AUFilter peak EQ (Fcg1/Fcf1/Fbw1) -> main lane filters: AUHP1 -> AULP1
  *   -> dry (fx_mixer_dry)
  *   -> send (send_mixer_gain) -> delay (dry/wet, time, feedback, one-pole LP)
  *      -> AUX_REVERB (AUReverb2) -> wet (fx_mixer_wet)
  *
  * The lane and remix filters come from [AutoMixFilterDsp] so the remix pair sits after the
- * repeater and the main pair after the whole remix section, as in the native graph. The native
- * remix TapeDelay between the flanger and the remix reverb is not modelled (no reachable style
- * opens it).
+ * repeater and the main pair after the whole remix section, as in the native graph. The remix
+ * TapeDelay (TahoeDsp27 L472-485: 24-entry divisor table, 8 kHz one-pole damping, sqrt(2) wet)
+ * and the peak EQ (TahoeDsp27 L239-244/L494-498) are implemented at their native nodes; no
+ * reachable 27.2.1 style currently opens either (no remixfx_delay_* / FILTER parameters in the
+ * 24-style catalog), so the current output is unchanged.
  *
  * The reverbs are the Apple AUReverb2 port ([AutoMixReverb2]) instead of the earlier in-house
  * Schroeder reverb ([AutoMixReverbDsp] stays in AutoMixReverb.kt for comparison). AUReverb2
@@ -204,6 +240,16 @@ internal class AutoMixEffectDsp {
     private var writeCursor = 0
     private var buffer = FloatArray(0)
     private var lowPassState = FloatArray(0)
+    // REMIX_FX TapeDelay (TahoeDsp27 L472-485): allocated lazily the first time a style opens it.
+    private var maxTapeDelaySamples = 0
+    private var tapeDelaySamples = 0
+    private var tapeDelayLowPassCoefficient = 1f
+    private var tapeDelayWriteCursor = 0
+    private var tapeDelayBuffer = FloatArray(0)
+    private var tapeDelayLowPassState = FloatArray(0)
+    private var tapeDelayActive = false
+    private var tapeDelayFeedback = 0f
+    private var tapeDelayGain = 0f
     private var bypassed = true
     private var reverbActive = false
     private var flangerActive = false
@@ -213,6 +259,10 @@ internal class AutoMixEffectDsp {
     private val gater = AutoMixGaterDsp()
     private val repeater = AutoMixRepeaterDsp()
     private val filters = AutoMixFilterDsp()
+    // AUFilter peak EQ (TahoeDsp27 L239-244/L494-498), applied before the main HP/LP.
+    private var peakEqActive = false
+    private var peakEq = AutoMixBiquadCoefficients.PASSTHROUGH
+    private var peakEqState = arrayOf<AutoMixBiquadState>()
     private var auxReverbActive = false
     private var reverb2: AutoMixReverb2? = null
     private var auxStage: AutoMixSmartReverbReturn? = null
@@ -237,6 +287,16 @@ internal class AutoMixEffectDsp {
         buffer = FloatArray(channelCount * maxDelaySamples)
         lowPassState = FloatArray(channelCount)
         writeCursor = 0
+        maxTapeDelaySamples = max(2, ceil(sampleRate * 240.0 / MIN_REMIX_BPM).toInt() + 1)
+        tapeDelayBuffer = FloatArray(0)
+        tapeDelayLowPassState = FloatArray(channelCount)
+        tapeDelayWriteCursor = 0
+        tapeDelaySamples = 0
+        tapeDelayActive = false
+        tapeDelayFeedback = 0f
+        tapeDelayGain = 0f
+        tapeDelayLowPassCoefficient =
+            (1.0 - exp(-2.0 * PI * min(8000.0, sampleRate * 0.45) / sampleRate)).toFloat()
         val frameSize = max(channelCount, 2)
         frameValues = FloatArray(frameSize)
         frameDelayedMix = FloatArray(frameSize)
@@ -246,6 +306,9 @@ internal class AutoMixEffectDsp {
         gater.flush()
         repeater.configure(sampleRate, channelCount)
         filters.configure(sampleRate, channelCount)
+        peakEq = AutoMixBiquadCoefficients.PASSTHROUGH
+        peakEqActive = false
+        peakEqState = Array(channelCount) { AutoMixBiquadState() }
         reverb2 = AutoMixReverb2(sampleRate.toDouble())
         auxStage = AutoMixSmartReverbReturn(sampleRate.toDouble())
         auxSample = null
@@ -295,6 +358,37 @@ internal class AutoMixEffectDsp {
             mix = newSettings.repeaterMix,
             on = newSettings.repeaterOn,
         )
+        // REMIX_FX TapeDelay: tapeDelayBeats(rate) = 4 / TAPE_DELAY_DIVISORS[rate], converted to
+        // samples with the native remix bpm clamp (30..260), TahoeDsp27 L323/L333/L372.
+        val tapeBpm = if (newSettings.beatsPerMinute.isFinite()) {
+            newSettings.beatsPerMinute.toDouble().coerceIn(MIN_REMIX_BPM, MAX_REMIX_BPM)
+        } else {
+            MIN_REMIX_BPM
+        }
+        val tapeRateIndex = newSettings.tapeDelayRate.roundToInt().coerceIn(0, TAPE_DELAY_DIVISORS.size - 1)
+        val tapeBeats = 4.0 / TAPE_DELAY_DIVISORS[tapeRateIndex]
+        val tapeBeatFrames = 60.0 * sampleRate / tapeBpm
+        tapeDelaySamples = (tapeBeats * tapeBeatFrames).roundToInt().coerceIn(1, maxTapeDelaySamples - 1)
+        tapeDelayActive = newSettings.tapeDelayOn && newSettings.tapeDelayLevel > TAPE_DELAY_LEVEL_EPSILON
+        tapeDelayFeedback = newSettings.tapeDelayFeedback.coerceIn(0f, TAPE_DELAY_MAX_FEEDBACK)
+        tapeDelayGain = newSettings.tapeDelayLevel.coerceIn(0f, 1f) * TAPE_DELAY_WET_SCALE
+        if (tapeDelayActive && tapeDelayBuffer.size != channelCount * maxTapeDelaySamples) {
+            tapeDelayBuffer = FloatArray(channelCount * maxTapeDelaySamples)
+            tapeDelayLowPassState.fill(0f)
+            tapeDelayWriteCursor = 0
+        }
+        // AUFilter peak EQ (Fcg1 dB / Fcf1 Hz / Fbw1 octaves); 0 dB is the native identity.
+        peakEq = if (newSettings.peakEqGainDb != 0f) {
+            AutoMixBiquadCoefficients.peak(
+                cutoffHz = newSettings.peakEqHz.toDouble(),
+                gainDb = newSettings.peakEqGainDb.toDouble(),
+                bandwidthOctaves = newSettings.peakEqBandwidthOctaves.toDouble(),
+                sampleRate = sampleRate,
+            )
+        } else {
+            AutoMixBiquadCoefficients.PASSTHROUGH
+        }
+        peakEqActive = peakEq != AutoMixBiquadCoefficients.PASSTHROUGH
         auxReverbActive = newSettings.wetGain > BYPASS_EPSILON && newSettings.auxReverbDryWet > BYPASS_EPSILON
         auxSample = if (auxReverbActive) buildAuxSample(newSettings) else null
     }
@@ -371,6 +465,10 @@ internal class AutoMixEffectDsp {
         gater.flush()
         repeater.flush()
         filters.flush()
+        tapeDelayBuffer.fill(0f)
+        tapeDelayLowPassState.fill(0f)
+        tapeDelayWriteCursor = 0
+        peakEqState.forEach { it.reset() }
         if (reverbPrepared) reverb2?.reset()
         auxStage?.reset()
         lfoSyncPositive = false
@@ -413,6 +511,25 @@ internal class AutoMixEffectDsp {
             flanger.advanceWrite()
             flangerPhase = flanger.advance(flangerPhase)
         }
+        // 1b. REMIX_FX TapeDelay (TahoeDsp27 L471-485): after the flanger and before the reverb.
+        //     The feedback path is one-pole low-passed at 8 kHz; the wet is the raw delay tap *
+        //     level * sqrt(2); the read tap and the feedback write are clamped to [-4, 4].
+        if (tapeDelayActive) {
+            for (channel in 0 until channels) {
+                val base = channel * maxTapeDelaySamples
+                var readIndex = tapeDelayWriteCursor - tapeDelaySamples
+                if (readIndex < 0) readIndex += maxTapeDelaySamples
+                val delayed = tapeDelayBuffer[base + readIndex]
+                val lowPassed = tapeDelayLowPassState[channel] +
+                    (delayed - tapeDelayLowPassState[channel]) * tapeDelayLowPassCoefficient
+                tapeDelayLowPassState[channel] = lowPassed
+                tapeDelayBuffer[base + tapeDelayWriteCursor] =
+                    clampAudio(frameValues[channel] + lowPassed * tapeDelayFeedback)
+                frameValues[channel] = clampAudio(frameValues[channel] + delayed * tapeDelayGain)
+            }
+            tapeDelayWriteCursor += 1
+            if (tapeDelayWriteCursor >= maxTapeDelaySamples) tapeDelayWriteCursor = 0
+        }
         // 2. REMIX_FX reverb (AUReverb2: 100% wet, mixed here by dry/wet)
         if (reverbActive) {
             val reverb = reverb2
@@ -426,6 +543,12 @@ internal class AutoMixEffectDsp {
                 }
             } else {
                 for (channel in 0 until channels) frameValues[channel] *= active.reverbDry
+            }
+        }
+        // 2a. AUFilter peak EQ (Fcg1/Fcf1/Fbw1), ahead of the main HP/LP (TahoeDsp27 L495-498).
+        if (peakEqActive) {
+            for (channel in 0 until channels) {
+                frameValues[channel] = peakEqState[channel].process(frameValues[channel], peakEq)
             }
         }
         // 2b. Main lane filters (AUHP1 -> AULP1) after the whole remix section, in front of the
@@ -495,10 +618,32 @@ internal class AutoMixEffectDsp {
         return monoOutput[0]
     }
 
+    /** TahoeDsp27.clampAudio: clamp to [-4, 4] and replace non-finite values with 0. */
+    private fun clampAudio(value: Float): Float =
+        if (!value.isFinite()) 0f else max(-4f, min(4f, value))
+
     companion object {
         const val MAX_DELAY_SECONDS: Float = 2f
         const val MIN_DELAY_SECONDS: Float = 0.005f
         const val BYPASS_EPSILON: Float = 0.0001f
+
+        /** TahoeDsp27 MIN_REMIX_BPM / remixfx_beats_per_minute clamp (30..260). */
+        private const val MIN_REMIX_BPM: Double = 30.0
+        private const val MAX_REMIX_BPM: Double = 260.0
+        private const val TAPE_DELAY_LEVEL_EPSILON: Float = 0.001f
+        private const val TAPE_DELAY_MAX_FEEDBACK: Float = 0.90f
+        private const val TAPE_DELAY_WET_SCALE: Float = 1.4142135f
+
+        /** TahoeDsp27 TAPE_DELAY_DIVISORS: 2^octave * {1, 4/3, 3/2} for octave 0..7 (24 entries). */
+        private val TAPE_DELAY_DIVISORS: DoubleArray = DoubleArray(24) { index ->
+            val octave = index / 3
+            val scale = (1 shl octave).toDouble()
+            when (index % 3) {
+                0 -> scale
+                1 -> (4.0 / 3.0) * scale
+                else -> 1.5 * scale
+            }
+        }
 
         /** AUReverb2 catalogue defaults (smart reverb sample): 0.008..0.05 s, seed 1. */
         private const val REVERB_MIN_DELAY_SECONDS: Float = 0.008f
@@ -514,8 +659,8 @@ internal class AutoMixEffectDsp {
  * [TenBandEqualizerProcessor] and before the karaoke processor. It owns the lane filters too
  * ([AutoMixFilterProcessor] is no longer inserted in the chain), so the native circuit order holds
  * in one place:
- *   Gain1 (player_gain) -> repeater -> Filter A/B -> gater -> flanger -> remix reverb
- *   -> main AUHP1/AULP1 -> dry/send -> delay -> aux reverb -> wet.
+ *   Gain1 (player_gain) -> repeater -> Filter A/B -> gater -> flanger -> remix TapeDelay
+ *   -> remix reverb -> peak EQ -> main AUHP1/AULP1 -> dry/send -> delay -> aux reverb -> wet.
  * It is bit-transparent while no style opens the wet path and both filters are bypassed
  * (fx_mixer_wet stays 0, as in the DSPGraph default), and resets its memory whenever a
  * transition ends (the controller resets the shared [AutoMixEffectState] and

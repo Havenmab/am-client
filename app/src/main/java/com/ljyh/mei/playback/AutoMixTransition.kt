@@ -241,6 +241,22 @@ data class AutoMixLaneEffect(
     val repeaterRate: LaneTrack? = null,
     val repeaterMix: LaneTrack? = null,
     val beatsPerMinute: LaneTrack? = null,
+    /**
+     * REMIX_FX TapeDelay (remixfx_delay_on / _rate / _feedback / _level): after the flanger and
+     * before the remix reverb. No 27.2.1 style currently carries these parameters.
+     */
+    val tapeDelayOn: LaneTrack? = null,
+    val tapeDelayRate: LaneTrack? = null,
+    val tapeDelayFeedback: LaneTrack? = null,
+    val tapeDelayLevel: LaneTrack? = null,
+    /**
+     * AUFilter peak EQ (FILTER instruction): Fcf1 centre Hz, Fcg1 gain dB, Fbw1 bandwidth octaves.
+     * No 27.2.1 style currently carries them; the app's TenBandEqualizerProcessor is a user EQ,
+     * not this lane node.
+     */
+    val peakEqHz: LaneTrack? = null,
+    val peakEqGainDb: LaneTrack? = null,
+    val peakEqBandwidthOctaves: LaneTrack? = null,
     /** INPUT_GAIN player_gain: the lane input gain (Gain1, before AURemixFX). */
     val playerGain: LaneTrack? = null,
     /** remixfx_lfo_phase_sync: while > 0.5 the gater and flanger LFOs restart on the rising edge. */
@@ -256,7 +272,11 @@ data class AutoMixLaneEffect(
             reverbTime == null && flangerOn == null && flangerRate == null && flangerDepth == null &&
             flangerFeedback == null && flangerCenter == null && flangerMix == null &&
             gaterOn == null && gaterRate == null && gaterDepth == null && gaterNoiseLevel == null && gaterNoiseCutoff == null && repeaterOn == null &&
-            repeaterRate == null && repeaterMix == null && beatsPerMinute == null && playerGain == null && lfoPhaseSync == null &&
+            repeaterRate == null && repeaterMix == null && beatsPerMinute == null &&
+            tapeDelayOn == null && tapeDelayRate == null && tapeDelayFeedback == null &&
+            tapeDelayLevel == null &&
+            peakEqHz == null && peakEqGainDb == null && peakEqBandwidthOctaves == null &&
+            playerGain == null && lfoPhaseSync == null &&
             auxReverbDryWet == null && auxReverbSeconds == null
 
     /** The dry/wet percentages in the style JSON (0..100) are scaled to 0..1 here. */
@@ -313,6 +333,15 @@ internal fun autoMixEffectAt(
         repeaterRate = value(lane.repeaterRate, 2f).coerceIn(1f, 8f),
         repeaterMix = value(lane.repeaterMix, 0f).coerceIn(0f, 1f),
         beatsPerMinute = value(lane.beatsPerMinute, 120f),
+        // TahoeDsp27 L322-325: on >= 0.5, rate 0..23, feedback 0..0.90, level 0..1.
+        tapeDelayOn = value(lane.tapeDelayOn, 0f) >= 0.5f,
+        tapeDelayRate = value(lane.tapeDelayRate, 10f).coerceIn(0f, 23f),
+        tapeDelayFeedback = value(lane.tapeDelayFeedback, 0f).coerceIn(0f, 0.90f),
+        tapeDelayLevel = value(lane.tapeDelayLevel, 0f).coerceIn(0f, 1f),
+        // TahoeDsp27 L239-244: Fcf1 2500 Hz, Fcg1 0 dB, Fbw1 2 octaves when the style omits them.
+        peakEqHz = value(lane.peakEqHz, 2500f),
+        peakEqGainDb = value(lane.peakEqGainDb, 0f),
+        peakEqBandwidthOctaves = value(lane.peakEqBandwidthOctaves, 2f),
         auxReverbDryWet = (value(lane.auxReverbDryWet, 0f) / 100f).coerceIn(0f, 1f),
         auxReverbSeconds = value(lane.auxReverbSeconds, 2f).coerceIn(0.1f, 12f),
         inputGain = value(lane.playerGain, 1f).coerceIn(0f, 2f),
