@@ -1189,13 +1189,17 @@ internal fun autoMixTempoPlaybackRate(
     } else {
         ((progress - start) / (end - start)).coerceIn(0f, 1f)
     }
-    return max(startRate + (endRate - startRate) * autoMixSmoothstep(local), 0.01f)
+    // Linear rate curve: every style ts_rate automation uses the JSON "linear" interpolation,
+    // which is Apple automation curve tag 128 (apple-automation-ramp.md); no smoothstep here.
+    return max(startRate + (endRate - startRate) * local, 0.01f)
 }
 
 /**
  * Content consumed by [throughProgress] of the transition. The rate holds at [startRate] up to
- * [rampStart], eases to [endRate] by [rampEnd] and holds there for the rest - the iOS ts_rate
- * ramp window (styles may finish their tempo ride at 50% or 75% of the transition).
+ * [rampStart], rises linearly to [endRate] by [rampEnd] and holds there for the rest - the iOS
+ * ts_rate ramp window (styles may finish their tempo ride at 50% or 75% of the transition).
+ * The curve is linear: the ts_rate automations in TransitionStyles.json all use the JSON
+ * "linear" interpolation, which is Apple automation curve tag 128 (apple-automation-ramp.md).
  */
 internal fun autoMixTempoContentDuration(
     wallClockDurationMs: Long,
@@ -1217,7 +1221,7 @@ internal fun autoMixTempoContentDuration(
         progress <= a -> 0.0
         progress <= b -> {
             val u = (progress - a) / span
-            span * (u * u * u - u * u * u * u / 2.0)
+            span * (u * u / 2.0) // linear ramp: integral of u over the window
         }
         else -> span * 0.5 + (progress - b)
     }

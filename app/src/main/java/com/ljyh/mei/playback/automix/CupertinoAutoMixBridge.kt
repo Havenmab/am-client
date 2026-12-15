@@ -131,8 +131,8 @@ object CupertinoAutoMixBridge {
      *   outgoingEnd   = outSpan / adjustedSpan
      *   incomingInit  = adjustedSpan / outSpan
      *   incomingStart = ramp(incomingInit -> 1) over [in.start - adjustedSpan, in.end] at in.start
-     * The native ramp is Apple's continuous automation curve (curve tag 128); its shape is not
-     * documented in the And-Mix sources, so this sample is linear.
+     * The native ramp carries curve tag 128, which is Apple's linear automation curve
+     * (apple-automation-ramp.md), so sampling it at in.start is the linear interpolation below.
      */
     internal fun tempoRideRates(
         outgoingIntervals: Double,
