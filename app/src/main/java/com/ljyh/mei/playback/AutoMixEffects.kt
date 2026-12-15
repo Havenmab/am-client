@@ -25,6 +25,12 @@ data class AutoMixEffectSettings(
     val delaySeconds: Float = 0.3f,
     val delayFeedback: Float = 0.35f,
     val delayLowPassHz: Float = 2500f,
+    /** REMIX_FX reverb, applied in line: send into the reverb, mixed with dry by the dry/wet pair. */
+    val reverbOn: Boolean = false,
+    val reverbSend: Float = 0f,
+    val reverbDry: Float = 1f,
+    val reverbWet: Float = 0f,
+    val reverbSeconds: Float = 2f,
 )
 
 /** Live effect settings of one deck: the transition loop writes, the audio thread reads. */
@@ -36,6 +42,11 @@ class AutoMixEffectState {
     @Volatile var delaySeconds: Float = 0.3f
     @Volatile var delayFeedback: Float = 0.35f
     @Volatile var delayLowPassHz: Float = 2500f
+    @Volatile var reverbOn: Boolean = false
+    @Volatile var reverbSend: Float = 0f
+    @Volatile var reverbDry: Float = 1f
+    @Volatile var reverbWet: Float = 0f
+    @Volatile var reverbSeconds: Float = 2f
 
     fun apply(settings: AutoMixEffectSettings) {
         dryGain = settings.dryGain
@@ -45,6 +56,11 @@ class AutoMixEffectState {
         delaySeconds = settings.delaySeconds
         delayFeedback = settings.delayFeedback
         delayLowPassHz = settings.delayLowPassHz
+        reverbOn = settings.reverbOn
+        reverbSend = settings.reverbSend
+        reverbDry = settings.reverbDry
+        reverbWet = settings.reverbWet
+        reverbSeconds = settings.reverbSeconds
     }
 
     fun reset() = apply(AutoMixEffectSettings())
@@ -57,6 +73,11 @@ class AutoMixEffectState {
         delaySeconds = delaySeconds,
         delayFeedback = delayFeedback,
         delayLowPassHz = delayLowPassHz,
+        reverbOn = reverbOn,
+        reverbSend = reverbSend,
+        reverbDry = reverbDry,
+        reverbWet = reverbWet,
+        reverbSeconds = reverbSeconds,
     )
 }
 
@@ -75,7 +96,9 @@ internal class AutoMixEffectDsp {
     private var buffer = FloatArray(0)
     private var lowPassState = FloatArray(0)
     private var bypassed = true
+    private var reverbActive = false
     private var settings = AutoMixEffectSettings()
+    private val reverb = AutoMixReverbDsp()
 
     fun configure(sampleRate: Int, channelCount: Int) {
         this.sampleRate = sampleRate
@@ -84,6 +107,7 @@ internal class AutoMixEffectDsp {
         buffer = FloatArray(channelCount * maxDelaySamples)
         lowPassState = FloatArray(channelCount)
         writeCursor = 0
+        reverb.configure(sampleRate, channelCount)
         apply(settings)
     }
 
@@ -95,17 +119,25 @@ internal class AutoMixEffectDsp {
         val cutoff = newSettings.delayLowPassHz.coerceIn(20f, sampleRate * 0.45f)
         lowPassCoefficient = (1.0 - exp(-2.0 * PI * cutoff / sampleRate)).toFloat()
         bypassed = newSettings.wetGain < BYPASS_EPSILON
+        reverbActive = newSettings.reverbOn && newSettings.reverbSend > BYPASS_EPSILON &&
+            newSettings.reverbWet > BYPASS_EPSILON
+        reverb.apply(newSettings.reverbSeconds)
     }
 
     fun flush() {
         buffer.fill(0f)
         lowPassState.fill(0f)
         writeCursor = 0
+        reverb.flush()
     }
 
     fun process(input: Float, channel: Int): Float {
         val active = settings
-        val dry = input * active.dryGain
+        var value = input
+        if (reverbActive) {
+            value = value * active.reverbDry + reverb.process(value * active.reverbSend, channel) * active.reverbWet
+        }
+        val dry = value * active.dryGain
         if (bypassed || channelCount <= 0) return dry
         val base = channel * maxDelaySamples
         var readIndex = writeCursor - delaySamples
@@ -113,8 +145,8 @@ internal class AutoMixEffectDsp {
         val delayed = buffer[base + readIndex]
         val filtered = lowPassState[channel] + lowPassCoefficient * (delayed - lowPassState[channel])
         lowPassState[channel] = filtered
-        buffer[base + writeCursor] = input * active.sendGain + filtered * active.delayFeedback
-        val send = input * active.sendGain
+        buffer[base + writeCursor] = value * active.sendGain + filtered * active.delayFeedback
+        val send = value * active.sendGain
         val delayedMix = send * (1f - active.delayDryWet) + filtered * active.delayDryWet
         if (channel == channelCount - 1) {
             writeCursor += 1

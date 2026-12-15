@@ -3,6 +3,7 @@ package com.ljyh.mei.playback
 import dev.amautomix.automix.scheduler.AutomationPoint
 import dev.amautomix.automix.scheduler.LaneTrack
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -113,5 +114,66 @@ class AutoMixEffectTest {
         assertEquals(1f, end.delayDryWet, 1e-4f)
 
         assertNull(autoMixEffectAt(0.5f, effects, effects.incoming))
+    }
+
+    @Test
+    fun reverbAddsATailThatDecays() {
+        val dsp = AutoMixEffectDsp()
+        dsp.configure(sampleRate, 1)
+        dsp.apply(
+            AutoMixEffectSettings(
+                dryGain = 1f,
+                wetGain = 0f,
+                reverbOn = true,
+                reverbSend = 1f,
+                reverbDry = 0f,
+                reverbWet = 1f,
+                reverbSeconds = 2f,
+            )
+        )
+        val output = FloatArray(24_000) { index -> dsp.process(if (index == 0) 1f else 0f, 0) }
+
+        fun energy(from: Int, to: Int): Double {
+            var sum = 0.0
+            for (index in from until to) sum += output[index] * output[index].toDouble()
+            return sum
+        }
+
+        // the first comb delays are ~1.2k-1.7k samples at 48 kHz, so nothing comes out before that
+        assertTrue(energy(0, 1_000) < 1e-6)
+        val early = energy(1_000, 6_000)
+        assertTrue("early tail energy " + early, early > 1e-4)
+        val late = energy(18_000, 23_000)
+        assertTrue("late " + late + " vs early " + early, late > 0.0)
+        assertTrue("late " + late + " vs early " + early, late < early)
+    }
+
+    @Test
+    fun reverbSamplerReadsTheRemixReverbTracks() {
+        val on = LaneTrack("REMIX_FX", "remixfx_reverb_on", listOf(AutomationPoint(0.0, 0.0), AutomationPoint(10.0, 1.0)))
+        val send = LaneTrack("REMIX_FX", "remixfx_reverb_send", listOf(AutomationPoint(0.0, 0.0), AutomationPoint(10.0, 0.56)))
+        val wet = LaneTrack("REMIX_FX", "remixfx_reverb_wet", listOf(AutomationPoint(0.0, 0.7), AutomationPoint(10.0, 0.7)))
+        val time = LaneTrack("REMIX_FX", "remixfx_reverb_time", listOf(AutomationPoint(0.0, 6.0), AutomationPoint(10.0, 6.0)))
+        val effects = AutoMixStyleEffects(
+            durationSeconds = 10.0,
+            outgoing = AutoMixLaneEffect(
+                reverbOn = on,
+                reverbSend = send,
+                reverbWet = wet,
+                reverbTime = time,
+            ),
+            incoming = AutoMixLaneEffect(),
+        )
+
+        val start = autoMixEffectAt(0f, effects, effects.outgoing)!!
+        assertFalse(start.reverbOn)
+        assertEquals(0f, start.reverbSend, 1e-4f)
+        val end = autoMixEffectAt(1f, effects, effects.outgoing)!!
+        assertTrue(end.reverbOn)
+        assertEquals(0.56f, end.reverbSend, 1e-3f)
+        assertEquals(0.7f, end.reverbWet, 1e-3f)
+        assertEquals(6f, end.reverbSeconds, 1e-3f)
+        // a track the style does not mention keeps the DSPGraph default (dry = 1)
+        assertEquals(1f, end.reverbDry, 1e-3f)
     }
 }

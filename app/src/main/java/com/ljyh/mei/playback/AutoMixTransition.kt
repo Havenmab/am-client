@@ -170,13 +170,23 @@ data class AutoMixLaneEffect(
     val delayTime: LaneTrack? = null,
     val delayFeedback: LaneTrack? = null,
     val delayLowPassHz: LaneTrack? = null,
+    /** REMIX_FX reverb: on (0..1), send, dry, wet, decay seconds. */
+    val reverbOn: LaneTrack? = null,
+    val reverbSend: LaneTrack? = null,
+    val reverbDry: LaneTrack? = null,
+    val reverbWet: LaneTrack? = null,
+    val reverbTime: LaneTrack? = null,
 ) {
     val isEmpty: Boolean
         get() = dryGain == null && wetGain == null && sendGain == null && delayDryWet == null &&
-            delayTime == null && delayFeedback == null && delayLowPassHz == null
+            delayTime == null && delayFeedback == null && delayLowPassHz == null &&
+            reverbOn == null && reverbSend == null && reverbDry == null && reverbWet == null &&
+            reverbTime == null
 
     /** The dry/wet percentages in the style JSON (0..100) are scaled to 0..1 here. */
     val hasDelay: Boolean get() = delayDryWet != null || delayTime != null || delayFeedback != null
+
+    val hasReverb: Boolean get() = reverbOn != null || reverbSend != null || reverbWet != null
 }
 
 /** Both lanes' send/delay automation for one transition. */
@@ -206,6 +216,11 @@ internal fun autoMixEffectAt(
         delaySeconds = value(lane.delayTime, 0.3f).coerceIn(0.005f, 2f),
         delayFeedback = (value(lane.delayFeedback, 35f) / 100f).coerceIn(0f, 0.95f),
         delayLowPassHz = value(lane.delayLowPassHz, 2500f).coerceIn(20f, 20000f),
+        reverbOn = value(lane.reverbOn, 0f) >= 0.5f,
+        reverbSend = value(lane.reverbSend, 0f).coerceIn(0f, 1f),
+        reverbDry = value(lane.reverbDry, 1f).coerceIn(0f, 1f),
+        reverbWet = value(lane.reverbWet, 0f).coerceIn(0f, 1f),
+        reverbSeconds = value(lane.reverbTime, 2f).coerceIn(0.1f, 12f),
     )
 }
 

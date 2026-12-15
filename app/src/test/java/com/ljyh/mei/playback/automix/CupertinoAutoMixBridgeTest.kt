@@ -2,6 +2,7 @@ package com.ljyh.mei.playback.automix
 
 import com.ljyh.mei.playback.AutoMixFilterState
 import com.ljyh.mei.playback.BeatNetTrackAnalysis
+import com.ljyh.mei.playback.autoMixEffectAt
 import com.ljyh.mei.playback.autoMixFilterAt
 import com.ljyh.mei.source.apple.web.AppleAudioAnalysis
 import dev.amautomix.automix.catalog.StyleCatalog
@@ -245,9 +246,9 @@ class CupertinoAutoMixBridgeTest {
     }
 
     @Test
-    fun reverbOnlyStyleLeavesTheSendChainAlone() {
-        // The pop family's winner here is style 20 (reverb): it opens the wet path in the DSPGraph,
-        // but this build has no reverb yet, so the bridge must not turn it into a delay.
+    fun popReverbStyleCarriesTheRemixReverb() {
+        // The pop family's winner here is style 20 (reverb): its REMIX_FX opens a reverb on the
+        // outgoing lane from 0.3125 on, but it has no AUX_DELAY.
         val decision = CupertinoAutoMixBridge.plan(
             outgoing = track(120_000L, genres = setOf(14)),
             incoming = track(90_000L, genres = setOf(14)),
@@ -256,7 +257,18 @@ class CupertinoAutoMixBridgeTest {
 
         assertNotNull(decision)
         assertEquals(20, decision!!.styleId)
-        assertNull(decision.plan.styleEffects)
+        val effects = decision.plan.styleEffects
+        assertNotNull(effects)
+        assertTrue(effects!!.outgoing.hasReverb)
+        assertFalse(effects.outgoing.hasDelay)
+
+        val start = autoMixEffectAt(0f, effects, effects.outgoing)!!
+        assertFalse(start.reverbOn)
+        assertEquals(0f, start.reverbSend, 1e-4f)
+        val end = autoMixEffectAt(1f, effects, effects.outgoing)!!
+        assertTrue(end.reverbOn)
+        assertTrue(end.reverbSend > 0.5f)
+        assertTrue(end.reverbWet > 0.5f)
     }
 
     @Test

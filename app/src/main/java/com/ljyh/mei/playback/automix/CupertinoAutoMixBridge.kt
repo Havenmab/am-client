@@ -366,7 +366,14 @@ object CupertinoAutoMixBridge {
         val delayDryWet = lane.track(DspParameter.FX_DELAY_DRY_WET)
         val delayTime = lane.track(DspParameter.FX_DELAY_DELAY_TIME)
         val delayFeedback = lane.track(DspParameter.FX_DELAY_FEEDBACK)
-        if (delayDryWet == null && delayTime == null && delayFeedback == null) return AutoMixLaneEffect()
+        val reverbOn = lane.track("remixfx_reverb_on")
+        val reverbSend = lane.track("remixfx_reverb_send")
+        val reverbWet = lane.track("remixfx_reverb_wet")
+        if (delayDryWet == null && delayTime == null && delayFeedback == null &&
+            reverbOn == null && reverbSend == null && reverbWet == null
+        ) {
+            return AutoMixLaneEffect()
+        }
         return AutoMixLaneEffect(
             dryGain = lane.track(DspParameter.FX_MIXER_DRY),
             wetGain = lane.track(DspParameter.FX_MIXER_WET),
@@ -375,6 +382,11 @@ object CupertinoAutoMixBridge {
             delayTime = delayTime,
             delayFeedback = delayFeedback,
             delayLowPassHz = lane.track(DspParameter.FX_DELAY_LP_CUTOFF_FREQUENCY),
+            reverbOn = reverbOn,
+            reverbSend = reverbSend,
+            reverbDry = lane.track("remixfx_reverb_dry"),
+            reverbWet = reverbWet,
+            reverbTime = lane.track("remixfx_reverb_time"),
         )
     }
 
