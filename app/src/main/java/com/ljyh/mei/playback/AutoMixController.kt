@@ -586,14 +586,16 @@ class AutoMixController internal constructor(
                 Timber.tag(TAG).d(
                     "cupertino fallback plan: source=" + decision.source + " style=" + decision.styleId +
                         " (" + decision.styleName + ") outgoingStartMs=" + decision.plan.outgoingStartMs +
-                        " incomingStartMs=" + decision.plan.incomingStartMs + " durationMs=" + decision.plan.durationMs,
+                        " incomingStartMs=" + decision.plan.incomingStartMs + " durationMs=" + decision.plan.durationMs +
+                        " " + decision.inputSummary,
                 )
             } else {
                 Timber.tag(TAG).d(
                     "cupertino plan: style=" + decision.styleId + " (" + decision.styleName + ") family=" +
                         decision.family + " score=" + decision.score + " relationship=" + decision.relationship +
                         " bars=" + decision.matchedBars + " outgoingStartMs=" + decision.plan.outgoingStartMs +
-                        " incomingStartMs=" + decision.plan.incomingStartMs + " durationMs=" + decision.plan.durationMs,
+                        " incomingStartMs=" + decision.plan.incomingStartMs + " durationMs=" + decision.plan.durationMs +
+                        " " + decision.inputSummary,
                 )
             }
         }
@@ -604,10 +606,20 @@ class AutoMixController internal constructor(
      * StructuralFeatures phrases/sections for one side of the pair. Bounded so a slow scan cannot
      * push the plan past the outgoing transition; null leaves the derived bar grid in place.
      */
-    private suspend fun structureOf(item: MediaItem, durationMs: Long): AutoMixStructure? =
-        withTimeoutOrNull(STRUCTURE_TIMEOUT_MS) {
+    private suspend fun structureOf(item: MediaItem, durationMs: Long): AutoMixStructure? {
+        val startedAt = System.nanoTime()
+        val result = withTimeoutOrNull(STRUCTURE_TIMEOUT_MS) {
             analyzer.structure(item.mediaId, sourceResolver(item), durationMs)
         }
+        if (result == null) {
+            val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
+            Timber.tag(TAG).d(
+                "structure null: mediaId=" + item.mediaId + " elapsedMs=" + elapsedMs +
+                    (if (elapsedMs >= STRUCTURE_TIMEOUT_MS - 100L) " (timeout)" else " (failed or empty)"),
+            )
+        }
+        return result
+    }
 
     /** Starts the StructuralFeatures scan as soon as a track becomes current. */
     private fun prefetchStructure(mediaItem: MediaItem?) {

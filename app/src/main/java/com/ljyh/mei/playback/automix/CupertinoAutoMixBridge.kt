@@ -107,6 +107,8 @@ data class CupertinoAutoMixDecision(
     val score: Double,
     /** Which pass produced this decision; [CupertinoAutoMixSource.BeatMatched] by default. */
     val source: CupertinoAutoMixSource = CupertinoAutoMixSource.BeatMatched,
+    /** Debug-only per-side provenance: struct=model/derived vocals=apple/model instr=ok/none. */
+    val inputSummary: String = "",
 ) {
     /** True when the A1 fallback candidate (cross-fade or dead-air/gapless) produced this plan. */
     val fallback: Boolean get() = source != CupertinoAutoMixSource.BeatMatched
@@ -212,7 +214,8 @@ object CupertinoAutoMixBridge {
             incomingEndSec = decision.incoming.endSec,
             multiplier = decision.relationship
         )
-        return toDecision(decision, catalog.byId(decision.styleId), rates)
+        val summary = inputSummary(outgoing, incoming)
+        return toDecision(decision, catalog.byId(decision.styleId), rates).copy(inputSummary = summary)
     }
 
     /**
@@ -347,6 +350,7 @@ object CupertinoAutoMixBridge {
             matchedBars = 0,
             score = score,
             source = source,
+            inputSummary = inputSummary(outgoing, incoming),
         )
     }
 
@@ -632,6 +636,22 @@ object CupertinoAutoMixBridge {
 
     private fun instrumentOf(track: CupertinoTrack): AutoMixInstrumentActivity? =
         track.instrument ?: track.structure?.instrument
+
+    /** Field-log provenance for both sides: where structure, vocal regions and instrument rows came from. */
+    internal fun inputSummary(outgoing: CupertinoTrack, incoming: CupertinoTrack): String {
+        fun structureSource(track: CupertinoTrack): String =
+            if (!track.structure?.sections.isNullOrEmpty()) "model" else "derived"
+        fun vocalSource(track: CupertinoTrack): String = when {
+            vocalRegions(track.apple).isNotEmpty() -> "apple"
+            instrumentOf(track)?.vocalIntervals()?.isNotEmpty() == true -> "model"
+            else -> "none"
+        }
+        fun instrumentSource(track: CupertinoTrack): String =
+            if (instrumentOf(track) != null) "ok" else "none"
+        return "struct=" + structureSource(outgoing) + "/" + structureSource(incoming) +
+            " vocals=" + vocalSource(outgoing) + "/" + vocalSource(incoming) +
+            " instr=" + instrumentSource(outgoing) + "/" + instrumentSource(incoming)
+    }
 
     internal fun vocalRegions(apple: AppleAudioAnalysis?): List<VocalActivityRegion> =
         apple?.vocalActivity.orEmpty().mapNotNull { region ->

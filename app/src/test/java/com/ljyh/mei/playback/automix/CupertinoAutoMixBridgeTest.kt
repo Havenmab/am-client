@@ -937,4 +937,37 @@ class CupertinoAutoMixBridgeTest {
         assertEquals(118_000L, decision.plan.outgoingStartMs)
         assertEquals(2_000L, decision.plan.durationMs)
     }
+
+    @Test
+    fun inputSummaryReportsStructureAndVocalSources() {
+        val plain = track(120_000L)
+        assertTrue(
+            "plain: " + CupertinoAutoMixBridge.inputSummary(plain, plain),
+            CupertinoAutoMixBridge.inputSummary(plain, plain)
+                .startsWith("struct=derived/derived vocals=none/none"),
+        )
+        val withVocals = track(
+            120_000L,
+            apple = appleGrid(120_000L).copy(
+                vocalActivity = listOf(AppleVocalRegion(5_000L, 9_000L, "high")),
+            ),
+        )
+        assertTrue(
+            "vocals: " + CupertinoAutoMixBridge.inputSummary(withVocals, plain),
+            CupertinoAutoMixBridge.inputSummary(withVocals, plain)
+                .startsWith("struct=derived/derived vocals=apple/none"),
+        )
+        val structured = plain.copy(
+            structure = AutoMixStructure(
+                phrases = listOf(0.0, 8.0),
+                sections = listOf(0.0, 16.0),
+                durationSeconds = 120.0,
+            ),
+        )
+        assertTrue(
+            "model: " + CupertinoAutoMixBridge.inputSummary(structured, plain),
+            CupertinoAutoMixBridge.inputSummary(structured, plain)
+                .startsWith("struct=model/derived vocals=none/none instr=none/none"),
+        )
+    }
 }

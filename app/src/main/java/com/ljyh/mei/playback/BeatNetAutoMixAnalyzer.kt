@@ -201,6 +201,13 @@ class BeatNetAutoMixAnalyzer(
                 // scan only gets the first 60 s of instrument rows, an even slower one none - the
                 // structure result is never put at risk by the extra scan.
                 if (structure == null) return@withContext null
+                // Success used to be silent, so a missing failure line could not tell "the model ran"
+                // from "decode miss / timeout"; field logs need this line.
+                Timber.tag(TAG).d(
+                    "structure ok: mediaId=" + mediaId + " frames=" + frames +
+                        " phrases=" + structure.phrases.size + " sections=" + structure.sections.size +
+                        " ms=" + ((System.nanoTime() - startedAt) / 1_000_000L),
+                )
                 val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
                 val instrumentFrames = when {
                     elapsedMs <= INSTRUMENT_FAST_BUDGET_MS -> minOf(frames, MAX_STRUCTURE_FRAMES)
@@ -208,7 +215,8 @@ class BeatNetAutoMixAnalyzer(
                     else -> 0
                 }
                 val instrument = if (instrumentFrames > 0) {
-                    try {
+                    val instrumentStart = System.nanoTime()
+                    val rows = try {
                         analyzeInstrument(audio, instrumentFrames)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -216,7 +224,18 @@ class BeatNetAutoMixAnalyzer(
                         Timber.tag(TAG).w(error, "InstrumentActivity scan failed for " + mediaId)
                         null
                     }
+                    Timber.tag(TAG).d(
+                        "instrument ok: mediaId=" + mediaId + " frames=" + instrumentFrames +
+                            " mode=" + (if (instrumentFrames >= frames) "full" else "partial") +
+                            " ms=" + ((System.nanoTime() - instrumentStart) / 1_000_000L) +
+                            " rows=" + (rows != null),
+                    )
+                    rows
                 } else {
+                    Timber.tag(TAG).d(
+                        "instrument skipped: mediaId=" + mediaId + " structureMs=" + elapsedMs +
+                            " budgets=" + INSTRUMENT_FAST_BUDGET_MS + "/" + INSTRUMENT_SLOW_BUDGET_MS,
+                    )
                     null
                 }
                 structure.copy(instrument = instrument, loudness = loudness)
