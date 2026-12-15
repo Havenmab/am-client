@@ -1,5 +1,6 @@
 package com.ljyh.mei.playback
 
+import dev.amautomix.automix.render.DualLaneMixPoint
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -69,7 +70,60 @@ data class SmartAutoMixPlan(
     val outgoingEndRate: Float,
     val incomingStartRate: Float,
     val confidence: Double,
+    /** The iOS 27.2.1 style that planned this pair; null when the MeloX planner produced it. */
+    val styleId: Int? = null,
+    val styleName: String? = null,
+    /** The style's two-lane gain automation, when it has one (see autoMixStyleGainsAt). */
+    val styleGains: AutoMixStyleGains? = null,
 )
+
+/**
+ * The chosen style's two-lane gain envelope in transition-relative seconds. [usesOutgoing] /
+ * [usesIncoming] say whether that lane actually carried an out_gain ramp in the style: lanes without
+ * one keep the controller's crossfade curve instead of a made-up default.
+ */
+data class AutoMixStyleGains(
+    val points: List<DualLaneMixPoint>,
+    val usesOutgoing: Boolean,
+    val usesIncoming: Boolean,
+)
+
+/**
+ * Samples the style gain envelope at [progress] (0..1) and falls back per lane to the controller's
+ * own crossfade gains when the style has no ramp for that lane.
+ */
+internal fun autoMixStyleGainsAt(
+    progress: Float,
+    baseOutgoing: Float,
+    baseIncoming: Float,
+    gains: AutoMixStyleGains?,
+): Pair<Float, Float> {
+    if (gains == null || gains.points.size < 2) return baseOutgoing to baseIncoming
+    val first = gains.points.first()
+    val last = gains.points.last()
+    val span = last.timeSec - first.timeSec
+    val t = first.timeSec + progress.coerceIn(0f, 1f) * span
+    var right = 1
+    while (right < gains.points.size - 1 && gains.points[right].timeSec < t) right++
+    val r = gains.points[right]
+    val l = gains.points[right - 1]
+    val fraction = if (r.timeSec > l.timeSec) {
+        ((t - l.timeSec) / (r.timeSec - l.timeSec)).toFloat().coerceIn(0f, 1f)
+    } else {
+        1f
+    }
+    val outgoing = if (gains.usesOutgoing) {
+        (l.outgoingGain + (r.outgoingGain - l.outgoingGain) * fraction).toFloat().coerceIn(0f, 1f)
+    } else {
+        baseOutgoing
+    }
+    val incoming = if (gains.usesIncoming) {
+        (l.incomingGain + (r.incomingGain - l.incomingGain) * fraction).toFloat().coerceIn(0f, 1f)
+    } else {
+        baseIncoming
+    }
+    return outgoing to incoming
+}
 
 /** What a track pair falls back to when no smart plan can be made. */
 enum class AutoMixFallbackBehavior { Crossfade, ShortCrossfade, Normal }

@@ -171,8 +171,9 @@ class CupertinoAutoMixBridgeTest {
     }
 
     @Test
-    fun relationshipScalesTheIncomingTempoIntoTheSharedRate() {
-        // 90 bpm outgoing against 180 bpm incoming: relationship 0 folds the incoming down to 90.
+    fun tempoRideRatesFollowTheRegionSpans() {
+        // 90 bpm outgoing against 180 bpm incoming: the incoming is twice as fast, so the outgoing
+        // rides 1x -> 2x while the incoming comes in at 0.5x and settles at 1x.
         val decision = CupertinoAutoMixBridge.plan(
             outgoing = track(120_000L, apple = appleGrid(120_000L, bpm = 90.0)),
             incoming = track(90_000L, apple = appleGrid(90_000L, bpm = 180.0)),
@@ -181,7 +182,41 @@ class CupertinoAutoMixBridgeTest {
 
         assertNotNull(decision)
         decision!!
-        assertEquals(1.0f, decision.plan.outgoingEndRate, 1e-3f)
-        assertEquals(1.0f, decision.plan.incomingStartRate, 1e-3f)
+        assertEquals(2.0f, decision.plan.outgoingEndRate, 1e-3f)
+        assertEquals(0.5f, decision.plan.incomingStartRate, 1e-3f)
+    }
+
+    @Test
+    fun styleGainEnvelopeComesFromTheChosenStyle() {
+        // Both pop styles (16, 20) carry out_gain ramps on both lanes.
+        val decision = CupertinoAutoMixBridge.plan(
+            outgoing = track(120_000L, genres = setOf(14)),
+            incoming = track(90_000L, genres = setOf(14)),
+            catalog = catalog,
+        )
+
+        assertNotNull(decision)
+        val gains = decision!!.plan.styleGains
+        assertNotNull(gains)
+        assertTrue(gains!!.usesOutgoing)
+        assertTrue(gains.usesIncoming)
+        val last = gains.points.last()
+        assertEquals(1.0, last.incomingGain, 0.05)
+        assertEquals(0.0, last.outgoingGain, 0.05)
+    }
+
+    @Test
+    fun danceStyleLeavesTheOutgoingTurnToTheCrossfadeCurve() {
+        // Style 17 has no outgoing out_gain ramp: only the incoming envelope is taken from the style.
+        val decision = CupertinoAutoMixBridge.plan(track(120_000L), track(90_000L), catalog)!!
+
+        val gains = decision.plan.styleGains
+        assertNotNull(gains)
+        assertFalse(gains!!.usesOutgoing)
+        assertTrue(gains.usesIncoming)
+        assertEquals(1.0, gains.points.last().incomingGain, 0.05)
+        // the transition plan also carries the style identity for the UI/log
+        assertEquals(17, decision.plan.styleId)
+        assertEquals("Dance - Repeater", decision.plan.styleName)
     }
 }

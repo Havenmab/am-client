@@ -1,9 +1,11 @@
 package com.ljyh.mei.playback.automix
 
+import com.ljyh.mei.playback.AutoMixStyleGains
 import com.ljyh.mei.playback.BeatNetTrackAnalysis
 import com.ljyh.mei.playback.SmartAutoMixPlan
 import com.ljyh.mei.source.apple.web.AppleAudioAnalysis
 import dev.amautomix.automix.catalog.StyleCatalog
+import dev.amautomix.automix.catalog.StyleDef
 import dev.amautomix.automix.model.Beat
 import dev.amautomix.automix.model.Downbeat
 import dev.amautomix.automix.model.LoudnessModel
@@ -23,6 +25,9 @@ import dev.amautomix.automix.planner.LoudnessProvider
 import dev.amautomix.automix.planner.PlannerInput
 import dev.amautomix.automix.planner.PlannedTransition
 import dev.amautomix.automix.planner.StrategyFamily
+import dev.amautomix.automix.render.PureDataRenderer
+import dev.amautomix.automix.render.RenderRequest
+import dev.amautomix.automix.render.TimeRegion
 import kotlin.math.abs
 
 /**
@@ -72,8 +77,8 @@ object CupertinoAutoMixBridge {
     private const val PHRASE_BARS = 8
     private const val SECTION_BARS = 16
     private const val SIGNAL_FRAMES_PER_SECOND = 50.0
-    private const val MIN_RATE = 0.75
-    private const val MAX_RATE = 1.34
+    private const val MIN_RATE = 0.5
+    private const val MAX_RATE = 2.0
 
     fun plan(
         outgoing: CupertinoTrack,
@@ -96,7 +101,7 @@ object CupertinoAutoMixBridge {
             leadingVocals = leadingVocals(incoming, incomingInfo),
         )
         val decision = planner.plan(input) ?: return null
-        return toDecision(decision)
+        return toDecision(decision, catalog.byId(decision.styleId))
     }
 
     /** Builds the song structure the planner consumes. */
@@ -264,27 +269,29 @@ object CupertinoAutoMixBridge {
         }
     }
 
-    private fun toDecision(decision: PlannedTransition): CupertinoAutoMixDecision {
+    private fun toDecision(decision: PlannedTransition, style: StyleDef?): CupertinoAutoMixDecision {
         val outgoingStartMs = (decision.outgoing.startSec * 1_000).toLong()
         val incomingStartMs = (decision.incoming.startSec * 1_000).toLong()
-        val durationMs = ((decision.outgoing.endSec - decision.outgoing.startSec) * 1_000).toLong()
-        // relationship is the tempo multiplier applied to the incoming (0.5 / 1 / 2). The rate that
-        // folds the outgoing onto the incoming's scaled tempo is the one both decks share, matching
-        // the shape the MeloX planner produced (outgoing ramps to it, the incoming settles from it).
-        val multiplier = decision.relationship
-        val rate = if (decision.incomingBpm > 0.0 && multiplier > 0.0) {
-            (decision.outgoingBpm / (decision.incomingBpm * multiplier)).coerceIn(MIN_RATE, MAX_RATE)
-        } else {
-            1.0
-        }
+        val outgoingSpan = decision.outgoing.endSec - decision.outgoing.startSec
+        // Tempo ride: relationship is the tempo multiplier that matched the pair (0.5 / 1 / 2).
+        // The outgoing rides from 1x to 1/relationship and the incoming starts at relationship and
+        // settles at 1x, so the two decks share one tempo at every instant; the style's ts_rate
+        // 1->2 / 2->1 ramps are the same ratio expressed on the outgoing lane.
+        val multiplier = if (decision.relationship > 0.0) decision.relationship else 1.0
+        val outExitRate = (1.0 / multiplier).coerceIn(MIN_RATE, MAX_RATE)
+        val incomingStartRate = multiplier.coerceIn(MIN_RATE, MAX_RATE)
+        val styleGains = style?.let { def -> styleGains(def, decision, outgoingSpan) }
         return CupertinoAutoMixDecision(
             plan = SmartAutoMixPlan(
                 outgoingStartMs = outgoingStartMs,
                 incomingStartMs = incomingStartMs,
-                durationMs = durationMs,
-                outgoingEndRate = rate.toFloat(),
-                incomingStartRate = rate.toFloat(),
+                durationMs = (outgoingSpan * 1_000).toLong(),
+                outgoingEndRate = outExitRate.toFloat(),
+                incomingStartRate = incomingStartRate.toFloat(),
                 confidence = decision.score,
+                styleId = decision.styleId,
+                styleName = decision.styleName,
+                styleGains = styleGains,
             ),
             styleId = decision.styleId,
             styleName = decision.styleName,
@@ -292,6 +299,27 @@ object CupertinoAutoMixBridge {
             relationship = decision.relationship,
             matchedBars = decision.matchedBars,
             score = decision.score,
+        )
+    }
+
+    /** Renders the chosen style's two-lane gain envelope (null when the style only uses effects). */
+    private fun styleGains(style: StyleDef, decision: PlannedTransition, transitionSeconds: Double): AutoMixStyleGains? {
+        if (transitionSeconds <= 0.0) return null
+        val program = PureDataRenderer().render(
+            RenderRequest(
+                style = style,
+                outgoingRegion = TimeRegion(decision.outgoing.startSec, decision.outgoing.endSec),
+                incomingRegion = TimeRegion(decision.incoming.startSec, decision.incoming.endSec),
+                outgoingBpm = decision.outgoingBpm,
+                incomingBpm = decision.incomingBpm,
+                transitionSeconds = transitionSeconds,
+            )
+        )
+        if (program.dualLaneMix.isEmpty()) return null
+        return AutoMixStyleGains(
+            points = program.dualLaneMix,
+            usesOutgoing = program.outgoing.gainTrack() != null,
+            usesIncoming = program.incoming.gainTrack() != null,
         )
     }
 }

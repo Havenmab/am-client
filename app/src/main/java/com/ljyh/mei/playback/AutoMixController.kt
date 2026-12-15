@@ -107,6 +107,7 @@ class AutoMixController internal constructor(
         val fadeCurve: AutoMixFadeCurve,
         val outgoingEndRate: Float,
         val incomingStartRate: Float,
+        val styleGains: AutoMixStyleGains? = null,
         var wantsPlayback: Boolean,
         var lastProgress: Float = 0f,
     )
@@ -685,6 +686,7 @@ class AutoMixController internal constructor(
             fadeCurve = configuration.fadeCurve,
             outgoingEndRate = plan?.outgoingEndRate ?: 1f,
             incomingStartRate = plan?.incomingStartRate ?: 1f,
+            styleGains = plan?.styleGains,
             wantsPlayback = wantsPlayback,
         )
         activeTransition = transition
@@ -715,7 +717,15 @@ class AutoMixController internal constructor(
                     incomingStartRate = transition.incomingStartRate,
                 )
                 transition.lastProgress = progress
-                val (outgoingGain, incomingGain) = autoMixGains(progress, transition.fadeCurve)
+                val (baseOutgoingGain, baseIncomingGain) = autoMixGains(progress, transition.fadeCurve)
+                // The chosen iOS style carries its own two-lane gain envelope; a lane the style
+                // leaves alone keeps the crossfade curve above.
+                val (outgoingGain, incomingGain) = autoMixStyleGainsAt(
+                    progress,
+                    baseOutgoingGain,
+                    baseIncomingGain,
+                    transition.styleGains,
+                )
                 transition.outgoingDeck.volume = outgoingGain
                 transition.incomingDeck.volume = incomingGain
                 updateTempo(transition.outgoingDeck, autoMixTempoPlaybackRate(progress, 1f, transition.outgoingEndRate))
