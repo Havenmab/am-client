@@ -31,6 +31,13 @@ data class AutoMixEffectSettings(
     val reverbDry: Float = 1f,
     val reverbWet: Float = 0f,
     val reverbSeconds: Float = 2f,
+    /** REMIX_FX flanger: LFO Hz, depth/center/mix 0..1, feedback 0..1. */
+    val flangerOn: Boolean = false,
+    val flangerRate: Float = 2f,
+    val flangerDepth: Float = 0.3f,
+    val flangerFeedback: Float = 0.5f,
+    val flangerCenter: Float = 0.5f,
+    val flangerMix: Float = 0f,
 )
 
 /** Live effect settings of one deck: the transition loop writes, the audio thread reads. */
@@ -47,6 +54,12 @@ class AutoMixEffectState {
     @Volatile var reverbDry: Float = 1f
     @Volatile var reverbWet: Float = 0f
     @Volatile var reverbSeconds: Float = 2f
+    @Volatile var flangerOn: Boolean = false
+    @Volatile var flangerRate: Float = 2f
+    @Volatile var flangerDepth: Float = 0.3f
+    @Volatile var flangerFeedback: Float = 0.5f
+    @Volatile var flangerCenter: Float = 0.5f
+    @Volatile var flangerMix: Float = 0f
 
     fun apply(settings: AutoMixEffectSettings) {
         dryGain = settings.dryGain
@@ -61,6 +74,12 @@ class AutoMixEffectState {
         reverbDry = settings.reverbDry
         reverbWet = settings.reverbWet
         reverbSeconds = settings.reverbSeconds
+        flangerOn = settings.flangerOn
+        flangerRate = settings.flangerRate
+        flangerDepth = settings.flangerDepth
+        flangerFeedback = settings.flangerFeedback
+        flangerCenter = settings.flangerCenter
+        flangerMix = settings.flangerMix
     }
 
     fun reset() = apply(AutoMixEffectSettings())
@@ -78,6 +97,12 @@ class AutoMixEffectState {
         reverbDry = reverbDry,
         reverbWet = reverbWet,
         reverbSeconds = reverbSeconds,
+        flangerOn = flangerOn,
+        flangerRate = flangerRate,
+        flangerDepth = flangerDepth,
+        flangerFeedback = flangerFeedback,
+        flangerCenter = flangerCenter,
+        flangerMix = flangerMix,
     )
 }
 
@@ -97,8 +122,11 @@ internal class AutoMixEffectDsp {
     private var lowPassState = FloatArray(0)
     private var bypassed = true
     private var reverbActive = false
+    private var flangerActive = false
+    private var flangerPhase = 0f
     private var settings = AutoMixEffectSettings()
     private val reverb = AutoMixReverbDsp()
+    private val flanger = AutoMixFlangerDsp()
 
     fun configure(sampleRate: Int, channelCount: Int) {
         this.sampleRate = sampleRate
@@ -108,6 +136,8 @@ internal class AutoMixEffectDsp {
         lowPassState = FloatArray(channelCount)
         writeCursor = 0
         reverb.configure(sampleRate, channelCount)
+        flanger.configure(sampleRate, channelCount)
+        flangerPhase = 0f
         apply(settings)
     }
 
@@ -122,6 +152,15 @@ internal class AutoMixEffectDsp {
         reverbActive = newSettings.reverbOn && newSettings.reverbSend > BYPASS_EPSILON &&
             newSettings.reverbWet > BYPASS_EPSILON
         reverb.apply(newSettings.reverbSeconds)
+        flangerActive = newSettings.flangerOn && newSettings.flangerMix > BYPASS_EPSILON
+        flanger.apply(
+            rateHz = newSettings.flangerRate,
+            depth = newSettings.flangerDepth,
+            feedback = newSettings.flangerFeedback,
+            center = newSettings.flangerCenter,
+            mix = newSettings.flangerMix,
+            on = flangerActive,
+        )
     }
 
     fun flush() {
@@ -129,11 +168,17 @@ internal class AutoMixEffectDsp {
         lowPassState.fill(0f)
         writeCursor = 0
         reverb.flush()
+        flanger.flush()
+        flangerPhase = 0f
     }
 
     fun process(input: Float, channel: Int): Float {
         val active = settings
         var value = input
+        if (flangerActive) {
+            value = flanger.process(value, channel, flangerPhase)
+            if (channel == channelCount - 1) flangerPhase = flanger.advance(flangerPhase)
+        }
         if (reverbActive) {
             value = value * active.reverbDry + reverb.process(value * active.reverbSend, channel) * active.reverbWet
         }

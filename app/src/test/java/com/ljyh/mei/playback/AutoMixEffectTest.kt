@@ -176,4 +176,51 @@ class AutoMixEffectTest {
         // a track the style does not mention keeps the DSPGraph default (dry = 1)
         assertEquals(1f, end.reverbDry, 1e-3f)
     }
+
+    @Test
+    fun flangerMixesTheModulatedCopyWhenSwitchedOn() {
+        val dsp = AutoMixEffectDsp()
+        dsp.configure(sampleRate, 1)
+        dsp.apply(
+            AutoMixEffectSettings(
+                flangerOn = true,
+                flangerRate = 2f,
+                flangerDepth = 0.5f,
+                flangerCenter = 0.5f,
+                flangerFeedback = 0f,
+                flangerMix = 1f,
+            )
+        )
+        var changed = 0
+        for (index in 0 until 4_000) {
+            val input = kotlin.math.sin(2.0 * Math.PI * 440.0 * index / sampleRate).toFloat()
+            val output = dsp.process(input, 0)
+            if (kotlin.math.abs(output - input) > 1e-3f) changed++
+        }
+        // the flanged copy is delayed/modulated, so a steady tone comes out different
+        assertTrue("changed samples " + changed, changed > 1_000)
+    }
+
+    @Test
+    fun flangerFollowsTheSwitchAndMixTracks() {
+        val on = LaneTrack("REMIX_FX", "remixfx_flanger_on", listOf(AutomationPoint(0.0, 0.0), AutomationPoint(10.0, 1.0)))
+        val mix = LaneTrack("REMIX_FX", "remixfx_flanger_mix", listOf(AutomationPoint(0.0, 0.0), AutomationPoint(10.0, 0.45)))
+        val rate = LaneTrack("REMIX_FX", "remixfx_flanger_rate", listOf(AutomationPoint(0.0, 2.0), AutomationPoint(10.0, 2.0)))
+        val effects = AutoMixStyleEffects(
+            durationSeconds = 10.0,
+            outgoing = AutoMixLaneEffect(
+                flangerOn = on,
+                flangerRate = rate,
+                flangerMix = mix,
+            ),
+            incoming = AutoMixLaneEffect(),
+        )
+
+        assertFalse(autoMixEffectAt(0f, effects, effects.outgoing)!!.flangerOn)
+        val end = autoMixEffectAt(1f, effects, effects.outgoing)!!
+        assertTrue(end.flangerOn)
+        assertEquals(0.45f, end.flangerMix, 1e-3f)
+        assertEquals(2f, end.flangerRate, 1e-3f)
+        assertEquals(0.5f, end.flangerCenter, 1e-3f)
+    }
 }

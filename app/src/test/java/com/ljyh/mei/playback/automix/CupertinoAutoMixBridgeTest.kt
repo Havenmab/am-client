@@ -307,4 +307,23 @@ class CupertinoAutoMixBridgeTest {
         // the lane's plain LP/HP stay untouched by style 17; the remix sweep does the filtering
         assertEquals(AutoMixFilterState.DEFAULT_LOW_PASS_HZ, end.lowPassHz, 1f)
     }
+
+    @Test
+    fun danceStyleCarriesReverbAndFlanger() {
+        // Style 17's REMIX_FX also opens a reverb (from 0.72) and a flanger (mix 0 -> 0.45).
+        val decision = CupertinoAutoMixBridge.plan(track(120_000L), track(90_000L), catalog)!!
+        assertEquals(17, decision.styleId)
+        val effects = decision.plan.styleEffects
+        assertNotNull(effects)
+        assertTrue(effects!!.outgoing.hasReverb)
+        assertNotNull(effects.outgoing.flangerOn)
+        assertNotNull(effects.outgoing.flangerMix)
+
+        val end = autoMixEffectAt(1f, effects, effects.outgoing)!!
+        assertTrue(end.reverbOn)
+        assertTrue(end.flangerOn)
+        assertTrue(end.flangerMix > 0.1f)
+        // the incoming lane of style 17 only sweeps filters, so it has no effect chain
+        assertTrue(effects.incoming.isEmpty)
+    }
 }

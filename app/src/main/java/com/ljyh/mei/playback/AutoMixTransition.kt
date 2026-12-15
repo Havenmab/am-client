@@ -176,12 +176,20 @@ data class AutoMixLaneEffect(
     val reverbDry: LaneTrack? = null,
     val reverbWet: LaneTrack? = null,
     val reverbTime: LaneTrack? = null,
+    /** REMIX_FX flanger: on (0..1), LFO Hz, depth/center/mix (0..1), feedback (0..1). */
+    val flangerOn: LaneTrack? = null,
+    val flangerRate: LaneTrack? = null,
+    val flangerDepth: LaneTrack? = null,
+    val flangerFeedback: LaneTrack? = null,
+    val flangerCenter: LaneTrack? = null,
+    val flangerMix: LaneTrack? = null,
 ) {
     val isEmpty: Boolean
         get() = dryGain == null && wetGain == null && sendGain == null && delayDryWet == null &&
             delayTime == null && delayFeedback == null && delayLowPassHz == null &&
             reverbOn == null && reverbSend == null && reverbDry == null && reverbWet == null &&
-            reverbTime == null
+            reverbTime == null && flangerOn == null && flangerRate == null && flangerDepth == null &&
+            flangerFeedback == null && flangerCenter == null && flangerMix == null
 
     /** The dry/wet percentages in the style JSON (0..100) are scaled to 0..1 here. */
     val hasDelay: Boolean get() = delayDryWet != null || delayTime != null || delayFeedback != null
@@ -221,6 +229,12 @@ internal fun autoMixEffectAt(
         reverbDry = value(lane.reverbDry, 1f).coerceIn(0f, 1f),
         reverbWet = value(lane.reverbWet, 0f).coerceIn(0f, 1f),
         reverbSeconds = value(lane.reverbTime, 2f).coerceIn(0.1f, 12f),
+        flangerOn = value(lane.flangerOn, 0f) >= 0.5f,
+        flangerRate = value(lane.flangerRate, 2f).coerceIn(0.05f, 20f),
+        flangerDepth = value(lane.flangerDepth, 0.3f).coerceIn(0f, 1f),
+        flangerFeedback = value(lane.flangerFeedback, 0.5f).coerceIn(0f, 0.95f),
+        flangerCenter = value(lane.flangerCenter, 0.5f).coerceIn(0f, 1f),
+        flangerMix = value(lane.flangerMix, 0f).coerceIn(0f, 1f),
     )
 }
 
