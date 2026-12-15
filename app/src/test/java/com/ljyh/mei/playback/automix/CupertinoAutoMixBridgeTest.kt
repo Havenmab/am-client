@@ -1,10 +1,12 @@
 package com.ljyh.mei.playback.automix
 
 import com.ljyh.mei.playback.AutoMixFilterState
+import com.ljyh.mei.playback.AutoMixStyleGains
 import com.ljyh.mei.playback.AutoMixWindowSignals
 import com.ljyh.mei.playback.BeatNetTrackAnalysis
 import com.ljyh.mei.playback.autoMixEffectAt
 import com.ljyh.mei.playback.autoMixFilterAt
+import com.ljyh.mei.playback.autoMixStyleGainsAt
 import com.ljyh.mei.source.apple.web.AppleAudioAnalysis
 import com.ljyh.mei.source.apple.web.AppleVocalRegion
 import dev.amautomix.automix.catalog.StyleCatalog
@@ -20,6 +22,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
+import kotlin.math.sqrt
 
 /**
  * The bridge turns Apple's audio-analysis (or the local window as a fallback) into the structure the
@@ -587,5 +591,230 @@ class CupertinoAutoMixBridgeTest {
         // No current style carries hp_reso (HIGH_PASS only has hp_cutoff_freq), so the lane filter
         // track stays null and the high-pass keeps Q = 1.
         assertNull(CupertinoAutoMixBridge.laneFilter(dance.outgoing).highPassResonance)
+    }
+
+    /** A 50 fps loudness window; [loudnessDb] receives song seconds and returns dB. */
+    private fun trackWithLoudness(
+        durationMs: Long,
+        windowStartMs: Long,
+        genres: Set<Int> = setOf(17),
+        loudnessDb: (Double) -> Float,
+    ): CupertinoTrack {
+        val base = track(durationMs, genres)
+        val frames = 1600
+        return base.copy(
+            windowStartMs = windowStartMs,
+            analysis = base.analysis.copy(
+                signals = AutoMixWindowSignals(
+                    regionStartMs = windowStartMs,
+                    energy = FloatArray(frames),
+                    loudnessDb = FloatArray(frames) { index ->
+                        loudnessDb(windowStartMs / 1000.0 + index / 50.0)
+                    },
+                    low = FloatArray(frames),
+                    mid = FloatArray(frames),
+                    high = FloatArray(frames),
+                    novelty = FloatArray(frames),
+                ),
+            ),
+        )
+    }
+
+    /** The sampled fallback gain pair at [seconds] (the native 0.02 s render grid). */
+    private fun gainAt(gains: AutoMixStyleGains, seconds: Double): Pair<Double, Double> {
+        val point = gains.points.minByOrNull { abs(it.timeSec - seconds) } ?: error("no gain points")
+        assertTrue("no gain point on the 0.02 s grid near " + seconds, abs(point.timeSec - seconds) < 0.011)
+        return point.outgoingGain to point.incomingGain
+    }
+
+    @Test
+    fun noBeatMatchedWinnerFallsBackToTheConstantPowerCrossfade() {
+        val outgoing = track(120_000L, genres = emptySet())
+        val incoming = track(90_000L)
+        // without genres the beat-matched families cannot match ...
+        assertNull(CupertinoAutoMixBridge.plan(outgoing, incoming, catalog))
+        // ... and the A1 fallback candidate stands in
+        val decision = CupertinoAutoMixBridge.planWithFallback(outgoing, incoming, catalog)!!
+
+        assertTrue(decision.fallback)
+        assertEquals(CupertinoAutoMixSource.FallbackCrossfade, decision.source)
+        assertEquals(1, decision.styleId)
+        assertEquals("constant-power cross-fade", decision.styleName)
+        assertNull(decision.family)
+        assertEquals(0, decision.matchedBars)
+        assertEquals(1.0, decision.relationship, 1e-12)
+        assertEquals(1.0, decision.score, 1e-12)
+
+        val plan = decision.plan
+        // FallbackStyle.fallbackRegions: outgoing [D - 2, D], incoming [0, 2], 2 s transition
+        assertEquals(118_000L, plan.outgoingStartMs)
+        assertEquals(0L, plan.incomingStartMs)
+        assertEquals(2_000L, plan.durationMs)
+        assertEquals(1, plan.styleId)
+        assertEquals("constant-power cross-fade", plan.styleName)
+        // no tempo ride, filters or effects: the fallback is pure cross-fade gain ramps
+        assertEquals(1.0f, plan.outgoingEndRate, 1e-6f)
+        assertEquals(1.0f, plan.incomingStartRate, 1e-6f)
+        assertNull(plan.outgoingRateLane)
+        assertNull(plan.incomingRateLane)
+        assertNull(plan.styleFilters)
+        assertNull(plan.styleEffects)
+
+        val gains = plan.styleGains!!
+        assertTrue(gains.usesOutgoing)
+        assertTrue(gains.usesIncoming)
+        assertEquals(0.0, gains.points.first().timeSec, 1e-12)
+        assertEquals(2.0, gains.points.last().timeSec, 1e-12)
+        // smoke.c:234-241 / fallback_gain_ramps: 1 -> 0 tag 0 and 0 -> 1 tag 64, mid = sqrt(0.5)
+        assertEquals(1.0, gainAt(gains, 0.0).first, 1e-12)
+        assertEquals(0.0, gainAt(gains, 0.0).second, 1e-12)
+        assertEquals(0.0, gainAt(gains, 2.0).first, 1e-12)
+        assertEquals(1.0, gainAt(gains, 2.0).second, 1e-12)
+        assertEquals(sqrt(0.5), gainAt(gains, 1.0).first, 1e-12)
+        assertEquals(sqrt(0.5), gainAt(gains, 1.0).second, 1e-12)
+        // the sqrt curve tags are kept (not a linear 0.75/0.25 or a cos/sin envelope)
+        assertEquals(sqrt(0.75), gainAt(gains, 0.5).first, 1e-12)
+        assertEquals(sqrt(0.25), gainAt(gains, 0.5).second, 1e-12)
+        // the controller samples the envelope by transition progress
+        val (outgoingMid, incomingMid) = autoMixStyleGainsAt(0.5f, 1f, 0f, gains)
+        assertEquals(sqrt(0.5).toFloat(), outgoingMid, 1e-5f)
+        assertEquals(sqrt(0.5).toFloat(), incomingMid, 1e-5f)
+    }
+
+    @Test
+    fun beatMatchedWinnerStillWinsOverTheFallback() {
+        val beatMatched = CupertinoAutoMixBridge.planWithFallback(track(120_000L), track(90_000L), catalog)!!
+
+        assertFalse(beatMatched.fallback)
+        assertEquals(CupertinoAutoMixSource.BeatMatched, beatMatched.source)
+        assertEquals(17, beatMatched.styleId)
+        assertEquals(32_000L, beatMatched.plan.durationMs)
+        // the fallback-aware entry is exactly the beat-matched plan when there is a winner
+        assertEquals(beatMatched, CupertinoAutoMixBridge.plan(track(120_000L), track(90_000L), catalog))
+    }
+
+    @Test
+    fun noBeatGridStillGetsTheFallbackCandidate() {
+        val empty = CupertinoTrack(quietAnalysis(), null, setOf(17), 120_000L, 88_000L)
+        val incoming = track(90_000L)
+        // no downbeats: the beat-matched chain has nothing to plan
+        assertNull(CupertinoAutoMixBridge.plan(empty, incoming, catalog))
+
+        val decision = CupertinoAutoMixBridge.planWithFallback(empty, incoming, catalog)!!
+
+        assertEquals(CupertinoAutoMixSource.FallbackCrossfade, decision.source)
+        assertEquals(118_000L, decision.plan.outgoingStartMs)
+        assertEquals(0L, decision.plan.incomingStartMs)
+        assertEquals(2_000L, decision.plan.durationMs)
+    }
+
+    @Test
+    fun fallbackNeedsTwoSecondsOnBothTracks() {
+        // FallbackStyle.fallbackRegions rejects either track below 2 s
+        assertNull(
+            CupertinoAutoMixBridge.planWithFallback(track(1_500L, genres = emptySet()), track(90_000L), catalog)
+        )
+        assertNull(
+            CupertinoAutoMixBridge.planWithFallback(track(120_000L, genres = emptySet()), track(1_900L), catalog)
+        )
+        // exactly 2 s still qualifies, with the outgoing region starting at 0
+        val edge = CupertinoAutoMixBridge.planWithFallback(
+            track(2_000L, genres = emptySet()), track(90_000L), catalog
+        )!!
+        assertEquals(CupertinoAutoMixSource.FallbackCrossfade, edge.source)
+        assertEquals(0L, edge.plan.outgoingStartMs)
+        assertEquals(0L, edge.plan.incomingStartMs)
+        assertEquals(2_000L, edge.plan.durationMs)
+    }
+
+    @Test
+    fun deadAirFallbackBecomesTheGaplessPlan() {
+        // outgoing: loud until 117 s, then a 3 s quiet tail (50 fps window covers 88..120 s)
+        val outgoing = trackWithLoudness(120_000L, 88_000L, genres = emptySet()) { seconds ->
+            if (seconds < 117.0) -20f else -60f
+        }
+        // incoming: 1.5 s of quiet head, then loud (window covers 0..32 s)
+        val incoming = trackWithLoudness(90_000L, 0L) { seconds ->
+            if (seconds < 1.5) -60f else -20f
+        }
+
+        val decision = CupertinoAutoMixBridge.planWithFallback(outgoing, incoming, catalog)!!
+
+        assertTrue(decision.fallback)
+        assertEquals(CupertinoAutoMixSource.FallbackDeadAir, decision.source)
+        assertEquals(0, decision.styleId)
+        assertEquals("Gapless", decision.styleName)
+        assertEquals(2.0, decision.score, 1e-12)
+        assertNull(decision.family)
+        assertEquals(1.0, decision.relationship, 1e-12)
+        val plan = decision.plan
+        // FallbackStyle.deadAirRegions: last sample > -30 dB at 116.98 s and first sample >= -50 dB
+        // at 1.5 s; both remaining spans allow 3.02 s -> outgoing [116.98, 120], incoming [1.5, 4.52]
+        assertEquals(116_980L, plan.outgoingStartMs)
+        assertEquals(1_500L, plan.incomingStartMs)
+        assertEquals(3_020L, plan.durationMs)
+        assertEquals(0, plan.styleId)
+        assertEquals("Gapless", plan.styleName)
+        assertNull(plan.outgoingRateLane)
+        assertNull(plan.incomingRateLane)
+        assertNull(plan.styleFilters)
+        assertNull(plan.styleEffects)
+
+        val gains = plan.styleGains!!
+        assertTrue(gains.usesOutgoing)
+        assertTrue(gains.usesIncoming)
+        assertEquals(3.02, gains.points.last().timeSec, 1e-12)
+        // gapless ramps over the dead-air region: outgoing 1 -> 0 (tag 0) over the last 0.3 s
+        // (relative 2.72..3.02), incoming 1 -> 1 (tag 64) over its first 0.3 s
+        assertEquals(1.0, gainAt(gains, 0.0).first, 1e-12)
+        assertEquals(1.0, gainAt(gains, 0.0).second, 1e-12)
+        assertEquals(1.0, gainAt(gains, 2.72).first, 1e-12)
+        assertEquals(sqrt(0.6), gainAt(gains, 2.84).first, 1e-12)
+        assertEquals(0.0, gainAt(gains, 3.02).first, 1e-12)
+        assertTrue(gains.points.all { it.incomingGain == 1.0 })
+        // controller sampling: the incoming stays at unity over the whole dead-air window while
+        // the outgoing is still at 1 until the 0.3 s fade-out
+        val (outgoingMid, incomingMid) = autoMixStyleGainsAt(0.5f, 0f, 0f, gains)
+        assertEquals(1f, outgoingMid, 1e-5f)
+        assertEquals(1f, incomingMid, 1e-5f)
+        val (outgoingEnd, incomingEnd) = autoMixStyleGainsAt(1f, 0f, 0f, gains)
+        assertEquals(0f, outgoingEnd, 1e-5f)
+        assertEquals(1f, incomingEnd, 1e-5f)
+    }
+
+    @Test
+    fun shortDeadAirKeepsTheCrossfade() {
+        // Both tracks are loud to the end / from the start: deadAirRegions still finds the 20 ms
+        // sample gap at the outgoing tail, but that is below the controller's 1 s minimum
+        // transition window, so the 2 s fallback cross-fade stands in.
+        val outgoing = trackWithLoudness(120_000L, 88_000L, genres = emptySet()) { -20f }
+        val incoming = trackWithLoudness(90_000L, 0L) { -20f }
+
+        val decision = CupertinoAutoMixBridge.planWithFallback(outgoing, incoming, catalog)!!
+
+        assertEquals(CupertinoAutoMixSource.FallbackCrossfade, decision.source)
+        assertEquals(1, decision.styleId)
+        assertEquals(118_000L, decision.plan.outgoingStartMs)
+        assertEquals(0L, decision.plan.incomingStartMs)
+        assertEquals(2_000L, decision.plan.durationMs)
+        assertEquals(1.0f, decision.plan.outgoingEndRate, 1e-6f)
+    }
+
+    @Test
+    fun deadAirNeedsBothLoudnessCurves() {
+        // outgoing has a quiet tail, but the incoming analysis carries no loudness curve: dead air
+        // is a pair property (native prerequisite leadLoudness && followLoudness), so the pair
+        // keeps the 2 s cross-fade.
+        val outgoing = trackWithLoudness(120_000L, 88_000L, genres = emptySet()) { seconds ->
+            if (seconds < 117.0) -20f else -60f
+        }
+        val incoming = track(90_000L)
+
+        val decision = CupertinoAutoMixBridge.planWithFallback(outgoing, incoming, catalog)!!
+
+        assertEquals(CupertinoAutoMixSource.FallbackCrossfade, decision.source)
+        assertEquals(118_000L, decision.plan.outgoingStartMs)
+        assertEquals(0L, decision.plan.incomingStartMs)
+        assertEquals(2_000L, decision.plan.durationMs)
     }
 }

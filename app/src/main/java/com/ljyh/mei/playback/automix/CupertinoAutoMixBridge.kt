@@ -28,18 +28,22 @@ import dev.amautomix.automix.model.TonalityTonic
 import dev.amautomix.automix.model.TransitionInfo
 import dev.amautomix.automix.model.VocalActivityRegion
 import dev.amautomix.automix.planner.AutoMixPlanner
+import dev.amautomix.automix.planner.FallbackGainRamp
 import dev.amautomix.automix.planner.LoudnessProvider
 import dev.amautomix.automix.planner.PlannerInput
 import dev.amautomix.automix.planner.PlannedTransition
 import dev.amautomix.automix.planner.StrategyFamily
+import dev.amautomix.automix.planner.TimeSpan
 import dev.amautomix.automix.scheduler.ClockOrigin
 import dev.amautomix.automix.scheduler.RateSchedule
 import dev.amautomix.automix.render.DspParameter
+import dev.amautomix.automix.render.DualLaneMixPoint
 import dev.amautomix.automix.render.LaneProgram
 import dev.amautomix.automix.render.PureDataRenderer
 import dev.amautomix.automix.render.RenderRequest
 import dev.amautomix.automix.render.TimeRegion
 import kotlin.math.abs
+import kotlin.math.roundToLong
 
 /**
  * One side of a planned transition: the beat analysis plus the Apple metadata the
@@ -64,19 +68,49 @@ data class CupertinoTrack(
     val instrument: AutoMixInstrumentActivity? = null,
 )
 
+/** Which pass of the A1 chain produced a [CupertinoAutoMixDecision]. */
+enum class CupertinoAutoMixSource {
+    /** A beat-matched style won in AutoMixPlanner.plan. */
+    BeatMatched,
+
+    /**
+     * No beat-matched winner: the A1 fallback candidate stands in — the constant-power cross-fade
+     * over the last 2 s of the outgoing and the first 2 s of the incoming.
+     */
+    FallbackCrossfade,
+
+    /**
+     * No beat-matched winner and both BeatNet loudness curves describe a dead-air region: the
+     * gapless variant (outgoing fades out over the last 0.3 s of dead air, incoming stays at 1).
+     */
+    FallbackDeadAir,
+}
+
 /**
  * The decision the iOS-27.2.1 chain made, next to the [SmartAutoMixPlan] shape the
  * controller already consumes. [styleId]/[styleName] are carried for logging/UI.
+ *
+ * A beat-matched decision carries its family, relationship and matched bars; the A1 fallback
+ * candidate (see [CupertinoAutoMixSource.FallbackCrossfade] / [CupertinoAutoMixSource.FallbackDeadAir])
+ * has no beat-matched family, keeps a 1x relationship and carries the catalog id/name of the
+ * non-beat-matched style whose gain instructions its ramps match (1 "constant-power cross-fade",
+ * 0 "Gapless").
  */
 data class CupertinoAutoMixDecision(
     val plan: SmartAutoMixPlan,
     val styleId: Int,
     val styleName: String,
-    val family: StrategyFamily,
+    /** The beat-matched strategy family; null for the A1 fallback candidate. */
+    val family: StrategyFamily?,
     val relationship: Double,
     val matchedBars: Int,
     val score: Double,
-)
+    /** Which pass produced this decision; [CupertinoAutoMixSource.BeatMatched] by default. */
+    val source: CupertinoAutoMixSource = CupertinoAutoMixSource.BeatMatched,
+) {
+    /** True when the A1 fallback candidate (cross-fade or dead-air/gapless) produced this plan. */
+    val fallback: Boolean get() = source != CupertinoAutoMixSource.BeatMatched
+}
 
 /**
  * Bridges am-client's analysis to the cupertino-mix decision layer.
@@ -91,9 +125,11 @@ data class CupertinoAutoMixDecision(
  *  - phrases / sections: not in Apple's public analysis, so they are derived on a bar grid
  *    (8-bar phrases, 16-bar sections) and the section starts also mark Downbeat.sectionBoundary,
  *    which is what the lastSection candidate grids anchor on.
- *  - loudness: the BeatNet 50 fps loudnessDb curve drives the trailingLoudnessRatio provider.
- *  - genres: Apple catalog genre ids; without them no beat-matched family matches and the bridge
- *    declines, letting the legacy planner take over.
+ *  - loudness: the BeatNet 50 fps loudnessDb curve drives the trailingLoudnessRatio provider and
+ *    the A1 dead-air detection.
+ *  - genres: Apple catalog genre ids; without them no beat-matched family matches and [plan]
+ *    declines. [planWithFallback] then hands the pair to the A1 fallback candidate; the legacy
+ *    MeloX planner still takes over when even that cannot run (either track shorter than 2 s).
  */
 object CupertinoAutoMixBridge {
     private const val PHRASE_BARS = 8
@@ -110,6 +146,30 @@ object CupertinoAutoMixBridge {
 
     /** Strength rank for an InstrumentActivity significant-vocal interval: 3 = "high". */
     private const val MODEL_VOCAL_STRENGTH = 3
+
+    // A1 fallback: the native fallback candidate is not one of the 27.2.1 beat-matched styles. Its
+    // gain ramps (ease-in-0.5 1 -> 0 / ease-out-0.5 0 -> 1, tags 0 / 64) are exactly what catalog
+    // style 1 "constant-power cross-fade" renders over the same regions, and the dead-air ramps
+    // (outgoing placement [1.0, -0.3]..[1.0], incoming [0.0]..[0.0, +0.3]) are catalog style 0
+    // "Gapless". Those ids/names are carried for logs/UI; no beat-matched family applies.
+    private const val FALLBACK_STYLE_ID = 1
+    private const val FALLBACK_STYLE_NAME = "constant-power cross-fade"
+    private const val DEAD_AIR_STYLE_ID = 0
+    private const val DEAD_AIR_STYLE_NAME = "Gapless"
+
+    // 25A354 lower-policy base scores (TahoeLowerPolicyScore): dead air outranks the plain fallback
+    // (25G83 outer order Beat -> Smart -> DeadAir -> Fallback); the endpoint term of that score is
+    // not applicable to a single candidate.
+    private const val FALLBACK_POLICY_SCORE = 1.0
+    private const val DEAD_AIR_POLICY_SCORE = 2.0
+
+    // The controller's transition envelope never runs shorter than this (beginTransition coerces
+    // durationMs to 1 s), so a dead-air region below it cannot be scheduled at its native length;
+    // those pairs take the 2 s fallback cross-fade instead.
+    private const val MIN_DEAD_AIR_SECONDS = 1.0
+
+    /** Native render sampling period (LaneExpander.DEFAULT_SAMPLE_PERIOD_SECONDS). */
+    private const val GAIN_SAMPLE_SECONDS = 0.02
 
     fun plan(
         outgoing: CupertinoTrack,
@@ -145,6 +205,174 @@ object CupertinoAutoMixBridge {
         )
         return toDecision(decision, catalog.byId(decision.styleId), rates)
     }
+
+    /**
+     * The A1 ordering at the bridge: a beat-matched winner when [plan] finds one, otherwise the
+     * native fallback candidate from [AutoMixPlanner.fallbackPlan] (the same "beat-matched first,
+     * fallback when it declines" order AutoMixPlanner.planWithFallback models).
+     *
+     * Returns null only when neither pass can plan the pair: no beat-matched winner and the
+     * fallback declined too, which happens when either track is shorter than the 2 s fallback
+     * window. The caller then keeps its legacy MeloX planner as a last resort.
+     */
+    fun planWithFallback(
+        outgoing: CupertinoTrack,
+        incoming: CupertinoTrack,
+        catalog: StyleCatalog,
+    ): CupertinoAutoMixDecision? =
+        plan(outgoing, incoming, catalog) ?: fallbackDecision(outgoing, incoming, catalog)
+
+    /**
+     * A1 fallback candidate for a pair the beat-matched chain declined. Everything geometric comes
+     * from the pure FallbackStyle functions through [AutoMixPlanner.fallbackPlan]:
+     *
+     *  - DeadAir/gapless (catalog style 0): when BOTH BeatNet 50 fps loudness curves are present
+     *    (the native DeadAir prerequisite is leadLoudness && followLoudness) and the dead-air
+     *    regions from FallbackStyle.deadAirRegions are at least [MIN_DEAD_AIR_SECONDS] long, the
+     *    transition runs over those regions: outgoing fades 1 -> 0 (tag 0) over the last 0.3 s of
+     *    dead air, incoming holds 1 (tag 64) for its first 0.3 s. The 25G83 outer order is
+     *    Beat -> Smart -> DeadAir -> Fallback, so dead air wins when it is usable.
+     *  - Fallback cross-fade (catalog style 1): otherwise the last 2 s of the outgoing cross-fade
+     *    with the first 2 s of the incoming (1 -> 0 tag 0 / 0 -> 1 tag 64 over the whole window).
+     *
+     * Mapping onto [SmartAutoMixPlan]: the regions become outgoingStartMs/incomingStartMs, the
+     * outgoing region length becomes durationMs, and the FallbackStyle gain ramps become
+     * [AutoMixStyleGains] sampled at the native 0.02 s render period on both lanes (so the
+     * controller's deck.volume envelope uses the native ramps instead of the generic fadeCurve).
+     * No tempo ride (rates stay 1x, no rate lanes) and no filters/effects: styles 0/1 carry only
+     * RECEIVE_MIXER out_gain instructions.
+     */
+    private fun fallbackDecision(
+        outgoing: CupertinoTrack,
+        incoming: CupertinoTrack,
+        catalog: StyleCatalog,
+    ): CupertinoAutoMixDecision? {
+        val outgoingSeconds = outgoing.durationMs / 1000.0
+        val incomingSeconds = incoming.durationMs / 1000.0
+        // FallbackStyle.fallbackRegions requires both tracks >= 2 s; checking first also keeps us
+        // from building loudness curves for a pair that cannot transition.
+        if (!(outgoingSeconds >= 2.0 && incomingSeconds >= 2.0)) return null
+        val outgoingLoudness = loudnessSamples(outgoing)
+        val incomingLoudness = loudnessSamples(incoming)
+        // Dead air is a pair property: feed the curves to fallbackPlan only when both sides have
+        // one, so its deadAir/gaplessGains fields stay null for one-sided loudness.
+        val pairLoudness = !outgoingLoudness.isNullOrEmpty() && !incomingLoudness.isNullOrEmpty()
+        val planner = AutoMixPlanner(catalog = catalog)
+        val input = PlannerInput(
+            outgoing = TransitionInfo(expectedStereoDuration = outgoingSeconds),
+            incoming = TransitionInfo(expectedStereoDuration = incomingSeconds),
+        )
+        val fallback = planner.fallbackPlan(
+            input = input,
+            leadSeconds = outgoingSeconds,
+            followSeconds = incomingSeconds,
+            outgoingLoudness = if (pairLoudness) outgoingLoudness.orEmpty() else emptyList(),
+            incomingLoudness = if (pairLoudness) incomingLoudness.orEmpty() else emptyList(),
+        ) ?: return null
+        val deadAir = fallback.deadAir
+        val gapless = fallback.gaplessGains
+        val deadAirChoice = if (
+            deadAir != null && gapless != null && gapless.size == 2 &&
+            deadAir.outgoing.end - deadAir.outgoing.start >= MIN_DEAD_AIR_SECONDS &&
+            deadAir.incoming.end - deadAir.incoming.start >= MIN_DEAD_AIR_SECONDS
+        ) {
+            deadAir to gapless
+        } else {
+            null
+        }
+        val outgoingRegion: TimeSpan
+        val incomingRegion: TimeSpan
+        val ramps: List<FallbackGainRamp>
+        val styleId: Int
+        val styleName: String
+        val source: CupertinoAutoMixSource
+        val score: Double
+        if (deadAirChoice != null) {
+            val regions = deadAirChoice.first
+            outgoingRegion = regions.outgoing
+            incomingRegion = regions.incoming
+            ramps = deadAirChoice.second
+            styleId = DEAD_AIR_STYLE_ID
+            styleName = catalog.byId(DEAD_AIR_STYLE_ID)?.name ?: DEAD_AIR_STYLE_NAME
+            source = CupertinoAutoMixSource.FallbackDeadAir
+            score = DEAD_AIR_POLICY_SCORE
+        } else {
+            outgoingRegion = fallback.regions.outgoing
+            incomingRegion = fallback.regions.incoming
+            ramps = fallback.crossfadeGains
+            styleId = FALLBACK_STYLE_ID
+            styleName = catalog.byId(FALLBACK_STYLE_ID)?.name ?: FALLBACK_STYLE_NAME
+            source = CupertinoAutoMixSource.FallbackCrossfade
+            score = FALLBACK_POLICY_SCORE
+        }
+        val outgoingSpan = outgoingRegion.end - outgoingRegion.start
+        val incomingSpan = incomingRegion.end - incomingRegion.start
+        if (ramps.size != 2 || !(outgoingSpan > 0.0) || !(incomingSpan > 0.0)) return null
+        return CupertinoAutoMixDecision(
+            plan = SmartAutoMixPlan(
+                // Round rather than truncate: the 50 fps song grid (0.02 s steps) is not exact
+                // in binary floating point, and 4.02 * 1000 truncates to 4019 ms.
+                outgoingStartMs = (outgoingRegion.start * 1_000).roundToLong(),
+                incomingStartMs = (incomingRegion.start * 1_000).roundToLong(),
+                durationMs = (outgoingSpan * 1_000).roundToLong(),
+                outgoingEndRate = 1f,
+                incomingStartRate = 1f,
+                confidence = score,
+                styleId = styleId,
+                styleName = styleName,
+                styleGains = fallbackGains(outgoingRegion, incomingRegion, ramps[0], ramps[1]),
+                styleFilters = null,
+                rateRampStart = 0f,
+                rateRampEnd = 1f,
+                styleEffects = null,
+                outgoingRateLane = null,
+                incomingRateLane = null,
+            ),
+            styleId = styleId,
+            styleName = styleName,
+            family = null,
+            relationship = 1.0,
+            matchedBars = 0,
+            score = score,
+            source = source,
+        )
+    }
+
+    /**
+     * The fallback/dead-air gain ramps as transition-relative [AutoMixStyleGains]: the outgoing
+     * ramp is evaluated at outgoingRegion.start + elapsed, the incoming ramp at
+     * incomingRegion.start + elapsed (both regions have the same length). Sampling at the native
+     * 0.02 s render period keeps the sqrt curve tags (0 / 64) rather than a two-point linear
+     * approximation; the final point always lands on the transition end.
+     */
+    private fun fallbackGains(
+        outgoingRegion: TimeSpan,
+        incomingRegion: TimeSpan,
+        outgoingRamp: FallbackGainRamp,
+        incomingRamp: FallbackGainRamp,
+    ): AutoMixStyleGains {
+        val durationSeconds = outgoingRegion.end - outgoingRegion.start
+        val points = ArrayList<DualLaneMixPoint>()
+        var elapsed = 0.0
+        while (elapsed < durationSeconds - 1e-9) {
+            points.add(fallbackGainPoint(elapsed, outgoingRegion, incomingRegion, outgoingRamp, incomingRamp))
+            elapsed += GAIN_SAMPLE_SECONDS
+        }
+        points.add(fallbackGainPoint(durationSeconds, outgoingRegion, incomingRegion, outgoingRamp, incomingRamp))
+        return AutoMixStyleGains(points = points, usesOutgoing = true, usesIncoming = true)
+    }
+
+    private fun fallbackGainPoint(
+        elapsed: Double,
+        outgoingRegion: TimeSpan,
+        incomingRegion: TimeSpan,
+        outgoingRamp: FallbackGainRamp,
+        incomingRamp: FallbackGainRamp,
+    ): DualLaneMixPoint = DualLaneMixPoint(
+        timeSec = elapsed,
+        outgoingGain = outgoingRamp.value(outgoingRegion.start + elapsed).coerceIn(0.0, 1.0),
+        incomingGain = incomingRamp.value(incomingRegion.start + elapsed).coerceIn(0.0, 1.0),
+    )
 
     /**
      * Tempo-ride rates, ported from am_apple_beat_matched_rates (tempo_relationship.c:309 and
@@ -404,20 +632,26 @@ object CupertinoAutoMixBridge {
         }
 
     /**
+     * The BeatNet 50 fps loudnessDb window on the song timeline: sample time is
+     * windowStartMs / 1000 + frame / 50 (the outgoing window covers the last 32 s, the incoming
+     * window the first 32 s). This is also the A1 dead-air input (FallbackStyle.deadAirRegions).
+     */
+    private fun loudnessSamples(track: CupertinoTrack): List<LoudnessSample>? {
+        val signals = track.analysis.signals ?: return null
+        val windowSeconds = track.windowStartMs / 1000.0
+        return signals.loudnessDb.mapIndexed { index, value ->
+            LoudnessSample(value.toDouble(), windowSeconds + index / SIGNAL_FRAMES_PER_SECOND)
+        }.takeIf { it.isNotEmpty() }
+    }
+
+    /**
      * Loudness inputs from the two BeatNet 50 fps loudnessDb windows: the incoming curve feeds
      * trailingLoudnessRatio and the outgoing curve feeds the outgoing loudness gate
      * (TahoeSmartCrossFade.evaluateOutgoingLoudnessGate, 25G83 0x27ecc9568).
      */
     private fun loudnessProvider(outgoing: CupertinoTrack, incoming: CupertinoTrack): LoudnessProvider {
-        fun curves(track: CupertinoTrack): List<LoudnessSample>? {
-            val signals = track.analysis.signals ?: return null
-            val windowSeconds = track.windowStartMs / 1000.0
-            return signals.loudnessDb.mapIndexed { index, value ->
-                LoudnessSample(value.toDouble(), windowSeconds + index / SIGNAL_FRAMES_PER_SECOND)
-            }.takeIf { it.isNotEmpty() }
-        }
-        val incomingSamples = curves(incoming)
-        val outgoingSamples = curves(outgoing)
+        val incomingSamples = loudnessSamples(incoming)
+        val outgoingSamples = loudnessSamples(outgoing)
         if (incomingSamples == null && outgoingSamples == null) return LoudnessProvider.NONE
         return object : LoudnessProvider {
             override fun trailingLoudnessRatio(

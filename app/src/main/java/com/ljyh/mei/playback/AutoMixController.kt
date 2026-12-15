@@ -512,26 +512,33 @@ class AutoMixController internal constructor(
             ensureSmartPlan(duration)
         }
         val plan = smartPlan
-        val shouldBegin = when {
-            configuration.mode != AutoMixMode.Smart -> remaining in 1..configuration.durationMs
-            plan != null -> player.currentPosition >= plan.outgoingStartMs
-            // The analysis has not answered yet, so the fixed crossfade still stands in for it —
-            // unless the fallback says no transition at all, which must hold while waiting too.
-            !smartPlanResolved && configuration.fallbackBehavior != AutoMixFallbackBehavior.Normal ->
-                remaining in 1..configuration.durationMs
-            configuration.fallbackBehavior == AutoMixFallbackBehavior.Normal -> false
-            configuration.fallbackBehavior == AutoMixFallbackBehavior.ShortCrossfade ->
-                remaining in 1..SHORT_FALLBACK_DURATION_MS
-            else -> remaining in 1..configuration.durationMs
-        }
+        // A plan owns its outgoing start: the beat-matched winner, and also the A1 fallback
+        // candidate (constant-power cross-fade or dead-air/gapless) when the beat-matched
+        // families declined. The fixed-duration fallbacks stand in only while the analysis has
+        // not answered, and the Normal fallback still refuses to transition without a plan.
+        val shouldBegin = autoMixShouldBeginTransition(
+            smartMode = configuration.mode == AutoMixMode.Smart,
+            plan = plan,
+            planResolved = smartPlanResolved,
+            fallbackBehavior = configuration.fallbackBehavior,
+            currentPositionMs = player.currentPosition,
+            remainingMs = remaining,
+            durationMs = configuration.durationMs,
+            shortFallbackDurationMs = SHORT_FALLBACK_DURATION_MS,
+        )
         if (shouldBegin && standbyReadyForTransition(plan)) {
             beginTransition(plan)
         }
     }
 
     /**
-     * Runs the cupertino-mix decision chain for one pair, when the engine is enabled and Apple
-     * data is available; null means the caller falls back to the MeloX planner.
+     * Runs the cupertino-mix decision chain for one pair when the enabled engine is Cupertino:
+     * the beat-matched planner first, then the A1 fallback candidate (constant-power cross-fade,
+     * or the dead-air/gapless variant when both BeatNet loudness curves show dead air). Null means
+     * neither pass could plan the pair, so the caller keeps the MeloX planner as its last resort.
+     *
+     * Apple's analysis is optional here: without it no beat-matched family can match, but the A1
+     * fallback only needs the track durations and the BeatNet loudness curves.
      */
     private suspend fun cupertinoPlan(
         outgoing: MediaItem,
@@ -543,17 +550,19 @@ class AutoMixController internal constructor(
         if (configuration.engine != AutoMixEngine.Cupertino) return null
         if (incomingDurationMs <= 1_000L) return null
         val catalog = styleCatalog ?: return null
-        val source = appleAudioAnalysis ?: return null
         val outgoingRef = TrackRefCodec.decode(outgoing.mediaId)
         val incomingRef = TrackRefCodec.decode(incoming.mediaId)
-        val outgoingApple = source.analysis(outgoingRef)
-        val incomingApple = source.analysis(incomingRef)
-        val outgoingGenres = source.genreIds(outgoingRef)
-        val incomingGenres = source.genreIds(incomingRef)
+        val outgoingApple = appleAudioAnalysis?.analysis(outgoingRef)
+        val incomingApple = appleAudioAnalysis?.analysis(incomingRef)
+        val outgoingGenres = appleAudioAnalysis?.genreIds(outgoingRef).orEmpty()
+        val incomingGenres = appleAudioAnalysis?.genreIds(incomingRef).orEmpty()
         val outgoingWindowStartMs = (outgoingDurationMs - BeatNetAutoMixAnalyzer.WINDOW_DURATION_MS).coerceAtLeast(0L)
-        val outgoingStructure = structureOf(outgoing, outgoingDurationMs)
-        val incomingStructure = structureOf(incoming, incomingDurationMs)
-        val decision = CupertinoAutoMixBridge.plan(
+        // The structure/instrument scan only feeds the beat-matched planner; without genres on
+        // both sides that planner declines before reading it, so the fallback path skips it.
+        val beatMatchPossible = outgoingGenres.isNotEmpty() && incomingGenres.isNotEmpty()
+        val outgoingStructure = if (beatMatchPossible) structureOf(outgoing, outgoingDurationMs) else null
+        val incomingStructure = if (beatMatchPossible) structureOf(incoming, incomingDurationMs) else null
+        val decision = CupertinoAutoMixBridge.planWithFallback(
             outgoing = CupertinoTrack(
                 analysis = pair.outgoing,
                 apple = outgoingApple,
@@ -573,12 +582,20 @@ class AutoMixController internal constructor(
             catalog = catalog,
         )
         if (decision != null) {
-            Timber.tag(TAG).d(
-                "cupertino plan: style=" + decision.styleId + " (" + decision.styleName + ") family=" +
-                    decision.family + " score=" + decision.score + " relationship=" + decision.relationship +
-                    " bars=" + decision.matchedBars + " outgoingStartMs=" + decision.plan.outgoingStartMs +
-                    " incomingStartMs=" + decision.plan.incomingStartMs + " durationMs=" + decision.plan.durationMs,
-            )
+            if (decision.fallback) {
+                Timber.tag(TAG).d(
+                    "cupertino fallback plan: source=" + decision.source + " style=" + decision.styleId +
+                        " (" + decision.styleName + ") outgoingStartMs=" + decision.plan.outgoingStartMs +
+                        " incomingStartMs=" + decision.plan.incomingStartMs + " durationMs=" + decision.plan.durationMs,
+                )
+            } else {
+                Timber.tag(TAG).d(
+                    "cupertino plan: style=" + decision.styleId + " (" + decision.styleName + ") family=" +
+                        decision.family + " score=" + decision.score + " relationship=" + decision.relationship +
+                        " bars=" + decision.matchedBars + " outgoingStartMs=" + decision.plan.outgoingStartMs +
+                        " incomingStartMs=" + decision.plan.incomingStartMs + " durationMs=" + decision.plan.durationMs,
+                )
+            }
         }
         return decision
     }
@@ -626,8 +643,9 @@ class AutoMixController internal constructor(
                     incomingSource = sourceResolver(incoming),
                 )
                 val incomingDurationMs = player.getMediaItemAtOrNull(incomingIndex)?.metadata?.duration ?: 0L
-                // The iOS-27.2.1 chain plans first; the MeloX planner is both the legacy engine and
-                // the fallback whenever the newer chain declines the pair.
+                // The iOS-27.2.1 chain plans first: a beat-matched winner, or the A1 fallback
+                // candidate when the beat-matched families decline. The MeloX planner is both the
+                // legacy engine and the last resort when the newer chain has no plan for the pair.
                 val cupertino = cupertinoPlan(outgoing, incoming, pair, outgoingDurationMs, incomingDurationMs)
                 val plan = cupertino?.plan ?: AutoMixTransitionPlanner.plan(
                     options = AutoMixTransitionOptions(
@@ -1154,6 +1172,33 @@ internal fun isAutoMixStandbyReady(
 ): Boolean = !hasPlayerError && playbackState == Player.STATE_READY &&
     currentMediaId == preparedMediaId && currentMediaItemIndex == preparedTargetIndex &&
     abs(currentPositionMs - preparedPositionMs) <= 1_000L
+
+/**
+ * Whether the monitor should start the transition now. A plan owns its outgoing start: the
+ * beat-matched winner, and also the A1 fallback candidate (constant-power cross-fade, or the
+ * dead-air/gapless variant) when the beat-matched families declined. The fixed-duration
+ * fallbacks apply only while no plan has been resolved; [AutoMixFallbackBehavior.Normal] keeps
+ * refusing any transition when the analysis settled without a plan.
+ */
+internal fun autoMixShouldBeginTransition(
+    smartMode: Boolean,
+    plan: SmartAutoMixPlan?,
+    planResolved: Boolean,
+    fallbackBehavior: AutoMixFallbackBehavior,
+    currentPositionMs: Long,
+    remainingMs: Long,
+    durationMs: Long,
+    shortFallbackDurationMs: Long,
+): Boolean = when {
+    !smartMode -> remainingMs in 1..durationMs
+    plan != null -> currentPositionMs >= plan.outgoingStartMs
+    // The analysis has not answered yet, so the fixed crossfade still stands in for it —
+    // unless the fallback says no transition at all, which must hold while waiting too.
+    !planResolved && fallbackBehavior != AutoMixFallbackBehavior.Normal -> remainingMs in 1..durationMs
+    fallbackBehavior == AutoMixFallbackBehavior.Normal -> false
+    fallbackBehavior == AutoMixFallbackBehavior.ShortCrossfade -> remainingMs in 1..shortFallbackDurationMs
+    else -> remainingMs in 1..durationMs
+}
 
 internal fun autoMixTransitionProgress(
     lastProgress: Float,

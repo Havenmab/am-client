@@ -71,10 +71,17 @@ data class SmartAutoMixPlan(
     val outgoingEndRate: Float,
     val incomingStartRate: Float,
     val confidence: Double,
-    /** The iOS 27.2.1 style that planned this pair; null when the MeloX planner produced it. */
+    /**
+     * The iOS 27.2.1 style that planned this pair; null when the MeloX planner produced it. The A1
+     * fallback candidate carries the non-beat-matched catalog style whose gain ramps it matches
+     * (1 constant-power cross-fade, 0 Gapless).
+     */
     val styleId: Int? = null,
     val styleName: String? = null,
-    /** The style's two-lane gain automation, when it has one (see autoMixStyleGainsAt). */
+    /**
+     * The two-lane gain automation (see autoMixStyleGainsAt): the chosen style's envelope, or the
+     * A1 fallback/dead-air ramps when the beat-matched families declined.
+     */
     val styleGains: AutoMixStyleGains? = null,
     /** The style's LOW_PASS / HI_PASS automation, when it has one (see autoMixFilterAt). */
     val styleFilters: AutoMixStyleFilters? = null,
