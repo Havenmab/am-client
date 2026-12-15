@@ -22,6 +22,8 @@ import kotlin.math.roundToInt
  * Defaults are the DSPGraph ones: dry 1, wet 0 (the wet path is muted until a style opens it).
  */
 data class AutoMixEffectSettings(
+    /** INPUT_GAIN player_gain: the lane input gain (Gain1, before AURemixFX). */
+    val inputGain: Float = 1f,
     val dryGain: Float = 1f,
     val wetGain: Float = 0f,
     val sendGain: Float = 1f,
@@ -57,10 +59,13 @@ data class AutoMixEffectSettings(
     /** AUX_REVERB in the wet branch (after the delay): dry/wet 0..1 and decay seconds. */
     val auxReverbDryWet: Float = 0f,
     val auxReverbSeconds: Float = 2f,
+    /** remixfx_lfo_phase_sync: on the rising edge the gater and flanger LFO phases restart. */
+    val lfoPhaseSync: Boolean = false,
 )
 
 /** Live effect settings of one deck: the transition loop writes, the audio thread reads. */
 class AutoMixEffectState {
+    @Volatile var inputGain: Float = 1f
     @Volatile var dryGain: Float = 1f
     @Volatile var wetGain: Float = 0f
     @Volatile var sendGain: Float = 1f
@@ -89,8 +94,10 @@ class AutoMixEffectState {
     @Volatile var beatsPerMinute: Float = 120f
     @Volatile var auxReverbDryWet: Float = 0f
     @Volatile var auxReverbSeconds: Float = 2f
+    @Volatile var lfoPhaseSync: Boolean = false
 
     fun apply(settings: AutoMixEffectSettings) {
+        inputGain = settings.inputGain
         dryGain = settings.dryGain
         wetGain = settings.wetGain
         sendGain = settings.sendGain
@@ -119,11 +126,13 @@ class AutoMixEffectState {
         beatsPerMinute = settings.beatsPerMinute
         auxReverbDryWet = settings.auxReverbDryWet
         auxReverbSeconds = settings.auxReverbSeconds
+        lfoPhaseSync = settings.lfoPhaseSync
     }
 
     fun reset() = apply(AutoMixEffectSettings())
 
     fun snapshot(): AutoMixEffectSettings = AutoMixEffectSettings(
+        inputGain = inputGain,
         dryGain = dryGain,
         wetGain = wetGain,
         sendGain = sendGain,
@@ -152,6 +161,7 @@ class AutoMixEffectState {
         beatsPerMinute = beatsPerMinute,
         auxReverbDryWet = auxReverbDryWet,
         auxReverbSeconds = auxReverbSeconds,
+        lfoPhaseSync = lfoPhaseSync,
     )
 }
 
@@ -192,6 +202,7 @@ internal class AutoMixEffectDsp {
     private var auxSample: AutoMixSmartReverbSample? = null
     private var reverbPrepared = false
     private var reverbSecondsApplied = Float.NaN
+    private var lfoSyncPositive = false
 
     private var frameValues = FloatArray(2)
     private var frameDelayedMix = FloatArray(2)
@@ -222,6 +233,7 @@ internal class AutoMixEffectDsp {
         auxSample = null
         reverbPrepared = false
         reverbSecondsApplied = Float.NaN
+        lfoSyncPositive = false
         apply(settings)
     }
 
@@ -331,6 +343,7 @@ internal class AutoMixEffectDsp {
         repeater.flush()
         if (reverbPrepared) reverb2?.reset()
         auxStage?.reset()
+        lfoSyncPositive = false
     }
 
     /**
@@ -345,6 +358,15 @@ internal class AutoMixEffectDsp {
             return
         }
         val active = settings
+        // remixfx_lfo_phase_sync (TahoeDsp27.processSubBlock): on the 0 -> 1 edge the gater and
+        // flanger LFO phases restart from zero so both lock to the song clock.
+        val syncPositive = active.lfoPhaseSync
+        if (syncPositive && !lfoSyncPositive) {
+            gater.resetPhase()
+            flanger.resetPhase()
+            flangerPhase = 0f
+        }
+        lfoSyncPositive = syncPositive
         // 1. channel-local AURemixFX modulation in the native order (TahoeDsp27.processSubBlock):
         //    Repeater -> Gater -> Flanger. The lane filters (AUFilter/AUHP1/AULP1) and the remix
         //    Filter A/B run in AutoMixFilterProcessor, which is ahead of this chain in the deck
@@ -352,7 +374,8 @@ internal class AutoMixEffectDsp {
         //    after the whole remix section (documented deviation - the processor order is fixed in
         //    MusicService).
         for (channel in 0 until channels) {
-            var value = inputs[channel]
+            // Gain1 (player_gain) is the first stage of the lane graph, before AURemixFX.
+            var value = inputs[channel] * active.inputGain
             value = repeater.process(value, channel)
             value = gater.process(value, channel, sampleRate, channel == channels - 1)
             if (flangerActive) value = flanger.process(value, channel, flangerPhase)

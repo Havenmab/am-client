@@ -71,6 +71,14 @@ internal class AutoMixFlangerDsp {
         writeIndex = 0
     }
 
+    /**
+     * remixfx_lfo_phase_sync edge: the flanger LFO phase is owned by the effect chain
+     * (AutoMixEffectDsp.flangerPhase), which resets it together with this call.
+     */
+    fun resetPhase() {
+        // nothing internal: the phase is passed into process() by the chain
+    }
+
     /** Processes one sample of [channel] at the shared LFO [phase] (radians, 0..2*pi). */
     fun process(input: Float, channel: Int, phase: Float): Float {
         if (!active || channelCount <= 0 || channel >= buffers.size) return input

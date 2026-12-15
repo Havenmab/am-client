@@ -56,6 +56,11 @@ internal class AutoMixGaterDsp {
         phase = 0.0
     }
 
+    /** remixfx_lfo_phase_sync edge: restart the beat LFO from zero. */
+    fun resetPhase() {
+        phase = 0.0
+    }
+
     fun process(input: Float, channel: Int, sampleRate: Int, lastChannel: Boolean): Float {
         if (!active) return input
         val waveform = sin(phase)

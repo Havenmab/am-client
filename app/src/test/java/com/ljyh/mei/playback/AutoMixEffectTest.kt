@@ -436,4 +436,77 @@ class AutoMixEffectTest {
         assertEquals(1f, end.auxReverbDryWet, 1e-4f)
         assertEquals(4f, end.auxReverbSeconds, 1e-3f)
     }
+
+    @Test
+    fun inputGainMutesTheInputButLeavesTheDelayTail() {
+        fun outputWith(gainAt: (Int) -> Float): FloatArray {
+            val dsp = AutoMixEffectDsp()
+            dsp.configure(sampleRate, 1)
+            val base = AutoMixEffectSettings(
+                dryGain = 0f, wetGain = 1f, sendGain = 1f, delayDryWet = 1f,
+                delaySeconds = 0.01f, delayFeedback = 0.5f, delayLowPassHz = 20_000f,
+            )
+            dsp.apply(base.copy(inputGain = gainAt(0)))
+            return FloatArray(1_500) { index ->
+                if (index > 0 && gainAt(index) != gainAt(index - 1)) {
+                    dsp.apply(base.copy(inputGain = gainAt(index)))
+                }
+                dsp.process(if (index == 0) 1f else 0f, 0)
+            }
+        }
+        // Style 16 drops player_gain to 0 after a quarter of the transition: the input is muted
+        // but the delay was already fed, so its echo still comes out (out_gain is the deck master).
+        val dropped = outputWith { if (it < 100) 1f else 0f }
+        assertTrue("echo after the input gain dropped: " + dropped[480], dropped[480] > 0.5f)
+        assertTrue("second echo: " + dropped[960], dropped[960] > 0.2f)
+        // muted from the start: nothing enters the delay at all
+        val muted = outputWith { 0f }
+        assertTrue("muted input: " + muted[480], kotlin.math.abs(muted[480]) < 1e-6f)
+    }
+
+    @Test
+    fun lfoPhaseSyncRestartsTheGaterAndFlangerPhase() {
+        val dsp = AutoMixEffectDsp()
+        dsp.configure(sampleRate, 1)
+        val settings = AutoMixEffectSettings(
+            gaterOn = true, gaterRateHz = 7f, gaterDepth = 1f, gaterPulseWidth = 0.5f,
+            beatsPerMinute = 120f, lfoPhaseSync = false,
+        )
+        dsp.apply(settings)
+        // run into the closed part of the gate (sin(phase) < -0.1 -> gain 0)
+        var closedAt = -1
+        for (index in 0 until 24_000) {
+            if (dsp.process(1f, 0) < 0.01f) { closedAt = index; break }
+        }
+        assertTrue("gater closed at " + closedAt, closedAt > 100)
+        // the sync flag rises: both LFO phases restart at 0 -> sin(0) = 0 -> open = 0.5 -> gain 0.5
+        dsp.apply(settings.copy(lfoPhaseSync = true))
+        assertEquals(0.5f, dsp.process(1f, 0), 0.02f)
+        // the reset happens on the edge only: the gate keeps advancing and closes again
+        var closedAfterSync = -1
+        for (index in 0 until 24_000) {
+            if (dsp.process(1f, 0) < 0.01f) { closedAfterSync = index; break }
+        }
+        assertTrue("gate closes again after the sync: " + closedAfterSync, closedAfterSync > 100)
+    }
+
+    @Test
+    fun inputGainAndLfoPhaseSyncAreSampledFromTheLane() {
+        val player = LaneTrack("INPUT_GAIN", "player_gain", listOf(AutomationPoint(0.0, 1.0), AutomationPoint(10.0, 0.0)))
+        val sync = LaneTrack("REMIX_FX", "remixfx_lfo_phase_sync", listOf(AutomationPoint(0.0, 0.0), AutomationPoint(10.0, 1.0)))
+        val effects = AutoMixStyleEffects(
+            durationSeconds = 10.0,
+            outgoing = AutoMixLaneEffect(playerGain = player, lfoPhaseSync = sync),
+            incoming = AutoMixLaneEffect(),
+        )
+        val start = autoMixEffectAt(0f, effects, effects.outgoing)!!
+        assertEquals(1f, start.inputGain, 1e-4f)
+        assertFalse(start.lfoPhaseSync)
+        val end = autoMixEffectAt(1f, effects, effects.outgoing)!!
+        assertEquals(0f, end.inputGain, 1e-4f)
+        assertTrue(end.lfoPhaseSync)
+        // default settings keep a unity input gain and no sync
+        assertEquals(1f, AutoMixEffectSettings().inputGain, 0f)
+        assertFalse(AutoMixEffectSettings().lfoPhaseSync)
+    }
 }

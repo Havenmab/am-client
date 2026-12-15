@@ -8,6 +8,9 @@ import com.ljyh.mei.playback.autoMixFilterAt
 import com.ljyh.mei.source.apple.web.AppleAudioAnalysis
 import com.ljyh.mei.source.apple.web.AppleVocalRegion
 import dev.amautomix.automix.catalog.StyleCatalog
+import dev.amautomix.automix.render.PureDataRenderer
+import dev.amautomix.automix.render.RenderRequest
+import dev.amautomix.automix.render.TimeRegion
 import dev.amautomix.automix.model.Tonality
 import dev.amautomix.automix.model.TonalityMode
 import dev.amautomix.automix.model.TonalityTonic
@@ -554,5 +557,30 @@ class CupertinoAutoMixBridgeTest {
         // the controller sampler resolves a rate for a content position inside the table
         val sampled = com.ljyh.mei.playback.autoMixTempoRate(outgoing, regionStart + 1.0, -1f)
         assertTrue(sampled > 0f)
+    }
+
+    @Test
+    fun inputGainAndLfoPhaseSyncTracksComeFromTheStyleProgram() {
+        fun program(styleId: Int) = PureDataRenderer().render(
+            RenderRequest(
+                style = catalog.byId(styleId)!!,
+                outgoingRegion = TimeRegion(40.0, 60.0),
+                incomingRegion = TimeRegion(0.0, 20.0),
+                outgoingBpm = 120.0,
+                incomingBpm = 120.0,
+                transitionSeconds = 20.0,
+            ),
+        )
+        // Style 16 (Pop - Delay out) carries INPUT_GAIN player_gain 1 -> 0: collected as the lane
+        // input gain (Gain1, before AURemixFX).
+        val pop = program(16)
+        val popEffect = CupertinoAutoMixBridge.laneEffect(pop.outgoing)
+        assertNotNull(popEffect.playerGain)
+        // Style 17 (Dance - Repeater) has remixfx_lfo_phase_sync 1 -> 1: collected for the LFO reset.
+        val dance = program(17)
+        assertNotNull(CupertinoAutoMixBridge.laneEffect(dance.outgoing).lfoPhaseSync)
+        // No current style carries hp_reso (HIGH_PASS only has hp_cutoff_freq), so the lane filter
+        // track stays null and the high-pass keeps Q = 1.
+        assertNull(CupertinoAutoMixBridge.laneFilter(dance.outgoing).highPassResonance)
     }
 }

@@ -14,6 +14,8 @@ data class AutoMixFilterSettings(
     val lowPassHz: Float = AutoMixFilterState.DEFAULT_LOW_PASS_HZ,
     val lowPassResonance: Float = 0f,
     val highPassHz: Float = AutoMixFilterState.DEFAULT_HIGH_PASS_HZ,
+    /** hp_reso: dB resonance of the main high-pass (Q = 10^(reso*0.05)); 0 is Q 1. */
+    val highPassResonance: Float = 0f,
     /** REMIX_FX filter A/B: cutoff in Hz; 0 means the filter is off. type 0 = low-pass, 1 = high-pass. */
     val remixFilterAHz: Float = 0f,
     val remixFilterAHighPass: Boolean = false,
@@ -32,6 +34,7 @@ class AutoMixFilterState {
     @Volatile var lowPassHz: Float = DEFAULT_LOW_PASS_HZ
     @Volatile var lowPassResonance: Float = 0f
     @Volatile var highPassHz: Float = DEFAULT_HIGH_PASS_HZ
+    @Volatile var highPassResonance: Float = 0f
     @Volatile var remixFilterAHz: Float = 0f
     @Volatile var remixFilterAHighPass: Boolean = false
     @Volatile var remixFilterAResonance: Float = 0f
@@ -43,6 +46,7 @@ class AutoMixFilterState {
         lowPassHz = settings.lowPassHz
         lowPassResonance = settings.lowPassResonance
         highPassHz = settings.highPassHz
+        highPassResonance = settings.highPassResonance
         remixFilterAHz = settings.remixFilterAHz
         remixFilterAHighPass = settings.remixFilterAHighPass
         remixFilterAResonance = settings.remixFilterAResonance
@@ -57,6 +61,7 @@ class AutoMixFilterState {
         lowPassHz = lowPassHz,
         lowPassResonance = lowPassResonance,
         highPassHz = highPassHz,
+        highPassResonance = highPassResonance,
         remixFilterAHz = remixFilterAHz,
         remixFilterAHighPass = remixFilterAHighPass,
         remixFilterAResonance = remixFilterAResonance,
@@ -317,7 +322,7 @@ class AutoMixFilterProcessor(
             AutoMixBiquadCoefficients.PASSTHROUGH
         }
         highPass = if (highPassActive) {
-            AutoMixBiquadCoefficients.highPass(settings.highPassHz.toDouble(), 0.0, sampleRate)
+            AutoMixBiquadCoefficients.highPass(settings.highPassHz.toDouble(), settings.highPassResonance.toDouble(), sampleRate)
         } else {
             AutoMixBiquadCoefficients.PASSTHROUGH
         }

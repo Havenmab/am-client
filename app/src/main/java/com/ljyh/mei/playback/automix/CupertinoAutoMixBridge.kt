@@ -539,7 +539,7 @@ object CupertinoAutoMixBridge {
      * The lane's dry/wet send chain, only when the style actually uses AUX_DELAY: styles whose
      * wet path is a reverb (no delay) stay on the plain dry signal until reverb is implemented.
      */
-    private fun laneEffect(lane: LaneProgram): AutoMixLaneEffect {
+    internal fun laneEffect(lane: LaneProgram): AutoMixLaneEffect {
         val delayDryWet = lane.track(DspParameter.FX_DELAY_DRY_WET)
         val delayTime = lane.track(DspParameter.FX_DELAY_DELAY_TIME)
         val delayFeedback = lane.track(DspParameter.FX_DELAY_FEEDBACK)
@@ -551,10 +551,12 @@ object CupertinoAutoMixBridge {
         val gaterOn = lane.track("remixfx_gater_on")
         val repeaterOn = lane.track("remixfx_repeater_on")
         val auxReverbDryWet = lane.track("fx_reverb_dry_wet")
+        val playerGain = lane.track("player_gain")
+        val lfoPhaseSync = lane.track("remixfx_lfo_phase_sync")
         if (delayDryWet == null && delayTime == null && delayFeedback == null &&
             reverbOn == null && reverbSend == null && reverbWet == null &&
             flangerOn == null && flangerMix == null && gaterOn == null && repeaterOn == null &&
-            auxReverbDryWet == null
+            auxReverbDryWet == null && playerGain == null && lfoPhaseSync == null
         ) {
             return AutoMixLaneEffect()
         }
@@ -586,6 +588,8 @@ object CupertinoAutoMixBridge {
             beatsPerMinute = lane.track("remixfx_beats_per_minute"),
             auxReverbDryWet = auxReverbDryWet,
             auxReverbSeconds = lane.track("fx_reverb_low_frequency_decay_time"),
+            playerGain = playerGain,
+            lfoPhaseSync = lfoPhaseSync,
         )
     }
 
@@ -650,10 +654,11 @@ object CupertinoAutoMixBridge {
         return start to end
     }
 
-    private fun laneFilter(lane: LaneProgram): AutoMixLaneFilter = AutoMixLaneFilter(
+    internal fun laneFilter(lane: LaneProgram): AutoMixLaneFilter = AutoMixLaneFilter(
         lowPassHz = lane.track(DspParameter.LP_CUTOFF_FREQ),
         lowPassResonance = lane.track(DspParameter.LP_RESO),
         highPassHz = lane.track(DspParameter.HP_CUTOFF_FREQ),
+        highPassResonance = lane.track("hp_reso"),
         remixFilterAOn = lane.track("remixfx_filter_a_on"),
         remixFilterAType = lane.track("remixfx_filter_a_type"),
         remixFilterACutoff = lane.track("remixfx_filter_a_cutoff"),

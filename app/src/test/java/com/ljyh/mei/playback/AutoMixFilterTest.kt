@@ -163,4 +163,26 @@ class AutoMixFilterTest {
         }
         return peak
     }
+
+    @Test
+    fun highPassResonanceIsSampledAndUsedByTheBiquad() {
+        val hpReso = LaneTrack("HIGH_PASS", "hp_reso", listOf(AutomationPoint(0.0, 0.0), AutomationPoint(10.0, 12.0)))
+        val hpHz = LaneTrack("HIGH_PASS", "hp_cutoff_freq", listOf(AutomationPoint(0.0, 2_000.0), AutomationPoint(10.0, 2_000.0)))
+        val filters = AutoMixStyleFilters(
+            durationSeconds = 10.0,
+            outgoing = AutoMixLaneFilter(highPassHz = hpHz, highPassResonance = hpReso),
+            incoming = AutoMixLaneFilter(),
+        )
+        assertEquals(0f, autoMixFilterAt(0f, filters, filters.outgoing)!!.highPassResonance, 1e-4f)
+        assertEquals(12f, autoMixFilterAt(1f, filters, filters.outgoing)!!.highPassResonance, 1e-3f)
+        assertEquals(0f, AutoMixFilterSettings().highPassResonance, 0f)
+        // the resonance changes the high-pass Q: Q = 10^(12 * 0.05) = 3.98 at 12 dB
+        val flat = AutoMixBiquadCoefficients.highPass(2_000.0, 0.0, 48_000)
+        val peaked = AutoMixBiquadCoefficients.highPass(2_000.0, 12.0, 48_000)
+        assertTrue(abs(flat.b1 - peaked.b1) > 1e-4f)
+        // the filter state carries the resonance through apply/snapshot
+        val state = AutoMixFilterState()
+        state.apply(AutoMixFilterSettings(highPassHz = 250f, highPassResonance = 6f))
+        assertEquals(6f, state.snapshot().highPassResonance, 1e-4f)
+    }
 }

@@ -140,6 +140,8 @@ data class AutoMixLaneFilter(
     val lowPassHz: LaneTrack? = null,
     val lowPassResonance: LaneTrack? = null,
     val highPassHz: LaneTrack? = null,
+    /** hp_reso: the dB resonance of the main high-pass (TahoeDsp27.resonanceQ). */
+    val highPassResonance: LaneTrack? = null,
     /** REMIX_FX filter A/B: on (0..1), type (0 = low-pass, 1 = high-pass), cutoff (Hz), resonance (0..1). */
     val remixFilterAOn: LaneTrack? = null,
     val remixFilterAType: LaneTrack? = null,
@@ -152,6 +154,7 @@ data class AutoMixLaneFilter(
 ) {
     val isEmpty: Boolean
         get() = lowPassHz == null && lowPassResonance == null && highPassHz == null &&
+            highPassResonance == null &&
             remixFilterAOn == null && remixFilterAType == null && remixFilterACutoff == null &&
             remixFilterAResonance == null && remixFilterBOn == null && remixFilterBType == null &&
             remixFilterBCutoff == null && remixFilterBResonance == null
@@ -184,6 +187,7 @@ internal fun autoMixFilterAt(
         lowPassHz = value(lane.lowPassHz, AutoMixFilterState.DEFAULT_LOW_PASS_HZ),
         lowPassResonance = value(lane.lowPassResonance, 0f),
         highPassHz = value(lane.highPassHz, AutoMixFilterState.DEFAULT_HIGH_PASS_HZ),
+        highPassResonance = value(lane.highPassResonance, 0f),
         remixFilterAHz = remixCutoff(lane.remixFilterAOn, lane.remixFilterACutoff),
         remixFilterAHighPass = value(lane.remixFilterAType, 0f) >= 0.5f,
         remixFilterAResonance = value(lane.remixFilterAResonance, 0f),
@@ -227,6 +231,10 @@ data class AutoMixLaneEffect(
     val repeaterRate: LaneTrack? = null,
     val repeaterMix: LaneTrack? = null,
     val beatsPerMinute: LaneTrack? = null,
+    /** INPUT_GAIN player_gain: the lane input gain (Gain1, before AURemixFX). */
+    val playerGain: LaneTrack? = null,
+    /** remixfx_lfo_phase_sync: while > 0.5 the gater and flanger LFOs restart on the rising edge. */
+    val lfoPhaseSync: LaneTrack? = null,
     /** AUX_REVERB in the wet branch: dry/wet (0..100 in the style) and decay seconds. */
     val auxReverbDryWet: LaneTrack? = null,
     val auxReverbSeconds: LaneTrack? = null,
@@ -238,7 +246,7 @@ data class AutoMixLaneEffect(
             reverbTime == null && flangerOn == null && flangerRate == null && flangerDepth == null &&
             flangerFeedback == null && flangerCenter == null && flangerMix == null &&
             gaterOn == null && gaterRate == null && gaterDepth == null && repeaterOn == null &&
-            repeaterRate == null && repeaterMix == null && beatsPerMinute == null &&
+            repeaterRate == null && repeaterMix == null && beatsPerMinute == null && playerGain == null && lfoPhaseSync == null &&
             auxReverbDryWet == null && auxReverbSeconds == null
 
     /** The dry/wet percentages in the style JSON (0..100) are scaled to 0..1 here. */
@@ -294,6 +302,8 @@ internal fun autoMixEffectAt(
         beatsPerMinute = value(lane.beatsPerMinute, 120f),
         auxReverbDryWet = (value(lane.auxReverbDryWet, 0f) / 100f).coerceIn(0f, 1f),
         auxReverbSeconds = value(lane.auxReverbSeconds, 2f).coerceIn(0.1f, 12f),
+        inputGain = value(lane.playerGain, 1f).coerceIn(0f, 2f),
+        lfoPhaseSync = value(lane.lfoPhaseSync, 0f) >= 0.5f,
     )
 }
 
