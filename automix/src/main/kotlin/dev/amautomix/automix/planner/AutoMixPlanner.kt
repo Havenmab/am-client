@@ -77,7 +77,7 @@ class AutoMixPlanner(
                 val styleName = styleDef?.name ?: ("style-" + styleId)
                 val recipeBars = RecipeBars.forStyle(styleId, catalog)
                 val outgoingCandidates = generateCandidates(input.outgoing, family, recipeBars)
-                val incomingCandidates = generateCandidates(input.incoming, family, recipeBars)
+                val incomingCandidates = generateCandidates(input.incoming, family, recipeBars, incoming = true)
                 if (outgoingCandidates.isEmpty() || incomingCandidates.isEmpty()) continue
 
                 var best: PlannedTransition? = null
@@ -159,14 +159,45 @@ class AutoMixPlanner(
     fun generateCandidates(
         info: TransitionInfo,
         family: StrategyFamily,
-        recipeBars: Int
+        recipeBars: Int,
+        incoming: Boolean = false
     ): List<Candidate> {
         val downbeats = info.downbeatList
         if (downbeats.size < 2) return emptyList()
-        val anchor = anchorIndex(downbeats, info, family)
         val span = recipeBars.coerceIn(1, config.maximumCandidateBars)
+        if (incoming && !family.usesLastSection) {
+            // The native incoming grid only ends on section boundaries (TahoeDuration.candidates
+            // with outgoing=false enumerates the section boundaries); the last-section families
+            // have their own generator that this model does not cover yet. Fall back to every
+            // downbeat when the structure carries no section boundary at all.
+            val boundaries = sectionBoundaryCandidates(info, downbeats, span)
+            if (boundaries.isNotEmpty()) return boundaries
+        }
+        val anchor = anchorIndex(downbeats, info, family)
         val result = ArrayList<Candidate>()
         for (end in (anchor + 1) until downbeats.size) {
+            val start = (end - span).coerceAtLeast(0)
+            if (start >= end) continue
+            val startSec = downbeats[start].time
+            val endSec = downbeats[end].time
+            if (!(endSec > startSec)) continue
+            result.add(Candidate(start, end, startSec, endSec))
+        }
+        return result
+    }
+
+    /** Incoming windows ending on a section boundary, at most [span] bars long. */
+    private fun sectionBoundaryCandidates(
+        info: TransitionInfo,
+        downbeats: List<Downbeat>,
+        span: Int
+    ): List<Candidate> {
+        val duration = info.planningDurationSeconds
+        val limit = if (duration.isFinite() && duration > 0.0) duration + 1e-9 else Double.MAX_VALUE
+        val result = ArrayList<Candidate>()
+        for (end in 1 until downbeats.size) {
+            if (!downbeats[end].sectionBoundary) continue
+            if (downbeats[end].time > limit) continue
             val start = (end - span).coerceAtLeast(0)
             if (start >= end) continue
             val startSec = downbeats[start].time

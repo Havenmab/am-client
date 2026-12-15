@@ -47,6 +47,9 @@ data class AutoMixEffectSettings(
     val repeaterRate: Float = 2f,
     val repeaterMix: Float = 0f,
     val beatsPerMinute: Float = 120f,
+    /** AUX_REVERB in the wet branch (after the delay): dry/wet 0..1 and decay seconds. */
+    val auxReverbDryWet: Float = 0f,
+    val auxReverbSeconds: Float = 2f,
 )
 
 /** Live effect settings of one deck: the transition loop writes, the audio thread reads. */
@@ -76,6 +79,8 @@ class AutoMixEffectState {
     @Volatile var repeaterRate: Float = 2f
     @Volatile var repeaterMix: Float = 0f
     @Volatile var beatsPerMinute: Float = 120f
+    @Volatile var auxReverbDryWet: Float = 0f
+    @Volatile var auxReverbSeconds: Float = 2f
 
     fun apply(settings: AutoMixEffectSettings) {
         dryGain = settings.dryGain
@@ -103,6 +108,8 @@ class AutoMixEffectState {
         repeaterRate = settings.repeaterRate
         repeaterMix = settings.repeaterMix
         beatsPerMinute = settings.beatsPerMinute
+        auxReverbDryWet = settings.auxReverbDryWet
+        auxReverbSeconds = settings.auxReverbSeconds
     }
 
     fun reset() = apply(AutoMixEffectSettings())
@@ -133,6 +140,8 @@ class AutoMixEffectState {
         repeaterRate = repeaterRate,
         repeaterMix = repeaterMix,
         beatsPerMinute = beatsPerMinute,
+        auxReverbDryWet = auxReverbDryWet,
+        auxReverbSeconds = auxReverbSeconds,
     )
 }
 
@@ -159,6 +168,8 @@ internal class AutoMixEffectDsp {
     private val flanger = AutoMixFlangerDsp()
     private val gater = AutoMixGaterDsp()
     private val repeater = AutoMixRepeaterDsp()
+    private var auxReverbActive = false
+    private val auxReverb = AutoMixReverbDsp()
 
     fun configure(sampleRate: Int, channelCount: Int) {
         this.sampleRate = sampleRate
@@ -172,6 +183,7 @@ internal class AutoMixEffectDsp {
         flangerPhase = 0f
         gater.flush()
         repeater.configure(sampleRate, channelCount)
+        auxReverb.configure(sampleRate, channelCount)
         apply(settings)
     }
 
@@ -202,6 +214,8 @@ internal class AutoMixEffectDsp {
             mix = newSettings.repeaterMix,
             on = newSettings.repeaterOn,
         )
+        auxReverbActive = newSettings.wetGain > BYPASS_EPSILON && newSettings.auxReverbDryWet > BYPASS_EPSILON
+        auxReverb.apply(newSettings.auxReverbSeconds)
     }
 
     fun flush() {
@@ -213,6 +227,7 @@ internal class AutoMixEffectDsp {
         flangerPhase = 0f
         gater.flush()
         repeater.flush()
+        auxReverb.flush()
     }
 
     fun process(input: Float, channel: Int): Float {
@@ -238,11 +253,16 @@ internal class AutoMixEffectDsp {
         buffer[base + writeCursor] = value * active.sendGain + filtered * active.delayFeedback
         val send = value * active.sendGain
         val delayedMix = send * (1f - active.delayDryWet) + filtered * active.delayDryWet
+        val wetSignal = if (auxReverbActive) {
+            delayedMix * (1f - active.auxReverbDryWet) + auxReverb.process(delayedMix, channel) * active.auxReverbDryWet
+        } else {
+            delayedMix
+        }
         if (channel == channelCount - 1) {
             writeCursor += 1
             if (writeCursor >= maxDelaySamples) writeCursor = 0
         }
-        return dry + delayedMix * active.wetGain
+        return dry + wetSignal * active.wetGain
     }
 
     companion object {

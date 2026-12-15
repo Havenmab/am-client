@@ -316,4 +316,44 @@ class AutoMixEffectTest {
         assertEquals(1f, end.repeaterMix, 1e-3f)
         assertEquals(120f, end.beatsPerMinute, 1e-3f)
     }
+
+    @Test
+    fun auxReverbTailsInTheWetBranch() {
+        val dsp = AutoMixEffectDsp()
+        dsp.configure(sampleRate, 1)
+        dsp.apply(
+            AutoMixEffectSettings(
+                dryGain = 0f,
+                wetGain = 1f,
+                sendGain = 1f,
+                delayDryWet = 0f,
+                auxReverbDryWet = 1f,
+                auxReverbSeconds = 2f,
+            )
+        )
+        val output = FloatArray(20_000) { index -> dsp.process(if (index == 0) 1f else 0f, 0) }
+
+        assertEquals(0f, output[0], 1e-4f)
+        var energy = 0.0
+        for (index in 1_200 until 6_000) energy += output[index] * output[index].toDouble()
+        assertTrue("aux reverb wet energy " + energy, energy > 1e-4)
+    }
+
+    @Test
+    fun auxReverbSamplerScalesTheDryWetPercentage() {
+        val dryWet = LaneTrack("AUX_REVERB", "fx_reverb_dry_wet", listOf(AutomationPoint(0.0, 0.0), AutomationPoint(10.0, 100.0)))
+        val seconds = LaneTrack("AUX_REVERB", "fx_reverb_low_frequency_decay_time", listOf(AutomationPoint(0.0, 1.5), AutomationPoint(10.0, 4.0)))
+        val effects = AutoMixStyleEffects(
+            durationSeconds = 10.0,
+            outgoing = AutoMixLaneEffect(auxReverbDryWet = dryWet, auxReverbSeconds = seconds),
+            incoming = AutoMixLaneEffect(),
+        )
+
+        val start = autoMixEffectAt(0f, effects, effects.outgoing)!!
+        assertEquals(0f, start.auxReverbDryWet, 1e-4f)
+        assertEquals(1.5f, start.auxReverbSeconds, 1e-3f)
+        val end = autoMixEffectAt(1f, effects, effects.outgoing)!!
+        assertEquals(1f, end.auxReverbDryWet, 1e-4f)
+        assertEquals(4f, end.auxReverbSeconds, 1e-3f)
+    }
 }

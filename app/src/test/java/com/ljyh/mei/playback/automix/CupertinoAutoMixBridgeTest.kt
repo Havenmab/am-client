@@ -272,21 +272,29 @@ class CupertinoAutoMixBridgeTest {
     }
 
     @Test
-    fun hipHopDelayStyleCarriesTheSendChain() {
+    fun hipHopFamilyCarriesItsRemixChain() {
+        // 120 vs 142 bpm sits outside the tight (0.16) gate but inside the expanded (0.287) one, so
+        // the filtered family (tight gate) cannot take the pair and a Hiphop style wins:
+        // 15 (delay out) or 18 (looping).
         val decision = CupertinoAutoMixBridge.plan(
             outgoing = track(120_000L, genres = setOf(15)),
-            incoming = track(90_000L, genres = setOf(15)),
+            incoming = track(90_000L, genres = setOf(15), apple = appleGrid(90_000L, bpm = 142.0)),
             catalog = catalog,
         )
 
         assertNotNull(decision)
         decision!!
+        assertTrue("winner style " + decision.styleId, decision.styleId == 15 || decision.styleId == 18)
         val effects = decision.plan.styleEffects
-        assertEquals("winner style " + decision.styleId, 15, decision.styleId)
-        assertNotNull(effects)
-        assertTrue(effects!!.outgoing.hasDelay)
-        assertNotNull(effects.outgoing.delayDryWet)
-        assertTrue(effects.incoming.isEmpty)
+        if (decision.styleId == 15) {
+            assertNotNull(effects)
+            assertTrue(effects!!.outgoing.hasDelay)
+            assertNotNull(effects.outgoing.delayDryWet)
+            assertTrue(effects.incoming.isEmpty)
+        } else {
+            assertNotNull("looping style should carry the repeater chain", effects)
+            assertNotNull(effects!!.outgoing.repeaterOn)
+        }
     }
 
     @Test

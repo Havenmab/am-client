@@ -192,6 +192,9 @@ data class AutoMixLaneEffect(
     val repeaterRate: LaneTrack? = null,
     val repeaterMix: LaneTrack? = null,
     val beatsPerMinute: LaneTrack? = null,
+    /** AUX_REVERB in the wet branch: dry/wet (0..100 in the style) and decay seconds. */
+    val auxReverbDryWet: LaneTrack? = null,
+    val auxReverbSeconds: LaneTrack? = null,
 ) {
     val isEmpty: Boolean
         get() = dryGain == null && wetGain == null && sendGain == null && delayDryWet == null &&
@@ -200,7 +203,8 @@ data class AutoMixLaneEffect(
             reverbTime == null && flangerOn == null && flangerRate == null && flangerDepth == null &&
             flangerFeedback == null && flangerCenter == null && flangerMix == null &&
             gaterOn == null && gaterRate == null && gaterDepth == null && repeaterOn == null &&
-            repeaterRate == null && repeaterMix == null && beatsPerMinute == null
+            repeaterRate == null && repeaterMix == null && beatsPerMinute == null &&
+            auxReverbDryWet == null && auxReverbSeconds == null
 
     /** The dry/wet percentages in the style JSON (0..100) are scaled to 0..1 here. */
     val hasDelay: Boolean get() = delayDryWet != null || delayTime != null || delayFeedback != null
@@ -253,6 +257,8 @@ internal fun autoMixEffectAt(
         repeaterRate = value(lane.repeaterRate, 2f).coerceIn(1f, 8f),
         repeaterMix = value(lane.repeaterMix, 0f).coerceIn(0f, 1f),
         beatsPerMinute = value(lane.beatsPerMinute, 120f),
+        auxReverbDryWet = (value(lane.auxReverbDryWet, 0f) / 100f).coerceIn(0f, 1f),
+        auxReverbSeconds = value(lane.auxReverbSeconds, 2f).coerceIn(0.1f, 12f),
     )
 }
 
