@@ -1,6 +1,8 @@
 package dev.amautomix.automix.planner
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class ScorerTest {
@@ -18,10 +20,11 @@ class ScorerTest {
 
     @Test
     fun styleNineFactorsIncludeMatchedBarsEligibilityCrossing() {
-        assertEquals(50.0, scorer.score(9, false, 1.0, 0.0, 1), tolerance)
+        // am_apple_style9_score: base 15.0 (And-Mix tempo_relationship.c)
+        assertEquals(15.0, scorer.score(9, false, 1.0, 0.0, 1), tolerance)
         // matched_bars <= 7 -> zero (0x2c0b70ef8)
         assertEquals(0.0, scorer.score(9, false, 1.0, 0.0, 1, matchedBars = 7), tolerance)
-        assertEquals(50.0, scorer.score(9, false, 1.0, 0.0, 1, matchedBars = 8), tolerance)
+        assertEquals(15.0, scorer.score(9, false, 1.0, 0.0, 1, matchedBars = 8), tolerance)
         // crossing zeroes the score
         assertEquals(0.0, scorer.score(9, false, 1.0, 0.0, 1, crossing = true), tolerance)
         // tonality gate (tag 0) zeroes the score
@@ -29,19 +32,23 @@ class ScorerTest {
     }
 
     @Test
-    fun styleEightAndTwelveUseBaseTwenty() {
-        assertEquals(20.0, scorer.score(8, false, 1.0, 0.0, 1), tolerance)
-        assertEquals(20.0, scorer.score(12, false, null, 0.0, 1), tolerance)
+    fun styleEightAndTwelveUseBaseTenWithBarAndMatchedFactors() {
+        // am_apple_style8_score: 10 * (bar_count / 8) -> 20 with 16 incoming bars
+        assertEquals(10.0, scorer.score(8, false, 1.0, 0.0, 1), tolerance)
+        assertEquals(20.0, scorer.score(8, false, 1.0, 0.0, 1, barCount = 16), tolerance)
+        // am_apple_style12_score: base 10.0 * matched_bars > 7
+        assertEquals(10.0, scorer.score(12, false, null, 0.0, 1), tolerance)
+        assertEquals(0.0, scorer.score(12, false, null, 0.0, 1, matchedBars = 7), tolerance)
     }
 
     @Test
     fun styleNineIsTonalityGatedByDefault() {
         // dig-scoring.md §8.2: style 9 carries the F2 tonality result as a 0/1 factor.
-        assertEquals(50.0, scorer.score(9, false, 1.0, 0.0, 1), tolerance)
+        assertEquals(15.0, scorer.score(9, false, 1.0, 0.0, 1), tolerance)
         assertEquals(0.0, scorer.score(9, false, 1.0, 0.0, 0), tolerance)
         // styles 8 / 12 have no tonality constraint
-        assertEquals(20.0, scorer.score(8, false, 1.0, 0.0, 0), tolerance)
-        assertEquals(20.0, scorer.score(12, false, null, 0.0, 0), tolerance)
+        assertEquals(10.0, scorer.score(8, false, 1.0, 0.0, 0), tolerance)
+        assertEquals(10.0, scorer.score(12, false, null, 0.0, 0), tolerance)
     }
 
     @Test
@@ -65,9 +72,10 @@ class ScorerTest {
 
     @Test
     fun baseTableFollowsIosBinary() {
-        assertEquals(20.0, scorer.baseOf(8), tolerance)
-        assertEquals(50.0, scorer.baseOf(9), tolerance)
-        assertEquals(20.0, scorer.baseOf(12), tolerance)
+        // And-Mix apple-schedule: styles 8/12 base 10.0, style 9 base 15.0 (the rest unchanged)
+        assertEquals(10.0, scorer.baseOf(8), tolerance)
+        assertEquals(15.0, scorer.baseOf(9), tolerance)
+        assertEquals(10.0, scorer.baseOf(12), tolerance)
         assertEquals(75.0, scorer.baseOf(17), tolerance)
         assertEquals(17.0, scorer.baseOf(19), tolerance)
         assertEquals(100.0, scorer.baseOf(15), tolerance)
@@ -86,5 +94,21 @@ class ScorerTest {
     fun negativeProductSkipsEndpointBonus() {
         // style 15 has base 100.0; loudness -1 -> product -100, no +0.001*overlap
         assertEquals(-100.0, scorer.score(15, false, -1.0, 5.0, 1), tolerance)
+    }
+
+    @Test
+    fun candidateBarsFollowsTheNativeScaleTable() {
+        val same = scorer.candidateBars(16, 16, 1)
+        assertTrue(same.matchingEightBars)
+        assertEquals(16, same.barCount)
+        assertEquals(1.0, same.scaledRatio, tolerance)
+        val half = scorer.candidateBars(16, 16, 0)   // relationship 0: incoming / 2
+        assertEquals(8, half.barCount)
+        assertEquals(0.5, half.scaledRatio, tolerance)
+        assertTrue(half.matchingEightBars)
+        val doubled = scorer.candidateBars(16, 16, 2) // relationship 2: incoming * 2
+        assertEquals(32, doubled.barCount)
+        assertEquals(2.0, doubled.scaledRatio, tolerance)
+        assertFalse(scorer.candidateBars(16, 8, 0).matchingEightBars) // 8 -> 4 bars
     }
 }

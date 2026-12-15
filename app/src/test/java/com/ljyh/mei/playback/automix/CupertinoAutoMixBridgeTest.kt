@@ -129,7 +129,7 @@ class CupertinoAutoMixBridgeTest {
     fun plannerPicksTheBeatMatchedDanceStyleForMatchingTempos() {
         val decision = CupertinoAutoMixBridge.plan(
             outgoing = track(120_000L),
-            incoming = track(90_000L),
+            incoming = track(95_000L),
             catalog = catalog,
         )
 
@@ -211,7 +211,7 @@ class CupertinoAutoMixBridgeTest {
     @Test
     fun danceStyleLeavesTheOutgoingTurnToTheCrossfadeCurve() {
         // Style 17 has no outgoing out_gain ramp: only the incoming envelope is taken from the style.
-        val decision = CupertinoAutoMixBridge.plan(track(120_000L), track(90_000L), catalog)!!
+        val decision = CupertinoAutoMixBridge.plan(track(120_000L), track(95_000L), catalog)!!
 
         val gains = decision.plan.styleGains
         assertNotNull(gains)
@@ -301,7 +301,7 @@ class CupertinoAutoMixBridgeTest {
     fun danceStyleCarriesRemixFilters() {
         // Style 17's REMIX_FX sweeps filter A (high-pass 20 -> 1000 Hz) and filter B (low-pass
         // 20000 -> 20 Hz) on the outgoing lane.
-        val decision = CupertinoAutoMixBridge.plan(track(120_000L), track(90_000L), catalog)!!
+        val decision = CupertinoAutoMixBridge.plan(track(120_000L), track(95_000L), catalog)!!
         assertEquals(17, decision.styleId)
         val filters = decision.plan.styleFilters!!
         assertNotNull(filters.outgoing.remixFilterACutoff)
@@ -319,7 +319,7 @@ class CupertinoAutoMixBridgeTest {
     @Test
     fun danceStyleCarriesReverbAndFlanger() {
         // Style 17's REMIX_FX also opens a reverb (from 0.72) and a flanger (mix 0 -> 0.45).
-        val decision = CupertinoAutoMixBridge.plan(track(120_000L), track(90_000L), catalog)!!
+        val decision = CupertinoAutoMixBridge.plan(track(120_000L), track(95_000L), catalog)!!
         assertEquals(17, decision.styleId)
         val effects = decision.plan.styleEffects
         assertNotNull(effects)

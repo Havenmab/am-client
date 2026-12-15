@@ -90,13 +90,20 @@ class AutoMixPlanner(
                         val gateMode = gateModeFor(family, styleId)
                         for (multiplier in config.rateMultipliers) {
                             if (!(multiplier > 0.0)) continue
-                            if (!tempoCompatibility.isCompatible(
-                                    outgoingBpm,
-                                    incomingBpm,
-                                    multiplier,
-                                    gateMode
+                            // Style 12 (0x2c0b71200..): the pre-transform tempo must be
+                            // incompatible and the transformed one compatible.
+                            val tempoOk = if (styleId == 12) {
+                                !tempoCompatibility.isCompatible(
+                                    outgoingBpm, incomingBpm, multiplier, TempoGateMode.TIGHT
+                                ) && tempoCompatibility.isCompatible(
+                                    outgoingBpm, incomingBpm, multiplier, TempoGateMode.EXPANDED
                                 )
-                            ) {
+                            } else {
+                                tempoCompatibility.isCompatible(
+                                    outgoingBpm, incomingBpm, multiplier, gateMode
+                                )
+                            }
+                            if (!tempoOk) {
                                 continue
                             }
                             val matchedBars = matchedBars(outgoing, incoming, multiplier)
@@ -117,12 +124,20 @@ class AutoMixPlanner(
                                 endSec = incoming.endSec,
                                 leadingVocals = input.leadingVocals
                             ) ?: input.trailingLoudnessRatio
+                            val relationshipIndex = when {
+                                multiplier < 1.0 -> 0
+                                multiplier > 1.0 -> 2
+                                else -> 1
+                            }
+                            val bars = scorer.candidateBars(outgoing.bars, incoming.bars, relationshipIndex)
                             val score = scorer.score(
                                 styleId = styleId,
                                 leadingVocals = input.leadingVocals,
                                 trailingLoudnessRatio = loudnessRatio,
                                 endpointDifference = outgoing.endSec - incoming.endSec,
-                                tonalityTag = input.tonalityTag
+                                tonalityTag = input.tonalityTag,
+                                matchedBars = matchedBars,
+                                barCount = bars.barCount
                             )
                             if (!score.isFinite() || score <= 0.0) continue
                             if (best == null || score > best.score) {
@@ -231,8 +246,7 @@ class AutoMixPlanner(
     }
 
     private fun gateModeFor(family: StrategyFamily, styleId: Int): TempoGateMode =
-        if (styleId == 12 ||
-            family == StrategyFamily.BEAT_MATCHED_HIPHOP ||
+        if (family == StrategyFamily.BEAT_MATCHED_HIPHOP ||
             family == StrategyFamily.BEAT_MATCHED_POP
         ) {
             TempoGateMode.EXPANDED
@@ -240,9 +254,14 @@ class AutoMixPlanner(
             TempoGateMode.TIGHT
         }
 
+    /** TahoeDuration.matchedBarCount: integer scaling (half -> /2, double -> *2), min with outgoing. */
     private fun matchedBars(outgoing: Candidate, incoming: Candidate, multiplier: Double): Int {
-        val scaledIncomingBars = Math.round(incoming.bars * multiplier).toInt()
-        return minOf(outgoing.bars, scaledIncomingBars).coerceAtLeast(0)
+        val follow = when {
+            multiplier < 1.0 -> incoming.bars / 2
+            multiplier > 1.0 -> incoming.bars * 2
+            else -> incoming.bars
+        }
+        return minOf(outgoing.bars, follow).coerceAtLeast(0)
     }
 
     private fun satisfiesMatchedBars(

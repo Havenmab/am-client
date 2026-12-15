@@ -31,8 +31,10 @@ class Scorer(
     private val tonalityGatedStyles: Set<Int> = setOf(9, 17)
 ) {
     fun baseOf(styleId: Int): Double = when (styleId) {
-        8, 12 -> 20.0
-        9 -> 50.0
+        // And-Mix apple-schedule/tempo_relationship.c (am_apple_style8_score base 10.0,
+        // am_apple_style9_score base 15.0, am_apple_style12_score base 10.0).
+        8, 12 -> 10.0
+        9 -> 15.0
         17 -> 75.0
         19 -> 17.0
         15, 18 -> 100.0
@@ -55,6 +57,26 @@ class Scorer(
         return (beats * k / 4.0) / targetBars
     }
 
+    /**
+     * am_apple_candidate_bars: incoming bars scaled by the three-state relationship
+     * (0 = half, 1 = same, 2 = double), bar_count = scaled incoming bars, and
+     * matchingEightBars = min(outgoing, scaled incoming) >= 8.
+     */
+    fun candidateBars(outgoingBars: Int, incomingBars: Int, relationship: Int): BarCompatibility {
+        val adjusted = when (relationship) {
+            0 -> incomingBars / 2
+            2 -> incomingBars * 2
+            else -> incomingBars
+        }
+        val matching = minOf(outgoingBars, adjusted)
+        val ratio = if (outgoingBars > 0 && adjusted > 0) adjusted.toDouble() / outgoingBars else 0.0
+        return BarCompatibility(
+            matchingEightBars = matching >= 8,
+            scaledRatio = ratio,
+            barCount = adjusted,
+        )
+    }
+
     /** Mirrors 0x2c0b65adc: base * prod(factors); +0.001*overlap only when positive. */
     fun combine(styleId: Int, factors: DoubleArray, endpointDifference: Double): Double {
         var value = baseOf(styleId)
@@ -73,7 +95,9 @@ class Scorer(
         // 0x2c0b71200: vocal activity crossing (both songs vocal at an aligned beat)
         // -> factor 0.0 when true; missing structure/vocal map counts as true.
         crossing: Boolean = false,
-        barRatio: Double = 1.0
+        barRatio: Double = 1.0,
+        // am_apple_candidate_bars bar_count: style 8's third factor is bar_count / 8.0
+        barCount: Int? = null
     ): Double {
         val loudness = if (trailingLoudnessRatio != null && trailingLoudnessRatio.isFinite()) {
             trailingLoudnessRatio
@@ -85,8 +109,10 @@ class Scorer(
             return 0.0 // tonality factor 0/1 (style 17 branch in 0x2c0b69f1c)
         }
         val tempo = if (tempoCompatible) 1.0 else 0.0
+        // am_apple_style8_score: bar_factor = bar_count / 8.0, falling back to the ratio.
+        val bars = if (barCount != null) barCount / 8.0 else barRatio
         val factors: DoubleArray = when (styleId) {
-            8 -> doubleArrayOf(tempo, vocals, barRatio, loudness)
+            8 -> doubleArrayOf(tempo, vocals, bars, loudness)
             9 -> doubleArrayOf(
                 tempo,
                 1.0, // tonality-compatibility factor (0/1) is enforced by the gate above
@@ -95,7 +121,8 @@ class Scorer(
                 vocals,
                 loudness
             )
-            12 -> doubleArrayOf(tempo, 1.0, vocals, loudness)
+            // am_apple_style12_score: dual-tempo predicate, matched_bars > 7, vocals, loudness
+            12 -> doubleArrayOf(tempo, if ((matchedBars ?: 8) > 7) 1.0 else 0.0, vocals, loudness)
             17 -> doubleArrayOf(tempo, 1.0, vocals, loudness)
             19 -> doubleArrayOf(tempo, 1.0, vocals, 1.0)
             else -> doubleArrayOf(vocals, loudness)
@@ -103,3 +130,10 @@ class Scorer(
         return combine(styleId, factors, endpointDifference)
     }
 }
+
+/** am_apple_candidate_bars result: scaled incoming bar count and the 8-bar match flag. */
+data class BarCompatibility(
+    val matchingEightBars: Boolean,
+    val scaledRatio: Double,
+    val barCount: Int
+)
