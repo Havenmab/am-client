@@ -49,6 +49,8 @@ data class CupertinoTrack(
     val genreIds: Set<Int>,
     val durationMs: Long,
     val windowStartMs: Long,
+    /** Phrase / section boundaries from the StructuralFeatures model, when it has ran. */
+    val structure: AutoMixStructure? = null,
 )
 
 /**
@@ -120,20 +122,31 @@ object CupertinoAutoMixBridge {
         val barsMs = (if (appleGrid && apple!!.barsMs.isNotEmpty()) apple.barsMs else track.analysis.downbeatsMs).toList()
 
         val sectionStarts = sectionStartBars(barsMs)
+        val structure = track.structure
+        val modelSections = structure?.sections.orEmpty().filter { it.isFinite() && it >= 0.0 }
+        val boundaryBars = if (modelSections.isNotEmpty()) {
+            modelSections.mapNotNull { start ->
+                barsMs.indexOfFirst { ms -> kotlin.math.abs(ms / 1000.0 - start) <= 1.0 }
+                    .takeIf { it >= 0 }
+            }.toSet()
+        } else {
+            sectionStarts
+        }
         val downbeats = barsMs.mapIndexed { index, ms ->
             Downbeat(
                 time = ms / 1000.0,
                 barIndex = index,
-                sectionBoundary = sectionStarts.contains(index),
+                sectionBoundary = boundaryBars.contains(index),
             )
         }
         val beats = beatsMs.mapIndexed { index, ms -> Beat(time = ms / 1000.0, index = index) }
         val bpm = if (appleGrid) apple!!.bpm else track.analysis.bpm
+        val modelPhrases = structure?.phrases.orEmpty().filter { it.isFinite() && it >= 0.0 }
         return TransitionInfo(
             beats = beats,
             downbeats = downbeats,
-            phrases = phrasesOf(barsMs, durationSeconds),
-            sections = sectionsOf(barsMs, durationSeconds),
+            phrases = if (modelPhrases.isNotEmpty()) spansOf(modelPhrases, durationSeconds) { s, e, i -> Phrase(s, e, i) } else phrasesOf(barsMs, durationSeconds),
+            sections = if (modelSections.isNotEmpty()) spansOf(modelSections, durationSeconds) { s, e, i -> Section(s, e, i) } else sectionsOf(barsMs, durationSeconds),
             averageTempo = bpm,
             beatsPerBar = 4,
             expectedStereoDuration = durationSeconds,
@@ -150,6 +163,19 @@ object CupertinoAutoMixBridge {
             index += SECTION_BARS
         }
         return starts
+    }
+
+    /** Converts boundary start times into contiguous spans ending at the next boundary. */
+    private inline fun <T> spansOf(
+        times: List<Double>,
+        durationSeconds: Double,
+        build: (Double, Double, Int) -> T,
+    ): List<T> {
+        val sorted = times.sorted().distinct()
+        return sorted.mapIndexed { index, start ->
+            val end = sorted.getOrNull(index + 1) ?: durationSeconds
+            build(start, maxOf(start, end), index)
+        }
     }
 
     private fun phrasesOf(barsMs: List<Long>, durationSeconds: Double): List<Phrase> {

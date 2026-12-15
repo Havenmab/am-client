@@ -344,4 +344,34 @@ class CupertinoAutoMixBridgeTest {
         // the incoming lane of style 17 only sweeps filters, so it has no effect chain
         assertTrue(effects.incoming.isEmpty)
     }
+
+    @Test
+    fun structureFromTheModelReplacesTheDerivedPhrasesAndSections() {
+        // 120 bpm, 120 s: 60 bars of 2 s. The StructuralFeatures model reports phrase/section
+        // boundaries that need not sit on the 8/16-bar grid.
+        val structure = AutoMixStructure(
+            phrases = listOf(0.0, 8.0, 24.0, 40.0),
+            sections = listOf(0.0, 24.0, 48.0),
+            durationSeconds = 120.0,
+        )
+        val info = CupertinoAutoMixBridge.transitionInfo(
+            track(120_000L).copy(structure = structure),
+        )
+
+        assertEquals(4, info.phrases.size)
+        assertEquals(0.0, info.phrases[0].startTime, 1e-9)
+        assertEquals(8.0, info.phrases[0].endTime, 1e-9)
+        assertEquals(24.0, info.phrases[1].endTime, 1e-9)
+        assertEquals(120.0, info.phrases.last().endTime, 1e-9)
+        assertEquals(3, info.sections.size)
+        assertEquals(24.0, info.sections[0].endTime, 1e-9)
+        assertEquals(48.0, info.sections[1].endTime, 1e-9)
+
+        // section boundaries mark the downbeats nearest the model's section starts (bars 0, 12, 24)
+        assertTrue(info.downbeats[0].sectionBoundary)
+        assertTrue(info.downbeats[12].sectionBoundary)
+        assertTrue(info.downbeats[24].sectionBoundary)
+        assertFalse(info.downbeats[16].sectionBoundary)
+        assertEquals(3, info.downbeats.count { it.sectionBoundary })
+    }
 }

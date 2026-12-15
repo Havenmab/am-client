@@ -23,6 +23,7 @@ import com.ljyh.mei.data.model.metadata
 import com.ljyh.mei.playback.automix.CupertinoAutoMixBridge
 import com.ljyh.mei.playback.automix.CupertinoAutoMixDecision
 import com.ljyh.mei.playback.automix.CupertinoTrack
+import com.ljyh.mei.playback.automix.AutoMixStructure
 import com.ljyh.mei.source.api.TrackRefCodec
 import dev.amautomix.automix.catalog.StyleCatalog
 import com.ljyh.mei.utils.dataStore
@@ -41,6 +42,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import kotlin.math.PI
 import kotlin.math.abs
@@ -266,6 +268,7 @@ class AutoMixController internal constructor(
                 _mixTracks.value = null
             }
             if (recoveryJob != null) cancelTransition(prepareAfterCancel = false)
+            prefetchStructure(mediaItem)
             prepareNext()
             return
         }
@@ -546,6 +549,8 @@ class AutoMixController internal constructor(
         val outgoingGenres = source.genreIds(outgoingRef)
         val incomingGenres = source.genreIds(incomingRef)
         val outgoingWindowStartMs = (outgoingDurationMs - BeatNetAutoMixAnalyzer.WINDOW_DURATION_MS).coerceAtLeast(0L)
+        val outgoingStructure = structureOf(outgoing, outgoingDurationMs)
+        val incomingStructure = structureOf(incoming, incomingDurationMs)
         val decision = CupertinoAutoMixBridge.plan(
             outgoing = CupertinoTrack(
                 analysis = pair.outgoing,
@@ -553,6 +558,7 @@ class AutoMixController internal constructor(
                 genreIds = outgoingGenres,
                 durationMs = outgoingDurationMs,
                 windowStartMs = outgoingWindowStartMs,
+                structure = outgoingStructure,
             ),
             incoming = CupertinoTrack(
                 analysis = pair.incoming,
@@ -560,6 +566,7 @@ class AutoMixController internal constructor(
                 genreIds = incomingGenres,
                 durationMs = incomingDurationMs,
                 windowStartMs = 0L,
+                structure = incomingStructure,
             ),
             catalog = catalog,
         )
@@ -572,6 +579,28 @@ class AutoMixController internal constructor(
             )
         }
         return decision
+    }
+
+    /**
+     * StructuralFeatures phrases/sections for one side of the pair. Bounded so a slow scan cannot
+     * push the plan past the outgoing transition; null leaves the derived bar grid in place.
+     */
+    private suspend fun structureOf(item: MediaItem, durationMs: Long): AutoMixStructure? =
+        withTimeoutOrNull(STRUCTURE_TIMEOUT_MS) {
+            analyzer.structure(item.mediaId, sourceResolver(item), durationMs)
+        }
+
+    /** Starts the StructuralFeatures scan as soon as a track becomes current. */
+    private fun prefetchStructure(mediaItem: MediaItem?) {
+        if (mediaItem == null || !effectiveEnabled || configuration.engine != AutoMixEngine.Cupertino) return
+        val durationMs = mediaItem.metadata?.duration ?: 0L
+        if (durationMs <= 1_000L) return
+        val mediaId = mediaItem.mediaId
+        scope.launch {
+            withTimeoutOrNull(STRUCTURE_PREFETCH_TIMEOUT_MS) {
+                analyzer.structure(mediaId, sourceResolver(mediaItem), durationMs)
+            }
+        }
     }
 
     private fun ensureSmartPlan(outgoingDurationMs: Long) {
@@ -1002,6 +1031,8 @@ class AutoMixController internal constructor(
         private const val ENVELOPE_INTERVAL_MS = 20L
         private const val SHORT_FALLBACK_DURATION_MS = 3_000L
         private const val SMART_ANALYSIS_WINDOW_MS = 60_000L
+        private const val STRUCTURE_TIMEOUT_MS = 15_000L
+        private const val STRUCTURE_PREFETCH_TIMEOUT_MS = 120_000L
         private const val MAX_STANDBY_RETRY_ATTEMPTS = 1
         private const val STANDBY_RETRY_DELAY_MS = 750L
         private const val RECOVERY_DURATION_MS = 200L
