@@ -2,6 +2,7 @@ package dev.amautomix.automix.planner
 
 import dev.amautomix.automix.catalog.StyleCatalog
 import dev.amautomix.automix.model.Downbeat
+import dev.amautomix.automix.model.LoudnessSample
 import dev.amautomix.automix.model.LoudnessModel
 import dev.amautomix.automix.model.TransitionInfo
 import dev.amautomix.automix.model.VocalActivityRegion
@@ -30,6 +31,12 @@ data class PlannerInput(
     val followVocals: List<VocalActivityRegion> = emptyList()
 )
 
+/** Outcome of [AutoMixPlanner.planWithFallback]: the beat-matched winner or the A1 fallback. */
+data class AutoMixPlanResult(
+    val transition: PlannedTransition? = null,
+    val fallback: FallbackPlan? = null
+)
+
 /**
  * Pure JVM implementation of the beat-matched half of the 27.2.1 AutoMix
  * decision chain:
@@ -44,9 +51,10 @@ data class PlannerInput(
  *     -> best candidate per style
  *     -> DJB2-seeded millipoint weighted selection
  *
- * Simplifications are listed in README.md. Not modelled here: styling strategy
- * fallbacks (dead-air removal, fallback cross-fade), complexity limits, and the
- * live playback state machine.
+ * The A1 fallback strategy (dedicated Fallback Cross-Fade + dead-air/gapless gain ramps) is
+ * modelled separately in [FallbackStyle] and exposed through [fallbackPlan] / [planWithFallback];
+ * it is not wired into the bridge/controller yet. Not modelled here: the 25G83 policy layer and
+ * complexity arbitration, and the live playback state machine.
  */
 class AutoMixPlanner(
     private val catalog: StyleCatalog,
@@ -66,6 +74,63 @@ class AutoMixPlanner(
         val incomingSeconds = planningDuration(input.incoming, input.incomingPlanningSeconds)
         val seed = Selector.pairSelectorSeed(seedSeconds(outgoingSeconds), seedSeconds(incomingSeconds))
         return Selector.select(seed, winners)
+    }
+
+    /**
+     * A1 fallback: the dedicated native Fallback Cross-Fade candidate for a pair whose
+     * beat-matched families produced no winner (TahoeDuration.fallbackRegions +
+     * am_apple_fallback_gain_ramps, fallback_style.c:165), with the gapless variant
+     * (am_apple_dead_air_regions + am_apple_gapless_gain_ramps) when the two loudness curves are
+     * supplied.
+     *
+     * [leadSeconds]/[followSeconds] are the per-track durations (FallbackStyle.fallbackDuration
+     * over the catalog/observed durations); they default to the pair's planning durations.
+     * Returns null when a track is shorter than the 2 s fallback window (native rejects too).
+     */
+    fun fallbackPlan(
+        input: PlannerInput,
+        leadSeconds: Double? = null,
+        followSeconds: Double? = null,
+        outgoingLoudness: List<LoudnessSample> = emptyList(),
+        incomingLoudness: List<LoudnessSample> = emptyList()
+    ): FallbackPlan? {
+        val lead = leadSeconds ?: input.outgoingPlanningSeconds ?: input.outgoing.planningDurationSeconds
+        val follow = followSeconds ?: input.incomingPlanningSeconds ?: input.incoming.planningDurationSeconds
+        if (!lead.isFinite() || lead <= 0.0 || !follow.isFinite() || follow <= 0.0) return null
+        val regions = FallbackStyle.fallbackRegions(lead, follow) ?: return null
+        val crossfade = FallbackStyle.fallbackGainRamps(lead, follow) ?: return null
+        val deadAir = if (outgoingLoudness.isNotEmpty()) {
+            FallbackStyle.deadAirRegions(outgoingLoudness, lead, incomingLoudness, follow)
+        } else {
+            null
+        }
+        val gapless = deadAir?.let { FallbackStyle.gaplessGainRamps(it) }
+        return FallbackPlan(
+            outgoingSeconds = lead,
+            incomingSeconds = follow,
+            regions = regions,
+            crossfadeGains = crossfade,
+            deadAir = deadAir,
+            gaplessGains = gapless
+        )
+    }
+
+    /**
+     * Planner-side hook for the A1 ordering: run the beat-matched chain first and fall back to the
+     * native fallback candidate when it declines the pair. (Bridge/controller wiring is still
+     * pending — they keep their legacy fallback for now.)
+     */
+    fun planWithFallback(
+        input: PlannerInput,
+        leadSeconds: Double? = null,
+        followSeconds: Double? = null,
+        outgoingLoudness: List<LoudnessSample> = emptyList(),
+        incomingLoudness: List<LoudnessSample> = emptyList()
+    ): AutoMixPlanResult {
+        plan(input)?.let { return AutoMixPlanResult(transition = it) }
+        return AutoMixPlanResult(
+            fallback = fallbackPlan(input, leadSeconds, followSeconds, outgoingLoudness, incomingLoudness)
+        )
     }
 
     /**
