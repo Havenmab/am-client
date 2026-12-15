@@ -17,6 +17,7 @@ import com.ljyh.mei.source.apple.engine.AppleStreaming
 import com.ljyh.mei.source.apple.web.AppleMusicAudioAnalysisSource
 import com.ljyh.mei.playback.automix.AutoMixInstrumentActivity
 import com.ljyh.mei.playback.automix.AutoMixInstrumentAnalyzer
+import com.ljyh.mei.playback.automix.AutoMixLoudnessCurve
 import com.ljyh.mei.playback.automix.AutoMixMelFrontend
 import com.ljyh.mei.playback.automix.AutoMixStructure
 import com.ljyh.mei.playback.automix.AutoMixStructureAnalyzer
@@ -186,6 +187,9 @@ class BeatNetAutoMixAnalyzer(
             withContext(Dispatchers.Default) {
                 val startedAt = System.nanoTime()
                 val audio = decodeModelAudio(source, durationMs) ?: return@withContext null
+                // Whole-song loudness rides on the decode this scan already paid for (zero extra
+                // I/O); it rides back on the structure result like the instrument rows below.
+                val loudness = AutoMixLoudnessCurve.samples(audio)
                 val frames = AutoMixMelFrontend.frameCount(audio.size)
                 val mel = AutoMixMelFrontend.mel(audio, 256)
                 currentCoroutineContext().ensureActive()
@@ -215,7 +219,7 @@ class BeatNetAutoMixAnalyzer(
                 } else {
                     null
                 }
-                structure.copy(instrument = instrument)
+                structure.copy(instrument = instrument, loudness = loudness)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

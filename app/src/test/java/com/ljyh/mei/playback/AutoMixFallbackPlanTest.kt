@@ -276,4 +276,77 @@ class AutoMixFallbackPlanTest {
         )
         assertEquals(0.5f, progress, 0.002f)
     }
+
+    @Test
+    fun shortDeadAirPlanKeepsItsRealDurationThroughTheController() {
+        // 0.52 s dead air (outgoing quiet from 119.5 s): above the 0.3 s gapless fade-out window,
+        // so the plan is FallbackDeadAir with duration 520 ms and the controller must not stretch
+        // it to the old 1 s floor.
+        val outgoing = loudnessTrack(120_000L, 88_000L) { seconds -> if (seconds < 119.5) -20f else -60f }
+        val incoming = loudnessTrack(90_000L, 0L) { -20f }
+        val decision = CupertinoAutoMixBridge.planWithFallback(outgoing, incoming, catalog)!!
+        assertEquals(CupertinoAutoMixSource.FallbackDeadAir, decision.source)
+        val plan = decision.plan
+        assertEquals(119_480L, plan.outgoingStartMs)
+        assertEquals(520L, plan.durationMs)
+
+        // The plan's real duration survives the controller's duration floor ...
+        assertEquals(520L, autoMixTransitionDurationMs(plan.durationMs, 8_000L))
+        // ... and its outgoing start (119.48 s) still owns the trigger: before it the controller
+        // waits even though the 8 s fixed window would allow starting; at it the plan starts even
+        // when the fixed window is shorter than the remaining time.
+        assertFalse(
+            autoMixShouldBeginTransition(
+                smartMode = true,
+                plan = plan,
+                planResolved = true,
+                fallbackBehavior = AutoMixFallbackBehavior.Crossfade,
+                currentPositionMs = 119_479L,
+                remainingMs = 521L,
+                durationMs = 8_000L,
+                shortFallbackDurationMs = 3_000L,
+            )
+        )
+        assertTrue(
+            autoMixShouldBeginTransition(
+                smartMode = true,
+                plan = plan,
+                planResolved = true,
+                fallbackBehavior = AutoMixFallbackBehavior.Crossfade,
+                currentPositionMs = 119_480L,
+                remainingMs = 520L,
+                durationMs = 100L,
+                shortFallbackDurationMs = 3_000L,
+            )
+        )
+        // half of the real 520 ms window is 260 ms of content on both decks -> progress 0.5
+        val progress = autoMixTransitionProgress(
+            lastProgress = 0f,
+            outgoingPositionMs = 119_480L + 260L,
+            incomingPositionMs = 260L,
+            outgoingStartPositionMs = 119_480L,
+            incomingStartPositionMs = 0L,
+            durationMs = plan.durationMs,
+            outgoingEndRate = 1f,
+            incomingStartRate = 1f,
+        )
+        assertEquals(0.5f, progress, 0.005f)
+        // at half the window the outgoing has started its 0.3 s fade (0.26 s into 0.22..0.52)
+        val (outgoingGain, incomingGain) = autoMixStyleGainsAt(0.5f, 1f, 0f, plan.styleGains)
+        assertEquals(sqrt(0.8666666666666667).toFloat(), outgoingGain, 1e-3f)
+        assertEquals(1f, incomingGain, 1e-5f)
+    }
+
+    @Test
+    fun durationFloorAllowsShortPlansAndKeepsFixedFallbacksAtOneSecond() {
+        assertEquals(520L, autoMixTransitionDurationMs(520L, 8_000L))
+        assertEquals(300L, autoMixTransitionDurationMs(300L, 8_000L))
+        assertEquals(300L, autoMixTransitionDurationMs(120L, 8_000L))
+        assertEquals(2_000L, autoMixTransitionDurationMs(2_000L, 8_000L))
+        // fixed-duration fallbacks (no plan) keep their 1 s floor
+        assertEquals(8_000L, autoMixTransitionDurationMs(null, 8_000L))
+        assertEquals(1_000L, autoMixTransitionDurationMs(null, 500L))
+        assertEquals(1_000L, autoMixTransitionDurationMs(null, 1_000L))
+        assertEquals(3_000L, autoMixTransitionDurationMs(null, 3_000L))
+    }
 }

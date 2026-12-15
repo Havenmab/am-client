@@ -733,7 +733,7 @@ class AutoMixController internal constructor(
         } else {
             configuration.durationMs
         }
-        val durationMs = (plan?.durationMs ?: fallbackDurationMs).coerceAtLeast(1_000L)
+        val durationMs = autoMixTransitionDurationMs(plan?.durationMs, fallbackDurationMs)
         val wantsPlayback = player.playWhenReady
         endPauseRecovery.cancel()
         val transition = ActiveTransition(
@@ -1172,6 +1172,28 @@ internal fun isAutoMixStandbyReady(
 ): Boolean = !hasPlayerError && playbackState == Player.STATE_READY &&
     currentMediaId == preparedMediaId && currentMediaItemIndex == preparedTargetIndex &&
     abs(currentPositionMs - preparedPositionMs) <= 1_000L
+
+/** Shortest transition window a planned (beat-matched winner / A1 fallback) transition may run. */
+internal const val AUTO_MIX_MIN_PLAN_TRANSITION_MS: Long = 300L
+
+/** Shortest fixed-duration fallback transition (no plan resolved). */
+internal const val AUTO_MIX_MIN_FALLBACK_TRANSITION_MS: Long = 1_000L
+
+/**
+ * The transition window [AutoMixController.beginTransition] runs with. A plan carries its own
+ * duration: the A1 dead-air/gapless plan uses its real dead-air length (from 0.3 s up, the native
+ * 0.3 s fade-out window) so a short dead-air region is no longer stretched or replaced; the
+ * fixed-duration fallbacks keep the historical 1 s floor. 0.3 s is ~7 monitor ticks (40 ms near
+ * the song end) and 15 envelope ticks (20 ms).
+ */
+internal fun autoMixTransitionDurationMs(
+    planDurationMs: Long?,
+    fallbackDurationMs: Long,
+): Long = if (planDurationMs != null) {
+    planDurationMs.coerceAtLeast(AUTO_MIX_MIN_PLAN_TRANSITION_MS)
+} else {
+    fallbackDurationMs.coerceAtLeast(AUTO_MIX_MIN_FALLBACK_TRANSITION_MS)
+}
 
 /**
  * Whether the monitor should start the transition now. A plan owns its outgoing start: the

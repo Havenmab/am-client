@@ -4,6 +4,7 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
+import dev.amautomix.automix.model.LoudnessSample
 import java.nio.FloatBuffer
 
 /** Phrase / section boundaries of one song, in song-local seconds. */
@@ -17,6 +18,16 @@ data class AutoMixStructure(
      * bridge; null when the instrument model was skipped (time budget) or failed.
      */
     val instrument: AutoMixInstrumentActivity? = null,
+    /**
+     * Coarse whole-song loudness curve at the BeatNet 50 fps grid (see [AutoMixLoudnessCurve]),
+     * when the structure scan decoded the song. It rides on the structure result for the same
+     * reason as [instrument]: the controller forwards only this object into the planner bridge,
+     * where the bridge's loudness provider prefers it over the 32 s BeatNet window maps (the
+     * outgoing loudness gate and trailing-loudness ratio then see candidates outside the window).
+     * Null when the structure scan did not run or decoding failed; callers fall back to the
+     * window map.
+     */
+    val loudness: List<LoudnessSample>? = null,
 )
 
 /**
