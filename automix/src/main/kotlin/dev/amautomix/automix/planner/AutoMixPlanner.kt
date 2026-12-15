@@ -196,7 +196,7 @@ class AutoMixPlanner(
                             var effectiveIncoming = if (styleId == 12) {
                                 styleTwelveIncoming(effectiveOutgoing, incoming, relationshipIndex, input.incoming)
                             } else {
-                                trimIncoming(effectiveOutgoing, incoming, relationshipIndex, input.incoming)
+                                trimIncoming(effectiveOutgoing, incoming, relationshipIndex, input.outgoing, input.incoming)
                             }
                             if (effectiveIncoming == null) continue
                             // 26B131 style bar shifts: 15 out+1/in+1, 16 in+1, 20 out+2.
@@ -653,27 +653,31 @@ class AutoMixPlanner(
     /**
      * TahoeDuration.prepareBeatPair: trim the incoming window to the beat span matching the
      * trimmed outgoing window. The native code measures the span in event ordinals; this model
-     * approximates it as bars * beatsPerBar (same beats per bar on both sides).
+     * approximates it as bars * beatsPerBar per side (each side's own beatsPerBar).
      */
     internal fun trimIncoming(
         outgoing: Candidate,
         incoming: Candidate,
         relationshipIndex: Int,
-        info: TransitionInfo
+        outgoingInfo: TransitionInfo,
+        incomingInfo: TransitionInfo = outgoingInfo
     ): Candidate? {
-        val beatsPerBar = info.beatsPerBar.coerceAtLeast(1)
-        val outEvents = outgoing.bars * beatsPerBar
+        // Each side uses its own beatsPerBar (now derived from the analysis, not hardcoded 4), so
+        // songs in different meters convert event spans correctly.
+        val outBeatsPerBar = outgoingInfo.beatsPerBar.coerceAtLeast(1)
+        val inBeatsPerBar = incomingInfo.beatsPerBar.coerceAtLeast(1)
+        val outEvents = outgoing.bars * outBeatsPerBar
         val requested = when (relationshipIndex) {
             0 -> outEvents * 2
             2 -> outEvents / 2
             else -> outEvents
         }
-        val requestedBars = requested / beatsPerBar
+        val requestedBars = requested / inBeatsPerBar
         val keep = minOf(incoming.bars, requestedBars)
         if (keep <= 0) return null
         val first = incoming.lastIndex - keep
         if (first < incoming.firstIndex) return null
-        val downbeats = info.downbeatList
+        val downbeats = incomingInfo.downbeatList
         if (first < 0 || first >= downbeats.size) return null
         return incoming.copy(firstIndex = first, startSec = downbeats[first].time)
     }

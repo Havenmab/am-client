@@ -206,6 +206,9 @@ class BeatNetAutoMixAnalyzer(
                 Timber.tag(TAG).d(
                     "structure ok: mediaId=" + mediaId + " frames=" + frames +
                         " phrases=" + structure.phrases.size + " sections=" + structure.sections.size +
+                        " sectionTimes=" + structure.sections.joinToString(",") {
+                            (kotlin.math.round(it * 100.0) / 100.0).toString()
+                        } +
                         " ms=" + ((System.nanoTime() - startedAt) / 1_000_000L),
                 )
                 val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L

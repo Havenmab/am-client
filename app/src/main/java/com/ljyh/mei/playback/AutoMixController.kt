@@ -556,6 +556,10 @@ class AutoMixController internal constructor(
         val incomingApple = appleAudioAnalysis?.analysis(incomingRef)
         val outgoingGenres = appleAudioAnalysis?.genreIds(outgoingRef).orEmpty()
         val incomingGenres = appleAudioAnalysis?.genreIds(incomingRef).orEmpty()
+        // Native planningSeconds come from the catalog durations (TahoeSongTimingBounds and the
+        // selector seed both key off them); the parsed media duration is the local fallback.
+        val outgoingPlanningMs = outgoing.metadata?.duration?.takeIf { it > 1_000L } ?: outgoingDurationMs
+        val incomingPlanningMs = incoming.metadata?.duration?.takeIf { it > 1_000L } ?: incomingDurationMs
         val outgoingWindowStartMs = (outgoingDurationMs - BeatNetAutoMixAnalyzer.WINDOW_DURATION_MS).coerceAtLeast(0L)
         // The structure/instrument scan only feeds the beat-matched planner; without genres on
         // both sides that planner declines before reading it, so the fallback path skips it.
@@ -567,7 +571,7 @@ class AutoMixController internal constructor(
                 analysis = pair.outgoing,
                 apple = outgoingApple,
                 genreIds = outgoingGenres,
-                durationMs = outgoingDurationMs,
+                durationMs = outgoingPlanningMs,
                 windowStartMs = outgoingWindowStartMs,
                 structure = outgoingStructure,
             ),
@@ -575,7 +579,7 @@ class AutoMixController internal constructor(
                 analysis = pair.incoming,
                 apple = incomingApple,
                 genreIds = incomingGenres,
-                durationMs = incomingDurationMs,
+                durationMs = incomingPlanningMs,
                 windowStartMs = 0L,
                 structure = incomingStructure,
             ),
@@ -586,7 +590,8 @@ class AutoMixController internal constructor(
                 Timber.tag(TAG).d(
                     "cupertino fallback plan: source=" + decision.source + " style=" + decision.styleId +
                         " (" + decision.styleName + ") outgoingStartMs=" + decision.plan.outgoingStartMs +
-                        " incomingStartMs=" + decision.plan.incomingStartMs + " durationMs=" + decision.plan.durationMs +
+                        " incomingStartMs=" + decision.plan.incomingStartMs + " durationMs=" + decision.plan.durationMs +
+                        " outEndMs=" + decision.outgoingEndMs + " inEndMs=" + decision.incomingEndMs +
                         " " + decision.inputSummary,
                 )
             } else {
@@ -594,7 +599,8 @@ class AutoMixController internal constructor(
                     "cupertino plan: style=" + decision.styleId + " (" + decision.styleName + ") family=" +
                         decision.family + " score=" + decision.score + " relationship=" + decision.relationship +
                         " bars=" + decision.matchedBars + " outgoingStartMs=" + decision.plan.outgoingStartMs +
-                        " incomingStartMs=" + decision.plan.incomingStartMs + " durationMs=" + decision.plan.durationMs +
+                        " incomingStartMs=" + decision.plan.incomingStartMs + " durationMs=" + decision.plan.durationMs +
+                        " outEndMs=" + decision.outgoingEndMs + " inEndMs=" + decision.incomingEndMs +
                         " " + decision.inputSummary,
                 )
             }

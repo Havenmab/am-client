@@ -970,4 +970,46 @@ class CupertinoAutoMixBridgeTest {
                 .startsWith("struct=model/derived vocals=none/none instr=none/none"),
         )
     }
+
+    @Test
+    fun beatsPerBarComesFromTheAnalysisInsteadOfFour() {
+        val beatMs = 500L
+        val beats = (0 until 240).map { it * beatMs }
+        val bars = (0 until 80).map { it * 3 * beatMs }
+        val threeFour = AppleAudioAnalysis(
+            bpm = 120.0,
+            bpmBeginning = 120.0,
+            bpmEnding = 120.0,
+            beatsMs = beats.toLongArray(),
+            barsMs = bars.toLongArray(),
+            key = "D minor",
+        )
+        assertEquals(3, CupertinoAutoMixBridge.transitionInfo(track(120_000L, apple = threeFour)).beatsPerBar)
+        assertEquals(4, CupertinoAutoMixBridge.transitionInfo(track(120_000L)).beatsPerBar)
+    }
+
+    @Test
+    fun modelSectionsSnapToTheFourBarPhraseGrid() {
+        // 120 s at 120 bpm -> bars every 2 s. A raw section at 25.5 s is nearest downbeat 26 s
+        // (bar 13, off the 4-bar phrase grid); the native snap moves it to the phrase-grid bar 12
+        // (24 s), where the old +/-1 s rule kept bar 13.
+        val structure = AutoMixStructure(
+            phrases = listOf(0.0, 20.0),
+            sections = listOf(0.0, 25.5, 48.0),
+            durationSeconds = 120.0,
+        )
+        val info = CupertinoAutoMixBridge.transitionInfo(track(120_000L).copy(structure = structure))
+        assertTrue(info.downbeats[0].sectionBoundary)
+        assertTrue(info.downbeats[12].sectionBoundary)
+        assertFalse(info.downbeats[13].sectionBoundary)
+        assertTrue(info.downbeats[24].sectionBoundary)
+        assertEquals(3, info.downbeats.count { it.sectionBoundary })
+    }
+
+    @Test
+    fun decisionCarriesTheEffectiveWindowEnds() {
+        val decision = CupertinoAutoMixBridge.plan(track(120_000L), track(95_000L), catalog)!!
+        assertEquals(decision.plan.outgoingStartMs + decision.plan.durationMs, decision.outgoingEndMs)
+        assertTrue(decision.incomingEndMs > decision.plan.incomingStartMs)
+    }
 }

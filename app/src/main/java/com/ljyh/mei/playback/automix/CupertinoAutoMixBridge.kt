@@ -32,7 +32,10 @@ import dev.amautomix.automix.planner.FallbackGainRamp
 import dev.amautomix.automix.planner.LoudnessProvider
 import dev.amautomix.automix.planner.PlannerInput
 import dev.amautomix.automix.planner.PlannedTransition
+import dev.amautomix.automix.planner.Candidate
+import dev.amautomix.automix.planner.RecipeBars
 import dev.amautomix.automix.planner.StrategyFamily
+import timber.log.Timber
 import dev.amautomix.automix.planner.TimeSpan
 import dev.amautomix.automix.scheduler.ClockOrigin
 import dev.amautomix.automix.scheduler.RateSchedule
@@ -109,6 +112,9 @@ data class CupertinoAutoMixDecision(
     val source: CupertinoAutoMixSource = CupertinoAutoMixSource.BeatMatched,
     /** Debug-only per-side provenance: struct=model/derived vocals=apple/model instr=ok/none. */
     val inputSummary: String = "",
+    /** Debug-only: effective outgoing/incoming window ends in song-local ms. */
+    val outgoingEndMs: Long = 0L,
+    val incomingEndMs: Long = 0L,
 ) {
     /** True when the A1 fallback candidate (cross-fade or dead-air/gapless) produced this plan. */
     val fallback: Boolean get() = source != CupertinoAutoMixSource.BeatMatched
@@ -136,6 +142,9 @@ data class CupertinoAutoMixDecision(
  *    MeloX planner still takes over when even that cannot run (either track shorter than 2 s).
  */
 object CupertinoAutoMixBridge {
+    private const val TAG = "CupertinoAutoMixBridge"
+    /** Fallback beats-per-bar when the beat/bar grid is unusable. */
+    private const val DEFAULT_BEATS_PER_BAR = 4
     private const val PHRASE_BARS = 8
     // Eight-bar derived sections: the native incoming grids need a section boundary in the first
     // ten bars (last-section families, TahoePlanner27.incomingCandidatesLastSection) and one at
@@ -205,6 +214,19 @@ object CupertinoAutoMixBridge {
             followVocals = vocalRegions(incoming),
         )
         val decision = planner.plan(input) ?: return null
+        // Field-debug dump: the winning style's candidate grid and the effective windows the
+        // planner picked (after trim/shift), so a device log can be replayed offline.
+        val gridFamily = decision.family
+        if (gridFamily != null) {
+            val recipeBars = RecipeBars.forStyle(decision.styleId, catalog)
+            Timber.tag(TAG).d(
+                "cupertino grid: style=" + decision.styleId +
+                    " out=[" + candidateSummary(planner.generateCandidates(outgoingInfo, gridFamily, recipeBars, false)) + "]" +
+                    " in=[" + candidateSummary(planner.generateCandidates(incomingInfo, gridFamily, recipeBars, true)) + "]" +
+                    " effOut=[" + candidateSummary(listOf(decision.outgoing)) + "]" +
+                    " effIn=[" + candidateSummary(listOf(decision.incoming)) + "]",
+            )
+        }
         val rates = tempoRideRates(
             outgoingIntervals = beatIntervals(outgoingInfo, decision.outgoing.startSec, decision.outgoing.endSec),
             incomingIntervals = beatIntervals(incomingInfo, decision.incoming.startSec, decision.incoming.endSec),
@@ -351,6 +373,8 @@ object CupertinoAutoMixBridge {
             score = score,
             source = source,
             inputSummary = inputSummary(outgoing, incoming),
+            outgoingEndMs = (outgoingRegion.end * 1_000).roundToLong(),
+            incomingEndMs = (incomingRegion.end * 1_000).roundToLong(),
         )
     }
 
@@ -450,10 +474,10 @@ object CupertinoAutoMixBridge {
         val structure = track.structure
         val modelSections = structure?.sections.orEmpty().filter { it.isFinite() && it >= 0.0 }
         val boundaryBars = if (modelSections.isNotEmpty()) {
-            modelSections.mapNotNull { start ->
-                barsMs.indexOfFirst { ms -> kotlin.math.abs(ms / 1000.0 - start) <= 1.0 }
-                    .takeIf { it >= 0 }
-            }.toSet()
+            // TahoeFlexEvent.snapSectionsToPhraseGrid: raw section markers snap to the nearest
+            // four-bar phrase-grid downbeat (tie goes to the later one) and are deduplicated;
+            // replaces the earlier "nearest downbeat within 1 s, drop otherwise" rule.
+            phraseGridBoundaryBars(barsMs, modelSections)
         } else {
             sectionStarts
         }
@@ -473,7 +497,7 @@ object CupertinoAutoMixBridge {
             phrases = if (modelPhrases.isNotEmpty()) spansOf(modelPhrases, durationSeconds) { s, e, i -> Phrase(s, e, i) } else phrasesOf(barsMs, durationSeconds),
             sections = if (modelSections.isNotEmpty()) spansOf(modelSections, durationSeconds) { s, e, i -> Section(s, e, i) } else sectionsOf(barsMs, durationSeconds),
             averageTempo = bpm,
-            beatsPerBar = 4,
+            beatsPerBar = beatsPerBarOf(beatsMs, barsMs),
             expectedStereoDuration = durationSeconds,
             tempoSegments = tempoSegments(apple, durationSeconds, bpm),
             beatStabilityMap = beatStabilityMap(apple, durationSeconds, bpm),
@@ -494,6 +518,90 @@ object CupertinoAutoMixBridge {
     ): List<StableRange> = tempoSegments(apple, durationSeconds, bpm).map { segment ->
         StableRange(startTime = segment.startTime, endTime = segment.endTime)
     }
+
+    /**
+     * Beats per bar from the analysis: Apple keeps bars as every N-th beat, so counting the beats
+     * inside the first bar yields N (TahoeFlexEvent.firstTimeSignature counts beat events between
+     * downbeats the same way). Falls back to 4 when the grid is unusable.
+     */
+    private fun beatsPerBarOf(beatsMs: List<Long>, barsMs: List<Long>): Int {
+        if (barsMs.size < 2) return DEFAULT_BEATS_PER_BAR
+        val from = barsMs[0]
+        val to = barsMs[1]
+        if (to <= from) return DEFAULT_BEATS_PER_BAR
+        val count = beatsMs.count { it >= from && it < to }
+        return if (count in 1..DEFAULT_BEATS_PER_BAR * 2) count else DEFAULT_BEATS_PER_BAR
+    }
+
+    /**
+     * TahoeFlexEvent.snapSectionsToPhraseGrid (25G83 0x27ecb56d0 / 26B131 0x2b5e8bae8) applied to
+     * the model's section times: first map each time to its nearest downbeat (our raw markers),
+     * then snap those to the four-bar phrase grid anchored at the first phrase downbeat, keeping
+     * strictly increasing downbeat indices.
+     */
+    private fun phraseGridBoundaryBars(barsMs: List<Long>, sectionTimes: List<Double>): Set<Int> {
+        if (barsMs.isEmpty() || sectionTimes.isEmpty()) return emptySet()
+        val rawBars = sectionTimes.map { start ->
+            var best = 0
+            var bestDelta = Double.MAX_VALUE
+            for (index in barsMs.indices) {
+                val delta = kotlin.math.abs(barsMs[index] / 1000.0 - start)
+                if (delta < bestDelta) {
+                    bestDelta = delta
+                    best = index
+                }
+            }
+            best
+        }.sorted().distinct()
+        val anchor = firstPhraseDownbeatBar(barsMs.size, rawBars) ?: return rawBars.toSet()
+        val grid = (0 until barsMs.size).filter { it >= anchor && (it - anchor) % 4 == 0 }
+        if (grid.isEmpty()) return rawBars.toSet()
+        val snapped = ArrayList<Int>()
+        for (raw in rawBars) {
+            val time = barsMs[raw]
+            var previous = -1
+            var next = -1
+            for (bar in grid) {
+                if (barsMs[bar] <= time) previous = bar
+                if (barsMs[bar] >= time) {
+                    next = bar
+                    break
+                }
+            }
+            val chosen = when {
+                previous < 0 -> next
+                next < 0 -> previous
+                (time - barsMs[previous]) < (barsMs[next] - time) - 1e-9 -> previous
+                else -> next
+            }
+            if (chosen >= 0 && (snapped.isEmpty() || chosen > snapped.last())) snapped.add(chosen)
+        }
+        return snapped.toSet()
+    }
+
+    /** TahoeFlexEvent.firstPhraseDownbeat: anchor bar of the four-bar phrase grid. */
+    private fun firstPhraseDownbeatBar(barCount: Int, rawBars: List<Int>): Int? {
+        if (rawBars.isEmpty()) return null
+        var anchor: Int? = null
+        var previous: Int? = null
+        for (bar in rawBars) {
+            if (anchor == null) anchor = bar
+            if (previous != null && (bar - previous) % 4 == 0) {
+                anchor = previous
+                break
+            }
+            previous = bar
+        }
+        val first = anchor ?: return null
+        val target = first % 4
+        return (0 until barCount).firstOrNull { it % 4 == target }
+    }
+
+    private fun candidateSummary(candidates: List<Candidate>): String =
+        candidates.joinToString(" ") { c ->
+            ((c.startSec * 10).roundToLong() / 10.0).toString() + "-" +
+                ((c.endSec * 10).roundToLong() / 10.0).toString() + "s"
+        }
 
     private fun sectionStartBars(barsMs: List<Long>): Set<Int> {
         if (barsMs.isEmpty()) return emptySet()
@@ -774,6 +882,8 @@ object CupertinoAutoMixBridge {
             relationship = decision.relationship,
             matchedBars = decision.matchedBars,
             score = decision.score,
+            outgoingEndMs = (decision.outgoing.endSec * 1_000).roundToLong(),
+            incomingEndMs = (decision.incoming.endSec * 1_000).roundToLong(),
         )
     }
 
