@@ -72,12 +72,19 @@ class AutoMixPlanner(
 
         for (family in StrategyFamily.values()) {
             if (!StrategyFamily.matches(family, input.outgoingGenres, input.incomingGenres)) continue
+            // Native grids for both sides; only when both are available do they replace the
+            // old grid, so outgoing and incoming can never come from different models.
+            val nativeOutgoing = nativeCandidates(input.outgoing, family, false, outgoingDuration)
+            val nativeIncoming = nativeCandidates(input.incoming, family, true, incomingDuration)
+            val useNative = nativeOutgoing.isNotEmpty() && nativeIncoming.isNotEmpty()
             for (styleId in family.styleIds) {
                 val styleDef = catalog.byId(styleId)
                 val styleName = styleDef?.name ?: ("style-" + styleId)
                 val recipeBars = RecipeBars.forStyle(styleId, catalog)
-                val outgoingCandidates = generateCandidates(input.outgoing, family, recipeBars)
-                val incomingCandidates = generateCandidates(input.incoming, family, recipeBars, incoming = true)
+                val outgoingCandidates = if (useNative) nativeOutgoing
+                    else fallbackCandidates(input.outgoing, family, recipeBars, false)
+                val incomingCandidates = if (useNative) nativeIncoming
+                    else fallbackCandidates(input.incoming, family, recipeBars, true)
                 if (outgoingCandidates.isEmpty() || incomingCandidates.isEmpty()) continue
 
                 var best: PlannedTransition? = null
@@ -106,11 +113,34 @@ class AutoMixPlanner(
                             if (!tempoOk) {
                                 continue
                             }
-                            val matchedBars = matchedBars(outgoing, incoming, multiplier)
-                            if (!satisfiesMatchedBars(family, recipeBars, outgoing, matchedBars)) continue
+                            val relationshipIndex = relationshipIndex(multiplier)
+                            // TahoeDuration.prepareBeatPairFromStructure (+ TahoePlanner27's
+                            // style 12 span, shiftBars offsets below): the outgoing window is
+                            // trimmed to its last recipeBars bars, then the incoming window is
+                            // trimmed to the beat span that matches it under the relationship.
+                            val trimmedOutgoing = trimOutgoing(outgoing, recipeBars, input.outgoing)
+                                ?: continue
+                            var effectiveOutgoing = trimmedOutgoing
+                            var effectiveIncoming = if (styleId == 12) {
+                                styleTwelveIncoming(effectiveOutgoing, incoming, relationshipIndex, input.incoming)
+                            } else {
+                                trimIncoming(effectiveOutgoing, incoming, relationshipIndex, input.incoming)
+                            }
+                            if (effectiveIncoming == null) continue
+                            // 26B131 style bar shifts: 15 out+1/in+1, 16 in+1, 20 out+2.
+                            val outgoingShift = if (styleId == 15) 1 else if (styleId == 20) 2 else 0
+                            val incomingShift = if (styleId == 15 || styleId == 16) 1 else 0
+                            if (outgoingShift != 0) {
+                                effectiveOutgoing = shiftBars(effectiveOutgoing, outgoingShift, input.outgoing)
+                                    ?: continue
+                            }
+                            if (incomingShift != 0) {
+                                effectiveIncoming = shiftBars(effectiveIncoming, incomingShift, input.incoming)
+                                    ?: continue
+                            }
                             if (!fitsPlacement(
-                                    outgoing,
-                                    incoming,
+                                    effectiveOutgoing,
+                                    effectiveIncoming,
                                     input,
                                     outgoingDuration,
                                     incomingDuration
@@ -118,23 +148,22 @@ class AutoMixPlanner(
                             ) {
                                 continue
                             }
+                            val matchedBars = matchedBars(effectiveOutgoing, effectiveIncoming, multiplier)
+                            if (!satisfiesMatchedBars(family, recipeBars, effectiveOutgoing, matchedBars)) continue
                             val loudnessRatio = loudness.trailingLoudnessRatio(
                                 incoming = input.incoming,
-                                startSec = incoming.startSec,
-                                endSec = incoming.endSec,
+                                startSec = effectiveIncoming.startSec,
+                                endSec = effectiveIncoming.endSec,
                                 leadingVocals = input.leadingVocals
                             ) ?: input.trailingLoudnessRatio
-                            val relationshipIndex = when {
-                                multiplier < 1.0 -> 0
-                                multiplier > 1.0 -> 2
-                                else -> 1
-                            }
-                            val bars = scorer.candidateBars(outgoing.bars, incoming.bars, relationshipIndex)
+                            val bars = scorer.candidateBars(
+                                effectiveOutgoing.bars, effectiveIncoming.bars, relationshipIndex
+                            )
                             val score = scorer.score(
                                 styleId = styleId,
                                 leadingVocals = input.leadingVocals,
                                 trailingLoudnessRatio = loudnessRatio,
-                                endpointDifference = outgoing.endSec - incoming.endSec,
+                                endpointDifference = effectiveOutgoing.endSec - effectiveIncoming.endSec,
                                 tonalityTag = input.tonalityTag,
                                 matchedBars = matchedBars,
                                 barCount = bars.barCount
@@ -146,8 +175,8 @@ class AutoMixPlanner(
                                     styleId = styleId,
                                     styleName = styleName,
                                     score = score,
-                                    outgoing = outgoing,
-                                    incoming = incoming,
+                                    outgoing = effectiveOutgoing,
+                                    incoming = effectiveIncoming,
                                     relationship = multiplier,
                                     recipeBars = recipeBars,
                                     matchedBars = matchedBars,
@@ -165,11 +194,24 @@ class AutoMixPlanner(
     }
 
     /**
-     * Generates downbeat-aligned windows of exactly [recipeBars] bars (clamped
-     * to PlannerConfig.maximumCandidateBars), ending on every downbeat after
-     * the family grid anchor. Windows are shortened only when fewer bars than
-     * recipeBars precede the end downbeat; the grid anchor constrains the end
-     * index, not the start index (matching TahoePlanner27's lastSection loop).
+     * Generates the outgoing/incoming candidate windows for a family.
+     *
+     * The native grids (And-Mix apple-schedule/tempo_relationship.c and TahoePlanner27.java)
+     * replace the earlier "every downbeat after an anchor" model:
+     *
+     *  - non-last-section families: outgoing ends are downbeats later than the first phrase
+     *    downbeat on the same four-bar phase, at or after `minimumOutgoingStart`
+     *    (am_apple_outgoing_end_downbeats); incoming ends are section boundaries at or before
+     *    `maximumIncomingEnd`, the first surviving section being dropped while it sits before
+     *    bar 16 (am_apple_incoming_end_downbeats). Windows start 16 bars before the end
+     *    (am_apple_candidate_nominal_range, lookback = 16).
+     *  - last-section families: outgoing on the four-bar phase of the last section from 0.4 * D,
+     *    incoming on a section boundary inside bars 1..10 and before 0.6 * D
+     *    (TahoePlanner27.outgoingCandidatesLastSection / incomingCandidatesLastSection).
+     *
+     * When the structure yields no native candidate (e.g. no early section boundary for
+     * Hiphop/Pop), the older grid (anchor + [recipeBars] bars) is kept so the pair still plans;
+     * evaluate() decides both sides together so the two grids are never mixed.
      */
     fun generateCandidates(
         info: TransitionInfo,
@@ -177,14 +219,182 @@ class AutoMixPlanner(
         recipeBars: Int,
         incoming: Boolean = false
     ): List<Candidate> {
+        val native = nativeCandidates(info, family, incoming, info.planningDurationSeconds)
+        if (native.isNotEmpty()) return native
+        return fallbackCandidates(info, family, recipeBars, incoming)
+    }
+
+    /** Native candidate windows for one side; empty when the structure cannot supply them. */
+    internal fun nativeCandidates(
+        info: TransitionInfo,
+        family: StrategyFamily,
+        incoming: Boolean,
+        durationSeconds: Double
+    ): List<Candidate> {
+        val downbeats = info.downbeatList
+        if (downbeats.size < 2) return emptyList()
+        if (family.usesLastSection) {
+            if (!durationSeconds.isFinite() || durationSeconds <= 0.0) return emptyList()
+            return if (incoming) lastSectionIncoming(downbeats, durationSeconds)
+            else lastSectionOutgoing(downbeats, durationSeconds)
+        }
+        val bounds = SongTimingBounds.fromPlanningDuration(durationSeconds)
+        return if (incoming) sectionEndCandidates(info, downbeats, bounds.maximumIncomingEnd)
+        else phraseGridEndCandidates(info, downbeats, bounds.minimumOutgoingStart)
+    }
+
+    /** am_apple_outgoing_end_downbeats: later bars, same four-bar phase, time >= earliest. */
+    private fun phraseGridEndCandidates(
+        info: TransitionInfo,
+        downbeats: List<Downbeat>,
+        earliest: Double
+    ): List<Candidate> {
+        val phraseStart = info.firstPhraseStartTime ?: return emptyList()
+        val phraseIndex = downbeats.indexOfFirst { it.time >= phraseStart - EPSILON }
+        if (phraseIndex < 0) return emptyList()
+        val ends = downbeats.indices.filter { end ->
+            end > phraseIndex &&
+                (end and 3) == (phraseIndex and 3) &&
+                downbeats[end].time >= earliest - EPSILON
+        }
+        return candidateRanges(info, downbeats, ends)
+    }
+
+    /**
+     * am_apple_incoming_end_downbeats: section boundaries at or before [latest]; the first
+     * surviving section is dropped while it sits before bar 16 (minimumBars = lookback).
+     */
+    private fun sectionEndCandidates(
+        info: TransitionInfo,
+        downbeats: List<Downbeat>,
+        latest: Double
+    ): List<Candidate> {
+        val ends = ArrayList<Int>()
+        var first = true
+        for (end in downbeats.indices) {
+            if (!downbeats[end].sectionBoundary) continue
+            if (downbeats[end].time > latest + EPSILON) continue
+            val discard = first && end < LOOKBACK_BARS
+            first = false
+            if (discard) continue
+            ends.add(end)
+        }
+        return candidateRanges(info, downbeats, ends)
+    }
+
+    /** TahoePlanner27.outgoingCandidatesLastSection: last-section phase, from 0.4 * D. */
+    private fun lastSectionOutgoing(downbeats: List<Downbeat>, durationSeconds: Double): List<Candidate> {
+        val lastSection = downbeats.indexOfLast { it.sectionBoundary }
+        if (lastSection < 0) return emptyList()
+        val phase = lastSection and 3
+        val earliest = durationSeconds * 0.4
+        val ends = downbeats.indices.filter { end ->
+            (end and 3) == phase && downbeats[end].time >= earliest - EPSILON
+        }
+        return candidateRanges(null, downbeats, ends)
+    }
+
+    /** TahoePlanner27.incomingCandidatesLastSection: section boundary in bars 1..10, <= 0.6 * D. */
+    private fun lastSectionIncoming(downbeats: List<Downbeat>, durationSeconds: Double): List<Candidate> {
+        val latest = durationSeconds * 0.6
+        val lastBar = minOf(10, downbeats.size - 1)
+        val ends = ArrayList<Int>()
+        for (end in 1..lastBar) {
+            if (!downbeats[end].sectionBoundary) continue
+            if (downbeats[end].time > latest + EPSILON) continue
+            ends.add(end)
+        }
+        return candidateRanges(null, downbeats, ends)
+    }
+
+    /**
+     * Turns end bars into [start, end] windows. The start is the first downbeat at least
+     * [LOOKBACK_BARS] bars before the end (am_apple_candidate_nominal_range; max(0, endBar - 16)
+     * on a regular bar grid). For non-last-section families the window then runs
+     * am_apple_candidate_stable_suffix: with a stability map present the end must fall inside one
+     * of its ranges, the start is pulled forward to that range's first downbeat, and the beat
+     * spacing inside the window must stay within 0.031 s of the mean
+     * (am_apple_candidate_intervals_stable). Without a stability map the nominal window is kept.
+     */
+    private fun candidateRanges(
+        info: TransitionInfo?,
+        downbeats: List<Downbeat>,
+        ends: List<Int>
+    ): List<Candidate> {
+        val result = ArrayList<Candidate>(ends.size)
+        for (end in ends) {
+            val threshold = downbeats[end].barIndex - LOOKBACK_BARS
+            var start = end
+            for (index in downbeats.indices) {
+                if (downbeats[index].barIndex >= threshold) {
+                    start = index
+                    break
+                }
+            }
+            if (start >= end) continue
+            if (!(downbeats[end].time > downbeats[start].time)) continue
+            val stableStart = if (info != null) stableSuffix(info, downbeats, start, end) else start
+            if (stableStart == null) continue
+            result.add(Candidate(stableStart, end, downbeats[stableStart].time, downbeats[end].time))
+        }
+        return result
+    }
+
+    /** Returns the adjusted start bar, or null when the window has to be dropped. */
+    private fun stableSuffix(
+        info: TransitionInfo,
+        downbeats: List<Downbeat>,
+        start: Int,
+        end: Int
+    ): Int? {
+        val ranges = info.beatStabilityMap
+        if (ranges.isEmpty()) return start // no stability map: keep the nominal window
+        val startBar = downbeats[start].barIndex
+        val endBar = downbeats[end].barIndex
+        for (range in ranges) {
+            val firstBar = downbeats.indexOfFirst { it.time >= range.startTime - EPSILON }
+            if (firstBar < 0) continue
+            val lastBar = downbeats.indexOfLast { it.time <= range.endTime + EPSILON }
+            if (lastBar < 0) continue
+            if (endBar < downbeats[firstBar].barIndex || endBar > downbeats[lastBar].barIndex) continue
+            var stableStart = start
+            if (downbeats[firstBar].barIndex >= startBar && downbeats[firstBar].barIndex <= endBar) {
+                stableStart = firstBar
+            }
+            if (!intervalsStable(info, downbeats[stableStart].time, downbeats[end].time)) return null
+            return stableStart
+        }
+        return null
+    }
+
+    /** am_apple_candidate_intervals_stable: beat spacing within 0.031 s of the window mean. */
+    private fun intervalsStable(info: TransitionInfo, startSec: Double, endSec: Double): Boolean {
+        if (!(endSec > startSec)) return false
+        val beats = info.beats
+        val firstIndex = beats.indexOfFirst { it.time >= startSec - EPSILON }
+        val lastIndex = beats.indexOfLast { it.time <= endSec + EPSILON }
+        if (firstIndex < 0 || lastIndex <= firstIndex) return true
+        val mean = (endSec - startSec) / (lastIndex - firstIndex)
+        var previous: Double? = null
+        for (index in firstIndex..lastIndex) {
+            val time = beats[index].time
+            if (previous != null && kotlin.math.abs((time - previous) - mean) > INTERVAL_TOLERANCE) return false
+            previous = time
+        }
+        return true
+    }
+
+    /** Old anchor + [recipeBars] grid, used only when the native rules yield nothing. */
+    private fun fallbackCandidates(
+        info: TransitionInfo,
+        family: StrategyFamily,
+        recipeBars: Int,
+        incoming: Boolean
+    ): List<Candidate> {
         val downbeats = info.downbeatList
         if (downbeats.size < 2) return emptyList()
         val span = recipeBars.coerceIn(1, config.maximumCandidateBars)
         if (incoming && !family.usesLastSection) {
-            // The native incoming grid only ends on section boundaries (TahoeDuration.candidates
-            // with outgoing=false enumerates the section boundaries); the last-section families
-            // have their own generator that this model does not cover yet. Fall back to every
-            // downbeat when the structure carries no section boundary at all.
             val boundaries = sectionBoundaryCandidates(info, downbeats, span)
             if (boundaries.isNotEmpty()) return boundaries
         }
@@ -201,7 +411,7 @@ class AutoMixPlanner(
         return result
     }
 
-    /** Incoming windows ending on a section boundary, at most [span] bars long. */
+    /** Incoming windows ending on a section boundary, at most [span] bars long (old grid). */
     private fun sectionBoundaryCandidates(
         info: TransitionInfo,
         downbeats: List<Downbeat>,
@@ -243,6 +453,82 @@ class AutoMixPlanner(
         val phraseStart = info.firstPhraseStartTime ?: return 0
         val index = downbeats.indexOfFirst { it.time >= phraseStart - 1e-9 }
         return if (index >= 0) index else 0
+    }
+
+    private fun relationshipIndex(multiplier: Double): Int = when {
+        multiplier < 1.0 -> 0
+        multiplier > 1.0 -> 2
+        else -> 1
+    }
+
+    /** TahoeDuration.prepareBeatPair: trim the outgoing window to its last [recipeBars] bars. */
+    internal fun trimOutgoing(candidate: Candidate, recipeBars: Int, info: TransitionInfo): Candidate? {
+        val downbeats = info.downbeatList
+        val target = maxOf(candidate.lastIndex - recipeBars, candidate.firstIndex).coerceAtLeast(0)
+        if (target >= candidate.lastIndex) return candidate
+        if (target >= downbeats.size) return null
+        return candidate.copy(firstIndex = target, startSec = downbeats[target].time)
+    }
+
+    /**
+     * TahoeDuration.prepareBeatPair: trim the incoming window to the beat span matching the
+     * trimmed outgoing window. The native code measures the span in event ordinals; this model
+     * approximates it as bars * beatsPerBar (same beats per bar on both sides).
+     */
+    internal fun trimIncoming(
+        outgoing: Candidate,
+        incoming: Candidate,
+        relationshipIndex: Int,
+        info: TransitionInfo
+    ): Candidate? {
+        val beatsPerBar = info.beatsPerBar.coerceAtLeast(1)
+        val outEvents = outgoing.bars * beatsPerBar
+        val requested = when (relationshipIndex) {
+            0 -> outEvents * 2
+            2 -> outEvents / 2
+            else -> outEvents
+        }
+        val requestedBars = requested / beatsPerBar
+        val keep = minOf(incoming.bars, requestedBars)
+        if (keep <= 0) return null
+        val first = incoming.lastIndex - keep
+        if (first < incoming.firstIndex) return null
+        val downbeats = info.downbeatList
+        if (first < 0 || first >= downbeats.size) return null
+        return incoming.copy(firstIndex = first, startSec = downbeats[first].time)
+    }
+
+    /** TahoePlanner27.styleTwelveIncoming: style 12's own shifted span. */
+    internal fun styleTwelveIncoming(
+        outgoing: Candidate,
+        incoming: Candidate,
+        relationshipIndex: Int,
+        info: TransitionInfo
+    ): Candidate? {
+        val bars = outgoing.bars.toLong()
+        val span = when (relationshipIndex) {
+            0 -> bars * 2
+            2 -> bars / 2
+            else -> bars
+        }
+        val start = maxOf(incoming.firstIndex.toLong(), incoming.lastIndex - span)
+        val shift = when (relationshipIndex) {
+            0 -> 8L
+            2 -> 2L
+            else -> 4L
+        }
+        return barRange(start + shift, start + shift + span, info.downbeatList)
+    }
+
+    /** TahoePlanner27.shiftBars: the 15/16/20 recipe bar offsets. */
+    internal fun shiftBars(candidate: Candidate, shift: Int, info: TransitionInfo): Candidate? =
+        barRange(candidate.firstIndex.toLong() + shift, candidate.lastIndex.toLong() + shift, info.downbeatList)
+
+    private fun barRange(start: Long, end: Long, downbeats: List<Downbeat>): Candidate? {
+        if (start < 0 || end <= start || end >= downbeats.size) return null
+        val first = downbeats[start.toInt()]
+        val last = downbeats[end.toInt()]
+        return Candidate(start.toInt(), end.toInt(), first.time, last.time)
     }
 
     private fun gateModeFor(family: StrategyFamily, styleId: Int): TempoGateMode =
@@ -309,3 +595,7 @@ class AutoMixPlanner(
     private fun seedSeconds(durationSeconds: Double): Double =
         if (durationSeconds == Double.MAX_VALUE) 0.0 else durationSeconds
 }
+
+private const val LOOKBACK_BARS = 16
+private const val EPSILON = 1e-9
+private const val INTERVAL_TOLERANCE = 0.031

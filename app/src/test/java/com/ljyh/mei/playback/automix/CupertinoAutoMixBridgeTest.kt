@@ -66,12 +66,13 @@ class CupertinoAutoMixBridgeTest {
         assertEquals(60, info.downbeats.size)
         assertEquals(240, info.beats.size)
         assertTrue(info.downbeats[0].sectionBoundary)
+        assertTrue(info.downbeats[8].sectionBoundary)
         assertTrue(info.downbeats[16].sectionBoundary)
         assertTrue(info.downbeats[32].sectionBoundary)
         assertFalse(info.downbeats[4].sectionBoundary)
-        // 60 bars -> phrases start at 0, 8, ..., 56 (8), sections at 0, 16, 32, 48 (4)
+        // 60 bars -> phrases start at 0, 8, ..., 56 (8); sections every 8 bars too (8)
         assertEquals(8, info.phrases.size)
-        assertEquals(4, info.sections.size)
+        assertEquals(8, info.sections.size)
         assertEquals(120.0, info.averageTempo, 1e-9)
         assertEquals(120.0, info.planningDurationSeconds, 1e-9)
     }
@@ -129,7 +130,7 @@ class CupertinoAutoMixBridgeTest {
     fun plannerPicksTheBeatMatchedDanceStyleForMatchingTempos() {
         val decision = CupertinoAutoMixBridge.plan(
             outgoing = track(120_000L),
-            incoming = track(95_000L),
+            incoming = track(90_000L),
             catalog = catalog,
         )
 
@@ -175,8 +176,38 @@ class CupertinoAutoMixBridgeTest {
 
     @Test
     fun tempoRideRatesFollowTheRegionSpans() {
-        // 90 bpm outgoing against 180 bpm incoming: the incoming is twice as fast, so the outgoing
-        // rides 1x -> 2x while the incoming comes in at 0.5x and settles at 1x.
+        // am_apple_beat_matched_rates (tempo_relationship.c):
+        //   ratio = multiplier * inIntervals / outIntervals; adjustedSpan = inSpan / ratio;
+        //   outgoingEnd = outSpan / adjustedSpan;
+        //   incomingStart = ramp(adjustedSpan/outSpan -> 1) at the incoming region start.
+        // Equal spans and equal beat densities -> no ride at all.
+        val (sameOut, sameIn) = CupertinoAutoMixBridge.tempoRideRates(
+            outgoingIntervals = 64.0, incomingIntervals = 64.0,
+            outgoingSpan = 32.0, incomingSpan = 32.0,
+            incomingStartSec = 10.0, incomingEndSec = 42.0, multiplier = 1.0,
+        )
+        assertEquals(1.0, sameOut, 1e-9)
+        assertEquals(1.0, sameIn, 1e-9)
+
+        // Incoming region: 28 s holding 48 beats against an outgoing region of 32 s / 64 beats.
+        val (out, inc) = CupertinoAutoMixBridge.tempoRideRates(
+            outgoingIntervals = 64.0, incomingIntervals = 48.0,
+            outgoingSpan = 32.0, incomingSpan = 28.0,
+            incomingStartSec = 10.0, incomingEndSec = 38.0, multiplier = 1.0,
+        )
+        val ratio = 48.0 / 64.0
+        val adjustedSpan = 28.0 / ratio
+        assertEquals(32.0 / adjustedSpan, out, 1e-9)
+        val initial = adjustedSpan / 32.0
+        val progress = adjustedSpan / (adjustedSpan + 28.0)
+        assertEquals(initial + (1.0 - initial) * progress, inc, 1e-9)
+    }
+
+    @Test
+    fun tempoRideLeavesEqualisedRegionsAtOne() {
+        // 90 bpm outgoing against 180 bpm incoming: the candidates are trimmed so their spans and
+        // beat spans match (multiplier 0.5 * 2x beats), so am_apple_beat_matched_rates gives 1x on
+        // both lanes. (The old 1/m, m mapping was wrong.)
         val decision = CupertinoAutoMixBridge.plan(
             outgoing = track(120_000L, apple = appleGrid(120_000L, bpm = 90.0)),
             incoming = track(90_000L, apple = appleGrid(90_000L, bpm = 180.0)),
@@ -185,8 +216,8 @@ class CupertinoAutoMixBridgeTest {
 
         assertNotNull(decision)
         decision!!
-        assertEquals(2.0f, decision.plan.outgoingEndRate, 1e-3f)
-        assertEquals(0.5f, decision.plan.incomingStartRate, 1e-3f)
+        assertEquals(1.0f, decision.plan.outgoingEndRate, 1e-3f)
+        assertEquals(1.0f, decision.plan.incomingStartRate, 1e-3f)
     }
 
     @Test
@@ -194,7 +225,7 @@ class CupertinoAutoMixBridgeTest {
         // Both pop styles (16, 20) carry out_gain ramps on both lanes.
         val decision = CupertinoAutoMixBridge.plan(
             outgoing = track(120_000L, genres = setOf(14)),
-            incoming = track(90_000L, genres = setOf(14)),
+            incoming = track(95_000L, genres = setOf(14)),
             catalog = catalog,
         )
 
@@ -211,7 +242,7 @@ class CupertinoAutoMixBridgeTest {
     @Test
     fun danceStyleLeavesTheOutgoingTurnToTheCrossfadeCurve() {
         // Style 17 has no outgoing out_gain ramp: only the incoming envelope is taken from the style.
-        val decision = CupertinoAutoMixBridge.plan(track(120_000L), track(95_000L), catalog)!!
+        val decision = CupertinoAutoMixBridge.plan(track(120_000L), track(90_000L), catalog)!!
 
         val gains = decision.plan.styleGains
         assertNotNull(gains)
@@ -251,7 +282,7 @@ class CupertinoAutoMixBridgeTest {
         // outgoing lane from 0.3125 on, but it has no AUX_DELAY.
         val decision = CupertinoAutoMixBridge.plan(
             outgoing = track(120_000L, genres = setOf(14)),
-            incoming = track(90_000L, genres = setOf(14)),
+            incoming = track(95_000L, genres = setOf(14)),
             catalog = catalog,
         )
 
@@ -301,7 +332,7 @@ class CupertinoAutoMixBridgeTest {
     fun danceStyleCarriesRemixFilters() {
         // Style 17's REMIX_FX sweeps filter A (high-pass 20 -> 1000 Hz) and filter B (low-pass
         // 20000 -> 20 Hz) on the outgoing lane.
-        val decision = CupertinoAutoMixBridge.plan(track(120_000L), track(95_000L), catalog)!!
+        val decision = CupertinoAutoMixBridge.plan(track(120_000L), track(90_000L), catalog)!!
         assertEquals(17, decision.styleId)
         val filters = decision.plan.styleFilters!!
         assertNotNull(filters.outgoing.remixFilterACutoff)
@@ -319,7 +350,7 @@ class CupertinoAutoMixBridgeTest {
     @Test
     fun danceStyleCarriesReverbAndFlanger() {
         // Style 17's REMIX_FX also opens a reverb (from 0.72) and a flanger (mix 0 -> 0.45).
-        val decision = CupertinoAutoMixBridge.plan(track(120_000L), track(95_000L), catalog)!!
+        val decision = CupertinoAutoMixBridge.plan(track(120_000L), track(90_000L), catalog)!!
         assertEquals(17, decision.styleId)
         val effects = decision.plan.styleEffects
         assertNotNull(effects)

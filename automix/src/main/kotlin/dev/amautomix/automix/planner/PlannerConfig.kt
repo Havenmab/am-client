@@ -18,13 +18,11 @@ data class PlannerConfig(
 /**
  * Song-time validity bounds derived from the planned duration.
  *
- * Evidenced part (And-Mix TahoeSongTimingBounds.fromPlanningDuration):
- *   D >= 60 -> minimumOutgoingStart = max(0, D - 30) * 0.5
- *   D <  60 -> minimumOutgoingStart = min(D, 2.0)
- *
- * The refiner values (minimumOutgoingEnd / maximumIncomingEnd) are not exposed
- * by the Java layer; we symmetrically reuse the same value and cap the incoming
- * end at the song duration. This is marked as an inference in README.
+ * Exact port of And-Mix TahoeSongTimingBounds.fromPlanningDuration:
+ *   preferred = D < 60 ? min(D, 2.0) : max(D - 30.0, 0.0) * 0.5
+ *   minimumOutgoingStart = D - preferred
+ *   minimumOutgoingEnd   = D - min(D, 60.0)
+ *   maximumIncomingEnd   = min(preferred, 60.0)
  */
 data class SongTimingBounds(
     val minimumOutgoingStart: Double,
@@ -36,13 +34,16 @@ data class SongTimingBounds(
             if (!durationSeconds.isFinite() || durationSeconds <= 0.0) {
                 return SongTimingBounds(0.0, 0.0, Double.MAX_VALUE)
             }
-            return if (durationSeconds >= 60.0) {
-                val minimumStart = maxOf(0.0, durationSeconds - 30.0) * 0.5
-                SongTimingBounds(minimumStart, minimumStart, durationSeconds)
+            val preferred = if (durationSeconds < 60.0) {
+                minOf(durationSeconds, 2.0)
             } else {
-                val minimumStart = minOf(durationSeconds, 2.0)
-                SongTimingBounds(minimumStart, minimumStart, durationSeconds)
+                maxOf(durationSeconds - 30.0, 0.0) * 0.5
             }
+            return SongTimingBounds(
+                minimumOutgoingStart = durationSeconds - preferred,
+                minimumOutgoingEnd = durationSeconds - minOf(durationSeconds, 60.0),
+                maximumIncomingEnd = minOf(preferred, 60.0)
+            )
         }
     }
 }

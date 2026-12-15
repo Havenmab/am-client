@@ -95,13 +95,17 @@ class GatesTest {
 
     @Test
     fun songTimingBounds() {
+        // TahoeSongTimingBounds.fromPlanningDuration: preferred = (100 - 30) * 0.5 = 35
         val longSong = SongTimingBounds.fromPlanningDuration(100.0)
-        assertEquals(35.0, longSong.minimumOutgoingStart, tolerance)
-        assertEquals(35.0, longSong.minimumOutgoingEnd, tolerance)
-        assertEquals(100.0, longSong.maximumIncomingEnd, tolerance)
+        assertEquals(65.0, longSong.minimumOutgoingStart, tolerance)
+        assertEquals(40.0, longSong.minimumOutgoingEnd, tolerance)
+        assertEquals(35.0, longSong.maximumIncomingEnd, tolerance)
 
+        // D < 60: preferred = min(D, 2.0) = 2
         val shortSong = SongTimingBounds.fromPlanningDuration(30.0)
-        assertEquals(2.0, shortSong.minimumOutgoingStart, tolerance)
+        assertEquals(28.0, shortSong.minimumOutgoingStart, tolerance)
+        assertEquals(0.0, shortSong.minimumOutgoingEnd, tolerance)
+        assertEquals(2.0, shortSong.maximumIncomingEnd, tolerance)
 
         val unknown = SongTimingBounds.fromPlanningDuration(0.0)
         assertEquals(0.0, unknown.minimumOutgoingStart, tolerance)

@@ -83,7 +83,10 @@ data class CupertinoAutoMixDecision(
  */
 object CupertinoAutoMixBridge {
     private const val PHRASE_BARS = 8
-    private const val SECTION_BARS = 16
+    // Eight-bar derived sections: the native incoming grids need a section boundary in the first
+    // ten bars (last-section families, TahoePlanner27.incomingCandidatesLastSection) and one at
+    // or after bar 16 (am_apple_incoming_end_downbeats drops the first section before bar 16).
+    private const val SECTION_BARS = 8
     private const val SIGNAL_FRAMES_PER_SECOND = 50.0
     private const val MIN_RATE = 0.5
     private const val MAX_RATE = 2.0
@@ -109,7 +112,70 @@ object CupertinoAutoMixBridge {
             leadingVocals = leadingVocals(incoming, incomingInfo),
         )
         val decision = planner.plan(input) ?: return null
-        return toDecision(decision, catalog.byId(decision.styleId))
+        val rates = tempoRideRates(
+            outgoingIntervals = beatIntervals(outgoingInfo, decision.outgoing.startSec, decision.outgoing.endSec),
+            incomingIntervals = beatIntervals(incomingInfo, decision.incoming.startSec, decision.incoming.endSec),
+            outgoingSpan = decision.outgoing.endSec - decision.outgoing.startSec,
+            incomingSpan = decision.incoming.endSec - decision.incoming.startSec,
+            incomingStartSec = decision.incoming.startSec,
+            incomingEndSec = decision.incoming.endSec,
+            multiplier = decision.relationship
+        )
+        return toDecision(decision, catalog.byId(decision.styleId), rates)
+    }
+
+    /**
+     * Tempo-ride rates, ported from am_apple_beat_matched_rates (tempo_relationship.c):
+     *   ratio         = multiplier * inIntervals / outIntervals
+     *   adjustedSpan  = inSpan / ratio
+     *   outgoingEnd   = outSpan / adjustedSpan
+     *   incomingInit  = adjustedSpan / outSpan
+     *   incomingStart = ramp(incomingInit -> 1) over [in.start - adjustedSpan, in.end] at in.start
+     * The native ramp is Apple's continuous automation curve (curve tag 128); its shape is not
+     * documented in the And-Mix sources, so this sample is linear.
+     */
+    internal fun tempoRideRates(
+        outgoingIntervals: Double,
+        incomingIntervals: Double,
+        outgoingSpan: Double,
+        incomingSpan: Double,
+        incomingStartSec: Double,
+        incomingEndSec: Double,
+        multiplier: Double
+    ): Pair<Double, Double> {
+        if (outgoingSpan <= 0.0 || incomingSpan <= 0.0 || outgoingIntervals <= 0.0 ||
+            incomingIntervals <= 0.0 || !(multiplier > 0.0)
+        ) return 1.0 to 1.0
+        val ratio = multiplier * incomingIntervals / outgoingIntervals
+        if (!(ratio > 0.0) || !ratio.isFinite()) return 1.0 to 1.0
+        val adjustedSpan = incomingSpan / ratio
+        val outgoingEndRate = outgoingSpan / adjustedSpan
+        val incomingInitial = adjustedSpan / outgoingSpan
+        val windowStart = incomingStartSec - adjustedSpan
+        val windowEnd = incomingEndSec
+        val incomingStartRate = if (windowEnd <= windowStart) {
+            incomingInitial
+        } else {
+            val progress = ((incomingStartSec - windowStart) / (windowEnd - windowStart)).coerceIn(0.0, 1.0)
+            incomingInitial + (1.0 - incomingInitial) * progress
+        }
+        return outgoingEndRate to incomingStartRate
+    }
+
+    /**
+     * Beat intervals inside a candidate region. am_apple_beat_matched_rates receives the
+     * candidate's full event-ordinal span (lastBeat - firstBeat); this model counts the beats
+     * that fall inside [startSec, endSec), falling back to the average tempo when the analysis
+     * carries no beat grid.
+     */
+    private fun beatIntervals(info: TransitionInfo, startSec: Double, endSec: Double): Double {
+        if (!(endSec > startSec)) return 0.0
+        val count = info.beats.count { it.time >= startSec - 1e-9 && it.time < endSec - 1e-9 }
+        if (count > 0) return count.toDouble()
+        val bpm = if (info.averageTempo > 0.0 && info.averageTempo.isFinite()) info.averageTempo else 120.0
+        val beatsPerBar = info.beatsPerBar.coerceAtLeast(1)
+        val barSeconds = 60.0 / bpm * beatsPerBar
+        return (endSec - startSec) / barSeconds * beatsPerBar
     }
 
     /** Builds the song structure the planner consumes. */
@@ -301,17 +367,18 @@ object CupertinoAutoMixBridge {
         }
     }
 
-    private fun toDecision(decision: PlannedTransition, style: StyleDef?): CupertinoAutoMixDecision {
+    private fun toDecision(
+        decision: PlannedTransition,
+        style: StyleDef?,
+        rates: Pair<Double, Double>
+    ): CupertinoAutoMixDecision {
         val outgoingStartMs = (decision.outgoing.startSec * 1_000).toLong()
         val incomingStartMs = (decision.incoming.startSec * 1_000).toLong()
         val outgoingSpan = decision.outgoing.endSec - decision.outgoing.startSec
-        // Tempo ride: relationship is the tempo multiplier that matched the pair (0.5 / 1 / 2).
-        // The outgoing rides from 1x to 1/relationship and the incoming starts at relationship and
-        // settles at 1x, so the two decks share one tempo at every instant; the style's ts_rate
-        // 1->2 / 2->1 ramps are the same ratio expressed on the outgoing lane.
-        val multiplier = if (decision.relationship > 0.0) decision.relationship else 1.0
-        val outExitRate = (1.0 / multiplier).coerceIn(MIN_RATE, MAX_RATE)
-        val incomingStartRate = multiplier.coerceIn(MIN_RATE, MAX_RATE)
+        // Tempo ride from am_apple_beat_matched_rates (see tempoRideRates): the outgoing runs
+        // 1x -> outgoingEndRate and the incoming starts at incomingStartRate and settles at 1x.
+        val outExitRate = rates.first.coerceIn(MIN_RATE, MAX_RATE)
+        val incomingStartRate = rates.second.coerceIn(MIN_RATE, MAX_RATE)
         val styleRender = style?.let { def -> styleRender(def, decision, outgoingSpan) }
         val ramp = style?.let(::tsRampWindow) ?: (0f to 1f)
         return CupertinoAutoMixDecision(
