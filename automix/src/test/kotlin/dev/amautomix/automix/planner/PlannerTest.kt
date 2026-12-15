@@ -8,6 +8,7 @@ import dev.amautomix.automix.model.Section
 import dev.amautomix.automix.model.StableRange
 import dev.amautomix.automix.model.TempoSegment
 import dev.amautomix.automix.model.TransitionInfo
+import dev.amautomix.automix.model.VocalActivityRegion
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -342,5 +343,46 @@ class PlannerTest {
         // a stability map that does not cover the candidate end bars drops them as well
         val narrow = makeSong().copy(beatStabilityMap = listOf(StableRange(0.0, 10.0)))
         assertTrue(planner.nativeCandidates(narrow, StrategyFamily.BEAT_MATCHED_DANCE, false, 120.0).isEmpty())
+    }
+
+    @Test
+    fun styleNineVocalCrossingZeroesTheScore() {
+        val planner = AutoMixPlanner(StyleCatalog.EMPTY)
+        // no vocal map: the crossing factor stays at 1.0 (style 9 keeps its score)
+        assertTrue(planner.evaluate(danceInput()).any { it.styleId == 9 })
+        // significant vocals on both sides across every beat -> crossing -> style 9 scores 0
+        val regions = listOf(VocalActivityRegion(0.0, 120.0, 3))
+        val input = danceInput().copy(leadVocals = regions, followVocals = regions)
+        assertTrue(planner.evaluate(input).none { it.styleId == 9 })
+    }
+
+    @Test
+    fun leadingVocalsAreEvaluatedAtTheIncomingCandidateStart() {
+        val seen = ArrayList<Pair<Double, Boolean>>()
+        val recorder = object : LoudnessProvider {
+            override fun trailingLoudnessRatio(
+                incoming: TransitionInfo,
+                startSec: Double,
+                endSec: Double,
+                leadingVocals: Boolean
+            ): Double? {
+                seen.add(startSec to leadingVocals)
+                return 1.0
+            }
+        }
+        val planner = AutoMixPlanner(StyleCatalog.EMPTY, loudness = recorder)
+        // one significant vocal interval only at the song start: candidates starting within the
+        // first four beats cannot have a leading vocal, later ones do
+        val input = danceInput().copy(followVocals = listOf(VocalActivityRegion(0.0, 1.0, 3)))
+        assertTrue(planner.evaluate(input).isNotEmpty())
+        assertTrue(seen.any { it.first > 5.0 && it.second })
+        assertTrue(seen.any { it.first < 1e-9 })
+        assertTrue(seen.filter { it.first < 1e-9 }.all { !it.second })
+
+        // without a vocal map the pair-level flag is used unchanged
+        seen.clear()
+        AutoMixPlanner(StyleCatalog.EMPTY, loudness = recorder)
+            .evaluate(danceInput().copy(leadingVocals = true))
+        assertTrue(seen.isNotEmpty() && seen.all { it.second })
     }
 }

@@ -115,4 +115,24 @@ class LoudnessModelTest {
         assertTrue(LoudnessModel.fadeRate(listOf(LoudnessSample(-20.0, 1.0))).isNaN())
         assertTrue(LoudnessModel.outgoingLoudnessGate(listOf(LoudnessSample(-20.0, 1.0)), 0.0, 2.0))
     }
+
+    @Test
+    fun vocalActivitySequenceSamplesIntervalsAndEveryOther() {
+        val regions = listOf(
+            VocalActivityRegion(0.0, 1.0, 3),
+            VocalActivityRegion(3.0, 5.0, 2),
+        )
+        // downbeats at 0, 2, 4, 6 s: pairs (0,2)->3, (2,4)->2, (4,6)->2 (a4310 max intersection)
+        assertEquals(
+            listOf(3, 2, 2),
+            LoudnessModel.vocalActivitySequence(listOf(0.0, 2.0, 4.0, 6.0), false, regions).toList()
+        )
+        // every other downbeat kept: a single pair (0,4) -> max(3, 2) = 3
+        assertEquals(
+            listOf(3),
+            LoudnessModel.vocalActivitySequence(listOf(0.0, 2.0, 4.0, 6.0), true, regions).toList()
+        )
+        // no region in the interval -> the 5 sentinel
+        assertEquals(5, LoudnessModel.vocalStrengthBetween(10.0, 12.0, regions))
+    }
 }

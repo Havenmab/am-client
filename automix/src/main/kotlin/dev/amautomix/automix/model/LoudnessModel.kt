@@ -150,6 +150,43 @@ object LoudnessModel {
     }
 
     /**
+     * 0x2c0b71200 (TahoeClassificationOverlap.sequence): per-beat vocal strengths over a candidate
+     * window. [times] are the candidate's downbeat times; with [everyOther] set only every second
+     * downbeat is retained (lead under a double relationship, follow under a half one). For each
+     * adjacent retained pair the strongest intersecting vocal region is emitted (5 = none).
+     */
+    fun vocalActivitySequence(
+        times: List<Double>,
+        everyOther: Boolean,
+        regions: List<VocalActivityRegion>
+    ): IntArray {
+        val result = ArrayList<Int>(times.size)
+        var previous: Double? = null
+        var index = 0
+        for (time in times) {
+            val keep = !everyOther || (index and 1) == 0
+            index++
+            if (!keep) continue
+            val last = previous
+            if (last != null) result.add(vocalStrengthBetween(last, time, regions))
+            previous = time
+        }
+        return result.toIntArray()
+    }
+
+    /** a4310: inclusive intersection, maximum strength; 5 when no region intersects. */
+    fun vocalStrengthBetween(start: Double, end: Double, regions: List<VocalActivityRegion>): Int {
+        var maximum = 5
+        var found = false
+        for (region in regions) {
+            if (end < region.start || region.end < start) continue
+            maximum = if (found) maxOf(maximum, region.strength) else region.strength
+            found = true
+        }
+        return maximum
+    }
+
+    /**
      * Outgoing start sample: scan [max(end - 10s, 0), end] for the first sample
      * with level > -30 dB; fall back to the last sample in that range.
      */

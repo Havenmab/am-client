@@ -111,6 +111,8 @@ object CupertinoAutoMixBridge {
             incomingGenres = incoming.genreIds,
             tonalityTag = tonalityTag(outgoing.apple, incoming.apple),
             leadingVocals = leadingVocals(incoming, incomingInfo),
+            leadVocals = vocalRegions(outgoing.apple),
+            followVocals = vocalRegions(incoming.apple),
         )
         val decision = planner.plan(input) ?: return null
         val rates = tempoRideRates(

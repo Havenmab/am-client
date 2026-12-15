@@ -2,7 +2,9 @@ package dev.amautomix.automix.planner
 
 import dev.amautomix.automix.catalog.StyleCatalog
 import dev.amautomix.automix.model.Downbeat
+import dev.amautomix.automix.model.LoudnessModel
 import dev.amautomix.automix.model.TransitionInfo
+import dev.amautomix.automix.model.VocalActivityRegion
 
 /**
  * Everything the planner needs for one outgoing/incoming pair.
@@ -20,7 +22,12 @@ data class PlannerInput(
     val leadingVocals: Boolean = false,
     val trailingLoudnessRatio: Double? = null,
     val outgoingPlanningSeconds: Double? = null,
-    val incomingPlanningSeconds: Double? = null
+    val incomingPlanningSeconds: Double? = null,
+    // TahoeVocalActivity / TahoeClassificationOverlap: when the analysis carries vocal intervals,
+    // leadingVocals is evaluated per incoming candidate and style 9's vocal crossing is computed
+    // from both candidates' beat sequences; without them the pair-level flag above stands in.
+    val leadVocals: List<VocalActivityRegion> = emptyList(),
+    val followVocals: List<VocalActivityRegion> = emptyList()
 )
 
 /**
@@ -158,11 +165,23 @@ class AutoMixPlanner(
                             }
                             val matchedBars = matchedBars(effectiveOutgoing, effectiveIncoming, multiplier)
                             if (!satisfiesMatchedBars(family, recipeBars, effectiveOutgoing, matchedBars)) continue
+                            // TahoePlanner27.scoreStyle27 / TahoeVocalActivity.leading: leading vocals
+                            // are evaluated per incoming candidate (four events before its first beat),
+                            // not once for the whole song; the pair-level flag stands in without a
+                            // vocal map.
+                            val leadingVocals = leadingVocalsFor(input, effectiveIncoming)
+                            // 0x2c0b71200 (TahoeClassificationOverlap.sequence/test): style 9's vocal
+                            // crossing compares the per-beat vocal strengths of both candidates.
+                            val crossing = if (styleId == 9) {
+                                vocalCrossingFor(input, effectiveOutgoing, effectiveIncoming, relationshipIndex)
+                            } else {
+                                false
+                            }
                             val loudnessRatio = loudness.trailingLoudnessRatio(
                                 incoming = input.incoming,
                                 startSec = effectiveIncoming.startSec,
                                 endSec = effectiveIncoming.endSec,
-                                leadingVocals = input.leadingVocals
+                                leadingVocals = leadingVocals
                             ) ?: input.trailingLoudnessRatio
                             // TahoeDuration.BoundaryTable.scaledCandidate: the style 8 bar count is
                             // taken from the relationship-scaled incoming candidate; when that
@@ -174,11 +193,12 @@ class AutoMixPlanner(
                             )
                             val score = scorer.score(
                                 styleId = styleId,
-                                leadingVocals = input.leadingVocals,
+                                leadingVocals = leadingVocals,
                                 trailingLoudnessRatio = loudnessRatio,
                                 endpointDifference = effectiveOutgoing.endSec - effectiveIncoming.endSec,
                                 tonalityTag = input.tonalityTag,
                                 matchedBars = matchedBars,
+                                crossing = crossing,
                                 barCount = bars.barCount
                             )
                             if (!score.isFinite() || score <= 0.0) continue
@@ -466,6 +486,53 @@ class AutoMixPlanner(
         val phraseStart = info.firstPhraseStartTime ?: return 0
         val index = downbeats.indexOfFirst { it.time >= phraseStart - 1e-9 }
         return if (index >= 0) index else 0
+    }
+
+    /**
+     * TahoePlanner27.scoreStyle27: event = incoming.firstBeat() - 4, leadingVocals =
+     * followEvents[event].scale() != 0 && TahoeVocalActivity.leading(vocalMap, time(event)).
+     * Without event ordinals this uses the fourth beat before the candidate start (one bar at
+     * 4/4); a candidate starting inside the first four beats cannot have a leading vocal. Falls
+     * back to the pair-level flag when the analysis carries no vocal intervals.
+     */
+    private fun leadingVocalsFor(input: PlannerInput, incoming: Candidate): Boolean {
+        val regions = input.followVocals
+        if (regions.isEmpty()) return input.leadingVocals
+        val beats = input.incoming.beats
+        val firstBeat = beats.indexOfFirst { it.time >= incoming.startSec - EPSILON }
+        if (firstBeat < 4) return false
+        return LoudnessModel.leadingVocals(regions, beats[firstBeat - 4].time)
+    }
+
+    /**
+     * 0x2c0b71200 (TahoeClassificationOverlap.sequence + test): the lead keeps every second
+     * downbeat under a double relationship and the follow under a half one; the resulting
+     * per-beat strength sequences are crossed (positions at the 5 sentinel skipped, the maximum of
+     * the element-wise minimum decides). An unresolved vocal map keeps crossing false (factor 1.0)
+     * instead of zeroing style 9.
+     */
+    private fun vocalCrossingFor(
+        input: PlannerInput,
+        lead: Candidate,
+        follow: Candidate,
+        relationshipIndex: Int
+    ): Boolean {
+        if (input.leadVocals.isEmpty() || input.followVocals.isEmpty()) return false
+        val leadSequence = LoudnessModel.vocalActivitySequence(
+            downbeatTimes(input.outgoing, lead), relationshipIndex >= 2, input.leadVocals
+        )
+        val followSequence = LoudnessModel.vocalActivitySequence(
+            downbeatTimes(input.incoming, follow), relationshipIndex == 0, input.followVocals
+        )
+        return LoudnessModel.vocalCrossing(leadSequence, followSequence)
+    }
+
+    private fun downbeatTimes(info: TransitionInfo, candidate: Candidate): List<Double> {
+        val downbeats = info.downbeatList
+        if (downbeats.isEmpty()) return emptyList()
+        val first = candidate.firstIndex.coerceIn(0, downbeats.size - 1)
+        val last = candidate.lastIndex.coerceIn(first, downbeats.size - 1)
+        return downbeats.subList(first, last + 1).map { it.time }
     }
 
     private fun relationshipIndex(multiplier: Double): Int = when {
