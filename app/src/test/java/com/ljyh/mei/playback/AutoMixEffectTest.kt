@@ -246,11 +246,12 @@ class AutoMixEffectTest {
     fun repeaterLoopsTheCapturedBeat() {
         val dsp = AutoMixEffectDsp()
         dsp.configure(sampleRate, 1)
-        // 120 bpm -> one beat = 0.5 s = 24 000 samples; rate 1 loops a full beat
+        // remixfx_repeater_rate is an index into REPEATER_BEATS (8,4,2,1,0.5,...): rate 3 loops
+        // one beat = 0.5 s = 24 000 samples at 120 bpm (the native table, TahoeDsp27.updateRepeater).
         dsp.apply(
             AutoMixEffectSettings(
                 repeaterOn = true,
-                repeaterRate = 1f,
+                repeaterRate = 3f,
                 repeaterMix = 1f,
                 beatsPerMinute = 120f,
             )
@@ -271,18 +272,70 @@ class AutoMixEffectTest {
         dsp.apply(
             AutoMixEffectSettings(
                 repeaterOn = true,
-                repeaterRate = 2f,
+                repeaterRate = 4f,
                 repeaterMix = 0.5f,
                 beatsPerMinute = 120f,
             )
         )
-        // rate 2 -> half a beat = 12 000 samples; loop position 0 holds the captured 1.0, the rest 0.4
-        val output = FloatArray(13_000) { index ->
+        // rate 4 -> 0.5 beats = 12 000 samples; the dry/wet pair is equal-power:
+        // dry = cos(mix*pi/2), wet = sin(mix*pi/2), smoothed over 2 ms (TahoeDsp27)
+        val output = FloatArray(13_500) { index ->
             val input = if (index == 0) 1f else 0.4f
             dsp.process(input, 0)
         }
-        assertEquals(1f * 0.5f + 0.4f * 0.5f, output[12_000], 1e-3f)
-        assertEquals(0.4f * 0.5f + 0.4f * 0.5f, output[12_001], 1e-3f)
+        val dry = kotlin.math.cos(kotlin.math.PI / 4.0).toFloat()
+        val wet = kotlin.math.sin(kotlin.math.PI / 4.0).toFloat()
+        // loop position 0 holds the captured 1.0, the rest 0.4; the smoothing has settled by then
+        assertEquals(0.4f * dry + 1f * wet, output[12_000], 5e-3f)
+        assertEquals(0.4f * dry + 0.4f * wet, output[12_100], 5e-3f)
+    }
+
+    @Test
+    fun repeaterLoopLengthComesFromTheBeatTable() {
+        fun sampleAt(rate: Float, index: Int): Float {
+            val dsp = AutoMixEffectDsp()
+            dsp.configure(sampleRate, 1)
+            dsp.apply(
+                AutoMixEffectSettings(
+                    repeaterOn = true,
+                    repeaterRate = rate,
+                    repeaterMix = 1f,
+                    beatsPerMinute = 120f,
+                )
+            )
+            var value = 0f
+            for (frame in 0..index) value = dsp.process(if (frame == 0) 1f else 0f, 0)
+            return value
+        }
+        // 120 bpm: 1 beat = 24 000 frames. rate 5 -> 0.25 beats = 6 000, rate 4 -> 0.5 beats = 12 000
+        assertEquals(1f, sampleAt(5f, 6_000), 1e-4f)
+        assertEquals(0f, sampleAt(4f, 6_000), 1e-4f)
+        assertEquals(1f, sampleAt(4f, 12_000), 1e-4f)
+    }
+
+    @Test
+    fun gaterRateIsABeatSyncedLfoIndex() {
+        fun minimum(rate: Float, frames: Int): Float {
+            val dsp = AutoMixEffectDsp()
+            dsp.configure(sampleRate, 1)
+            dsp.apply(
+                AutoMixEffectSettings(
+                    gaterOn = true,
+                    gaterRateHz = rate,
+                    gaterDepth = 1f,
+                    gaterPulseWidth = 0.5f,
+                    beatsPerMinute = 120f,
+                )
+            )
+            var min = Float.MAX_VALUE
+            for (frame in 0 until frames) min = minOf(min, dsp.process(1f, 0))
+            return min
+        }
+        // index 7 -> LFO_BEATS[7] = 1 beat = 0.5 s at 120 bpm: one full gate cycle in 24 000 frames
+        assertTrue("index 7 closes", minimum(7f, 24_000) < 0.05f)
+        // index 0 -> 64 beats = 32 s: the sine only reaches ~0.1 in 24 000 frames, so the gate
+        // (pw 0.5 -> lower -0.1, upper 0.1) stays open above 0.5
+        assertTrue("index 0 stays open", minimum(0f, 24_000) > 0.45f)
     }
 
     @Test

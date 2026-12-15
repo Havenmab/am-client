@@ -1,41 +1,71 @@
 package com.ljyh.mei.playback
 
 import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+/** 26B131 LFO bank (0x2ad6566a8), in beats: four multi-bar periods, then whole-note divisions. */
+internal val REMIX_LFO_BEATS: DoubleArray = doubleArrayOf(
+    64.0, 32.0, 16.0, 8.0, 4.0, 2.0, 4.0 / 3.0, 1.0,
+    2.0 / 3.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125, 1.0 / 12.0, 0.0625,
+)
+
+/** 26B131 repeater loop lengths in beats, indexed by remixfx_repeater_rate (0..7). */
+internal val REMIX_REPEATER_BEATS: DoubleArray = doubleArrayOf(
+    8.0, 4.0, 2.0, 1.0, 0.5, 0.25, 0.125, 0.0625,
+)
+
 /**
- * REMIX_FX gater: a rhythmic amplitude gate. The style's rate is taken as cycles per second and
- * depth (0..1) as how far the gate closes; the gate shape is a smoothed square so opening/closing
- * does not click. The noise parameters (gater_noise_*) are not modelled.
+ * AURemixFX gater, ported from And-Mix TahoeDsp27.java:
+ *  - rate is an index into REMIX_LFO_BEATS (beat-synced period); phase advances
+ *    2*pi / (periodBeats * beatFrames) per sample;
+ *  - pulse width (remixfx_gater_pw, default 0.5, not sampled by the bridge) sets
+ *    lower = 0.8 - 1.8*pw, upper = 1.0 - 1.8*pw; open = clamp((sin(phase) - lower) /
+ *    (upper - lower), 0, 1); gain = 1 - depth * (1 - open);
+ *  - the gater noise layer (remixfx_gater_noise_level/cutoff) is not modelled: every
+ *    reachable style leaves noise_level at 0, so gateNoiseGain would be 0 anyway.
  */
 internal class AutoMixGaterDsp {
-    private var rate = 7f
-    private var depth = 0f
-    private var phase = 0f
+    private var phase = 0.0
+    private var increment = 0.0
+    private var lower = 0.0
+    private var upper = 0.2
+    private var depth = 1f
     private var active = false
 
-    fun apply(rateHz: Float, depth: Float, on: Boolean) {
-        rate = rateHz.coerceIn(0.5f, 30f)
+    fun apply(rateIndex: Float, depth: Float, pulseWidth: Float, beatsPerMinute: Float, sampleRate: Int, on: Boolean) {
+        val index = rateIndex.roundToInt().coerceIn(0, REMIX_LFO_BEATS.size - 1)
+        val bpm = if (beatsPerMinute.isFinite() && beatsPerMinute > 20f && beatsPerMinute < 300f) {
+            beatsPerMinute.toDouble()
+        } else {
+            120.0
+        }
+        val beatFrames = 60.0 * sampleRate / bpm
+        increment = 2.0 * PI / (REMIX_LFO_BEATS[index] * beatFrames)
+        val pw = pulseWidth.coerceIn(0f, 1f).toDouble()
+        lower = 0.8 - 1.8 * pw
+        upper = 1.0 - 1.8 * pw
         this.depth = depth.coerceIn(0f, 1f)
         active = on && this.depth > BYPASS_EPSILON
     }
 
     fun flush() {
-        phase = 0f
+        phase = 0.0
     }
 
     fun process(input: Float, channel: Int, sampleRate: Int, lastChannel: Boolean): Float {
-        if (!active || sampleRate <= 0) return input
-        val wave = sin(2.0 * PI * phase).toFloat()
-        val gate = (wave * 2f).coerceIn(-1f, 1f) * 0.5f + 0.5f
-        val output = input * (1f - depth * gate)
+        if (!active) return input
+        val waveform = sin(phase)
+        val open = ((waveform - lower) / (upper - lower)).coerceIn(0.0, 1.0)
+        val gain = 1.0 - depth * (1.0 - open)
         if (lastChannel) {
-            phase += rate / sampleRate
-            if (phase >= 1f) phase -= 1f
+            phase += increment
+            if (phase >= 2.0 * PI) phase -= 2.0 * PI
         }
-        return output
+        return (input * gain.toFloat())
     }
 
     companion object {
@@ -44,21 +74,28 @@ internal class AutoMixGaterDsp {
 }
 
 /**
- * REMIX_FX repeater: a beat repeat. When it switches on, the next loop is captured and then played
- * back in place of the live signal (blended by mix while the second pass is captured).
- *
- * The style's repeater_rate (1..5) is read as "loop = one beat / rate": the style steps the rate
- * 1 -> 2 -> 3 -> 4 -> 5 right before the end (Dance - Repeater), i.e. the repeat speeds up. This is
- * an approximation: only the style values were recovered, not the native AURemixFX parameter map.
+ * AURemixFX repeater, ported from And-Mix TahoeDsp27.java (updateRepeater + the repeater block):
+ *  - loop length = REPEATER_BEATS[round(remixfx_repeater_rate)] beats
+ *    (8, 4, 2, 1, 0.5, 0.25, 0.125, 0.0625 beats). The earlier version looped "one beat / rate",
+ *    which is only equal at rate 3 (1 beat);
+ *  - the dry/wet pair is equal-power: dry = cos(mix*pi/2), wet = sin(mix*pi/2) (dry = 0 at mix 1),
+ *    smoothed with a 2 ms one-pole (repSmoothAlpha = 1 - exp(-1/(sr*0.002)));
+ *  - the first loop is captured, then played back in place of the live signal; rate/bpm changes
+ *    restart the capture. Not modelled: the C's 2 ms raised-cosine splice at the loop wrap and
+ *    the repActive/capture cursor carry-over on a rate change.
  */
 internal class AutoMixRepeaterDsp {
     private var sampleRate = 0
     private var channelCount = 0
     private var loopSamples = 0
-    private var mix = 0f
+    private var dryGain = 1f
+    private var wetGain = 0f
     private var active = false
     private var phase = 0
     private var capturing = true
+    private var drySmoothed = 1f
+    private var wetSmoothed = 0f
+    private var smoothAlpha = 1f
     private var buffers = emptyArray<FloatArray>()
 
     fun configure(sampleRate: Int, channelCount: Int) {
@@ -69,15 +106,24 @@ internal class AutoMixRepeaterDsp {
         phase = 0
         capturing = true
         active = false
+        drySmoothed = 1f
+        wetSmoothed = 0f
+        dryGain = 1f
+        wetGain = 0f
+        smoothAlpha = (1.0 - exp(-1.0 / max(1.0, sampleRate * 0.002))).toFloat()
     }
 
     fun apply(bpm: Float, rate: Float, mix: Float, on: Boolean) {
-        val newActive = on && mix > 0.0001f
         val safeBpm = if (bpm.isFinite() && bpm > 20f && bpm < 300f) bpm else 120f
-        val beatSeconds = 60f / safeBpm
-        val newLoop = max(32, (beatSeconds / rate.coerceIn(1f, 8f) * sampleRate).roundToInt())
+        val beatFrames = 60.0 * sampleRate / safeBpm
+        val index = rate.roundToInt().coerceIn(0, REMIX_REPEATER_BEATS.size - 1)
+        val newLoop = max(32, (REMIX_REPEATER_BEATS[index] * beatFrames).roundToInt())
+        val clampedMix = mix.coerceIn(0f, 1f)
+        val newActive = on && clampedMix > BYPASS_EPSILON && sampleRate > 0
+        val mixAngle = clampedMix * (PI / 2.0)
+        dryGain = if (clampedMix >= 1f) 0f else cos(mixAngle).toFloat()
+        wetGain = sin(mixAngle).toFloat()
         val changed = newLoop != loopSamples || newActive != active
-        this.mix = mix.coerceIn(0f, 1f)
         active = newActive
         if (newLoop != loopSamples) {
             loopSamples = newLoop
@@ -86,6 +132,8 @@ internal class AutoMixRepeaterDsp {
         if (changed) {
             phase = 0
             capturing = true
+            drySmoothed = 1f
+            wetSmoothed = 0f
         }
     }
 
@@ -93,6 +141,8 @@ internal class AutoMixRepeaterDsp {
         buffers.forEach { it.fill(0f) }
         phase = 0
         capturing = true
+        drySmoothed = 1f
+        wetSmoothed = 0f
     }
 
     fun process(input: Float, channel: Int): Float {
@@ -101,8 +151,12 @@ internal class AutoMixRepeaterDsp {
         if (phase >= buffer.size) phase = 0
         if (capturing) buffer[phase] = input
         val looped = buffer[phase]
-        val output = if (capturing) looped else looped * mix + input * (1f - mix)
+        val output = if (capturing) input else input * drySmoothed + looped * wetSmoothed
         if (channel == channelCount - 1) {
+            val targetDry = if (active) dryGain else 1f
+            val targetWet = if (active) wetGain else 0f
+            drySmoothed += smoothAlpha * (targetDry - drySmoothed)
+            wetSmoothed += smoothAlpha * (targetWet - wetSmoothed)
             phase += 1
             if (phase >= loopSamples) {
                 phase = 0
@@ -110,5 +164,9 @@ internal class AutoMixRepeaterDsp {
             }
         }
         return output
+    }
+
+    companion object {
+        const val BYPASS_EPSILON: Float = 0.0001f
     }
 }

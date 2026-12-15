@@ -33,18 +33,38 @@ object AutoMixStyle8Filter {
     private const val MAX_OMEGA = 3.1101767270538954
     private const val MIN_CUTOFF = 10.0
 
-    /** Returns the 5 coefficients in the C order: a1, a2, b0, b1, b2. */
+    /**
+     * Returns the 5 coefficients in the C order: a1, a2, b0, b1, b2.
+     *
+     * resonance is the Tahoe dB parameter: Q = 10^(clamp(resonance, -20, 24) * 0.05)
+     * (TahoeDsp27.resonanceQ, 1.0 at 0 dB).
+     */
     fun coefficients(
         kind: AutoMixFilterKind,
         cutoff: Float,
         resonance: Float,
         sampleRate: Double,
     ): DoubleArray {
+        val clampedResonance = resonance.coerceIn(-20.0f, 24.0f)
+        return coefficientsForQ(kind, cutoff, 10.0.pow(clampedResonance * 0.05), sampleRate)
+    }
+
+    /**
+     * Same design with an explicit quality factor. The main lane filters pass the Apple Q above;
+     * the AURemixFX Filter A/B pass the TahoeDsp27.configureRemixFilter value
+     * Q = 0.70710678 / (1 - 0.82 * clamp(resonance, 0, 0.95)).
+     */
+    fun coefficientsForQ(
+        kind: AutoMixFilterKind,
+        cutoff: Float,
+        q: Double,
+        sampleRate: Double,
+    ): DoubleArray {
         require(sampleRate > 0.0) { "Invalid sample rate: " + sampleRate }
         val clampedCutoff = if (cutoff <= MIN_CUTOFF) MIN_CUTOFF else cutoff.toDouble()
         val normalized = (2.0 * clampedCutoff) / sampleRate
         val angle = (if (normalized > 0.99) 0.99 else normalized) * PI
-        val quality = (resonance * 0.05).toDouble().let { 10.0.pow(it) }
+        val quality = q
         if (!(angle > 0.0) || !(quality > 0.0)) {
             return doubleArrayOf(0.0, 0.0, 1.0, 0.0, 0.0)
         }

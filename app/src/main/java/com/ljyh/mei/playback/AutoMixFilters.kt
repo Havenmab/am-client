@@ -105,6 +105,28 @@ internal data class AutoMixBiquadCoefficients(
             of(AutoMixFilterKind.HIGHPASS, cutoffHz, resonance, sampleRate)
 
         /**
+         * AURemixFX Filter A/B (And-Mix TahoeDsp27.configureRemixFilter, 0x2ad623e70..0x2ad623f44):
+         * type 0 = LP, 1 = HP (type 2, the combined DJ LP/HP, is not sampled by the bridge), and
+         * resonance is a 0..0.95 factor mapped to Q = 0.70710678 / (1 - 0.82 * resonance), not the
+         * dB formula of the main lane filters.
+         */
+        fun remix(highPass: Boolean, cutoffHz: Double, resonance: Double, sampleRate: Int): AutoMixBiquadCoefficients {
+            if (sampleRate <= 0 || cutoffHz <= 0.0) return PASSTHROUGH
+            val clamped = resonance.coerceIn(0.0, 0.95)
+            val q = 0.70710678 / (1.0 - 0.82 * clamped)
+            val apple = AutoMixStyle8Filter.coefficientsForQ(
+                kind = if (highPass) AutoMixFilterKind.HIGHPASS else AutoMixFilterKind.LOWPASS,
+                cutoff = cutoffHz.toFloat(),
+                q = q,
+                sampleRate = sampleRate.toDouble(),
+            )
+            return AutoMixBiquadCoefficients(
+                b0 = apple[2].toFloat(), b1 = apple[3].toFloat(), b2 = apple[4].toFloat(),
+                a1 = apple[0].toFloat(), a2 = apple[1].toFloat(),
+            )
+        }
+
+        /**
          * A cutoff <= 0 means "this filter is off" for the AutoMix settings; the Apple formula
          * itself clamps the cutoff to at least 10 Hz.
          */
@@ -283,8 +305,10 @@ class AutoMixFilterProcessor(
         lowPassActive = settings.lowPassHz < maxCutoff
         highPassActive = settings.highPassHz > AutoMixFilterState.HIGH_PASS_BYPASS_HZ &&
             settings.highPassHz < sampleRate * 0.45f
-        remixFilterAActive = settings.remixFilterAHz > 0f && settings.remixFilterAHz < sampleRate * 0.45f
-        remixFilterBActive = settings.remixFilterBHz > 0f && settings.remixFilterBHz < sampleRate * 0.45f
+        // TahoeDsp27.configureRemixFilter: a low-pass is active below 19.5 kHz, a high-pass above
+        // 22 Hz (the thresholds the native effect reports as enabled).
+        remixFilterAActive = remixFilterEnabled(settings.remixFilterAHz, settings.remixFilterAHighPass)
+        remixFilterBActive = remixFilterEnabled(settings.remixFilterBHz, settings.remixFilterBHighPass)
         bypassed = !lowPassActive && !highPassActive && !remixFilterAActive && !remixFilterBActive
 
         lowPass = if (lowPassActive) {
@@ -308,13 +332,12 @@ class AutoMixFilterProcessor(
         if (remixFilterBActive && !wasRemixFilterBActive) remixFilterBState.forEach { it.reset() }
     }
 
+    private fun remixFilterEnabled(hertz: Float, highPass: Boolean): Boolean =
+        if (highPass) hertz > 22f else hertz > 0f && hertz < 19_500f
+
     private fun remixCoefficients(hertz: Float, highPass: Boolean, resonance: Float): AutoMixBiquadCoefficients {
         if (hertz <= 0f) return AutoMixBiquadCoefficients.PASSTHROUGH
-        return if (highPass) {
-            AutoMixBiquadCoefficients.highPass(hertz.toDouble(), resonance.toDouble(), sampleRate)
-        } else {
-            AutoMixBiquadCoefficients.lowPass(hertz.toDouble(), resonance.toDouble(), sampleRate)
-        }
+        return AutoMixBiquadCoefficients.remix(highPass, hertz.toDouble(), resonance.toDouble(), sampleRate)
     }
 
     private fun process(input: Float, channel: Int): Float {

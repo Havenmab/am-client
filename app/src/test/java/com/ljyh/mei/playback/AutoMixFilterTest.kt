@@ -1,5 +1,7 @@
 package com.ljyh.mei.playback
 
+import com.ljyh.mei.playback.automix.AutoMixFilterKind
+import com.ljyh.mei.playback.automix.AutoMixStyle8Filter
 import dev.amautomix.automix.scheduler.AutomationPoint
 import dev.amautomix.automix.scheduler.LaneTrack
 import kotlin.math.PI
@@ -60,6 +62,26 @@ class AutoMixFilterTest {
 
         // a non-positive cutoff means "filter off" for the AutoMix settings
         assertEquals(AutoMixBiquadCoefficients.PASSTHROUGH, AutoMixBiquadCoefficients.lowPass(0.0, 0.0, 44_100))
+    }
+
+    @Test
+    fun remixFiltersUseTheTahoeRemixResonanceMapping() {
+        // TahoeDsp27.configureRemixFilter: resonance 0..0.95 -> Q = 0.70710678 / (1 - 0.82*res),
+        // unlike the main lane filters' dB formula Q = 10^(res*0.05).
+        val remix = AutoMixBiquadCoefficients.remix(highPass = false, cutoffHz = 1_000.0, resonance = 0.3, sampleRate = 48_000)
+        val expectedQ = 0.70710678 / (1.0 - 0.82 * 0.3)
+        val expected = AutoMixStyle8Filter.coefficientsForQ(AutoMixFilterKind.LOWPASS, 1_000f, expectedQ, 48_000.0)
+        assertEquals(expected[2].toFloat(), remix.b0, 1e-6f)
+        assertEquals(expected[3].toFloat(), remix.b1, 1e-6f)
+        assertEquals(expected[0].toFloat(), remix.a1, 1e-6f)
+
+        // the main-lane Apple formula keeps Q = 10^(0.3 * 0.05) = 1.034 and gives other coefficients
+        val main = AutoMixBiquadCoefficients.lowPass(1_000.0, 0.3, 48_000)
+        assertTrue(abs(main.b0 - remix.b0) > 1e-5f)
+        // resonance is clamped to 0.95 for the remix filters (Q -> ~5.0)
+        val clamped = AutoMixBiquadCoefficients.remix(false, 1_000.0, 2.0, 48_000)
+        val maxRes = AutoMixBiquadCoefficients.remix(false, 1_000.0, 0.95, 48_000)
+        assertEquals(maxRes.b0, clamped.b0, 0.0f)
     }
 
     @Test

@@ -44,8 +44,11 @@ data class AutoMixEffectSettings(
     val flangerMix: Float = 0f,
     /** REMIX_FX gater: cycles per second and depth 0..1. */
     val gaterOn: Boolean = false,
+    /** remixfx_gater_rate: an index into REMIX_LFO_BEATS (beat-synced period), not Hz. */
     val gaterRateHz: Float = 7f,
     val gaterDepth: Float = 0f,
+    /** remixfx_gater_pw (0..1); the bridge does not sample it yet, so it keeps the native 0.5. */
+    val gaterPulseWidth: Float = 0.5f,
     /** REMIX_FX repeater: loop = one beat / rate; mix blends the loop with the live signal. */
     val repeaterOn: Boolean = false,
     val repeaterRate: Float = 2f,
@@ -79,6 +82,7 @@ class AutoMixEffectState {
     @Volatile var gaterOn: Boolean = false
     @Volatile var gaterRateHz: Float = 7f
     @Volatile var gaterDepth: Float = 0f
+    @Volatile var gaterPulseWidth: Float = 0.5f
     @Volatile var repeaterOn: Boolean = false
     @Volatile var repeaterRate: Float = 2f
     @Volatile var repeaterMix: Float = 0f
@@ -108,6 +112,7 @@ class AutoMixEffectState {
         gaterOn = settings.gaterOn
         gaterRateHz = settings.gaterRateHz
         gaterDepth = settings.gaterDepth
+        gaterPulseWidth = settings.gaterPulseWidth
         repeaterOn = settings.repeaterOn
         repeaterRate = settings.repeaterRate
         repeaterMix = settings.repeaterMix
@@ -140,6 +145,7 @@ class AutoMixEffectState {
         gaterOn = gaterOn,
         gaterRateHz = gaterRateHz,
         gaterDepth = gaterDepth,
+        gaterPulseWidth = gaterPulseWidth,
         repeaterOn = repeaterOn,
         repeaterRate = repeaterRate,
         repeaterMix = repeaterMix,
@@ -231,15 +237,26 @@ internal class AutoMixEffectDsp {
             newSettings.reverbWet > BYPASS_EPSILON
         if (reverbActive) ensureReverb(newSettings.reverbSeconds)
         flangerActive = newSettings.flangerOn && newSettings.flangerMix > BYPASS_EPSILON
+        // The rate fields are the AURemixFX LFO/repeater table indices (TahoeDsp27 LFO_BEATS /
+        // REPEATER_BEATS), so the modulation periods follow remixfx_beats_per_minute.
         flanger.apply(
-            rateHz = newSettings.flangerRate,
+            rateIndex = newSettings.flangerRate,
             depth = newSettings.flangerDepth,
             feedback = newSettings.flangerFeedback,
             center = newSettings.flangerCenter,
             mix = newSettings.flangerMix,
+            beatsPerMinute = newSettings.beatsPerMinute,
+            sampleRate = sampleRate,
             on = flangerActive,
         )
-        gater.apply(newSettings.gaterRateHz, newSettings.gaterDepth, newSettings.gaterOn)
+        gater.apply(
+            rateIndex = newSettings.gaterRateHz,
+            depth = newSettings.gaterDepth,
+            pulseWidth = newSettings.gaterPulseWidth,
+            beatsPerMinute = newSettings.beatsPerMinute,
+            sampleRate = sampleRate,
+            on = newSettings.gaterOn,
+        )
         repeater.apply(
             bpm = newSettings.beatsPerMinute,
             rate = newSettings.repeaterRate,
@@ -328,15 +345,23 @@ internal class AutoMixEffectDsp {
             return
         }
         val active = settings
-        // 1. channel-local REMIX_FX modulation
+        // 1. channel-local AURemixFX modulation in the native order (TahoeDsp27.processSubBlock):
+        //    Repeater -> Gater -> Flanger. The lane filters (AUFilter/AUHP1/AULP1) and the remix
+        //    Filter A/B run in AutoMixFilterProcessor, which is ahead of this chain in the deck
+        //    pipeline; the native graph puts Filter A/B after the repeater and the lane filters
+        //    after the whole remix section (documented deviation - the processor order is fixed in
+        //    MusicService).
         for (channel in 0 until channels) {
             var value = inputs[channel]
-            if (flangerActive) value = flanger.process(value, channel, flangerPhase)
-            value = gater.process(value, channel, sampleRate, channel == channels - 1)
             value = repeater.process(value, channel)
+            value = gater.process(value, channel, sampleRate, channel == channels - 1)
+            if (flangerActive) value = flanger.process(value, channel, flangerPhase)
             frameValues[channel] = value
         }
-        if (flangerActive) flangerPhase = flanger.advance(flangerPhase)
+        if (flangerActive) {
+            flanger.advanceWrite()
+            flangerPhase = flanger.advance(flangerPhase)
+        }
         // 2. REMIX_FX reverb (AUReverb2: 100% wet, mixed here by dry/wet)
         if (reverbActive) {
             val reverb = reverb2
