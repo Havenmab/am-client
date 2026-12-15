@@ -113,6 +113,8 @@ class AutoMixController internal constructor(
         val incomingSlot: Int,
         val styleGains: AutoMixStyleGains? = null,
         val styleFilters: AutoMixStyleFilters? = null,
+        val rateRampStart: Float = 0f,
+        val rateRampEnd: Float = 1f,
         var wantsPlayback: Boolean,
         var lastProgress: Float = 0f,
     )
@@ -697,6 +699,8 @@ class AutoMixController internal constructor(
             incomingSlot = incomingSlot,
             styleGains = plan?.styleGains,
             styleFilters = plan?.styleFilters,
+            rateRampStart = plan?.rateRampStart ?: 0f,
+            rateRampEnd = plan?.rateRampEnd ?: 1f,
             wantsPlayback = wantsPlayback,
         )
         activeTransition = transition
@@ -725,6 +729,8 @@ class AutoMixController internal constructor(
                     durationMs = transition.durationMs,
                     outgoingEndRate = transition.outgoingEndRate,
                     incomingStartRate = transition.incomingStartRate,
+                    rateRampStart = transition.rateRampStart,
+                    rateRampEnd = transition.rateRampEnd,
                 )
                 transition.lastProgress = progress
                 val (baseOutgoingGain, baseIncomingGain) = autoMixGains(progress, transition.fadeCurve)
@@ -738,8 +744,14 @@ class AutoMixController internal constructor(
                 )
                 transition.outgoingDeck.volume = outgoingGain
                 transition.incomingDeck.volume = incomingGain
-                updateTempo(transition.outgoingDeck, autoMixTempoPlaybackRate(progress, 1f, transition.outgoingEndRate))
-                updateTempo(transition.incomingDeck, autoMixTempoPlaybackRate(progress, transition.incomingStartRate, 1f))
+                updateTempo(
+                    transition.outgoingDeck,
+                    autoMixTempoPlaybackRate(progress, 1f, transition.outgoingEndRate, transition.rateRampStart, transition.rateRampEnd),
+                )
+                updateTempo(
+                    transition.incomingDeck,
+                    autoMixTempoPlaybackRate(progress, transition.incomingStartRate, 1f, transition.rateRampStart, transition.rateRampEnd),
+                )
                 applyStyleFilters(transition, progress)
                 if (progress >= 1f || transition.outgoingDeck.playbackState == Player.STATE_ENDED) {
                     finishTransition(transition.wantsPlayback)
@@ -1082,40 +1094,81 @@ internal fun autoMixTransitionProgress(
     durationMs: Long,
     outgoingEndRate: Float,
     incomingStartRate: Float,
+    rateRampStart: Float = 0f,
+    rateRampEnd: Float = 1f,
 ): Float {
     val outgoingProgress = autoMixTempoProgress(
         contentDurationMs = (outgoingPositionMs - outgoingStartPositionMs).coerceAtLeast(0L),
         wallClockDurationMs = durationMs,
         startRate = 1f,
         endRate = outgoingEndRate,
+        rampStart = rateRampStart,
+        rampEnd = rateRampEnd,
     )
     val incomingProgress = autoMixTempoProgress(
         contentDurationMs = (incomingPositionMs - incomingStartPositionMs).coerceAtLeast(0L),
         wallClockDurationMs = durationMs,
         startRate = incomingStartRate,
         endRate = 1f,
+        rampStart = rateRampStart,
+        rampEnd = rateRampEnd,
     )
     return max(lastProgress, min(outgoingProgress, incomingProgress)).coerceIn(0f, 1f)
+}
+
+/** The style's ts_rate ramp window, normalised to transition progress; a full ramp by default. */
+internal fun autoMixRateWindow(rampStart: Float, rampEnd: Float): Pair<Float, Float> {
+    val start = rampStart.coerceIn(0f, 1f)
+    val end = rampEnd.coerceIn(start, 1f)
+    return start to end
 }
 
 internal fun autoMixTempoPlaybackRate(
     progress: Float,
     startRate: Float,
     endRate: Float,
-): Float = max(startRate + (endRate - startRate) * autoMixSmoothstep(progress), 0.01f)
+    rampStart: Float = 0f,
+    rampEnd: Float = 1f,
+): Float {
+    val (start, end) = autoMixRateWindow(rampStart, rampEnd)
+    val local = if (end - start <= 1e-6f) {
+        if (progress < end) 0f else 1f
+    } else {
+        ((progress - start) / (end - start)).coerceIn(0f, 1f)
+    }
+    return max(startRate + (endRate - startRate) * autoMixSmoothstep(local), 0.01f)
+}
 
+/**
+ * Content consumed by [throughProgress] of the transition. The rate holds at [startRate] up to
+ * [rampStart], eases to [endRate] by [rampEnd] and holds there for the rest - the iOS ts_rate
+ * ramp window (styles may finish their tempo ride at 50% or 75% of the transition).
+ */
 internal fun autoMixTempoContentDuration(
     wallClockDurationMs: Long,
     startRate: Float,
     endRate: Float,
     throughProgress: Float = 1f,
+    rampStart: Float = 0f,
+    rampEnd: Float = 1f,
 ): Double {
     val progress = throughProgress.coerceIn(0f, 1f).toDouble()
     val start = max(startRate, 0.01f).toDouble()
     val end = max(endRate, 0.01f).toDouble()
-    val smoothstepIntegral = progress.pow(3) - progress.pow(4) / 2.0
-    return wallClockDurationMs.coerceAtLeast(0L) *
-        (start * progress + (end - start) * smoothstepIntegral)
+    val (windowStart, windowEnd) = autoMixRateWindow(rampStart, rampEnd)
+    val a = windowStart.toDouble()
+    val b = windowEnd.toDouble()
+    val span = b - a
+    val rampIntegral = when {
+        span <= 1e-6 -> 0.0
+        progress <= a -> 0.0
+        progress <= b -> {
+            val u = (progress - a) / span
+            span * (u * u * u - u * u * u * u / 2.0)
+        }
+        else -> span * 0.5 + (progress - b)
+    }
+    return wallClockDurationMs.coerceAtLeast(0L) * (start * progress + (end - start) * rampIntegral)
 }
 
 internal fun autoMixTempoProgress(
@@ -1123,12 +1176,16 @@ internal fun autoMixTempoProgress(
     wallClockDurationMs: Long,
     startRate: Float,
     endRate: Float,
+    rampStart: Float = 0f,
+    rampEnd: Float = 1f,
 ): Float {
     val elapsedContent = contentDurationMs.coerceAtLeast(0L).toDouble()
     val totalContent = autoMixTempoContentDuration(
         wallClockDurationMs,
         startRate,
         endRate,
+        rampStart = rampStart,
+        rampEnd = rampEnd,
     )
     if (totalContent <= 0.0 || elapsedContent >= totalContent) return 1f
     var lowerBound = 0f
@@ -1140,6 +1197,8 @@ internal fun autoMixTempoProgress(
             startRate,
             endRate,
             midpoint,
+            rampStart,
+            rampEnd,
         )
         if (consumed < elapsedContent) lowerBound = midpoint else upperBound = midpoint
     }

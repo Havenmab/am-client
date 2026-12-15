@@ -285,6 +285,7 @@ object CupertinoAutoMixBridge {
         val outExitRate = (1.0 / multiplier).coerceIn(MIN_RATE, MAX_RATE)
         val incomingStartRate = multiplier.coerceIn(MIN_RATE, MAX_RATE)
         val styleRender = style?.let { def -> styleRender(def, decision, outgoingSpan) }
+        val ramp = style?.let(::tsRampWindow) ?: (0f to 1f)
         return CupertinoAutoMixDecision(
             plan = SmartAutoMixPlan(
                 outgoingStartMs = outgoingStartMs,
@@ -297,6 +298,8 @@ object CupertinoAutoMixBridge {
                 styleName = decision.styleName,
                 styleGains = styleRender?.gains,
                 styleFilters = styleRender?.filters,
+                rateRampStart = ramp.first,
+                rateRampEnd = ramp.second,
             ),
             styleId = decision.styleId,
             styleName = decision.styleName,
@@ -344,6 +347,20 @@ object CupertinoAutoMixBridge {
         ).takeIf { !it.outgoing.isEmpty || !it.incoming.isEmpty }
         if (gains == null && filters == null) return null
         return StyleRender(gains, filters)
+    }
+
+    /**
+     * The style's ts_rate ramp window normalised to transition progress (the native ts_rate
+     * anchors are relative to the region): some styles finish their tempo ride at 50% or 75%.
+     */
+    private fun tsRampWindow(style: StyleDef): Pair<Float, Float> {
+        val automation = style.lane(true)
+            .firstOrNull { it.name == "TIME_STRETCHING" }
+            ?.automations?.firstOrNull { it.parameterId == "ts_rate" }
+            ?: return 0f to 1f
+        val start = automation.startTime.relative.toFloat().coerceIn(0f, 1f)
+        val end = automation.endTime.relative.toFloat().coerceIn(start, 1f)
+        return start to end
     }
 
     private fun laneFilter(lane: LaneProgram): AutoMixLaneFilter = AutoMixLaneFilter(

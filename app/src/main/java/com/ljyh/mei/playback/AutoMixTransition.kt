@@ -78,6 +78,9 @@ data class SmartAutoMixPlan(
     val styleGains: AutoMixStyleGains? = null,
     /** The style's LOW_PASS / HI_PASS automation, when it has one (see autoMixFilterAt). */
     val styleFilters: AutoMixStyleFilters? = null,
+    /** The style's ts_rate ramp window in transition progress (0..1); a full ramp by default. */
+    val rateRampStart: Float = 0f,
+    val rateRampEnd: Float = 1f,
 )
 
 /**
