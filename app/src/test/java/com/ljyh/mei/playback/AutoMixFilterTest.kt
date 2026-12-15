@@ -8,6 +8,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -184,5 +185,47 @@ class AutoMixFilterTest {
         val state = AutoMixFilterState()
         state.apply(AutoMixFilterSettings(highPassHz = 250f, highPassResonance = 6f))
         assertEquals(6f, state.snapshot().highPassResonance, 1e-4f)
+    }
+
+    @Test
+    fun remixFilterTypeTwoMapsTheKnobOntoBothFilters() {
+        // TahoeDsp27.configureRemixFilter type 2: norm = log10(min(fc,20000)/20)/3; below 0.5 a
+        // low-pass at fc^2/20, from 0.5 a high-pass at fc^2/20000.
+        fun check(type: Int, cutoff: Float, highPass: Boolean, effective: Double) {
+            val shape = remixFilterShapeOf(type, cutoff)
+            assertTrue("shape for type " + type + " at " + cutoff + ": " + shape, shape != null)
+            assertEquals("high-pass for type " + type + " at " + cutoff, highPass, shape!!.first)
+            assertEquals("effective cutoff for type " + type + " at " + cutoff, effective, shape.second, 1e-6)
+        }
+        check(2, 20f, false, 20.0)
+        check(2, 200f, false, 2_000.0)
+        check(2, 300f, false, 4_500.0)
+        check(2, 2_000f, true, 200.0)
+        check(2, 20_000f, true, 20_000.0)
+        // type 0 = LP (off >= 19.5 kHz), type 1 = HP (off <= 22 Hz)
+        check(0, 1_000f, false, 1_000.0)
+        assertNull(remixFilterShapeOf(0, 20_000f))
+        check(1, 100f, true, 100.0)
+        assertNull(remixFilterShapeOf(1, 20f))
+        assertNull(remixFilterShapeOf(2, 0f))
+    }
+
+    @Test
+    fun remixFilterTypeIsSampledAsAnInteger() {
+        val type = LaneTrack("REMIX_FX", "remixfx_filter_a_type", listOf(AutomationPoint(0.0, 2.0), AutomationPoint(10.0, 2.0)))
+        val cutoff = LaneTrack("REMIX_FX", "remixfx_filter_a_cutoff", listOf(AutomationPoint(0.0, 200.0), AutomationPoint(10.0, 2_000.0)))
+        val filters = AutoMixStyleFilters(
+            durationSeconds = 10.0,
+            outgoing = AutoMixLaneFilter(remixFilterAType = type, remixFilterACutoff = cutoff),
+            incoming = AutoMixLaneFilter(),
+        )
+        val settings = autoMixFilterAt(0.5f, filters, filters.outgoing)!!
+        assertEquals(2, settings.remixFilterAType)
+        assertFalse(settings.remixFilterAHighPass)
+        // type 2 with a 200 Hz knob is a low-pass at 2 kHz; type 1 with the same knob was a high-pass
+        val manual = AutoMixFilterSettings(remixFilterAHz = 200f, remixFilterAType = 2)
+        assertEquals(2, manual.remixFilterAType)
+        assertFalse(manual.remixFilterAHighPass)
+        assertTrue(manual.copy(remixFilterAType = 1).remixFilterAHighPass)
     }
 }

@@ -553,10 +553,13 @@ object CupertinoAutoMixBridge {
         val auxReverbDryWet = lane.track("fx_reverb_dry_wet")
         val playerGain = lane.track("player_gain")
         val lfoPhaseSync = lane.track("remixfx_lfo_phase_sync")
+        val gaterNoiseLevel = lane.track("remixfx_gater_noise_level")
+        val gaterNoiseCutoff = lane.track("remixfx_gater_noise_cutoff")
         if (delayDryWet == null && delayTime == null && delayFeedback == null &&
             reverbOn == null && reverbSend == null && reverbWet == null &&
             flangerOn == null && flangerMix == null && gaterOn == null && repeaterOn == null &&
-            auxReverbDryWet == null && playerGain == null && lfoPhaseSync == null
+            auxReverbDryWet == null && playerGain == null && lfoPhaseSync == null &&
+            gaterNoiseLevel == null && gaterNoiseCutoff == null
         ) {
             return AutoMixLaneEffect()
         }
@@ -590,6 +593,8 @@ object CupertinoAutoMixBridge {
             auxReverbSeconds = lane.track("fx_reverb_low_frequency_decay_time"),
             playerGain = playerGain,
             lfoPhaseSync = lfoPhaseSync,
+            gaterNoiseLevel = gaterNoiseLevel,
+            gaterNoiseCutoff = gaterNoiseCutoff,
         )
     }
 

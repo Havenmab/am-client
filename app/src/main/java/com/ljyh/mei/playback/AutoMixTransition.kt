@@ -189,10 +189,10 @@ internal fun autoMixFilterAt(
         highPassHz = value(lane.highPassHz, AutoMixFilterState.DEFAULT_HIGH_PASS_HZ),
         highPassResonance = value(lane.highPassResonance, 0f),
         remixFilterAHz = remixCutoff(lane.remixFilterAOn, lane.remixFilterACutoff),
-        remixFilterAHighPass = value(lane.remixFilterAType, 0f) >= 0.5f,
+        remixFilterAType = value(lane.remixFilterAType, 0f).let { kotlin.math.round(it).toInt() }.coerceIn(0, 2),
         remixFilterAResonance = value(lane.remixFilterAResonance, 0f),
         remixFilterBHz = remixCutoff(lane.remixFilterBOn, lane.remixFilterBCutoff),
-        remixFilterBHighPass = value(lane.remixFilterBType, 0f) >= 0.5f,
+        remixFilterBType = value(lane.remixFilterBType, 0f).let { kotlin.math.round(it).toInt() }.coerceIn(0, 2),
         remixFilterBResonance = value(lane.remixFilterBResonance, 0f),
     )
 }
@@ -226,6 +226,9 @@ data class AutoMixLaneEffect(
     val gaterOn: LaneTrack? = null,
     val gaterRate: LaneTrack? = null,
     val gaterDepth: LaneTrack? = null,
+    /** remixfx_gater_noise_level / _cutoff (0..1 each; Java evaluates missing ones as 0.5). */
+    val gaterNoiseLevel: LaneTrack? = null,
+    val gaterNoiseCutoff: LaneTrack? = null,
     /** REMIX_FX repeater: on, rate (1..5), mix (0..1); beatsPerMinute resolves the loop length. */
     val repeaterOn: LaneTrack? = null,
     val repeaterRate: LaneTrack? = null,
@@ -245,7 +248,7 @@ data class AutoMixLaneEffect(
             reverbOn == null && reverbSend == null && reverbDry == null && reverbWet == null &&
             reverbTime == null && flangerOn == null && flangerRate == null && flangerDepth == null &&
             flangerFeedback == null && flangerCenter == null && flangerMix == null &&
-            gaterOn == null && gaterRate == null && gaterDepth == null && repeaterOn == null &&
+            gaterOn == null && gaterRate == null && gaterDepth == null && gaterNoiseLevel == null && gaterNoiseCutoff == null && repeaterOn == null &&
             repeaterRate == null && repeaterMix == null && beatsPerMinute == null && playerGain == null && lfoPhaseSync == null &&
             auxReverbDryWet == null && auxReverbSeconds == null
 
@@ -296,6 +299,9 @@ internal fun autoMixEffectAt(
         gaterOn = value(lane.gaterOn, 0f) >= 0.5f,
         gaterRateHz = value(lane.gaterRate, 7f).coerceIn(0.5f, 30f),
         gaterDepth = value(lane.gaterDepth, 0f).coerceIn(0f, 1f),
+        // TahoeDsp27 eval fallback for the two noise parameters is 0.5 when the style omits them.
+        gaterNoiseLevel = value(lane.gaterNoiseLevel, 0.5f).coerceIn(0f, 1f),
+        gaterNoiseCutoff = value(lane.gaterNoiseCutoff, 0.5f).coerceIn(0f, 1f),
         repeaterOn = value(lane.repeaterOn, 0f) >= 0.5f,
         repeaterRate = value(lane.repeaterRate, 2f).coerceIn(1f, 8f),
         repeaterMix = value(lane.repeaterMix, 0f).coerceIn(0f, 1f),

@@ -509,4 +509,62 @@ class AutoMixEffectTest {
         assertEquals(1f, AutoMixEffectSettings().inputGain, 0f)
         assertFalse(AutoMixEffectSettings().lfoPhaseSync)
     }
+
+    @Test
+    fun gaterNoiseLayerFollowsTheTahoeFormula() {
+        fun nextNoise(seed: Int): Pair<Int, Float> {
+            var x = seed
+            x = x xor (x shl 13)
+            x = x xor (x ushr 17)
+            x = x xor (x shl 5)
+            return x to (x shr 8) * (1.0f / 8388608.0f)
+        }
+        val (_, first) = nextNoise(0x13579BDF)
+        val dsp = AutoMixEffectDsp()
+        dsp.configure(sampleRate, 1)
+        dsp.apply(
+            AutoMixEffectSettings(
+                gaterOn = true, gaterRateHz = 7f, gaterDepth = 1f, gaterPulseWidth = 0.5f,
+                gaterNoiseLevel = 1f, gaterNoiseCutoff = 1f, beatsPerMinute = 120f,
+            )
+        )
+        // noiseGain = 10^(3*(1*1-1)) = 1; at phase 0 the gate is half open (gain 0.5) and the
+        // low-pass with cutoff 1 passes the first xorshift sample unchanged.
+        val output = FloatArray(64) { dsp.process(0f, 0) }
+        assertEquals(0.5f * first, output[0], 1e-5f)
+        for (value in output) assertTrue("noise runaway " + value, kotlin.math.abs(value) < 2f)
+
+        // noiseLevel 0 -> no noise layer at all, a silent input stays silent
+        val quiet = AutoMixEffectDsp()
+        quiet.configure(sampleRate, 1)
+        quiet.apply(
+            AutoMixEffectSettings(
+                gaterOn = true, gaterRateHz = 7f, gaterDepth = 1f, gaterNoiseLevel = 0f,
+                gaterNoiseCutoff = 0f, beatsPerMinute = 120f,
+            )
+        )
+        assertTrue(kotlin.math.abs(quiet.process(0f, 0)) < 1e-6f)
+    }
+
+    @Test
+    fun gaterNoiseParametersAreSampledFromTheLane() {
+        val level = LaneTrack("REMIX_FX", "remixfx_gater_noise_level", listOf(AutomationPoint(0.0, 0.0), AutomationPoint(10.0, 1.0)))
+        val cutoff = LaneTrack("REMIX_FX", "remixfx_gater_noise_cutoff", listOf(AutomationPoint(0.0, 0.0), AutomationPoint(10.0, 0.5)))
+        val effects = AutoMixStyleEffects(
+            durationSeconds = 10.0,
+            outgoing = AutoMixLaneEffect(gaterNoiseLevel = level, gaterNoiseCutoff = cutoff),
+            incoming = AutoMixLaneEffect(),
+        )
+        val start = autoMixEffectAt(0f, effects, effects.outgoing)!!
+        assertEquals(0f, start.gaterNoiseLevel, 1e-4f)
+        assertEquals(0f, start.gaterNoiseCutoff, 1e-4f)
+        val end = autoMixEffectAt(1f, effects, effects.outgoing)!!
+        assertEquals(1f, end.gaterNoiseLevel, 1e-4f)
+        assertEquals(0.5f, end.gaterNoiseCutoff, 1e-4f)
+        // a lane that never mentions them uses the native eval fallback 0.5 for both
+        val fallback = AutoMixLaneEffect(gaterOn = level)
+        val sampled = autoMixEffectAt(0.5f, AutoMixStyleEffects(10.0, fallback, AutoMixLaneEffect()), fallback)!!
+        assertEquals(0.5f, sampled.gaterNoiseLevel, 1e-4f)
+        assertEquals(0.5f, sampled.gaterNoiseCutoff, 1e-4f)
+    }
 }

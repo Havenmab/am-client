@@ -8,6 +8,39 @@ import com.ljyh.mei.playback.automix.AutoMixStyle8Filter
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.min
+import kotlin.math.pow
+
+/**
+ * AURemixFX filter shape (TahoeDsp27.configureRemixFilter, 0x2ad623e70): the filter type 0 = LP,
+ * 1 = HP, 2 = combined DJ LP/HP, resolved with the cutoff knob, gives (highPass, cutoffHz) or null
+ * when the effect leaves the filter off (LP at >= 19.5 kHz, HP at <= 22 Hz, cutoff <= 0).
+ *
+ * Type 2 sweeps one knob over both filters: norm = log10(min(fc, 20000)/20)/3; for norm < 0.5 it
+ * is a low-pass at 20*10^(3*(2*norm)) (= fc^2 / 20), otherwise a high-pass at
+ * 20*10^(3*(2*norm-1)) (= fc^2 / 20000), so the knob opens a low-pass up to 20 kHz at mid-travel
+ * and then closes a high-pass from 20 Hz at the top.
+ */
+internal fun remixFilterShapeOf(type: Int, cutoffHz: Float): Pair<Boolean, Double>? {
+    if (cutoffHz <= 0f || !cutoffHz.isFinite()) return null
+    val fc = cutoffHz.toDouble()
+    val clampedType = type.coerceIn(0, 2)
+    var highPass: Boolean
+    var effective = fc
+    if (clampedType == 2) {
+        val norm = if (fc < 20.0) 0.0 else kotlin.math.log10(minOf(fc, 20_000.0) / 20.0) / 3.0
+        if (norm < 0.5) {
+            highPass = false
+            effective = 20.0 * 10.0.pow(3.0 * (2.0 * norm))
+        } else {
+            highPass = true
+            effective = 20.0 * 10.0.pow(3.0 * (2.0 * norm - 1.0))
+        }
+    } else {
+        highPass = clampedType == 1
+    }
+    val enabled = if (highPass) effective > 22.0 else effective < 19_500.0
+    return if (enabled) highPass to effective else null
+}
 
 /** Which filter values a transition wants on one deck; the DSPGraph defaults bypass both filters. */
 data class AutoMixFilterSettings(
@@ -16,14 +49,19 @@ data class AutoMixFilterSettings(
     val highPassHz: Float = AutoMixFilterState.DEFAULT_HIGH_PASS_HZ,
     /** hp_reso: dB resonance of the main high-pass (Q = 10^(reso*0.05)); 0 is Q 1. */
     val highPassResonance: Float = 0f,
-    /** REMIX_FX filter A/B: cutoff in Hz; 0 means the filter is off. type 0 = low-pass, 1 = high-pass. */
+    /** REMIX_FX filter A/B: cutoff in Hz; 0 means the filter is off. */
     val remixFilterAHz: Float = 0f,
-    val remixFilterAHighPass: Boolean = false,
+    /** AURemixFX filter type: 0 = LP, 1 = HP, 2 = combined DJ LP/HP (configureRemixFilter). */
+    val remixFilterAType: Int = 0,
     val remixFilterAResonance: Float = 0f,
     val remixFilterBHz: Float = 0f,
-    val remixFilterBHighPass: Boolean = false,
+    val remixFilterBType: Int = 0,
     val remixFilterBResonance: Float = 0f,
-)
+) {
+    /** 1 = HP; type 2 (combined) starts as a low-pass, see [remixFilterShape]. */
+    val remixFilterAHighPass: Boolean get() = remixFilterAType == 1
+    val remixFilterBHighPass: Boolean get() = remixFilterBType == 1
+}
 
 /**
  * The live filter settings of one deck: the AutoMix transition loop writes it, the audio thread
@@ -36,10 +74,10 @@ class AutoMixFilterState {
     @Volatile var highPassHz: Float = DEFAULT_HIGH_PASS_HZ
     @Volatile var highPassResonance: Float = 0f
     @Volatile var remixFilterAHz: Float = 0f
-    @Volatile var remixFilterAHighPass: Boolean = false
+    @Volatile var remixFilterAType: Int = 0
     @Volatile var remixFilterAResonance: Float = 0f
     @Volatile var remixFilterBHz: Float = 0f
-    @Volatile var remixFilterBHighPass: Boolean = false
+    @Volatile var remixFilterBType: Int = 0
     @Volatile var remixFilterBResonance: Float = 0f
 
     fun apply(settings: AutoMixFilterSettings) {
@@ -48,10 +86,10 @@ class AutoMixFilterState {
         highPassHz = settings.highPassHz
         highPassResonance = settings.highPassResonance
         remixFilterAHz = settings.remixFilterAHz
-        remixFilterAHighPass = settings.remixFilterAHighPass
+        remixFilterAType = settings.remixFilterAType
         remixFilterAResonance = settings.remixFilterAResonance
         remixFilterBHz = settings.remixFilterBHz
-        remixFilterBHighPass = settings.remixFilterBHighPass
+        remixFilterBType = settings.remixFilterBType
         remixFilterBResonance = settings.remixFilterBResonance
     }
 
@@ -63,10 +101,10 @@ class AutoMixFilterState {
         highPassHz = highPassHz,
         highPassResonance = highPassResonance,
         remixFilterAHz = remixFilterAHz,
-        remixFilterAHighPass = remixFilterAHighPass,
+        remixFilterAType = remixFilterAType,
         remixFilterAResonance = remixFilterAResonance,
         remixFilterBHz = remixFilterBHz,
-        remixFilterBHighPass = remixFilterBHighPass,
+        remixFilterBType = remixFilterBType,
         remixFilterBResonance = remixFilterBResonance,
     )
 
@@ -312,8 +350,10 @@ class AutoMixFilterProcessor(
             settings.highPassHz < sampleRate * 0.45f
         // TahoeDsp27.configureRemixFilter: a low-pass is active below 19.5 kHz, a high-pass above
         // 22 Hz (the thresholds the native effect reports as enabled).
-        remixFilterAActive = remixFilterEnabled(settings.remixFilterAHz, settings.remixFilterAHighPass)
-        remixFilterBActive = remixFilterEnabled(settings.remixFilterBHz, settings.remixFilterBHighPass)
+        val shapeA = remixFilterShape(settings.remixFilterAType, settings.remixFilterAHz)
+        val shapeB = remixFilterShape(settings.remixFilterBType, settings.remixFilterBHz)
+        remixFilterAActive = shapeA != null
+        remixFilterBActive = shapeB != null
         bypassed = !lowPassActive && !highPassActive && !remixFilterAActive && !remixFilterBActive
 
         lowPass = if (lowPassActive) {
@@ -326,8 +366,12 @@ class AutoMixFilterProcessor(
         } else {
             AutoMixBiquadCoefficients.PASSTHROUGH
         }
-        remixFilterA = remixCoefficients(settings.remixFilterAHz, settings.remixFilterAHighPass, settings.remixFilterAResonance)
-        remixFilterB = remixCoefficients(settings.remixFilterBHz, settings.remixFilterBHighPass, settings.remixFilterBResonance)
+        remixFilterA = shapeA?.let {
+            AutoMixBiquadCoefficients.remix(it.first, it.second, settings.remixFilterAResonance.toDouble(), sampleRate)
+        } ?: AutoMixBiquadCoefficients.PASSTHROUGH
+        remixFilterB = shapeB?.let {
+            AutoMixBiquadCoefficients.remix(it.first, it.second, settings.remixFilterBResonance.toDouble(), sampleRate)
+        } ?: AutoMixBiquadCoefficients.PASSTHROUGH
         // The envelope moves cutoffs every 20 ms. The coefficients change, but the delay memory
         // must carry over; resetting it on every tick would restart the filter from zero 50 times a
         // second. Only a filter switching back on starts from clean memory.
@@ -337,13 +381,16 @@ class AutoMixFilterProcessor(
         if (remixFilterBActive && !wasRemixFilterBActive) remixFilterBState.forEach { it.reset() }
     }
 
-    private fun remixFilterEnabled(hertz: Float, highPass: Boolean): Boolean =
-        if (highPass) hertz > 22f else hertz > 0f && hertz < 19_500f
-
-    private fun remixCoefficients(hertz: Float, highPass: Boolean, resonance: Float): AutoMixBiquadCoefficients {
-        if (hertz <= 0f) return AutoMixBiquadCoefficients.PASSTHROUGH
-        return AutoMixBiquadCoefficients.remix(highPass, hertz.toDouble(), resonance.toDouble(), sampleRate)
-    }
+    /**
+     * Resolves an AURemixFX filter A/B pair to the actual biquad: (highPass, cutoffHz), or null when
+     * the native effect would leave it off. TahoeDsp27.configureRemixFilter:
+     *  - type 0 = LP, 1 = HP, 2 = combined DJ filter: norm = log10(min(fc, 20000)/20)/3; below 0.5 it
+     *    is a low-pass at 20*10^(3*(2*norm)) = fc^2 / 20, above it a high-pass at
+     *    20*10^(3*(2*norm-1)) = fc^2 / 20000;
+     *  - enabled when LP < 19.5 kHz or HP > 22 Hz.
+     */
+    private fun remixFilterShape(type: Int, cutoffHz: Float): Pair<Boolean, Double>? =
+        remixFilterShapeOf(type, cutoffHz)
 
     private fun process(input: Float, channel: Int): Float {
         var value = input

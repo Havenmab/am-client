@@ -51,6 +51,9 @@ data class AutoMixEffectSettings(
     val gaterDepth: Float = 0f,
     /** remixfx_gater_pw (0..1); the bridge does not sample it yet, so it keeps the native 0.5. */
     val gaterPulseWidth: Float = 0.5f,
+    /** remixfx_gater_noise_level / _cutoff (0..1 each); the emitter gain is 10^(3*(level*cutoff-1)). */
+    val gaterNoiseLevel: Float = 0f,
+    val gaterNoiseCutoff: Float = 0f,
     /** REMIX_FX repeater: loop = one beat / rate; mix blends the loop with the live signal. */
     val repeaterOn: Boolean = false,
     val repeaterRate: Float = 2f,
@@ -88,6 +91,8 @@ class AutoMixEffectState {
     @Volatile var gaterRateHz: Float = 7f
     @Volatile var gaterDepth: Float = 0f
     @Volatile var gaterPulseWidth: Float = 0.5f
+    @Volatile var gaterNoiseLevel: Float = 0f
+    @Volatile var gaterNoiseCutoff: Float = 0f
     @Volatile var repeaterOn: Boolean = false
     @Volatile var repeaterRate: Float = 2f
     @Volatile var repeaterMix: Float = 0f
@@ -120,6 +125,8 @@ class AutoMixEffectState {
         gaterRateHz = settings.gaterRateHz
         gaterDepth = settings.gaterDepth
         gaterPulseWidth = settings.gaterPulseWidth
+        gaterNoiseLevel = settings.gaterNoiseLevel
+        gaterNoiseCutoff = settings.gaterNoiseCutoff
         repeaterOn = settings.repeaterOn
         repeaterRate = settings.repeaterRate
         repeaterMix = settings.repeaterMix
@@ -155,6 +162,8 @@ class AutoMixEffectState {
         gaterRateHz = gaterRateHz,
         gaterDepth = gaterDepth,
         gaterPulseWidth = gaterPulseWidth,
+        gaterNoiseLevel = gaterNoiseLevel,
+        gaterNoiseCutoff = gaterNoiseCutoff,
         repeaterOn = repeaterOn,
         repeaterRate = repeaterRate,
         repeaterMix = repeaterMix,
@@ -265,6 +274,8 @@ internal class AutoMixEffectDsp {
             rateIndex = newSettings.gaterRateHz,
             depth = newSettings.gaterDepth,
             pulseWidth = newSettings.gaterPulseWidth,
+            noiseLevel = newSettings.gaterNoiseLevel,
+            noiseCutoff = newSettings.gaterNoiseCutoff,
             beatsPerMinute = newSettings.beatsPerMinute,
             sampleRate = sampleRate,
             on = newSettings.gaterOn,

@@ -4,6 +4,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -35,8 +36,21 @@ internal class AutoMixGaterDsp {
     private var upper = 0.2
     private var depth = 1f
     private var active = false
+    private var noiseGain = 0f
+    private var noiseCutoff = 0.5f
+    private var noiseSeed = NOISE_SEED
+    private val noiseLp = FloatArray(2)
 
-    fun apply(rateIndex: Float, depth: Float, pulseWidth: Float, beatsPerMinute: Float, sampleRate: Int, on: Boolean) {
+    fun apply(
+        rateIndex: Float,
+        depth: Float,
+        pulseWidth: Float,
+        noiseLevel: Float,
+        noiseCutoff: Float,
+        beatsPerMinute: Float,
+        sampleRate: Int,
+        on: Boolean,
+    ) {
         val index = rateIndex.roundToInt().coerceIn(0, REMIX_LFO_BEATS.size - 1)
         val bpm = if (beatsPerMinute.isFinite() && beatsPerMinute > 20f && beatsPerMinute < 300f) {
             beatsPerMinute.toDouble()
@@ -49,11 +63,19 @@ internal class AutoMixGaterDsp {
         lower = 0.8 - 1.8 * pw
         upper = 1.0 - 1.8 * pw
         this.depth = depth.coerceIn(0f, 1f)
-        active = on && this.depth > BYPASS_EPSILON
+        // TahoeDsp27: n = noiseLevel * noiseCutoff; gateNoiseGain = 10^(3 * (n - 1)) when n > 0.
+        val cutoff = noiseCutoff.coerceIn(0f, 1f)
+        val n = noiseLevel.coerceIn(0f, 1f) * cutoff
+        noiseGain = if (n <= 0f) 0f else 10.0.pow(3.0 * (n - 1.0)).toFloat()
+        this.noiseCutoff = cutoff
+        // Like the native gate, the noise layer keeps running even at depth 0 (gain stays 1).
+        active = on && (this.depth > BYPASS_EPSILON || noiseGain > 0f)
     }
 
     fun flush() {
         phase = 0.0
+        noiseSeed = NOISE_SEED
+        noiseLp.fill(0f)
     }
 
     /** remixfx_lfo_phase_sync edge: restart the beat LFO from zero. */
@@ -65,16 +87,36 @@ internal class AutoMixGaterDsp {
         if (!active) return input
         val waveform = sin(phase)
         val open = ((waveform - lower) / (upper - lower)).coerceIn(0.0, 1.0)
-        val gain = 1.0 - depth * (1.0 - open)
+        val gain = (1.0 - depth * (1.0 - open)).toFloat()
+        var output = input * gain
+        if (noiseGain > 0f) {
+            // TahoeDsp27 gater noise layer: one xorshift sample per channel, one-pole low-passed
+            // with the cutoff knob itself as the coefficient, added scaled by noiseGain * gate gain.
+            val index = channel and 1
+            val noise = nextNoise()
+            noiseLp[index] += (noise - noiseLp[index]) * noiseCutoff
+            output += noiseLp[index] * noiseGain * gain
+        }
         if (lastChannel) {
             phase += increment
             if (phase >= 2.0 * PI) phase -= 2.0 * PI
         }
-        return (input * gain.toFloat())
+        return output
+    }
+
+    /** xorshift32 (13/17/5) with the Java seed 0x13579BDF; return (int >> 8) / 2^23. */
+    private fun nextNoise(): Float {
+        var x = noiseSeed
+        x = x xor (x shl 13)
+        x = x xor (x ushr 17)
+        x = x xor (x shl 5)
+        noiseSeed = x
+        return (x shr 8) * (1.0f / 8388608.0f)
     }
 
     companion object {
         const val BYPASS_EPSILON: Float = 0.0001f
+        private const val NOISE_SEED: Int = 0x13579BDF
     }
 }
 

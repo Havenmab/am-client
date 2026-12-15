@@ -579,6 +579,11 @@ class CupertinoAutoMixBridgeTest {
         // Style 17 (Dance - Repeater) has remixfx_lfo_phase_sync 1 -> 1: collected for the LFO reset.
         val dance = program(17)
         assertNotNull(CupertinoAutoMixBridge.laneEffect(dance.outgoing).lfoPhaseSync)
+        // Style 19 has the gater noise pair (both 0 there): collected for the noise layer.
+        val anyKey = program(19)
+        val noiseEffect = CupertinoAutoMixBridge.laneEffect(anyKey.outgoing)
+        assertNotNull(noiseEffect.gaterNoiseLevel)
+        assertNotNull(noiseEffect.gaterNoiseCutoff)
         // No current style carries hp_reso (HIGH_PASS only has hp_cutoff_freq), so the lane filter
         // track stays null and the high-pass keeps Q = 1.
         assertNull(CupertinoAutoMixBridge.laneFilter(dance.outgoing).highPassResonance)
