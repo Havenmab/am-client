@@ -92,6 +92,8 @@ class AutoMixController internal constructor(
     private val appleAudioAnalysis: com.ljyh.mei.source.apple.web.AppleMusicAudioAnalysisSource? = null,
     /** Opens the engine's stream data source, so Smart mode can analyse a track that is only streamed. */
     streaming: (() -> androidx.media3.datasource.DataSource)? = null,
+    /** Per-deck AutoMix filter states, indexed by deck slot; null when filters are unavailable. */
+    private val autoMixFilters: List<AutoMixFilterState>? = null,
 ) : Player.Listener {
     private data class ActiveTransition(
         val outgoingDeck: ExoPlayer,
@@ -107,7 +109,10 @@ class AutoMixController internal constructor(
         val fadeCurve: AutoMixFadeCurve,
         val outgoingEndRate: Float,
         val incomingStartRate: Float,
+        val outgoingSlot: Int,
+        val incomingSlot: Int,
         val styleGains: AutoMixStyleGains? = null,
+        val styleFilters: AutoMixStyleFilters? = null,
         var wantsPlayback: Boolean,
         var lastProgress: Float = 0f,
     )
@@ -661,6 +666,8 @@ class AutoMixController internal constructor(
         if (targetIndex != player.nextMediaItemIndex || !standbyReadyForTransition(plan)) return
         val outgoing = player.activeDeck
         val incoming = player.standbyDeck
+        val outgoingSlot = player.activeDeckSlot
+        val incomingSlot = 1 - outgoingSlot
         val outgoingId = outgoing.currentMediaItem?.mediaId ?: return
         val fallbackDurationMs = if (configuration.mode == AutoMixMode.Smart && smartPlanResolved &&
             configuration.fallbackBehavior == AutoMixFallbackBehavior.ShortCrossfade
@@ -686,7 +693,10 @@ class AutoMixController internal constructor(
             fadeCurve = configuration.fadeCurve,
             outgoingEndRate = plan?.outgoingEndRate ?: 1f,
             incomingStartRate = plan?.incomingStartRate ?: 1f,
+            outgoingSlot = outgoingSlot,
+            incomingSlot = incomingSlot,
             styleGains = plan?.styleGains,
+            styleFilters = plan?.styleFilters,
             wantsPlayback = wantsPlayback,
         )
         activeTransition = transition
@@ -730,6 +740,7 @@ class AutoMixController internal constructor(
                 transition.incomingDeck.volume = incomingGain
                 updateTempo(transition.outgoingDeck, autoMixTempoPlaybackRate(progress, 1f, transition.outgoingEndRate))
                 updateTempo(transition.incomingDeck, autoMixTempoPlaybackRate(progress, transition.incomingStartRate, 1f))
+                applyStyleFilters(transition, progress)
                 if (progress >= 1f || transition.outgoingDeck.playbackState == Player.STATE_ENDED) {
                     finishTransition(transition.wantsPlayback)
                     return@launch
@@ -741,8 +752,25 @@ class AutoMixController internal constructor(
         }
     }
 
+    /** Writes the style's LP/HP cutoffs for the current progress onto the two deck processors. */
+    private fun applyStyleFilters(transition: ActiveTransition, progress: Float) {
+        val filters = transition.styleFilters ?: return
+        val states = autoMixFilters ?: return
+        autoMixFilterAt(progress, filters, filters.outgoing)?.let { settings ->
+            states.getOrNull(transition.outgoingSlot)?.apply(settings)
+        }
+        autoMixFilterAt(progress, filters, filters.incoming)?.let { settings ->
+            states.getOrNull(transition.incomingSlot)?.apply(settings)
+        }
+    }
+
+    private fun resetAutoMixFilters() {
+        autoMixFilters?.forEach { it.reset() }
+    }
+
     private fun finishTransition(wantsPlayback: Boolean) {
         val transition = activeTransition ?: return
+        resetAutoMixFilters()
         if (player.activeDeck !== transition.outgoingDeck ||
             player.standbyDeck !== transition.incomingDeck ||
             !isAutoMixPromotionReady(
@@ -787,6 +815,7 @@ class AutoMixController internal constructor(
     private fun cancelTransition(prepareAfterCancel: Boolean, smoothRecovery: Boolean = false) {
         endPauseRecovery.cancel()
         stopRecovery()
+        resetAutoMixFilters()
         val transition = activeTransition
         transitionJob?.cancel()
         transitionJob = null

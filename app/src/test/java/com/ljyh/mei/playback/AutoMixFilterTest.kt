@@ -1,0 +1,89 @@
+package com.ljyh.mei.playback
+
+import dev.amautomix.automix.scheduler.AutomationPoint
+import dev.amautomix.automix.scheduler.LaneTrack
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The AutoMix style filters: biquad response, and sampling a lane's LP/HP tracks at a transition
+ * progress. The filter values are the DSPGraph ones (lp_cutoff_freq in Hz, resonance 0..1).
+ */
+class AutoMixFilterTest {
+    private val sampleRate = 48_000
+
+    @Test
+    fun lowPassKeepsLowsAndCutsHighs() {
+        val coefficients = AutoMixBiquadCoefficients.lowPass(200.0, 0.0, sampleRate)
+
+        assertTrue(gainAt(100.0, coefficients) > 0.8)
+        assertTrue(gainAt(1_000.0, coefficients) < 0.2)
+    }
+
+    @Test
+    fun highPassKeepsHighsAndCutsLows() {
+        val coefficients = AutoMixBiquadCoefficients.highPass(2_000.0, 0.0, sampleRate)
+
+        assertTrue(gainAt(5_000.0, coefficients) > 0.8)
+        assertTrue(gainAt(200.0, coefficients) < 0.2)
+    }
+
+    @Test
+    fun filterAtSamplesInTransitionSeconds() {
+        val lowPass = LaneTrack(
+            instructionName = "LOW_PASS",
+            parameterId = "lp_cutoff_freq",
+            points = listOf(AutomationPoint(0.0, 20_000.0), AutomationPoint(10.0, 200.0)),
+        )
+        val filters = AutoMixStyleFilters(
+            durationSeconds = 10.0,
+            outgoing = AutoMixLaneFilter(lowPassHz = lowPass),
+            incoming = AutoMixLaneFilter(),
+        )
+
+        val start = autoMixFilterAt(0f, filters, filters.outgoing)!!
+        assertEquals(20_000f, start.lowPassHz, 1f)
+        assertEquals(AutoMixFilterState.DEFAULT_HIGH_PASS_HZ, start.highPassHz, 0.01f)
+
+        val middle = autoMixFilterAt(0.5f, filters, filters.outgoing)!!
+        assertEquals(10_100f, middle.lowPassHz, 5f)
+
+        val end = autoMixFilterAt(1f, filters, filters.outgoing)!!
+        assertEquals(200f, end.lowPassHz, 1f)
+
+        assertNull(autoMixFilterAt(0.5f, filters, filters.incoming))
+    }
+
+    @Test
+    fun defaultFilterStateIsBypassed() {
+        val state = AutoMixFilterState()
+
+        assertEquals(AutoMixFilterState.DEFAULT_LOW_PASS_HZ, state.snapshot().lowPassHz, 0.01f)
+        assertEquals(AutoMixFilterState.DEFAULT_HIGH_PASS_HZ, state.snapshot().highPassHz, 0.01f)
+
+        state.apply(AutoMixFilterSettings(lowPassHz = 800f, lowPassResonance = 0.4f, highPassHz = 250f))
+        assertEquals(800f, state.snapshot().lowPassHz, 0.01f)
+        assertEquals(250f, state.snapshot().highPassHz, 0.01f)
+
+        state.reset()
+        assertEquals(AutoMixFilterState.DEFAULT_LOW_PASS_HZ, state.snapshot().lowPassHz, 0.01f)
+    }
+
+    /** Steady-state peak amplitude of a unit sine at [frequency] after the biquad. */
+    private fun gainAt(frequency: Double, coefficients: AutoMixBiquadCoefficients): Double {
+        val state = AutoMixBiquadState()
+        val samples = sampleRate
+        var peak = 0.0
+        for (index in 0 until samples) {
+            val input = sin(2.0 * PI * frequency * index / sampleRate).toFloat()
+            val output = state.process(input, coefficients)
+            if (index > samples / 4) peak = maxOf(peak, abs(output).toDouble())
+        }
+        return peak
+    }
+}

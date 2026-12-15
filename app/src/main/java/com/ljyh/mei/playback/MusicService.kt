@@ -198,6 +198,9 @@ class MusicService : MediaLibraryService(),
      */
     private val karaokeProcessors = arrayOfNulls<KaraokeVocalProcessor>(2)
 
+    /** Per-deck AutoMix filter states (LOW_PASS / HI_PASS of the chosen style); one per deck slot. */
+    private val autoMixFilterStates = listOf(AutoMixFilterState(), AutoMixFilterState())
+
     private fun createKaraokeProcessor(deckSlot: Int): KaraokeVocalProcessor =
         karaokeProcessors[deckSlot] ?: KaraokeVocalProcessor(
             settings = { KaraokeRuntimeState.snapshot() },
@@ -474,6 +477,7 @@ class MusicService : MediaLibraryService(),
             },
             appleAudioAnalysis = appleAudioAnalysis,
             streaming = { appleStreaming.streamDataSource(verbose = false) },
+            autoMixFilters = autoMixFilterStates,
         )
         // 唱歌开着的时候自动混音必须停（关掉唱歌会自动恢复，不改用户的设置）。
         autoMixController.setKaraokeActive(KaraokeRuntimeState.snapshot().enabled)
@@ -1932,7 +1936,11 @@ class MusicService : MediaLibraryService(),
                     .setAudioProcessorChain(
                         DefaultAudioSink.DefaultAudioProcessorChain(
                             if (mode == AudioOutputMode.UsbBitPerfect) emptyArray()
-                            else arrayOf(TenBandEqualizerProcessor(equalizerConfigurationState), karaokeProcessor),
+                            else arrayOf(
+                                TenBandEqualizerProcessor(equalizerConfigurationState),
+                                AutoMixFilterProcessor(autoMixFilterStates[deckSlot]),
+                                karaokeProcessor,
+                            ),
                             SilenceSkippingAudioProcessor(2_000_000, 0.01f, 2_000_000, 0, 256),
                             SonicAudioProcessor(),
                         ),

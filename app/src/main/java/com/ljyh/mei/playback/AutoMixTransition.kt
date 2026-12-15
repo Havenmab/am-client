@@ -1,6 +1,7 @@
 package com.ljyh.mei.playback
 
 import dev.amautomix.automix.render.DualLaneMixPoint
+import dev.amautomix.automix.scheduler.LaneTrack
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -75,6 +76,8 @@ data class SmartAutoMixPlan(
     val styleName: String? = null,
     /** The style's two-lane gain automation, when it has one (see autoMixStyleGainsAt). */
     val styleGains: AutoMixStyleGains? = null,
+    /** The style's LOW_PASS / HI_PASS automation, when it has one (see autoMixFilterAt). */
+    val styleFilters: AutoMixStyleFilters? = null,
 )
 
 /**
@@ -92,6 +95,40 @@ data class AutoMixStyleGains(
  * Samples the style gain envelope at [progress] (0..1) and falls back per lane to the controller's
  * own crossfade gains when the style has no ramp for that lane.
  */
+/** One lane's filter automation from the chosen style; times are transition-relative seconds. */
+data class AutoMixLaneFilter(
+    val lowPassHz: LaneTrack? = null,
+    val lowPassResonance: LaneTrack? = null,
+    val highPassHz: LaneTrack? = null,
+) {
+    val isEmpty: Boolean get() = lowPassHz == null && lowPassResonance == null && highPassHz == null
+}
+
+/** Both lanes' filter automation for one transition. */
+data class AutoMixStyleFilters(
+    val durationSeconds: Double,
+    val outgoing: AutoMixLaneFilter,
+    val incoming: AutoMixLaneFilter,
+)
+
+/**
+ * Samples a lane's filter tracks at [progress] (0..1); null when the style leaves that lane's
+ * filters alone (the deck keeps its bypassed DSPGraph defaults).
+ */
+internal fun autoMixFilterAt(
+    progress: Float,
+    filters: AutoMixStyleFilters,
+    lane: AutoMixLaneFilter,
+): AutoMixFilterSettings? {
+    if (lane.isEmpty) return null
+    val t = progress.coerceIn(0f, 1f) * filters.durationSeconds
+    return AutoMixFilterSettings(
+        lowPassHz = lane.lowPassHz?.valueAt(t)?.toFloat() ?: AutoMixFilterState.DEFAULT_LOW_PASS_HZ,
+        lowPassResonance = lane.lowPassResonance?.valueAt(t)?.toFloat() ?: 0f,
+        highPassHz = lane.highPassHz?.valueAt(t)?.toFloat() ?: AutoMixFilterState.DEFAULT_HIGH_PASS_HZ,
+    )
+}
+
 internal fun autoMixStyleGainsAt(
     progress: Float,
     baseOutgoing: Float,

@@ -219,4 +219,26 @@ class CupertinoAutoMixBridgeTest {
         assertEquals(17, decision.plan.styleId)
         assertEquals("Dance - Repeater", decision.plan.styleName)
     }
+
+    @Test
+    fun filteredStyleCarriesLowPassAndHighPassFilters() {
+        // Genre 8 only matches the filtered-crossfade family; its styles filter at least one lane.
+        val decision = CupertinoAutoMixBridge.plan(
+            outgoing = track(120_000L, genres = setOf(8)),
+            incoming = track(90_000L, genres = setOf(8)),
+            catalog = catalog,
+        )
+
+        assertNotNull(decision)
+        val filters = decision!!.plan.styleFilters
+        assertNotNull(filters)
+        filters!!
+        val outgoingLowPass = filters.outgoing.lowPassHz
+        assertNotNull(outgoingLowPass)
+        assertTrue(outgoingLowPass!!.valueAt(0.0) > 10_000.0)
+        assertTrue(outgoingLowPass.valueAt(filters.durationSeconds) < 3_000.0)
+        val incomingLowPass = filters.incoming.lowPassHz
+        assertNotNull(incomingLowPass)
+        assertTrue(incomingLowPass!!.valueAt(filters.durationSeconds) > 10_000.0)
+    }
 }

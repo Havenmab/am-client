@@ -1,5 +1,7 @@
 package com.ljyh.mei.playback.automix
 
+import com.ljyh.mei.playback.AutoMixLaneFilter
+import com.ljyh.mei.playback.AutoMixStyleFilters
 import com.ljyh.mei.playback.AutoMixStyleGains
 import com.ljyh.mei.playback.BeatNetTrackAnalysis
 import com.ljyh.mei.playback.SmartAutoMixPlan
@@ -25,6 +27,8 @@ import dev.amautomix.automix.planner.LoudnessProvider
 import dev.amautomix.automix.planner.PlannerInput
 import dev.amautomix.automix.planner.PlannedTransition
 import dev.amautomix.automix.planner.StrategyFamily
+import dev.amautomix.automix.render.DspParameter
+import dev.amautomix.automix.render.LaneProgram
 import dev.amautomix.automix.render.PureDataRenderer
 import dev.amautomix.automix.render.RenderRequest
 import dev.amautomix.automix.render.TimeRegion
@@ -280,7 +284,7 @@ object CupertinoAutoMixBridge {
         val multiplier = if (decision.relationship > 0.0) decision.relationship else 1.0
         val outExitRate = (1.0 / multiplier).coerceIn(MIN_RATE, MAX_RATE)
         val incomingStartRate = multiplier.coerceIn(MIN_RATE, MAX_RATE)
-        val styleGains = style?.let { def -> styleGains(def, decision, outgoingSpan) }
+        val styleRender = style?.let { def -> styleRender(def, decision, outgoingSpan) }
         return CupertinoAutoMixDecision(
             plan = SmartAutoMixPlan(
                 outgoingStartMs = outgoingStartMs,
@@ -291,7 +295,8 @@ object CupertinoAutoMixBridge {
                 confidence = decision.score,
                 styleId = decision.styleId,
                 styleName = decision.styleName,
-                styleGains = styleGains,
+                styleGains = styleRender?.gains,
+                styleFilters = styleRender?.filters,
             ),
             styleId = decision.styleId,
             styleName = decision.styleName,
@@ -302,8 +307,16 @@ object CupertinoAutoMixBridge {
         )
     }
 
-    /** Renders the chosen style's two-lane gain envelope (null when the style only uses effects). */
-    private fun styleGains(style: StyleDef, decision: PlannedTransition, transitionSeconds: Double): AutoMixStyleGains? {
+    private class StyleRender(
+        val gains: AutoMixStyleGains?,
+        val filters: AutoMixStyleFilters?,
+    )
+
+    /**
+     * Renders the chosen style's two-lane gain envelope and LOW_PASS / HI_PASS automation. Null when
+     * the style has neither (nothing to apply beyond the crossfade).
+     */
+    private fun styleRender(style: StyleDef, decision: PlannedTransition, transitionSeconds: Double): StyleRender? {
         if (transitionSeconds <= 0.0) return null
         val program = PureDataRenderer().render(
             RenderRequest(
@@ -315,11 +328,27 @@ object CupertinoAutoMixBridge {
                 transitionSeconds = transitionSeconds,
             )
         )
-        if (program.dualLaneMix.isEmpty()) return null
-        return AutoMixStyleGains(
-            points = program.dualLaneMix,
-            usesOutgoing = program.outgoing.gainTrack() != null,
-            usesIncoming = program.incoming.gainTrack() != null,
-        )
+        val gains = if (program.dualLaneMix.isEmpty()) {
+            null
+        } else {
+            AutoMixStyleGains(
+                points = program.dualLaneMix,
+                usesOutgoing = program.outgoing.gainTrack() != null,
+                usesIncoming = program.incoming.gainTrack() != null,
+            )
+        }
+        val filters = AutoMixStyleFilters(
+            durationSeconds = transitionSeconds,
+            outgoing = laneFilter(program.outgoing),
+            incoming = laneFilter(program.incoming),
+        ).takeIf { !it.outgoing.isEmpty || !it.incoming.isEmpty }
+        if (gains == null && filters == null) return null
+        return StyleRender(gains, filters)
     }
+
+    private fun laneFilter(lane: LaneProgram): AutoMixLaneFilter = AutoMixLaneFilter(
+        lowPassHz = lane.track(DspParameter.LP_CUTOFF_FREQ),
+        lowPassResonance = lane.track(DspParameter.LP_RESO),
+        highPassHz = lane.track(DspParameter.HP_CUTOFF_FREQ),
+    )
 }
