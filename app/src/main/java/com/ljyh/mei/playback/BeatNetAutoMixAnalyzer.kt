@@ -3,6 +3,7 @@ package com.ljyh.mei.playback
 import android.content.Context
 import android.media.AudioFormat
 import app.cadence.backend.api.AlacDecoderSession
+import app.cadence.backend.api.Eac3DecoderSession
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -504,6 +505,21 @@ internal class AndroidAudioDecoder(
                             extractor, inputFormat, startUs, endUs, durationMs, coroutineContext, streamSource,
                         )
                     }
+                    // AC-3 / E-AC-3 (Dolby Atmos): the platform MediaCodec path produced no PCM for
+                    // the Apple atmos:768 tracks (the extractor hands the ec-3 track over as
+                    // audio/eac3, so MediaCodec could pick a decoder that emits nothing - 8x
+                    // "Audio decoder returned no samples" in the 2026-12-15 log, only for Atmos
+                    // tracks, while the player's own Dolby decoder plays them fine). Decode with the
+                    // app's cadence-eac3 decoder instead: the same one Eac3AudioRenderer falls back
+                    // to, which parses the E-AC-3 syncframe itself, ignores the JOC object layer and
+                    // BS.775-downmixes the independent 5.1 bed to stereo - exactly the model input.
+                    if (isEac3Mime(mime)) {
+                        decodeEac3(
+                            extractor, inputFormat, startUs, endUs, durationMs, coroutineContext,
+                        )?.let { return@runInterruptible it }
+                        // The native decoder could not use the packets: rewind for the platform path.
+                        extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                    }
                     codec = MediaCodec.createDecoderByType(mime).apply {
                         configure(inputFormat, null, null, 0)
                         start()
@@ -564,13 +580,17 @@ internal class AndroidAudioDecoder(
                         }
                     }
                     pcm.finish()
-                    check(pcm.sampleCount > 0) { "Audio decoder returned no samples" }
+                    check(pcm.sampleCount > 0) {
+                        "Audio decoder returned no samples (mime=" + mime + ", channels=" + outputChannels +
+                            ", rate=" + outputSampleRate + ")"
+                    }
                     pcm.samples
                 } finally {
                     runCatching { codec?.stop() }
                     runCatching { codec?.release() }
                     runCatching { extractor.release() }
                     runCatching { dataSource?.close() }
+                    runCatching { streamSource?.close() }
                 }
             }
         } catch (error: Exception) {
@@ -578,6 +598,154 @@ internal class AndroidAudioDecoder(
             coroutineContext.ensureActive()
             throw error
         }
+    }
+}
+
+/**
+ * Decodes an AC-3 / E-AC-3 track packet by packet with the app's own cadence-eac3 decoder
+ * ([Eac3DecoderSession], the one Eac3AudioRenderer uses when the platform has no Dolby decoder).
+ *
+ * Each extractor sample is one AC-3 / E-AC-3 access unit: the decoder parses its first (independent)
+ * syncframe, ignores any JOC dependent substreams and BS.775-downmixes the 5.1 bed to stereo PCM,
+ * which BeatNetPcmBuffer then folds to the mono model input like any stereo source. This is the
+ * Atmos path the platform MediaCodec decoder never produced PCM for. Returns null when the native
+ * decoder is unavailable or the packets decode to nothing, so the caller can fall back to MediaCodec.
+ */
+private fun decodeEac3(
+    extractor: MediaExtractor,
+    inputFormat: MediaFormat,
+    startUs: Long,
+    endUs: Long,
+    durationMs: Long,
+    coroutineContext: kotlin.coroutines.CoroutineContext,
+): FloatArray? {
+    val mime = inputFormat.getString(MediaFormat.KEY_MIME).orEmpty()
+    val sampleRate = inputFormat.integerOrDefault(MediaFormat.KEY_SAMPLE_RATE, 48_000)
+    // The native session always outputs stereo (its channels argument is clamped to 1..2 and only
+    // kept for compatibility), so ask for the stereo mix we feed to the mono analysis buffer.
+    val session = try {
+        Eac3DecoderSession.open(sampleRate, 2, false)
+    } catch (failed: Throwable) {
+        Timber.tag(DECODE_TAG).w(failed, "eac3: native decoder unavailable for " + mime)
+        null
+    } ?: return null
+    try {
+        val pcm = BeatNetPcmBuffer(durationMs)
+        val packet = ByteBuffer.allocateDirect(EAC3_PACKET_CAPACITY)
+        val output = ByteBuffer.allocateDirect(session.maxOutputBytes).order(ByteOrder.LITTLE_ENDIAN)
+        var packets = 0
+        var decoded = 0
+        var failed = 0
+        var consecutiveFailed = 0
+        var firstPts = -1L
+        var firstSync = -1
+        val initialSampleTime = extractor.sampleTime
+        while (true) {
+            coroutineContext.ensureActive()
+            val sampleTime = extractor.sampleTime
+            if (sampleTime < 0 || sampleTime >= endUs) break
+            packet.clear()
+            val size = extractor.readSampleData(packet, 0)
+            if (size < 0) break
+            if (size == 0) {
+                extractor.advance()
+                continue
+            }
+            val sync = if (size >= 2) {
+                ((packet.get(0).toInt() and 0xFF) shl 8) or (packet.get(1).toInt() and 0xFF)
+            } else {
+                -1
+            }
+            val streamType = if (size >= 3) (packet.get(2).toInt() shr 6) and 0x03 else -1
+            val bsid = if (size >= 5) (packet.get(4).toInt() shr 3) and 0x1F else -1
+            if (packets == 0) firstSync = sync
+            packets++
+            output.clear()
+            val written = try {
+                session.decode(packet, 0, size, output, false)
+            } catch (error: Exception) {
+                failed++
+                consecutiveFailed++
+                if (failed <= 2) {
+                    Timber.tag(DECODE_TAG).w(
+                        error, "eac3: native decode threw: mime=" + mime + " size=" + size +
+                            " sync=" + Integer.toHexString(sync),
+                    )
+                }
+                if (consecutiveFailed >= EAC3_MAX_CONSECUTIVE_FAILURES) {
+                    Timber.tag(DECODE_TAG).w(
+                        "eac3: aborting the native decode: " + consecutiveFailed + " packets in a row failed" +
+                            " (mime=" + mime + " sampleTime=" + sampleTime + ")",
+                    )
+                    return null
+                }
+                extractor.advance()
+                continue
+            }
+            if (written < 0) {
+                // JOC streams carry dependent substreams (strmtyp=1) in their own access units; the
+                // cadence-eac3 decoder only decodes independent ones. Skip a rejected packet and keep
+                // going: the independent substreams still cover the timeline (an access unit that
+                // contains both decodes its independent frame first). Two log lines are enough.
+                failed++
+                consecutiveFailed++
+                if (failed <= 2) {
+                    Timber.tag(DECODE_TAG).w(
+                        "eac3: native decoder rejected a packet: mime=" + mime + " size=" + size +
+                            " sync=" + Integer.toHexString(sync) + " strmtyp=" + streamType + " bsid=" + bsid +
+                            " err=" + written + " decoded=" + decoded,
+                    )
+                }
+                // A rejected dependent-substream AU is expected (one or two in a row); a long run of
+                // rejected packets means the independent audio itself is not decodable here, and the
+                // timeline would silently compress if we kept going: hand the window back to the
+                // platform decoder instead.
+                if (consecutiveFailed >= EAC3_MAX_CONSECUTIVE_FAILURES) {
+                    Timber.tag(DECODE_TAG).w(
+                        "eac3: aborting the native decode: " + consecutiveFailed + " packets in a row rejected" +
+                            " (mime=" + mime + " sampleTime=" + sampleTime + " strmtyp=" + streamType +
+                            " bsid=" + bsid + ")",
+                    )
+                    return null
+                }
+                extractor.advance()
+                continue
+            }
+            if (written > 0) {
+                consecutiveFailed = 0
+                if (firstPts < 0) firstPts = sampleTime
+                pcm.append(
+                    buffer = output,
+                    offset = 0,
+                    size = written,
+                    presentationTimeUs = sampleTime,
+                    channels = 2,
+                    encoding = AudioFormat.ENCODING_PCM_16BIT,
+                    sampleRate = sampleRate,
+                    requestedStartUs = startUs,
+                    requestedEndUs = endUs,
+                )
+                decoded++
+            }
+            extractor.advance()
+        }
+        pcm.finish()
+        if (pcm.sampleCount == 0) {
+            Timber.tag(DECODE_TAG).w(
+                "eac3: native decoder produced no PCM: mime=" + mime + " packets=" + packets +
+                    " decoded=" + decoded + " failed=" + failed + " firstSync=" + Integer.toHexString(firstSync) +
+                    " firstPts=" + firstPts + " initialSampleTime=" + initialSampleTime +
+                    " windowUs=" + startUs + ".." + endUs,
+            )
+            return null
+        }
+        Timber.tag(DECODE_TAG).d(
+            "eac3: native decode ok: mime=" + mime + " packets=" + packets + " decoded=" + decoded +
+                " failed=" + failed + " pcm=" + pcm.sampleCount + " firstPts=" + firstPts,
+        )
+        return pcm.samples
+    } finally {
+        session.close()
     }
 }
 
@@ -688,6 +856,17 @@ private const val ALAC_CONFIG_SIZE = 24
 private const val ALAC_ATOM_SIZE = ALAC_ATOM_PREFIX_SIZE + ALAC_CONFIG_SIZE
 private const val ALAC_PACKET_CAPACITY = 4 * 1024 * 1024
 
+/**
+ * One MP4 access unit (one extractor sample) can hold the independent syncframe plus JOC dependent
+ * substreams (up to a few syncframes, 4 KiB each in E-AC-3); 64 KiB is far above the largest one.
+ * The cadence-eac3 decoder decodes the first (independent) syncframe and ignores the rest.
+ */
+private const val EAC3_PACKET_CAPACITY = 64 * 1024
+
+/** A run this long of rejected packets means the independent audio itself is not decodable. */
+private const val EAC3_MAX_CONSECUTIVE_FAILURES = 8
+private const val DECODE_TAG = "BeatNetAutoMixAnalyzer"
+
 /** Resamples directly into the model's bounded window without retaining source-rate PCM. */
 internal class BeatNetPcmBuffer(durationMs: Long) {
     init {
@@ -734,10 +913,38 @@ internal class BeatNetPcmBuffer(durationMs: Long) {
             limit(offset + endFrames * frameSize)
             position(offset + skipFrames * frameSize)
         }
+        val frame = if (channels > 2) FloatArray(channels) else null
         repeat(endFrames - skipFrames) {
-            var mono = 0f
-            repeat(channels) { mono += source.readAnalysisPcmSample(encoding) }
-            mono /= channels
+            val mono = if (frame == null) {
+                var sum = 0f
+                repeat(channels) { sum += source.readAnalysisPcmSample(encoding) }
+                sum / channels
+            } else {
+                // Dolby Atmos (E-AC-3 JOC) is 7.1.4 PCM on the platform decoder: apply the same
+                // BS.775 downmix the karaoke processor feeds its model (FL FR FC LFE BL BR SL SR
+                // TFL TFR TBL TBR; centre -3 dB, surround -6 dB, height -9 dB, LFE left out) and
+                // fold the stereo result to mono.
+                for (channel in 0 until channels) frame[channel] = source.readAnalysisPcmSample(encoding)
+                var left = 0f
+                var right = 0f
+                for (channel in 0 until channels) {
+                    val sample = frame[channel]
+                    when (channel) {
+                        0 -> left += sample
+                        1 -> right += sample
+                        2 -> {
+                            left += CENTER_WEIGHT * sample
+                            right += CENTER_WEIGHT * sample
+                        }
+                        3 -> Unit
+                        else -> {
+                            val weight = if (channel >= 8) HEIGHT_WEIGHT else SURROUND_WEIGHT
+                            if (channel % 2 == 0) left += weight * sample else right += weight * sample
+                        }
+                    }
+                }
+                (left + right) * 0.5f * DOWNMIX_SCALE
+            }
             // Keep interpolation phase across codec buffers, including the previous mono frame.
             while (sampleCount < samples.size && sampleCount.toLong() * sourceRate <= sourceFrames * SAMPLE_RATE) {
                 val fraction = if (sourceFrames == 0L) 1f else {
@@ -762,7 +969,23 @@ internal class BeatNetPcmBuffer(durationMs: Long) {
 
     companion object {
         const val SAMPLE_RATE = 22_050
+
+        /** BS.775 downmix weights for the multichannel (Atmos 7.1.4) PCM, matching karaoke's. */
+        const val CENTER_WEIGHT = 0.707f
+        const val SURROUND_WEIGHT = 0.5f
+        const val HEIGHT_WEIGHT = 0.35f
+        const val DOWNMIX_SCALE = 0.5f
     }
+}
+
+/// The MIME types the cadence-eac3 decoder (or the platform Dolby decoder) handles.
+internal fun isEac3Mime(mime: String): Boolean = when {
+    mime.equals("audio/eac3-joc", ignoreCase = true) -> true
+    mime.equals("audio/eac3", ignoreCase = true) -> true
+    mime.equals("audio/eac-3", ignoreCase = true) -> true
+    mime.equals("audio/ac3", ignoreCase = true) -> true
+    mime.equals("audio/ac-3", ignoreCase = true) -> true
+    else -> false
 }
 
 internal fun ByteBuffer.readAnalysisPcmSample(encoding: Int): Float = when (encoding) {
