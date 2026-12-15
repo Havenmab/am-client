@@ -122,6 +122,8 @@ class AutoMixController internal constructor(
         val styleEffects: AutoMixStyleEffects? = null,
         val rateRampStart: Float = 0f,
         val rateRampEnd: Float = 1f,
+        val outgoingRateLane: AutoMixRateLane? = null,
+        val incomingRateLane: AutoMixRateLane? = null,
         var wantsPlayback: Boolean,
         var lastProgress: Float = 0f,
     )
@@ -737,6 +739,8 @@ class AutoMixController internal constructor(
             styleEffects = plan?.styleEffects,
             rateRampStart = plan?.rateRampStart ?: 0f,
             rateRampEnd = plan?.rateRampEnd ?: 1f,
+            outgoingRateLane = plan?.outgoingRateLane,
+            incomingRateLane = plan?.incomingRateLane,
             wantsPlayback = wantsPlayback,
         )
         activeTransition = transition
@@ -781,13 +785,26 @@ class AutoMixController internal constructor(
                 )
                 transition.outgoingDeck.volume = outgoingGain
                 transition.incomingDeck.volume = incomingGain
+                // Native rate schedule (RateSchedule step table) sampled at each deck's content
+                // position; the progress-driven linear ramp stays as the fallback when the lane is
+                // missing (legacy planner plans) or the position leaves the table.
+                val outgoingPositionSec = transition.outgoingDeck.currentPosition / 1000.0
+                val incomingPositionSec = transition.incomingDeck.currentPosition / 1000.0
                 updateTempo(
                     transition.outgoingDeck,
-                    autoMixTempoPlaybackRate(progress, 1f, transition.outgoingEndRate, transition.rateRampStart, transition.rateRampEnd),
+                    autoMixTempoRate(
+                        transition.outgoingRateLane,
+                        outgoingPositionSec,
+                        autoMixTempoPlaybackRate(progress, 1f, transition.outgoingEndRate, transition.rateRampStart, transition.rateRampEnd),
+                    ),
                 )
                 updateTempo(
                     transition.incomingDeck,
-                    autoMixTempoPlaybackRate(progress, transition.incomingStartRate, 1f, transition.rateRampStart, transition.rateRampEnd),
+                    autoMixTempoRate(
+                        transition.incomingRateLane,
+                        incomingPositionSec,
+                        autoMixTempoPlaybackRate(progress, transition.incomingStartRate, 1f, transition.rateRampStart, transition.rateRampEnd),
+                    ),
                 )
                 applyStyleFilters(transition, progress)
                 if (progress >= 1f || transition.outgoingDeck.playbackState == Player.STATE_ENDED) {
@@ -1192,6 +1209,25 @@ internal fun autoMixTempoPlaybackRate(
     // Linear rate curve: every style ts_rate automation uses the JSON "linear" interpolation,
     // which is Apple automation curve tag 128 (apple-automation-ramp.md); no smoothstep here.
     return max(startRate + (endRate - startRate) * local, 0.01f)
+}
+
+/**
+ * Native rate schedule sampling for one deck: the song-time step table (RateSchedule steps,
+ * each rate = song span / stretched span, am_apple_playback_rate) gives the rate at the deck's
+ * content position. A missing lane, an empty table or a position outside keeps the
+ * progress-driven linear ramp [fallback] in charge (legacy planner plans, or styles without
+ * ts_rate anchors).
+ */
+internal fun autoMixTempoRate(
+    lane: AutoMixRateLane?,
+    songPositionSec: Double,
+    fallback: Float,
+): Float {
+    if (lane == null || lane.steps.isEmpty() || !songPositionSec.isFinite()) return fallback
+    val step = lane.steps.firstOrNull {
+        songPositionSec >= it.songStartSec - 1e-9 && songPositionSec < it.songEndSec - 1e-9
+    } ?: return fallback
+    return if (step.rate.isFinite() && step.rate > 0f) step.rate else fallback
 }
 
 /**

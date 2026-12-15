@@ -4,6 +4,8 @@ import com.ljyh.mei.playback.AutoMixLaneEffect
 import com.ljyh.mei.playback.AutoMixLaneFilter
 import com.ljyh.mei.playback.AutoMixStyleEffects
 import com.ljyh.mei.playback.AutoMixStyleFilters
+import com.ljyh.mei.playback.AutoMixRateLane
+import com.ljyh.mei.playback.AutoMixRateStep
 import com.ljyh.mei.playback.AutoMixStyleGains
 import com.ljyh.mei.playback.BeatNetTrackAnalysis
 import com.ljyh.mei.playback.SmartAutoMixPlan
@@ -30,6 +32,7 @@ import dev.amautomix.automix.planner.LoudnessProvider
 import dev.amautomix.automix.planner.PlannerInput
 import dev.amautomix.automix.planner.PlannedTransition
 import dev.amautomix.automix.planner.StrategyFamily
+import dev.amautomix.automix.scheduler.ClockOrigin
 import dev.amautomix.automix.scheduler.RateSchedule
 import dev.amautomix.automix.render.DspParameter
 import dev.amautomix.automix.render.LaneProgram
@@ -101,6 +104,9 @@ object CupertinoAutoMixBridge {
     private const val SIGNAL_FRAMES_PER_SECOND = 50.0
     private const val MIN_RATE = 0.5
     private const val MAX_RATE = 2.0
+
+    /** preferred_step of am_apple_build_beat_matched_steps / the smoke vectors. */
+    private const val RATE_STEP_SECONDS = 0.5
 
     /** Strength rank for an InstrumentActivity significant-vocal interval: 3 = "high". */
     private const val MODEL_VOCAL_STRENGTH = 3
@@ -453,6 +459,10 @@ object CupertinoAutoMixBridge {
         val incomingStartRate = rates.second.coerceIn(MIN_RATE, MAX_RATE)
         val styleRender = style?.let { def -> styleRender(def, decision, outgoingSpan) }
         val ramp = style?.let { tsRampWindow(it, decision.outgoing.startSec, decision.outgoing.endSec, outExitRate) } ?: (0f to 1f)
+        // Native rate schedule per lane: the beat-matched rates over the style's rate window
+        // (song time). The controller samples the step table at each deck's content position.
+        val outgoingRateLane = rateLane(style, true, decision.outgoing.startSec, decision.outgoing.endSec, 1.0, outExitRate)
+        val incomingRateLane = rateLane(style, false, decision.incoming.startSec, decision.incoming.endSec, incomingStartRate, 1.0)
         return CupertinoAutoMixDecision(
             plan = SmartAutoMixPlan(
                 outgoingStartMs = outgoingStartMs,
@@ -468,6 +478,8 @@ object CupertinoAutoMixBridge {
                 rateRampStart = ramp.first,
                 rateRampEnd = ramp.second,
                 styleEffects = styleRender?.effects,
+                outgoingRateLane = outgoingRateLane,
+                incomingRateLane = incomingRateLane,
             ),
             styleId = decision.styleId,
             styleName = decision.styleName,
@@ -588,6 +600,40 @@ object CupertinoAutoMixBridge {
      * window equals the old ts_rate relative anchors for the reachable styles; offset placements
      * (style 10: 0.75..1, style 11: 0.5..1) are now resolved correctly.
      */
+    /**
+     * Native rate schedule for one lane: RateSchedule.resolveStyleRateRamp gives the song-time
+     * ramp (TIME_STRETCHING placement -> ts_rate anchors; fallback_style.c:147) and the grid from
+     * RateSchedule.generateBoundaries(preferred_step = 0.5 s) is sampled with
+     * RateSchedule.measureStretchedSpan; each step's rate = song span / stretched span
+     * (am_apple_playback_rate).
+     */
+    private fun rateLane(
+        style: StyleDef?,
+        outgoing: Boolean,
+        regionStartSec: Double,
+        regionEndSec: Double,
+        startRate: Double,
+        endRate: Double,
+    ): AutoMixRateLane? {
+        val placement = RateSchedule.ratePlacement(style, outgoing) ?: return null
+        val ramp = RateSchedule.resolveStyleRateRamp(placement, regionStartSec, regionEndSec, startRate, endRate)
+            ?: return null
+        val anchors = RateSchedule.prepareLaneAnchors(
+            listOf(regionStartSec, ramp.songStart, ramp.songEnd, regionEndSec)
+        ) ?: return null
+        val boundaries = RateSchedule.generateBoundaries(anchors, RATE_STEP_SECONDS) ?: return null
+        val origin = ClockOrigin(regionStartSec, regionStartSec, 0.0)
+        val steps = ArrayList<AutoMixRateStep>(boundaries.size)
+        for (index in 1 until boundaries.size) {
+            val from = boundaries[index - 1]
+            val to = boundaries[index]
+            val stretched = RateSchedule.measureStretchedSpan(from, to, origin, ramp) ?: continue
+            if (!(stretched > 0.0)) continue
+            steps.add(AutoMixRateStep(from, to, ((to - from) / stretched).toFloat()))
+        }
+        return AutoMixRateLane(ramp.songStart, ramp.songEnd, ramp.startRate, ramp.endRate, steps)
+    }
+
     internal fun tsRampWindow(
         style: StyleDef,
         regionStartSec: Double,

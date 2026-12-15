@@ -529,4 +529,30 @@ class CupertinoAutoMixBridgeTest {
         assertEquals(0.75f, style10.first, 1e-6f)
         assertEquals(1f, style10.second, 1e-6f)
     }
+
+    @Test
+    fun planCarriesTheNativeRateSchedulePerLane() {
+        val decision = CupertinoAutoMixBridge.plan(track(120_000L), track(90_000L), catalog)!!
+        val outgoing = decision.plan.outgoingRateLane
+        val incoming = decision.plan.incomingRateLane
+        assertNotNull(outgoing)
+        assertNotNull(incoming)
+        outgoing!!
+        incoming!!
+        // outgoing ramps 1x -> outgoingEndRate over the outgoing candidate region (song time)
+        assertEquals(1.0, outgoing.startRate, 1e-6)
+        assertEquals(decision.plan.outgoingEndRate.toDouble(), outgoing.endRate, 1e-6)
+        val regionStart = decision.plan.outgoingStartMs / 1000.0
+        val regionEnd = regionStart + decision.plan.durationMs / 1000.0
+        assertEquals(regionStart, outgoing.steps.first().songStartSec, 1e-6)
+        assertEquals(regionEnd, outgoing.steps.last().songEndSec, 1e-6)
+        assertTrue(outgoing.steps.all { it.rate > 0f && it.songEndSec > it.songStartSec })
+        // incoming starts at incomingStartRate and settles at 1x
+        assertEquals(decision.plan.incomingStartRate.toDouble(), incoming.startRate, 1e-6)
+        assertEquals(1.0, incoming.endRate, 1e-6)
+        assertTrue(incoming.steps.isNotEmpty())
+        // the controller sampler resolves a rate for a content position inside the table
+        val sampled = com.ljyh.mei.playback.autoMixTempoRate(outgoing, regionStart + 1.0, -1f)
+        assertTrue(sampled > 0f)
+    }
 }

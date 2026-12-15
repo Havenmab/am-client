@@ -83,7 +83,42 @@ data class SmartAutoMixPlan(
     val rateRampEnd: Float = 1f,
     /** The style's SEND_MIXER / AUX_DELAY chain, when that lane uses a delay (see autoMixEffectAt). */
     val styleEffects: AutoMixStyleEffects? = null,
+    /**
+     * Native per-lane rate schedule (song-time ramp + 0.5 s step table, from RateSchedule).
+     * When present the controller samples it at each deck's content position; null keeps the
+     * progress-driven linear ramp above (legacy planner plans / styles without ts_rate).
+     */
+    val outgoingRateLane: AutoMixRateLane? = null,
+    val incomingRateLane: AutoMixRateLane? = null,
 )
+
+/** One song-time step of the native rate schedule (RateSchedule.packSteps / playbackRate). */
+data class AutoMixRateStep(val songStartSec: Double, val songEndSec: Double, val rate: Float)
+
+/**
+ * One lane of the native rate schedule: am_apple_resolve_style_rate_ramp's ramp in song time
+ * (startRate before [songStartSec], endRate after [songEndSec], linear between) plus its step
+ * table sampled on the 0.5 s grid. Rate values come from am_apple_beat_matched_rates.
+ */
+data class AutoMixRateLane(
+    val songStartSec: Double,
+    val songEndSec: Double,
+    val startRate: Double,
+    val endRate: Double,
+    val steps: List<AutoMixRateStep> = emptyList(),
+) {
+    /** The continuous ramp law (RateRamp.rateAt, curve tag 128 = linear). */
+    fun rateAt(songSec: Double): Float {
+        val value = if (!(songEndSec > songStartSec)) {
+            if (songSec >= songEndSec) endRate else startRate
+        } else when {
+            songSec <= songStartSec -> startRate
+            songSec >= songEndSec -> endRate
+            else -> startRate + (endRate - startRate) * (songSec - songStartSec) / (songEndSec - songStartSec)
+        }
+        return value.toFloat()
+    }
+}
 
 /**
  * The chosen style's two-lane gain envelope in transition-relative seconds. [usesOutgoing] /

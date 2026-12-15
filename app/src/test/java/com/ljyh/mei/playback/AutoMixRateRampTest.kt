@@ -56,4 +56,37 @@ class AutoMixRateRampTest {
         assertEquals(0.6f to 0.6f, autoMixRateWindow(0.6f, 0.4f))
         assertEquals(0f to 1f, autoMixRateWindow(-1f, 2f))
     }
+
+    @Test
+    fun nativeRateStepTableIsSampledByContentPositionWithLinearFallback() {
+        val lane = AutoMixRateLane(
+            songStartSec = 10.0,
+            songEndSec = 14.0,
+            startRate = 1.0,
+            endRate = 2.0,
+            steps = listOf(
+                AutoMixRateStep(10.0, 11.0, 1.06f),
+                AutoMixRateStep(11.0, 13.0, 1.5f),
+                AutoMixRateStep(13.0, 14.0, 1.8f),
+            ),
+        )
+        // the step whose song range covers the deck content position wins
+        assertEquals(1.06f, autoMixTempoRate(lane, 10.4, 0.9f), 1e-6f)
+        assertEquals(1.5f, autoMixTempoRate(lane, 12.0, 0.9f), 1e-6f)
+        // the step end is exclusive: the next step owns that position
+        assertEquals(1.5f, autoMixTempoRate(lane, 11.0, 0.9f), 1e-6f)
+        assertEquals(1.8f, autoMixTempoRate(lane, 13.5, 0.9f), 1e-6f)
+        // outside the table / no lane / empty table / NaN position keep the progress ramp
+        assertEquals(0.9f, autoMixTempoRate(lane, 9.0, 0.9f), 1e-6f)
+        assertEquals(0.9f, autoMixTempoRate(lane, 14.0, 0.9f), 1e-6f)
+        assertEquals(0.9f, autoMixTempoRate(null, 11.0, 0.9f), 1e-6f)
+        assertEquals(0.9f, autoMixTempoRate(lane.copy(steps = emptyList()), 11.0, 0.9f), 1e-6f)
+        assertEquals(0.9f, autoMixTempoRate(lane, Double.NaN, 0.9f), 1e-6f)
+        // the continuous ramp law (RateRamp.rateAt) holds at/around the window
+        assertEquals(1.0f, lane.rateAt(10.0), 1e-6f)
+        assertEquals(1.5f, lane.rateAt(12.0), 1e-6f)
+        assertEquals(2.0f, lane.rateAt(14.0), 1e-6f)
+        assertEquals(1.0f, lane.rateAt(9.0), 1e-6f)
+        assertEquals(2.0f, lane.rateAt(15.0), 1e-6f)
+    }
 }
