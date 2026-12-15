@@ -38,6 +38,15 @@ data class AutoMixEffectSettings(
     val flangerFeedback: Float = 0.5f,
     val flangerCenter: Float = 0.5f,
     val flangerMix: Float = 0f,
+    /** REMIX_FX gater: cycles per second and depth 0..1. */
+    val gaterOn: Boolean = false,
+    val gaterRateHz: Float = 7f,
+    val gaterDepth: Float = 0f,
+    /** REMIX_FX repeater: loop = one beat / rate; mix blends the loop with the live signal. */
+    val repeaterOn: Boolean = false,
+    val repeaterRate: Float = 2f,
+    val repeaterMix: Float = 0f,
+    val beatsPerMinute: Float = 120f,
 )
 
 /** Live effect settings of one deck: the transition loop writes, the audio thread reads. */
@@ -60,6 +69,13 @@ class AutoMixEffectState {
     @Volatile var flangerFeedback: Float = 0.5f
     @Volatile var flangerCenter: Float = 0.5f
     @Volatile var flangerMix: Float = 0f
+    @Volatile var gaterOn: Boolean = false
+    @Volatile var gaterRateHz: Float = 7f
+    @Volatile var gaterDepth: Float = 0f
+    @Volatile var repeaterOn: Boolean = false
+    @Volatile var repeaterRate: Float = 2f
+    @Volatile var repeaterMix: Float = 0f
+    @Volatile var beatsPerMinute: Float = 120f
 
     fun apply(settings: AutoMixEffectSettings) {
         dryGain = settings.dryGain
@@ -80,6 +96,13 @@ class AutoMixEffectState {
         flangerFeedback = settings.flangerFeedback
         flangerCenter = settings.flangerCenter
         flangerMix = settings.flangerMix
+        gaterOn = settings.gaterOn
+        gaterRateHz = settings.gaterRateHz
+        gaterDepth = settings.gaterDepth
+        repeaterOn = settings.repeaterOn
+        repeaterRate = settings.repeaterRate
+        repeaterMix = settings.repeaterMix
+        beatsPerMinute = settings.beatsPerMinute
     }
 
     fun reset() = apply(AutoMixEffectSettings())
@@ -103,6 +126,13 @@ class AutoMixEffectState {
         flangerFeedback = flangerFeedback,
         flangerCenter = flangerCenter,
         flangerMix = flangerMix,
+        gaterOn = gaterOn,
+        gaterRateHz = gaterRateHz,
+        gaterDepth = gaterDepth,
+        repeaterOn = repeaterOn,
+        repeaterRate = repeaterRate,
+        repeaterMix = repeaterMix,
+        beatsPerMinute = beatsPerMinute,
     )
 }
 
@@ -127,6 +157,8 @@ internal class AutoMixEffectDsp {
     private var settings = AutoMixEffectSettings()
     private val reverb = AutoMixReverbDsp()
     private val flanger = AutoMixFlangerDsp()
+    private val gater = AutoMixGaterDsp()
+    private val repeater = AutoMixRepeaterDsp()
 
     fun configure(sampleRate: Int, channelCount: Int) {
         this.sampleRate = sampleRate
@@ -138,6 +170,8 @@ internal class AutoMixEffectDsp {
         reverb.configure(sampleRate, channelCount)
         flanger.configure(sampleRate, channelCount)
         flangerPhase = 0f
+        gater.flush()
+        repeater.configure(sampleRate, channelCount)
         apply(settings)
     }
 
@@ -161,6 +195,13 @@ internal class AutoMixEffectDsp {
             mix = newSettings.flangerMix,
             on = flangerActive,
         )
+        gater.apply(newSettings.gaterRateHz, newSettings.gaterDepth, newSettings.gaterOn)
+        repeater.apply(
+            bpm = newSettings.beatsPerMinute,
+            rate = newSettings.repeaterRate,
+            mix = newSettings.repeaterMix,
+            on = newSettings.repeaterOn,
+        )
     }
 
     fun flush() {
@@ -170,6 +211,8 @@ internal class AutoMixEffectDsp {
         reverb.flush()
         flanger.flush()
         flangerPhase = 0f
+        gater.flush()
+        repeater.flush()
     }
 
     fun process(input: Float, channel: Int): Float {
@@ -179,6 +222,8 @@ internal class AutoMixEffectDsp {
             value = flanger.process(value, channel, flangerPhase)
             if (channel == channelCount - 1) flangerPhase = flanger.advance(flangerPhase)
         }
+        value = gater.process(value, channel, sampleRate, channel == channelCount - 1)
+        value = repeater.process(value, channel)
         if (reverbActive) {
             value = value * active.reverbDry + reverb.process(value * active.reverbSend, channel) * active.reverbWet
         }

@@ -223,4 +223,97 @@ class AutoMixEffectTest {
         assertEquals(2f, end.flangerRate, 1e-3f)
         assertEquals(0.5f, end.flangerCenter, 1e-3f)
     }
+
+    @Test
+    fun gaterChopsTheSignalByItsDepth() {
+        val dsp = AutoMixEffectDsp()
+        dsp.configure(sampleRate, 1)
+        dsp.apply(AutoMixEffectSettings(gaterOn = true, gaterRateHz = 5f, gaterDepth = 1f))
+
+        var minimum = Float.MAX_VALUE
+        var maximum = -Float.MAX_VALUE
+        for (index in 0 until sampleRate) {
+            val output = dsp.process(1f, 0)
+            minimum = minOf(minimum, output)
+            maximum = maxOf(maximum, output)
+        }
+        assertEquals("max gate level", 1f, maximum, 0.05f)
+        assertTrue("min gate level " + minimum, minimum < 0.2f)
+    }
+
+    @Test
+    fun repeaterLoopsTheCapturedBeat() {
+        val dsp = AutoMixEffectDsp()
+        dsp.configure(sampleRate, 1)
+        // 120 bpm -> one beat = 0.5 s = 24 000 samples; rate 1 loops a full beat
+        dsp.apply(
+            AutoMixEffectSettings(
+                repeaterOn = true,
+                repeaterRate = 1f,
+                repeaterMix = 1f,
+                beatsPerMinute = 120f,
+            )
+        )
+        val output = FloatArray(26_000) { index -> dsp.process(if (index == 0) 1f else 0f, 0) }
+
+        assertEquals(1f, output[0], 1e-4f)
+        assertEquals(0f, output[100], 1e-4f)
+        // the captured beat comes back one loop later instead of the silence
+        assertEquals(1f, output[24_000], 1e-4f)
+        assertEquals(0f, output[24_001], 1e-4f)
+    }
+
+    @Test
+    fun repeaterMixBlendsTheLoopWithTheLiveSignal() {
+        val dsp = AutoMixEffectDsp()
+        dsp.configure(sampleRate, 1)
+        dsp.apply(
+            AutoMixEffectSettings(
+                repeaterOn = true,
+                repeaterRate = 2f,
+                repeaterMix = 0.5f,
+                beatsPerMinute = 120f,
+            )
+        )
+        // rate 2 -> half a beat = 12 000 samples; loop position 0 holds the captured 1.0, the rest 0.4
+        val output = FloatArray(13_000) { index ->
+            val input = if (index == 0) 1f else 0.4f
+            dsp.process(input, 0)
+        }
+        assertEquals(1f * 0.5f + 0.4f * 0.5f, output[12_000], 1e-3f)
+        assertEquals(0.4f * 0.5f + 0.4f * 0.5f, output[12_001], 1e-3f)
+    }
+
+    @Test
+    fun gaterAndRepeaterSamplerReadsTheirTracks() {
+        val gaterOn = LaneTrack("REMIX_FX", "remixfx_gater_on", listOf(AutomationPoint(0.0, 0.0), AutomationPoint(10.0, 1.0)))
+        val gaterRate = LaneTrack("REMIX_FX", "remixfx_gater_rate", listOf(AutomationPoint(0.0, 7.0), AutomationPoint(10.0, 7.0)))
+        val gaterDepth = LaneTrack("REMIX_FX", "remixfx_gater_depth", listOf(AutomationPoint(0.0, 0.0), AutomationPoint(10.0, 1.0)))
+        val repeaterOn = LaneTrack("REMIX_FX", "remixfx_repeater_on", listOf(AutomationPoint(0.0, 0.0), AutomationPoint(10.0, 1.0)))
+        val repeaterRate = LaneTrack("REMIX_FX", "remixfx_repeater_rate", listOf(AutomationPoint(0.0, 2.0), AutomationPoint(10.0, 2.0)))
+        val repeaterMix = LaneTrack("REMIX_FX", "remixfx_repeater_mix", listOf(AutomationPoint(0.0, 0.0), AutomationPoint(10.0, 1.0)))
+        val effects = AutoMixStyleEffects(
+            durationSeconds = 10.0,
+            outgoing = AutoMixLaneEffect(
+                gaterOn = gaterOn,
+                gaterRate = gaterRate,
+                gaterDepth = gaterDepth,
+                repeaterOn = repeaterOn,
+                repeaterRate = repeaterRate,
+                repeaterMix = repeaterMix,
+            ),
+            incoming = AutoMixLaneEffect(),
+        )
+        val start = autoMixEffectAt(0f, effects, effects.outgoing)!!
+        assertFalse(start.gaterOn)
+        assertFalse(start.repeaterOn)
+        val end = autoMixEffectAt(1f, effects, effects.outgoing)!!
+        assertTrue(end.gaterOn)
+        assertEquals(7f, end.gaterRateHz, 1e-3f)
+        assertEquals(1f, end.gaterDepth, 1e-3f)
+        assertTrue(end.repeaterOn)
+        assertEquals(2f, end.repeaterRate, 1e-3f)
+        assertEquals(1f, end.repeaterMix, 1e-3f)
+        assertEquals(120f, end.beatsPerMinute, 1e-3f)
+    }
 }

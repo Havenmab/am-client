@@ -183,13 +183,24 @@ data class AutoMixLaneEffect(
     val flangerFeedback: LaneTrack? = null,
     val flangerCenter: LaneTrack? = null,
     val flangerMix: LaneTrack? = null,
+    /** REMIX_FX gater: on, rate (Hz), depth (0..1). */
+    val gaterOn: LaneTrack? = null,
+    val gaterRate: LaneTrack? = null,
+    val gaterDepth: LaneTrack? = null,
+    /** REMIX_FX repeater: on, rate (1..5), mix (0..1); beatsPerMinute resolves the loop length. */
+    val repeaterOn: LaneTrack? = null,
+    val repeaterRate: LaneTrack? = null,
+    val repeaterMix: LaneTrack? = null,
+    val beatsPerMinute: LaneTrack? = null,
 ) {
     val isEmpty: Boolean
         get() = dryGain == null && wetGain == null && sendGain == null && delayDryWet == null &&
             delayTime == null && delayFeedback == null && delayLowPassHz == null &&
             reverbOn == null && reverbSend == null && reverbDry == null && reverbWet == null &&
             reverbTime == null && flangerOn == null && flangerRate == null && flangerDepth == null &&
-            flangerFeedback == null && flangerCenter == null && flangerMix == null
+            flangerFeedback == null && flangerCenter == null && flangerMix == null &&
+            gaterOn == null && gaterRate == null && gaterDepth == null && repeaterOn == null &&
+            repeaterRate == null && repeaterMix == null && beatsPerMinute == null
 
     /** The dry/wet percentages in the style JSON (0..100) are scaled to 0..1 here. */
     val hasDelay: Boolean get() = delayDryWet != null || delayTime != null || delayFeedback != null
@@ -235,6 +246,13 @@ internal fun autoMixEffectAt(
         flangerFeedback = value(lane.flangerFeedback, 0.5f).coerceIn(0f, 0.95f),
         flangerCenter = value(lane.flangerCenter, 0.5f).coerceIn(0f, 1f),
         flangerMix = value(lane.flangerMix, 0f).coerceIn(0f, 1f),
+        gaterOn = value(lane.gaterOn, 0f) >= 0.5f,
+        gaterRateHz = value(lane.gaterRate, 7f).coerceIn(0.5f, 30f),
+        gaterDepth = value(lane.gaterDepth, 0f).coerceIn(0f, 1f),
+        repeaterOn = value(lane.repeaterOn, 0f) >= 0.5f,
+        repeaterRate = value(lane.repeaterRate, 2f).coerceIn(1f, 8f),
+        repeaterMix = value(lane.repeaterMix, 0f).coerceIn(0f, 1f),
+        beatsPerMinute = value(lane.beatsPerMinute, 120f),
     )
 }
 

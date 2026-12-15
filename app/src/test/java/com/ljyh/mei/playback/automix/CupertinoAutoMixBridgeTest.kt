@@ -319,6 +319,16 @@ class CupertinoAutoMixBridgeTest {
         assertNotNull(effects.outgoing.flangerOn)
         assertNotNull(effects.outgoing.flangerMix)
 
+        assertNotNull(effects.outgoing.repeaterOn)
+        // repeater opens at the halfway point (0.5), rate steps 1..5 near the end, mix stays 1
+        val beforeRepeater = autoMixEffectAt(0.25f, effects, effects.outgoing)!!
+        assertFalse(beforeRepeater.repeaterOn)
+        val late = autoMixEffectAt(0.9f, effects, effects.outgoing)!!
+        assertTrue(late.repeaterOn)
+        assertEquals(1f, late.repeaterMix, 1e-3f)
+        assertTrue(late.repeaterRate >= 3f)
+        assertTrue(late.beatsPerMinute > 60f)
+
         val end = autoMixEffectAt(1f, effects, effects.outgoing)!!
         assertTrue(end.reverbOn)
         assertTrue(end.flangerOn)
