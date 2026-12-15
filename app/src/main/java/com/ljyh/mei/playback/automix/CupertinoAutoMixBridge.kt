@@ -1,0 +1,297 @@
+package com.ljyh.mei.playback.automix
+
+import com.ljyh.mei.playback.BeatNetTrackAnalysis
+import com.ljyh.mei.playback.SmartAutoMixPlan
+import com.ljyh.mei.source.apple.web.AppleAudioAnalysis
+import dev.amautomix.automix.catalog.StyleCatalog
+import dev.amautomix.automix.model.Beat
+import dev.amautomix.automix.model.Downbeat
+import dev.amautomix.automix.model.LoudnessModel
+import dev.amautomix.automix.model.LoudnessSample
+import dev.amautomix.automix.model.Phrase
+import dev.amautomix.automix.model.Section
+import dev.amautomix.automix.model.TempoSegment
+import dev.amautomix.automix.model.Tonality
+import dev.amautomix.automix.model.TonalityMode
+import dev.amautomix.automix.model.TonalityRules
+import dev.amautomix.automix.model.TonalityTag
+import dev.amautomix.automix.model.TonalityTonic
+import dev.amautomix.automix.model.TransitionInfo
+import dev.amautomix.automix.model.VocalActivityRegion
+import dev.amautomix.automix.planner.AutoMixPlanner
+import dev.amautomix.automix.planner.LoudnessProvider
+import dev.amautomix.automix.planner.PlannerInput
+import dev.amautomix.automix.planner.PlannedTransition
+import dev.amautomix.automix.planner.StrategyFamily
+import kotlin.math.abs
+
+/**
+ * One side of a planned transition: the beat analysis plus the Apple metadata the
+ * cupertino decision chain needs. Times in [BeatNetTrackAnalysis] are song-local.
+ *
+ * [windowStartMs] is where the 50 fps BeatNet window starts; only the loudness
+ * samples need it to be placed back on the song timeline.
+ */
+data class CupertinoTrack(
+    val analysis: BeatNetTrackAnalysis,
+    val apple: AppleAudioAnalysis?,
+    val genreIds: Set<Int>,
+    val durationMs: Long,
+    val windowStartMs: Long,
+)
+
+/**
+ * The decision the iOS-27.2.1 chain made, next to the [SmartAutoMixPlan] shape the
+ * controller already consumes. [styleId]/[styleName] are carried for logging/UI.
+ */
+data class CupertinoAutoMixDecision(
+    val plan: SmartAutoMixPlan,
+    val styleId: Int,
+    val styleName: String,
+    val family: StrategyFamily,
+    val relationship: Double,
+    val matchedBars: Int,
+    val score: Double,
+)
+
+/**
+ * Bridges am-client's analysis to the cupertino-mix decision layer.
+ *
+ * What comes from where:
+ *  - beats / downbeats / bpm: Apple's audio-analysis when it answered (whole song), otherwise the
+ *    local BeatNet window; either way the times are already song-local.
+ *  - key -> tonalityTag, vocalActivity -> leadingVocals, bpm beginning/ending -> tempo segments.
+ *  - phrases / sections: not in Apple's public analysis, so they are derived on a bar grid
+ *    (8-bar phrases, 16-bar sections) and the section starts also mark Downbeat.sectionBoundary,
+ *    which is what the lastSection candidate grids anchor on.
+ *  - loudness: the BeatNet 50 fps loudnessDb curve drives the trailingLoudnessRatio provider.
+ *  - genres: Apple catalog genre ids; without them no beat-matched family matches and the bridge
+ *    declines, letting the legacy planner take over.
+ */
+object CupertinoAutoMixBridge {
+    private const val PHRASE_BARS = 8
+    private const val SECTION_BARS = 16
+    private const val SIGNAL_FRAMES_PER_SECOND = 50.0
+    private const val MIN_RATE = 0.75
+    private const val MAX_RATE = 1.34
+
+    fun plan(
+        outgoing: CupertinoTrack,
+        incoming: CupertinoTrack,
+        catalog: StyleCatalog,
+    ): CupertinoAutoMixDecision? {
+        if (outgoing.durationMs <= 1_000L || incoming.durationMs <= 1_000L) return null
+        if (outgoing.genreIds.isEmpty() || incoming.genreIds.isEmpty()) return null
+        val outgoingInfo = transitionInfo(outgoing)
+        val incomingInfo = transitionInfo(incoming)
+        if (outgoingInfo.downbeatList.size < 2 || incomingInfo.downbeatList.size < 2) return null
+
+        val planner = AutoMixPlanner(catalog = catalog, loudness = loudnessProvider(incoming))
+        val input = PlannerInput(
+            outgoing = outgoingInfo,
+            incoming = incomingInfo,
+            outgoingGenres = outgoing.genreIds,
+            incomingGenres = incoming.genreIds,
+            tonalityTag = tonalityTag(outgoing.apple, incoming.apple),
+            leadingVocals = leadingVocals(incoming, incomingInfo),
+        )
+        val decision = planner.plan(input) ?: return null
+        return toDecision(decision)
+    }
+
+    /** Builds the song structure the planner consumes. */
+    internal fun transitionInfo(track: CupertinoTrack): TransitionInfo {
+        val durationSeconds = track.durationMs / 1000.0
+        val apple = track.apple
+        val appleGrid = apple != null && apple.beatsMs.isNotEmpty()
+        val beatsMs = (if (appleGrid) apple!!.beatsMs else track.analysis.beatsMs).toList()
+        if (beatsMs.isEmpty()) return TransitionInfo()
+        val barsMs = (if (appleGrid && apple!!.barsMs.isNotEmpty()) apple.barsMs else track.analysis.downbeatsMs).toList()
+
+        val sectionStarts = sectionStartBars(barsMs)
+        val downbeats = barsMs.mapIndexed { index, ms ->
+            Downbeat(
+                time = ms / 1000.0,
+                barIndex = index,
+                sectionBoundary = sectionStarts.contains(index),
+            )
+        }
+        val beats = beatsMs.mapIndexed { index, ms -> Beat(time = ms / 1000.0, index = index) }
+        val bpm = if (appleGrid) apple!!.bpm else track.analysis.bpm
+        return TransitionInfo(
+            beats = beats,
+            downbeats = downbeats,
+            phrases = phrasesOf(barsMs, durationSeconds),
+            sections = sectionsOf(barsMs, durationSeconds),
+            averageTempo = bpm,
+            beatsPerBar = 4,
+            expectedStereoDuration = durationSeconds,
+            tempoSegments = tempoSegments(apple, durationSeconds, bpm),
+        )
+    }
+
+    private fun sectionStartBars(barsMs: List<Long>): Set<Int> {
+        if (barsMs.isEmpty()) return emptySet()
+        val starts = HashSet<Int>()
+        var index = 0
+        while (index < barsMs.size) {
+            starts.add(index)
+            index += SECTION_BARS
+        }
+        return starts
+    }
+
+    private fun phrasesOf(barsMs: List<Long>, durationSeconds: Double): List<Phrase> {
+        if (barsMs.isEmpty()) return emptyList()
+        val starts = ArrayList<Double>()
+        var index = 0
+        while (index < barsMs.size) {
+            starts.add(barsMs[index] / 1000.0)
+            index += PHRASE_BARS
+        }
+        return starts.mapIndexed { i, start ->
+            val end = starts.getOrNull(i + 1) ?: durationSeconds
+            Phrase(startTime = start, endTime = maxOf(start, end), index = i)
+        }
+    }
+
+    private fun sectionsOf(barsMs: List<Long>, durationSeconds: Double): List<Section> {
+        if (barsMs.isEmpty()) return emptyList()
+        val starts = ArrayList<Double>()
+        var index = 0
+        while (index < barsMs.size) {
+            starts.add(barsMs[index] / 1000.0)
+            index += SECTION_BARS
+        }
+        return starts.mapIndexed { i, start ->
+            val end = starts.getOrNull(i + 1) ?: durationSeconds
+            Section(startTime = start, endTime = maxOf(start, end), index = i)
+        }
+    }
+
+    private fun tempoSegments(apple: AppleAudioAnalysis?, durationSeconds: Double, bpm: Double): List<TempoSegment> {
+        val beginning = apple?.bpmBeginning?.takeIf { it > 0.0 } ?: return emptyList()
+        val ending = apple?.bpmEnding?.takeIf { it > 0.0 } ?: return emptyList()
+        if (abs(beginning - ending) < 0.5) return listOf(TempoSegment(0.0, durationSeconds, bpm))
+        val middle = durationSeconds * 0.5
+        return listOf(
+            TempoSegment(0.0, middle, beginning),
+            TempoSegment(middle, durationSeconds, ending),
+        )
+    }
+
+    /**
+     * tonalityTag: > 0 compatible, 0 missing, < 0 incompatible (dig-tonality.md §4).
+     * melodicness insignificance is left false: its threshold is not resolved, so the
+     * strict relation (incompatible) applies.
+     */
+    internal fun tonalityTag(outgoing: AppleAudioAnalysis?, incoming: AppleAudioAnalysis?): Int {
+        val lead = tonalityOf(outgoing?.key) ?: return 0
+        val follow = tonalityOf(incoming?.key) ?: return 0
+        val relationship = TonalityRules.relationship(lead, follow)
+        return TonalityTag.gateValue(relationship, melodicnessInsignificant = false)
+    }
+
+    internal fun tonalityOf(key: String?): Tonality? {
+        val tokens = key?.replace('\u266f', '#')?.replace('\u266d', 'b')?.trim()?.split(Regex("\\s+"))
+            ?: return null
+        if (tokens.size != 2) return null
+        val tonic = tonicOf(tokens[0]) ?: return null
+        val mode = when (tokens[1].lowercase()) {
+            "major" -> TonalityMode.MAJOR
+            "minor" -> TonalityMode.MINOR
+            else -> return null
+        }
+        return Tonality(tonic, mode)
+    }
+
+    private fun tonicOf(name: String): TonalityTonic? = when (name.trim().lowercase()) {
+        "a" -> TonalityTonic.A
+        "a#", "bb" -> TonalityTonic.B_FLAT
+        "b" -> TonalityTonic.B
+        "c" -> TonalityTonic.C
+        "c#", "db" -> TonalityTonic.D_FLAT
+        "d" -> TonalityTonic.D
+        "d#", "eb" -> TonalityTonic.E_FLAT
+        "e" -> TonalityTonic.E
+        "f" -> TonalityTonic.F
+        "f#", "gb" -> TonalityTonic.G_FLAT
+        "g" -> TonalityTonic.G
+        "g#", "ab" -> TonalityTonic.A_FLAT
+        else -> null
+    }
+
+    /**
+     * leadingVocals: a significant incoming vocal region starting at or before the reference
+     * time. The native check uses the beat four beats before the candidate start; the planner
+     * input carries one flag for the pair, so the first phrase boundary stands in.
+     */
+    private fun leadingVocals(incoming: CupertinoTrack, info: TransitionInfo): Boolean {
+        val regions = vocalRegions(incoming.apple)
+        if (regions.isEmpty()) return false
+        val reference = info.firstPhraseStartTime ?: 0.0
+        return LoudnessModel.leadingVocals(regions, reference)
+    }
+
+    internal fun vocalRegions(apple: AppleAudioAnalysis?): List<VocalActivityRegion> =
+        apple?.vocalActivity.orEmpty().mapNotNull { region ->
+            val strength = region.strengthRank ?: return@mapNotNull null
+            VocalActivityRegion(
+                start = region.startMs / 1000.0,
+                end = region.endMs / 1000.0,
+                strength = strength,
+            )
+        }
+
+    /** trailingLoudnessRatio from the incoming song's 50 fps loudness curve, when the window has it. */
+    private fun loudnessProvider(track: CupertinoTrack): LoudnessProvider {
+        val signals = track.analysis.signals ?: return LoudnessProvider.NONE
+        val windowSeconds = track.windowStartMs / 1000.0
+        val samples = signals.loudnessDb.mapIndexed { index, value ->
+            LoudnessSample(value.toDouble(), windowSeconds + index / SIGNAL_FRAMES_PER_SECOND)
+        }
+        if (samples.isEmpty()) return LoudnessProvider.NONE
+        return object : LoudnessProvider {
+            override fun trailingLoudnessRatio(
+                incoming: TransitionInfo,
+                startSec: Double,
+                endSec: Double,
+                leadingVocals: Boolean,
+            ): Double? {
+                val times = LoudnessModel.windowTimes(startSec, endSec)
+                return LoudnessModel.trailingLoudnessRatio(samples, times[0], times[1], times[1], times[2])
+            }
+        }
+    }
+
+    private fun toDecision(decision: PlannedTransition): CupertinoAutoMixDecision {
+        val outgoingStartMs = (decision.outgoing.startSec * 1_000).toLong()
+        val incomingStartMs = (decision.incoming.startSec * 1_000).toLong()
+        val durationMs = ((decision.outgoing.endSec - decision.outgoing.startSec) * 1_000).toLong()
+        // relationship is the tempo multiplier applied to the incoming (0.5 / 1 / 2). The rate that
+        // folds the outgoing onto the incoming's scaled tempo is the one both decks share, matching
+        // the shape the MeloX planner produced (outgoing ramps to it, the incoming settles from it).
+        val multiplier = decision.relationship
+        val rate = if (decision.incomingBpm > 0.0 && multiplier > 0.0) {
+            (decision.outgoingBpm / (decision.incomingBpm * multiplier)).coerceIn(MIN_RATE, MAX_RATE)
+        } else {
+            1.0
+        }
+        return CupertinoAutoMixDecision(
+            plan = SmartAutoMixPlan(
+                outgoingStartMs = outgoingStartMs,
+                incomingStartMs = incomingStartMs,
+                durationMs = durationMs,
+                outgoingEndRate = rate.toFloat(),
+                incomingStartRate = rate.toFloat(),
+                confidence = decision.score,
+            ),
+            styleId = decision.styleId,
+            styleName = decision.styleName,
+            family = decision.family,
+            relationship = decision.relationship,
+            matchedBars = decision.matchedBars,
+            score = decision.score,
+        )
+    }
+}

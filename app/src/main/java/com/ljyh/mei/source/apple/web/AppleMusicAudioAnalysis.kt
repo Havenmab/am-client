@@ -64,6 +64,8 @@ class AppleMusicAudioAnalysisSource @Inject constructor(
     /** A song's analysis never changes, so a miss is remembered as well as a hit. */
     private val cache = ConcurrentHashMap<String, AppleAudioAnalysis?>()
     private val missing = ConcurrentHashMap.newKeySet<String>()
+    private val genreCache = ConcurrentHashMap<String, Set<Int>>()
+    private val genreMissing = ConcurrentHashMap.newKeySet<String>()
 
     /** The analysis of [ref], or null when it is not a catalog song or Apple publishes none. */
     suspend fun analysis(ref: TrackRef?): AppleAudioAnalysis? {
@@ -81,6 +83,31 @@ class AppleMusicAudioAnalysisSource @Inject constructor(
             cache[id] = analysis
         }
         return analysis
+    }
+
+    /**
+     * The song's catalog genre ids (relationships.genres), which the beat-matched transition gates
+     * compare against. Cached like the analysis; a miss is remembered too.
+     */
+    suspend fun genreIds(ref: TrackRef?): Set<Int> {
+        val id = ref?.takeIf { it.providerId == ProviderIds.APPLE_MUSIC }?.trackId?.takeIf(::isCatalogSongId)
+            ?: return emptySet()
+        genreCache[id]?.let { return it }
+        if (genreMissing.contains(id)) return emptySet()
+        val ids = fetch("/v1/catalog/%s/songs/%s".format(http.storefront(), id), id, mapOf("include" to "genres"))
+            ?.children("data")?.firstOrNull()
+            ?.child("relationships")?.child("genres")?.children("data")
+            ?.mapNotNull { it.text("id")?.toIntOrNull() }
+            ?.toSet()
+            .orEmpty()
+        if (ids.isEmpty()) {
+            if (genreMissing.size >= MAX_CACHED) genreMissing.clear()
+            genreMissing += id
+        } else {
+            if (genreCache.size >= MAX_CACHED) genreCache.clear()
+            genreCache[id] = ids
+        }
+        return ids
     }
 
     /** One request for up to [IDS_PER_REQUEST] catalog ids; ids without an analysis are simply absent. */
@@ -105,8 +132,12 @@ class AppleMusicAudioAnalysisSource @Inject constructor(
         return result
     }
 
-    private suspend fun fetch(path: String, label: String): JsonObject? = try {
-        http.get(path)
+    private suspend fun fetch(
+        path: String,
+        label: String,
+        params: Map<String, String> = emptyMap(),
+    ): JsonObject? = try {
+        http.get(path, params)
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failed: Exception) {

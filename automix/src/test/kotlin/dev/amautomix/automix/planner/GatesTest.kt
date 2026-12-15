@@ -25,7 +25,9 @@ class GatesTest {
         assertFalse(tempo.isCompatible(107.0, 131.0, 1.0, TempoGateMode.TIGHT))
         assertTrue(tempo.isCompatible(107.0, 131.0, 1.0, TempoGateMode.EXPANDED))
         assertEquals(0x81, tempo.relationshipTag(107.0, 131.0, TempoGateMode.EXPANDED))
-        assertEquals(NaturalLogTempoCompatibility.INCOMPATIBLE_TAG, tempo.relationshipTag(120.0, 60.0, TempoGateMode.TIGHT))
+        // 120 vs 60 is an exact octave match (k=2), so it is compatible under the folding rule.
+        assertEquals(2, tempo.relationshipTag(120.0, 60.0, TempoGateMode.TIGHT))
+        assertEquals(NaturalLogTempoCompatibility.INCOMPATIBLE_TAG, tempo.relationshipTag(120.0, 85.0, TempoGateMode.EXPANDED))
         // Octave folding: 120 vs 60 with mult 2 is exact, bare k=2 on exact match.
         assertEquals(2, tempo.relationshipTag(120.0, 60.0, TempoGateMode.EXPANDED))
     }

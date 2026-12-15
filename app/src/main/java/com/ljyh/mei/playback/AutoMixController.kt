@@ -13,20 +13,18 @@ import androidx.media3.exoplayer.ExoPlayer
 import com.ljyh.mei.constants.AutoMixDurationKey
 import com.ljyh.mei.constants.AutoMixEnabledKey
 import com.ljyh.mei.constants.AutoMixFadeCurve
-import com.ljyh.mei.constants.AutoMixFadeCurveKey
-import com.ljyh.mei.constants.AutoMixFallbackBehaviorKey
-import com.ljyh.mei.constants.AutoMixMaxTempoAdjustmentKey
-import com.ljyh.mei.constants.AutoMixMinimumConfidenceKey
+import com.ljyh.mei.constants.AutoMixEngine
+import com.ljyh.mei.constants.AutoMixEngineKey
 import com.ljyh.mei.constants.AutoMixMode
-import com.ljyh.mei.constants.AutoMixModeKey
-import com.ljyh.mei.constants.AutoMixSkipsQuietOpeningKey
-import com.ljyh.mei.constants.AutoMixTailCutBarsKey
-import com.ljyh.mei.constants.AutoMixTempoMatchingKey
-import com.ljyh.mei.constants.AutoMixTransitionBarsKey
 import com.ljyh.mei.constants.AudioOutputMode
 import com.ljyh.mei.constants.AudioOutputModeKey
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.data.model.metadata
+import com.ljyh.mei.playback.automix.CupertinoAutoMixBridge
+import com.ljyh.mei.playback.automix.CupertinoAutoMixDecision
+import com.ljyh.mei.playback.automix.CupertinoTrack
+import com.ljyh.mei.source.api.TrackRefCodec
+import dev.amautomix.automix.catalog.StyleCatalog
 import com.ljyh.mei.utils.dataStore
 import com.ljyh.mei.utils.toEnum
 import kotlinx.coroutines.CancellationException
@@ -55,6 +53,7 @@ import kotlin.math.sin
 data class AutoMixRuntimeConfiguration(
     val enabled: Boolean = false,
     val mode: AutoMixMode = AutoMixMode.Smart,
+    val engine: AutoMixEngine = AutoMixEngine.Cupertino,
     val durationMs: Long = 8_000,
     val fadeCurve: AutoMixFadeCurve = AutoMixFadeCurve.EqualPower,
     val tempoMatching: Boolean = true,
@@ -90,7 +89,7 @@ class AutoMixController internal constructor(
     private val player: StableDeckPlayer,
     private val scope: CoroutineScope,
     private val sourceResolver: suspend (MediaItem) -> ResolvedMediaSource,
-    appleAudioAnalysis: com.ljyh.mei.source.apple.web.AppleMusicAudioAnalysisSource? = null,
+    private val appleAudioAnalysis: com.ljyh.mei.source.apple.web.AppleMusicAudioAnalysisSource? = null,
     /** Opens the engine's stream data source, so Smart mode can analyse a track that is only streamed. */
     streaming: (() -> androidx.media3.datasource.DataSource)? = null,
 ) : Player.Listener {
@@ -155,6 +154,15 @@ class AutoMixController internal constructor(
     private var isPromotingDeck = false
     private var released = false
     private val analyzer = BeatNetAutoMixAnalyzer(context.applicationContext, appleAudioAnalysis, streaming)
+
+    private val appContext = context.applicationContext
+
+    /** The iOS 27.2.1 style catalog; loaded once from assets, null when the asset is missing. */
+    private val styleCatalog: StyleCatalog? by lazy {
+        runCatching {
+            appContext.assets.open("automix/TransitionStyles.json").use(StyleCatalog::load)
+        }.onFailure { Timber.tag(TAG).w(it, "automix style catalog unavailable") }.getOrNull()
+    }
 
     private val deckListeners = player.deckPlayers.associateWith { deck ->
         object : Player.Listener {
@@ -502,6 +510,56 @@ class AutoMixController internal constructor(
         }
     }
 
+    /**
+     * Runs the cupertino-mix decision chain for one pair, when the engine is enabled and Apple
+     * data is available; null means the caller falls back to the MeloX planner.
+     */
+    private suspend fun cupertinoPlan(
+        outgoing: MediaItem,
+        incoming: MediaItem,
+        pair: BeatNetPairAnalysis,
+        outgoingDurationMs: Long,
+        incomingDurationMs: Long,
+    ): CupertinoAutoMixDecision? {
+        if (configuration.engine != AutoMixEngine.Cupertino) return null
+        if (incomingDurationMs <= 1_000L) return null
+        val catalog = styleCatalog ?: return null
+        val source = appleAudioAnalysis ?: return null
+        val outgoingRef = TrackRefCodec.decode(outgoing.mediaId)
+        val incomingRef = TrackRefCodec.decode(incoming.mediaId)
+        val outgoingApple = source.analysis(outgoingRef)
+        val incomingApple = source.analysis(incomingRef)
+        val outgoingGenres = source.genreIds(outgoingRef)
+        val incomingGenres = source.genreIds(incomingRef)
+        val outgoingWindowStartMs = (outgoingDurationMs - BeatNetAutoMixAnalyzer.WINDOW_DURATION_MS).coerceAtLeast(0L)
+        val decision = CupertinoAutoMixBridge.plan(
+            outgoing = CupertinoTrack(
+                analysis = pair.outgoing,
+                apple = outgoingApple,
+                genreIds = outgoingGenres,
+                durationMs = outgoingDurationMs,
+                windowStartMs = outgoingWindowStartMs,
+            ),
+            incoming = CupertinoTrack(
+                analysis = pair.incoming,
+                apple = incomingApple,
+                genreIds = incomingGenres,
+                durationMs = incomingDurationMs,
+                windowStartMs = 0L,
+            ),
+            catalog = catalog,
+        )
+        if (decision != null) {
+            Timber.tag(TAG).d(
+                "cupertino plan: style=" + decision.styleId + " (" + decision.styleName + ") family=" +
+                    decision.family + " score=" + decision.score + " relationship=" + decision.relationship +
+                    " bars=" + decision.matchedBars + " outgoingStartMs=" + decision.plan.outgoingStartMs +
+                    " incomingStartMs=" + decision.plan.incomingStartMs + " durationMs=" + decision.plan.durationMs,
+            )
+        }
+        return decision
+    }
+
     private fun ensureSmartPlan(outgoingDurationMs: Long) {
         if (!effectiveEnabled || configuration.mode != AutoMixMode.Smart || !player.isPlaying ||
             smartPlan != null || smartPlanResolved || preparedTargetIndex < 0
@@ -522,7 +580,11 @@ class AutoMixController internal constructor(
                     incomingId = incoming.mediaId,
                     incomingSource = sourceResolver(incoming),
                 )
-                val plan = AutoMixTransitionPlanner.plan(
+                val incomingDurationMs = player.getMediaItemAtOrNull(incomingIndex)?.metadata?.duration ?: 0L
+                // The iOS-27.2.1 chain plans first; the MeloX planner is both the legacy engine and
+                // the fallback whenever the newer chain declines the pair.
+                val cupertino = cupertinoPlan(outgoing, incoming, pair, outgoingDurationMs, incomingDurationMs)
+                val plan = cupertino?.plan ?: AutoMixTransitionPlanner.plan(
                     options = AutoMixTransitionOptions(
                         transitionBars = configuration.transitionBars,
                         tailCutBars = configuration.tailCutBars,
@@ -532,7 +594,7 @@ class AutoMixController internal constructor(
                         minimumAnalysisConfidence = configuration.minimumAnalysisConfidence,
                     ),
                     outgoingDurationMs = outgoingDurationMs,
-                    incomingDurationMs = player.getMediaItemAtOrNull(incomingIndex)?.metadata?.duration ?: 0L,
+                    incomingDurationMs = incomingDurationMs,
                     pair = pair,
                 )
                 currentCoroutineContext().ensureActive()
@@ -1091,14 +1153,17 @@ internal fun shouldBlockAutoMixSecondaryPreparation(
 internal fun Preferences.toAutoMixConfiguration() = AutoMixRuntimeConfiguration(
     enabled = (this[AutoMixEnabledKey] ?: false) &&
         this[AudioOutputModeKey].toEnum(AudioOutputMode.AudioTrack) != AudioOutputMode.UsbBitPerfect,
-    mode = this[AutoMixModeKey].toEnum(AutoMixMode.Smart),
-    durationMs = (((this[AutoMixDurationKey] ?: 8f).coerceIn(3f, 20f)) * 1_000).toLong(),
-    fadeCurve = this[AutoMixFadeCurveKey].toEnum(AutoMixFadeCurve.EqualPower),
-    tempoMatching = this[AutoMixTempoMatchingKey] ?: true,
-    maximumTempoAdjustmentPercent = (this[AutoMixMaxTempoAdjustmentKey] ?: 8f).coerceIn(0f, 8f),
-    transitionBars = (this[AutoMixTransitionBarsKey] ?: 8).coerceIn(4, 16),
-    tailCutBars = (this[AutoMixTailCutBarsKey] ?: 0).coerceIn(0, 8),
-    skipsQuietOpening = this[AutoMixSkipsQuietOpeningKey] ?: true,
-    minimumAnalysisConfidence = (this[AutoMixMinimumConfidenceKey] ?: 0.42f).coerceIn(0.2f, 0.8f),
-    fallbackBehavior = this[AutoMixFallbackBehaviorKey].toEnum(AutoMixFallbackBehavior.Crossfade),
+    // The iOS AutoMix exposes no per-song knobs: the decision chain picks the overlap, and the only
+    // user setting that survives is the crossfade length (used when a pair falls back to a plain fade).
+    mode = AutoMixMode.Smart,
+    engine = this[AutoMixEngineKey].toEnum(AutoMixEngine.Cupertino),
+    durationMs = (((this[AutoMixDurationKey] ?: 8f).coerceIn(1f, 12f)) * 1_000).toLong(),
+    fadeCurve = AutoMixFadeCurve.EqualPower,
+    tempoMatching = true,
+    maximumTempoAdjustmentPercent = 8f,
+    transitionBars = 8,
+    tailCutBars = 0,
+    skipsQuietOpening = true,
+    minimumAnalysisConfidence = 0.42f,
+    fallbackBehavior = AutoMixFallbackBehavior.Crossfade,
 )

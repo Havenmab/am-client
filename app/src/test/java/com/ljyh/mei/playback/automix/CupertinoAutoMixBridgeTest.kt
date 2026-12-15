@@ -1,0 +1,187 @@
+package com.ljyh.mei.playback.automix
+
+import com.ljyh.mei.playback.BeatNetTrackAnalysis
+import com.ljyh.mei.source.apple.web.AppleAudioAnalysis
+import dev.amautomix.automix.catalog.StyleCatalog
+import dev.amautomix.automix.model.Tonality
+import dev.amautomix.automix.model.TonalityMode
+import dev.amautomix.automix.model.TonalityTonic
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The bridge turns Apple's audio-analysis (or the local window as a fallback) into the structure the
+ * cupertino-mix planner consumes, then converts its decision into the SmartAutoMixPlan the controller
+ * already plays. These tests pin the mapping and the end-to-end planning path.
+ */
+class CupertinoAutoMixBridgeTest {
+
+    private val catalog: StyleCatalog by lazy {
+        val stream = javaClass.classLoader!!.getResourceAsStream("automix/TransitionStyles.json")
+            ?: error("test resource automix/TransitionStyles.json is missing")
+        stream.bufferedReader(Charsets.UTF_8).use { StyleCatalog.parse(it.readText()) }
+    }
+
+    private fun quietAnalysis(bpm: Double = 120.0) =
+        BeatNetTrackAnalysis(bpm = bpm, confidence = 0.9, beatsMs = LongArray(0), downbeatsMs = LongArray(0))
+
+    private fun appleGrid(durationMs: Long, bpm: Double = 120.0, key: String? = "D minor"): AppleAudioAnalysis {
+        val beatStep = (60_000.0 / bpm).toLong()
+        val barStep = beatStep * 4
+        val beats = (0 until (durationMs / beatStep).toInt()).map { it * beatStep }
+        val bars = (0 until (durationMs / barStep).toInt()).map { it * barStep }
+        return AppleAudioAnalysis(
+            bpm = bpm,
+            bpmBeginning = bpm,
+            bpmEnding = bpm,
+            beatsMs = beats.toLongArray(),
+            barsMs = bars.toLongArray(),
+            key = key,
+        )
+    }
+
+    private fun track(
+        durationMs: Long,
+        genres: Set<Int> = setOf(17),
+        apple: AppleAudioAnalysis? = appleGrid(durationMs),
+    ) = CupertinoTrack(
+        analysis = quietAnalysis(),
+        apple = apple,
+        genreIds = genres,
+        durationMs = durationMs,
+        windowStartMs = (durationMs - 32_000L).coerceAtLeast(0L),
+    )
+
+    @Test
+    fun structureComesFromTheAppleGridWithDerivedPhrasesAndSections() {
+        val info = CupertinoAutoMixBridge.transitionInfo(track(120_000L))
+
+        assertEquals(60, info.downbeats.size)
+        assertEquals(240, info.beats.size)
+        assertTrue(info.downbeats[0].sectionBoundary)
+        assertTrue(info.downbeats[16].sectionBoundary)
+        assertTrue(info.downbeats[32].sectionBoundary)
+        assertFalse(info.downbeats[4].sectionBoundary)
+        // 60 bars -> phrases start at 0, 8, ..., 56 (8), sections at 0, 16, 32, 48 (4)
+        assertEquals(8, info.phrases.size)
+        assertEquals(4, info.sections.size)
+        assertEquals(120.0, info.averageTempo, 1e-9)
+        assertEquals(120.0, info.planningDurationSeconds, 1e-9)
+    }
+
+    @Test
+    fun missingAppleGridStillBuildsFromTheLocalWindow() {
+        val analysis = BeatNetTrackAnalysis(
+            bpm = 120.0,
+            confidence = 0.8,
+            beatsMs = (0 until 8).map { 4_000L + it * 500L }.toLongArray(),
+            downbeatsMs = longArrayOf(4_000L, 6_000L, 8_000L),
+        )
+        val info = CupertinoAutoMixBridge.transitionInfo(
+            CupertinoTrack(analysis, null, emptySet(), 60_000L, 28_000L)
+        )
+
+        assertEquals(3, info.downbeats.size)
+        assertEquals(4.0, info.downbeats[0].time, 1e-9)
+        assertEquals(8, info.beats.size)
+        assertEquals(120.0, info.averageTempo, 1e-9)
+    }
+
+    @Test
+    fun tonalityTagFollowsTheCircleOfFifthsRules() {
+        val dMinor = AppleAudioAnalysis(bpm = 120.0, key = "D minor")
+        val aMinor = AppleAudioAnalysis(bpm = 120.0, key = "A minor")
+        val eMinor = AppleAudioAnalysis(bpm = 120.0, key = "E minor")
+        val dMajor = AppleAudioAnalysis(bpm = 120.0, key = "D major")
+        val absent = AppleAudioAnalysis(bpm = 120.0)
+
+        assertEquals(1, CupertinoAutoMixBridge.tonalityTag(dMinor, dMinor))
+        assertEquals(1, CupertinoAutoMixBridge.tonalityTag(dMinor, aMinor))
+        assertEquals(-1, CupertinoAutoMixBridge.tonalityTag(dMinor, eMinor))
+        // parallel major/minor is incompatible in this model
+        assertEquals(-1, CupertinoAutoMixBridge.tonalityTag(dMinor, dMajor))
+        assertEquals(0, CupertinoAutoMixBridge.tonalityTag(dMinor, absent))
+        assertEquals(0, CupertinoAutoMixBridge.tonalityTag(absent, dMinor))
+    }
+
+    @Test
+    fun tonalityParsesEnharmonicKeyNames() {
+        assertEquals(
+            Tonality(TonalityTonic.D_FLAT, TonalityMode.MAJOR),
+            CupertinoAutoMixBridge.tonalityOf("C# major"),
+        )
+        assertEquals(
+            Tonality(TonalityTonic.E_FLAT, TonalityMode.MINOR),
+            CupertinoAutoMixBridge.tonalityOf("D# minor"),
+        )
+        assertNull(CupertinoAutoMixBridge.tonalityOf("No Key"))
+        assertNull(CupertinoAutoMixBridge.tonalityOf(null))
+    }
+
+    @Test
+    fun plannerPicksTheBeatMatchedDanceStyleForMatchingTempos() {
+        val decision = CupertinoAutoMixBridge.plan(
+            outgoing = track(120_000L),
+            incoming = track(90_000L),
+            catalog = catalog,
+        )
+
+        assertNotNull(decision)
+        decision!!
+        assertEquals(17, decision.styleId)
+        assertEquals("Dance - Repeater", decision.styleName)
+        assertEquals(32_000L, decision.plan.durationMs)
+        assertTrue(decision.plan.outgoingStartMs >= 75_000L)
+        assertTrue(decision.plan.outgoingStartMs < 120_000L)
+        assertEquals(0L, decision.plan.incomingStartMs)
+        assertTrue(decision.plan.incomingStartMs + decision.plan.durationMs <= 60_000L)
+        assertEquals(1.0f, decision.plan.outgoingEndRate, 1e-6f)
+        assertEquals(1.0f, decision.plan.incomingStartRate, 1e-6f)
+        assertTrue(decision.score > 70.0)
+    }
+
+    @Test
+    fun plannerIsDeterministicForTheSamePair() {
+        val first = CupertinoAutoMixBridge.plan(track(120_000L), track(90_000L), catalog)
+        val second = CupertinoAutoMixBridge.plan(track(120_000L), track(90_000L), catalog)
+
+        assertEquals(first?.plan, second?.plan)
+        assertEquals(first?.styleId, second?.styleId)
+    }
+
+    @Test
+    fun noGenresMeansNoBeatMatchedFamilyAndTheBridgeDeclines() {
+        assertNull(
+            CupertinoAutoMixBridge.plan(
+                track(120_000L, genres = emptySet()),
+                track(90_000L),
+                catalog,
+            )
+        )
+    }
+
+    @Test
+    fun noBeatGridMeansNoPlan() {
+        val empty = CupertinoTrack(quietAnalysis(), null, setOf(17), 120_000L, 88_000L)
+        assertNull(CupertinoAutoMixBridge.plan(empty, track(90_000L), catalog))
+    }
+
+    @Test
+    fun relationshipScalesTheIncomingTempoIntoTheSharedRate() {
+        // 90 bpm outgoing against 180 bpm incoming: relationship 0 folds the incoming down to 90.
+        val decision = CupertinoAutoMixBridge.plan(
+            outgoing = track(120_000L, apple = appleGrid(120_000L, bpm = 90.0)),
+            incoming = track(90_000L, apple = appleGrid(90_000L, bpm = 180.0)),
+            catalog = catalog,
+        )
+
+        assertNotNull(decision)
+        decision!!
+        assertEquals(1.0f, decision.plan.outgoingEndRate, 1e-3f)
+        assertEquals(1.0f, decision.plan.incomingStartRate, 1e-3f)
+    }
+}

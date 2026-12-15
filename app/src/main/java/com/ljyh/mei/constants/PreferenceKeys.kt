@@ -70,16 +70,8 @@ val NotificationRightActionKey = stringPreferencesKey("notification.rightAction"
 val QueueModesIntroDismissedKey = booleanPreferencesKey("player.queueModesIntroDismissed")
 
 val AutoMixEnabledKey = booleanPreferencesKey("autoMix.enabled")
-val AutoMixModeKey = stringPreferencesKey("autoMix.mode")
 val AutoMixDurationKey = floatPreferencesKey("autoMix.fixedDuration")
-val AutoMixFadeCurveKey = stringPreferencesKey("autoMix.fadeCurve")
-val AutoMixTempoMatchingKey = booleanPreferencesKey("autoMix.tempoMatchingEnabled")
-val AutoMixMaxTempoAdjustmentKey = floatPreferencesKey("autoMix.maximumTempoAdjustmentPercent")
-val AutoMixTransitionBarsKey = intPreferencesKey("autoMix.transitionBars")
-val AutoMixTailCutBarsKey = intPreferencesKey("autoMix.tailCutBars")
-val AutoMixSkipsQuietOpeningKey = booleanPreferencesKey("autoMix.skipsQuietOpening")
-val AutoMixMinimumConfidenceKey = floatPreferencesKey("autoMix.minimumAnalysisConfidence")
-val AutoMixFallbackBehaviorKey = stringPreferencesKey("autoMix.fallbackBehavior")
+val AutoMixEngineKey = stringPreferencesKey("autoMix.engine")
 val EqualizerEnabledKey = booleanPreferencesKey("equalizer.enabled")
 val EqualizerPresetKey = stringPreferencesKey("equalizer.preset")
 val EqualizerPreampKey = floatPreferencesKey("equalizer.preamp")
@@ -146,6 +138,7 @@ enum class AppAppearance { System, Light, Dark }
 enum class AudioOutputMode { AudioTrack, AAudio, OpenSLES, UsbBitPerfect }
 
 enum class AutoMixMode { Smart, Fixed }
+enum class AutoMixEngine { Legacy, Cupertino }
 enum class AutoMixFadeCurve { EqualPower, Smooth, Linear }
 
 

@@ -49,7 +49,7 @@ class ScorerTest {
         assertEquals(1.0, scorer.barFactor(32, 8, 1), tolerance)   // 32 beats / 4 = 8 bars / 8
         assertEquals(0.5, scorer.barFactor(32, 8, 0), tolerance)   // relationship 0 -> x0.5
         assertEquals(2.0, scorer.barFactor(32, 8, 2), tolerance)   // relationship 2 -> x2
-        assertEquals(0.25, scorer.barFactor(32, 16, 1), tolerance) // targetBars 16
+        assertEquals(0.5, scorer.barFactor(32, 16, 1), tolerance) // targetBars 16: (32/4)/16
     }
 
     @Test
