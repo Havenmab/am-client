@@ -151,6 +151,13 @@ class AutoMixController internal constructor(
     private var preparedMediaId: String? = null
     private var preparedTargetIndex = C.INDEX_UNSET
     private var preparedIncomingStartMs = 0L
+    /** In-flight structure prefetches by media id, so a track is scanned once and early. */
+    private val structurePrefetchJobs = HashMap<String, Job>()
+    /**
+     * Signature of the incoming-start DSP state already written to the standby deck's slot. A
+     * changed signature re-prepares the standby so its pre-buffer is rendered with the new state.
+     */
+    private var incomingStartStateKey: String? = null
     private var preparationGeneration = 0L
     private var activeTransition: ActiveTransition? = null
     private var transitionJob: Job? = null
@@ -257,6 +264,7 @@ class AutoMixController internal constructor(
             }
             return
         }
+        prefetchStructureWindow()
         prepareNext(force = reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED)
     }
 
@@ -270,7 +278,7 @@ class AutoMixController internal constructor(
                 _mixTracks.value = null
             }
             if (recoveryJob != null) cancelTransition(prepareAfterCancel = false)
-            prefetchStructure(mediaItem)
+            prefetchStructureWindow()
             prepareNext()
             return
         }
@@ -376,6 +384,11 @@ class AutoMixController internal constructor(
         _status.value = AutoMixStatus()
         _mixTracks.value = null
         _upcoming.value = null
+        val prefetches = synchronized(structurePrefetchJobs) {
+            structurePrefetchJobs.values.toList().also { structurePrefetchJobs.clear() }
+        }
+        prefetches.forEach { it.cancel() }
+        analyzer.cancelAllStructures()
         analyzer.close()
     }
 
@@ -448,14 +461,25 @@ class AutoMixController internal constructor(
         val outgoingId = player.currentMediaItem?.mediaId ?: return
         val attempt = outgoingId to nextItem.mediaId
         val planMatchesTarget = analysisTask.attempt == attempt
-        val incomingStartMs = smartPlan
-            ?.takeIf { planMatchesTarget }
+        val matchedPlan = smartPlan?.takeIf { planMatchesTarget }
+        val incomingStartMs = matchedPlan
             ?.incomingStartMs
             ?.coerceAtLeast(0L)
             ?: 0L
         val standby = player.standbyDeck
+        // The paused standby deck already renders its PCM through the AutoMix processors, so the
+        // DSP state written here is baked into that pre-buffer. Without the incoming lane's
+        // progress-0 state (style 8: high-pass 20 kHz / low-pass 1.2 kHz) the pre-buffer stays
+        // unfiltered and the next song bursts at full level for the first ~0.5 s of the transition
+        // before the loop's filtered audio replaces it. A changed signature re-prepares the
+        // standby, which drops the pre-buffer rendered under the old state.
+        val startStateChanged = applyIncomingStartState(
+            slot = 1 - player.activeDeckSlot,
+            plan = matchedPlan,
+        )
         if (!force && preparedMediaId == nextItem.mediaId &&
             preparedTargetIndex == nextIndex && preparedIncomingStartMs == incomingStartMs &&
+            !startStateChanged &&
             standby.mediaItemCount == player.mediaItemCount && standby.playbackState != Player.STATE_IDLE
         ) {
             return
@@ -627,17 +651,93 @@ class AutoMixController internal constructor(
         return result
     }
 
-    /** Starts the StructuralFeatures scan as soon as a track becomes current. */
-    private fun prefetchStructure(mediaItem: MediaItem?) {
+    /**
+     * Prefetches the structure of the current and the next track. The outgoing structure is ready
+     * long before its pair is planned; the incoming scan used to start only at plan time (60 s
+     * before the end), so on a track still being streamed its first 30 MB download outran the
+     * 15 s structure timeout and the pair fell back to the derived bar grid. Starting it a whole
+     * track ahead keeps the incoming scan out of the decision path.
+     */
+    private fun prefetchStructureWindow() {
+        val current = player.currentMediaItem
+        val nextIndex = player.nextMediaItemIndex
+        val next = if (nextIndex != C.INDEX_UNSET && nextIndex in 0 until player.mediaItemCount) {
+            player.getMediaItemAt(nextIndex)
+        } else {
+            null
+        }
+        val keep = setOfNotNull(current?.mediaId, next?.mediaId)
+        pruneStructurePrefetches(keep)
+        prefetchStructure(current)
+        prefetchStructure(next, after = current?.mediaId)
+    }
+
+    /**
+     * Starts the StructuralFeatures scan for one item as soon as it is known (at most once).
+     * [after] delays the scan until the prefetch of that track is done: a structure scan decodes
+     * the whole track through the stream cache, and the next track's download must not compete
+     * with the current track's (the analyzer serialises scans, this makes the order deterministic).
+     */
+    private fun prefetchStructure(mediaItem: MediaItem?, after: String? = null) {
         if (mediaItem == null || !effectiveEnabled || configuration.engine != AutoMixEngine.Cupertino) return
         val durationMs = mediaItem.metadata?.duration ?: 0L
         if (durationMs <= 1_000L) return
         val mediaId = mediaItem.mediaId
-        scope.launch {
-            withTimeoutOrNull(STRUCTURE_PREFETCH_TIMEOUT_MS) {
-                analyzer.structure(mediaId, sourceResolver(mediaItem), durationMs)
+        synchronized(structurePrefetchJobs) {
+            if (structurePrefetchJobs[mediaId]?.isActive == true) return
+        }
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                if (after != null && after != mediaId) {
+                    val previous = synchronized(structurePrefetchJobs) { structurePrefetchJobs[after] }
+                    previous?.join()
+                }
+                withTimeoutOrNull(STRUCTURE_PREFETCH_TIMEOUT_MS) {
+                    analyzer.structure(mediaId, sourceResolver(mediaItem), durationMs)
+                }
+            } finally {
+                synchronized(structurePrefetchJobs) {
+                    if (structurePrefetchJobs[mediaId] === coroutineContext[Job]) {
+                        structurePrefetchJobs.remove(mediaId)
+                    }
+                }
             }
         }
+        synchronized(structurePrefetchJobs) { structurePrefetchJobs[mediaId] = job }
+        job.start()
+    }
+
+    /** Cancels prefetches for tracks that are neither the current nor the next one. */
+    private fun pruneStructurePrefetches(keep: Set<String>) {
+        val stale = synchronized(structurePrefetchJobs) {
+            structurePrefetchJobs.keys.filter { it !in keep }.mapNotNull { mediaId ->
+                structurePrefetchJobs.remove(mediaId)?.let { mediaId to it }
+            }
+        }
+        for ((mediaId, job) in stale) {
+            job.cancel()
+            analyzer.cancelStructure(mediaId)
+        }
+    }
+
+    /**
+     * Writes the incoming lane's progress-0 DSP state into the standby deck's slot and returns true
+     * when that state changed. Called from prepareNext before the standby is (re)prepared, so its
+     * pre-buffer is rendered with the transition's opening filters/effects.
+     */
+    private fun applyIncomingStartState(slot: Int, plan: SmartAutoMixPlan?): Boolean {
+        val key = autoMixIncomingStartStateKey(plan)
+        if (incomingStartStateKey == key) return false
+        incomingStartStateKey = key
+        val (filterSettings, effectSettings) = autoMixIncomingStartState(plan)
+        autoMixFilters?.getOrNull(slot)?.apply(filterSettings)
+        autoMixEffects?.getOrNull(slot)?.apply(effectSettings)
+        Timber.tag(TAG).d(
+            "incoming start state: slot=" + slot + " " + key +
+                " lp=" + filterSettings.lowPassHz + " hp=" + filterSettings.highPassHz +
+                " inputGain=" + effectSettings.inputGain,
+        )
+        return true
     }
 
     private fun ensureSmartPlan(outgoingDurationMs: Long) {
@@ -787,6 +887,9 @@ class AutoMixController internal constructor(
         if (incoming.playbackParameters.speed != transition.incomingStartRate) {
             incoming.playbackParameters = PlaybackParameters(transition.incomingStartRate)
         }
+        // Defensive: prepareNext already wrote the incoming lane's progress-0 DSP state before the
+        // standby pre-buffered; this only covers a transition that begins without a new prepare.
+        applyIncomingStartState(incomingSlot, plan)
         incoming.playWhenReady = wantsPlayback
         val incomingMetadata = incoming.currentMediaItem?.metadata
         _mixTracks.value = incomingMetadata?.let { AutoMixTracks(outgoing.currentMediaItem?.metadata, it, durationMs) }
@@ -882,6 +985,7 @@ class AutoMixController internal constructor(
     private fun resetAutoMixFilters() {
         autoMixFilters?.forEach { it.reset() }
         autoMixEffects?.forEach { it.reset() }
+        incomingStartStateKey = null
     }
 
     private fun finishTransition(wantsPlayback: Boolean) {
@@ -1238,6 +1342,31 @@ internal fun autoMixShouldBeginTransition(
     fallbackBehavior == AutoMixFallbackBehavior.Normal -> false
     fallbackBehavior == AutoMixFallbackBehavior.ShortCrossfade -> remainingMs in 1..shortFallbackDurationMs
     else -> remainingMs in 1..durationMs
+}
+
+/**
+ * Signature of the incoming-start DSP state a plan asks for. The state only changes when the style
+ * (its filter/effect lanes) changes, so the standby pre-buffer is rebuilt only then.
+ */
+internal fun autoMixIncomingStartStateKey(plan: SmartAutoMixPlan?): String {
+    if (plan == null) return "none"
+    return "style=" + (plan.styleId ?: -1) + " dur=" + plan.durationMs +
+        " filters=" + (plan.styleFilters != null) + " effects=" + (plan.styleEffects != null)
+}
+
+/**
+ * The incoming lane's progress-0 filter and effect settings. The standby deck must be prepared
+ * with these BEFORE it pre-buffers: the DSP chain runs on write, so a pre-buffer rendered with the
+ * default (bypassed) state plays the next song unfiltered at full level for the first ~0.5 s of the
+ * transition (style 8/9 rely on the incoming high-pass/low-pass to keep it quiet at the start).
+ * A style without an incoming filter/effect lane gets the DSPGraph defaults (bypassed).
+ */
+internal fun autoMixIncomingStartState(
+    plan: SmartAutoMixPlan?,
+): Pair<AutoMixFilterSettings, AutoMixEffectSettings> {
+    val filters = plan?.styleFilters?.let { autoMixFilterAt(0f, it, it.incoming) }
+    val effects = plan?.styleEffects?.let { autoMixEffectAt(0f, it, it.incoming) }
+    return (filters ?: AutoMixFilterSettings()) to (effects ?: AutoMixEffectSettings())
 }
 
 internal fun autoMixTransitionProgress(

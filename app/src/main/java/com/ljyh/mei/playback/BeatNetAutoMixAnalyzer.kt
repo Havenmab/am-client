@@ -22,7 +22,13 @@ import com.ljyh.mei.playback.automix.AutoMixMelFrontend
 import com.ljyh.mei.playback.automix.AutoMixStructure
 import com.ljyh.mei.playback.automix.AutoMixStructureAnalyzer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -76,6 +82,14 @@ class BeatNetAutoMixAnalyzer(
     private val audioDecoder = AndroidAudioDecoder(context, streaming = streaming)
     private val featureExtractor = BeatNetFeatureExtractor()
     private val analysisMutex = Mutex()
+    /** One structure scan at a time: decoding and ONNX must not compete for the CPU. */
+    private val structureMutex = Mutex()
+    /** Owns structure scans so a caller timing out only cancels its await, not the scan. */
+    private val structureScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /** In-flight structure scans by media id; structureScans guards itself. */
+    private val structureScans = LinkedHashMap<String, Deferred<AutoMixStructure?>>()
+    @Volatile
+    private var closed = false
     private val cache = object : LinkedHashMap<CacheKey, BeatNetTrackAnalysis>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CacheKey, BeatNetTrackAnalysis>?) = size > 8
     }
@@ -174,6 +188,10 @@ class BeatNetAutoMixAnalyzer(
      * its phrase / section boundaries in song-local seconds. Null when the model declines or the
      * audio cannot be decoded; the result is cached per media id.
      *
+     * Concurrent calls for the same media id share one in-flight scan. Scans themselves run one at
+     * a time on [structureScope], so a caller timing out only stops waiting; the scan still
+     * finishes and fills the cache for the next call.
+     *
      * The decoder only yields 32 s windows, so the song is decoded in [STRUCTURE_CHUNK_MS] pieces
      * and the 22.05 kHz mono result is resampled to the model's 24 kHz.
      */
@@ -183,65 +201,124 @@ class BeatNetAutoMixAnalyzer(
         durationMs: Long,
     ): AutoMixStructure? {
         synchronized(structureCache) { structureCache[mediaId] }?.let { return it }
-        val result = try {
-            withContext(Dispatchers.Default) {
-                val startedAt = System.nanoTime()
-                val audio = decodeModelAudio(source, durationMs) ?: return@withContext null
-                // Whole-song loudness rides on the decode this scan already paid for (zero extra
-                // I/O); it rides back on the structure result like the instrument rows below.
-                val loudness = AutoMixLoudnessCurve.samples(audio)
-                val frames = AutoMixMelFrontend.frameCount(audio.size)
-                val mel = AutoMixMelFrontend.mel(audio, 256)
-                currentCoroutineContext().ensureActive()
-                val bpm = providerAnalysis?.analysis(TrackRefCodec.decode(mediaId))?.bpm ?: 120.0
-                val structure = structureAnalyzer().analyze(mel, frames, bpm)
-                // InstrumentActivity rides along when the structural part left room inside the
-                // controller's 15 s budget (aarch64 server: 6000-frame structural ~1.1 s, the
-                // instrument model ~0.8 s; a phone is several times slower). A slow structural
-                // scan only gets the first 60 s of instrument rows, an even slower one none - the
-                // structure result is never put at risk by the extra scan.
-                if (structure == null) return@withContext null
-                // Success used to be silent, so a missing failure line could not tell "the model ran"
-                // from "decode miss / timeout"; field logs need this line.
-                Timber.tag(TAG).d(
-                    "structure ok: mediaId=" + mediaId + " frames=" + frames +
-                        " phrases=" + structure.phrases.size + " sections=" + structure.sections.size +
-                        " sectionTimes=" + structure.sections.joinToString(",") {
-                            (kotlin.math.round(it * 100.0) / 100.0).toString()
-                        } +
-                        " ms=" + ((System.nanoTime() - startedAt) / 1_000_000L),
-                )
-                val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
-                val instrumentFrames = when {
-                    elapsedMs <= INSTRUMENT_FAST_BUDGET_MS -> minOf(frames, MAX_STRUCTURE_FRAMES)
-                    elapsedMs <= INSTRUMENT_SLOW_BUDGET_MS -> minOf(frames, INSTRUMENT_PARTIAL_FRAMES)
-                    else -> 0
+        if (closed) return null
+        var joined = false
+        // Same-media callers await the shared Deferred; they never queue on structureMutex.
+        val scan = synchronized(structureScans) {
+            val existing = structureScans[mediaId]
+            if (existing != null) {
+                joined = true
+                existing
+            } else if (closed) {
+                null
+            } else {
+                // A scan may have filled the cache while this caller waited for the map lock.
+                synchronized(structureCache) { structureCache[mediaId] }?.let { return it }
+                structureScope.async { scanStructure(mediaId, source, durationMs) }.also { created ->
+                    structureScans[mediaId] = created
+                    created.invokeOnCompletion {
+                        synchronized(structureScans) {
+                            if (structureScans[mediaId] === created) structureScans.remove(mediaId)
+                        }
+                    }
                 }
-                val instrument = if (instrumentFrames > 0) {
-                    val instrumentStart = System.nanoTime()
-                    val rows = try {
-                        analyzeInstrument(audio, instrumentFrames)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (error: Exception) {
-                        Timber.tag(TAG).w(error, "InstrumentActivity scan failed for " + mediaId)
+            }
+        } ?: return null
+        if (joined) {
+            Timber.tag(TAG).d("structure join: mediaId=" + mediaId)
+        }
+        return try {
+            scan.await()
+        } catch (cancelled: CancellationException) {
+            // Only a cancelled caller rethrows; a cancelled shared scan reads as a miss.
+            currentCoroutineContext().ensureActive()
+            null
+        }
+    }
+
+    /**
+     * One single-flight structure scan, run on [structureScope]. [structureMutex] serialises the
+     * decode/ONNX work; the cache is filled here rather than in [structure], so the result survives
+     * a caller timing out. A scan cancelled by [cancelStructure], [cancelAllStructures] or [close]
+     * never writes the cache.
+     */
+    private suspend fun scanStructure(
+        mediaId: String,
+        source: ResolvedMediaSource,
+        durationMs: Long,
+    ): AutoMixStructure? {
+        val scanContext = currentCoroutineContext()
+        val scanJob = checkNotNull(scanContext[Job]) { "Structure scan has no Job" }
+        val waitStart = System.nanoTime()
+        val result = try {
+            structureMutex.withLock {
+                val waitedMs = (System.nanoTime() - waitStart) / 1_000_000L
+                Timber.tag(TAG).d(
+                    "structure start: mediaId=" + mediaId + " durationMs=" + durationMs +
+                        " waitedMs=" + waitedMs,
+                )
+                withContext(Dispatchers.Default) {
+                    val startedAt = System.nanoTime()
+                    val audio = decodeModelAudio(source, durationMs) ?: return@withContext null
+                    // Whole-song loudness rides on the decode this scan already paid for (zero extra
+                    // I/O); it rides back on the structure result like the instrument rows below.
+                    val loudness = AutoMixLoudnessCurve.samples(audio)
+                    val frames = AutoMixMelFrontend.frameCount(audio.size)
+                    val mel = AutoMixMelFrontend.mel(audio, 256)
+                    currentCoroutineContext().ensureActive()
+                    val bpm = providerAnalysis?.analysis(TrackRefCodec.decode(mediaId))?.bpm ?: 120.0
+                    val structure = structureAnalyzer().analyze(mel, frames, bpm)
+                    // A scan cancelled while the model ran stops here instead of logging success
+                    // and spending the instrument budget on a result that will not be cached.
+                    currentCoroutineContext().ensureActive()
+                    // InstrumentActivity rides along when the structural part left room inside the
+                    // controller's 15 s budget (aarch64 server: 6000-frame structural ~1.1 s, the
+                    // instrument model ~0.8 s; a phone is several times slower). A slow structural
+                    // scan only gets the first 60 s of instrument rows, an even slower one none - the
+                    // structure result is never put at risk by the extra scan.
+                    if (structure == null) return@withContext null
+                    // Success used to be silent, so a missing failure line could not tell "the model ran"
+                    // from "decode miss / timeout"; field logs need this line.
+                    Timber.tag(TAG).d(
+                        "structure ok: mediaId=" + mediaId + " frames=" + frames +
+                            " phrases=" + structure.phrases.size + " sections=" + structure.sections.size +
+                            " sectionTimes=" + structure.sections.joinToString(",") {
+                                (kotlin.math.round(it * 100.0) / 100.0).toString()
+                            } +
+                            " ms=" + ((System.nanoTime() - startedAt) / 1_000_000L),
+                    )
+                    val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
+                    val instrumentFrames = when {
+                        elapsedMs <= INSTRUMENT_FAST_BUDGET_MS -> minOf(frames, MAX_STRUCTURE_FRAMES)
+                        elapsedMs <= INSTRUMENT_SLOW_BUDGET_MS -> minOf(frames, INSTRUMENT_PARTIAL_FRAMES)
+                        else -> 0
+                    }
+                    val instrument = if (instrumentFrames > 0) {
+                        val instrumentStart = System.nanoTime()
+                        val rows = try {
+                            analyzeInstrument(audio, instrumentFrames)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            Timber.tag(TAG).w(error, "InstrumentActivity scan failed for " + mediaId)
+                            null
+                        }
+                        Timber.tag(TAG).d(
+                            "instrument ok: mediaId=" + mediaId + " frames=" + instrumentFrames +
+                                " mode=" + (if (instrumentFrames >= frames) "full" else "partial") +
+                                " ms=" + ((System.nanoTime() - instrumentStart) / 1_000_000L) +
+                                " rows=" + (rows != null),
+                        )
+                        rows
+                    } else {
+                        Timber.tag(TAG).d(
+                            "instrument skipped: mediaId=" + mediaId + " structureMs=" + elapsedMs +
+                                " budgets=" + INSTRUMENT_FAST_BUDGET_MS + "/" + INSTRUMENT_SLOW_BUDGET_MS,
+                        )
                         null
                     }
-                    Timber.tag(TAG).d(
-                        "instrument ok: mediaId=" + mediaId + " frames=" + instrumentFrames +
-                            " mode=" + (if (instrumentFrames >= frames) "full" else "partial") +
-                            " ms=" + ((System.nanoTime() - instrumentStart) / 1_000_000L) +
-                            " rows=" + (rows != null),
-                    )
-                    rows
-                } else {
-                    Timber.tag(TAG).d(
-                        "instrument skipped: mediaId=" + mediaId + " structureMs=" + elapsedMs +
-                            " budgets=" + INSTRUMENT_FAST_BUDGET_MS + "/" + INSTRUMENT_SLOW_BUDGET_MS,
-                    )
-                    null
+                    structure.copy(instrument = instrument, loudness = loudness)
                 }
-                structure.copy(instrument = instrument, loudness = loudness)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -249,8 +326,30 @@ class BeatNetAutoMixAnalyzer(
             Timber.tag(TAG).w(error, "StructuralFeatures analysis failed for " + mediaId)
             null
         }
-        synchronized(structureCache) { structureCache[mediaId] = result }
+        synchronized(structureScans) {
+            // Checked under the map lock: cancelStructure/cancelAllStructures/close remove the
+            // mapping first, so a cancelled scan must not write the cache (not even a null).
+            scanContext.ensureActive()
+            if (structureScans[mediaId] !== scanJob) {
+                throw CancellationException("Structure scan for " + mediaId + " was cancelled")
+            }
+            synchronized(structureCache) { structureCache[mediaId] = result }
+        }
         return result
+    }
+
+    /** Cancels the in-flight structure scan for [mediaId]; its result will not be cached. */
+    internal fun cancelStructure(mediaId: String) {
+        val scan = synchronized(structureScans) { structureScans.remove(mediaId) }
+        scan?.cancel()
+    }
+
+    /** Cancels every in-flight structure scan; their results will not be cached. */
+    internal fun cancelAllStructures() {
+        val scans = synchronized(structureScans) {
+            structureScans.values.toList().also { structureScans.clear() }
+        }
+        scans.forEach { it.cancel() }
     }
 
     internal suspend fun analyzePair(
@@ -315,6 +414,12 @@ class BeatNetAutoMixAnalyzer(
     }
 
     override fun close() {
+        closed = true
+        val scans = synchronized(structureScans) {
+            structureScans.values.toList().also { structureScans.clear() }
+        }
+        scans.forEach { it.cancel() }
+        structureScope.cancel()
         synchronized(cache) { cache.clear() }
         synchronized(structureCache) { structureCache.clear() }
         synchronized(instrumentCache) { instrumentCache.clear() }
