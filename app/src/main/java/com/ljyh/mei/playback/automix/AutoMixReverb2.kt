@@ -1,0 +1,335 @@
+package com.ljyh.mei.playback.automix
+
+import kotlin.math.pow
+
+/**
+ * AUReverb2 (CoreAudio) ported from And-Mix's reverse-engineering reference
+ * (And-Mix/stage2/apple-schedule/reverb_stereo.c, lifted from the 25A354
+ * arm64e CoreAudio binary).
+ *
+ * Model:
+ *  - 16 prime-length delay lines ("rings"), lengths derived from
+ *    minimum/maximum delay seconds with Darwin random() jitter (seed),
+ *    each ring sized to the next power of two;
+ *  - each ring is a damped feedback delay: read -> gain (ring,gain history) ->
+ *    writing "excitation + lanes" back; a 16-point Walsh-Hadamard transform
+ *    mixes the lanes; lanes[1]/lanes[2] form the stereo wet signal with a
+ *    one-sample projection (current_gain / previous_gain);
+ *  - the output mixes dry and wet by wet_fraction (percent / 100).
+ *
+ * Only the ring lengths depend on the sample rate (frames = rate * seconds);
+ * the decay/mix math matches the C exactly. Some constants are taken from the
+ * reference verbatim (3.0, 0.575646273248512, 0.25).
+ */
+class AutoMixReverb2(
+    val sampleRate: Double,
+    val channelCount: Int = 2,
+) {
+    init {
+        require(sampleRate > 0.0 && sampleRate.isFinite()) { "Invalid reverb sample rate: " + sampleRate }
+        require(channelCount in 1..2) { "AUReverb2 supports 1 or 2 channels: " + channelCount }
+    }
+
+    private val lengths = IntArray(DELAY_COUNT)
+    private val delaySeconds = DoubleArray(DELAY_COUNT)
+    private val rings = Array(DELAY_COUNT) { FloatArray(1) }
+    private val masks = IntArray(DELAY_COUNT)
+    private val readFrames = IntArray(DELAY_COUNT)
+    private val writeFrames = IntArray(DELAY_COUNT)
+    private val historyGains = FloatArray(DELAY_COUNT)
+    private val ringGains = FloatArray(DELAY_COUNT)
+    private val histories = FloatArray(DELAY_COUNT)
+
+    var wetFraction: Float = 0f
+        private set
+    var wetGain: Float = 0f
+        private set
+    var currentGain: Float = 0f
+        private set
+    var previousGain: Float = 0f
+        private set
+    private var normalizedWetGain: Float = 0f
+    private var previousLeft: Float = 0f
+    private var previousRight: Float = 0f
+    private var initialized: Boolean = false
+    private var generation: Int = 0
+
+    /** Prime ring lengths in frames (for tests / diagnostics). */
+    val ringFrames: IntArray get() = lengths.copyOf()
+
+    /** Ring lengths in seconds at the configured sample rate. */
+    val ringSeconds: DoubleArray get() = delaySeconds.copyOf()
+
+    val isInitialized: Boolean get() = initialized
+
+    /**
+     * Allocates the 16 ring buffers for the given delay range/seed and resets
+     * their cursors. Ring lengths follow [reverbLengths] (Darwin random draws).
+     */
+    fun prepare(minimumDelay: Float, maximumDelay: Float, seed: Int) {
+        val draws = draws(seed)
+        reverbLengths(lengths, sampleRate, minimumDelay, maximumDelay, draws)
+        for (index in 0 until DELAY_COUNT) {
+            val capacity = ringCapacity(lengths[index])
+            rings[index] = FloatArray(capacity)
+            masks[index] = capacity - 1
+            delaySeconds[index] = lengths[index] / sampleRate
+        }
+        reset()
+    }
+
+    /** Clears every ring and cursor; keeps the allocated ring capacities. */
+    fun reset() {
+        for (index in 0 until DELAY_COUNT) {
+            rings[index].fill(0f)
+            readFrames[index] = (-lengths[index]) and masks[index]
+            writeFrames[index] = 0
+            histories[index] = 0f
+        }
+        previousLeft = 0f
+        previousRight = 0f
+    }
+
+    /**
+     * Derives the per-ring feedback gains from the decay times and normalises
+     * the wet gain so the 16 rings sum to unity before [outputGain].
+     * highDecay <= lowDecay adds damping (a low-pass in the feedback path).
+     */
+    fun decay(lowDecay: Float, highDecay: Float, outputGain: Float = 1f) {
+        val shorter = if (highDecay > lowDecay) lowDecay else highDecay
+        val low = lowDecay.toDouble()
+        val ratio = low / shorter
+        val damping = 1.0 - ratio * ratio
+        var total = 0f
+        for (index in 0 until DELAY_COUNT) {
+            val exponent = (delaySeconds[index] * -3.0) / low
+            val decayValue = maxOf(10.0.pow(exponent), 0.0001)
+            var history = damping * (exponent * 0.575646273248512)
+            if (history > 0.99) history = 0.99
+            val ring = decayValue * (1.0 - history)
+            historyGains[index] = history.toFloat()
+            ringGains[index] = (ring * 0.25).toFloat()
+            total += ringGains[index]
+        }
+        wetGain = (1.0f / total) * outputGain
+        val shorterRatio = shorter / lowDecay
+        val projection = ((1.0 - shorterRatio) / (shorterRatio + 1.0)).toFloat()
+        currentGain = (1.0 / (1.0 - projection.toDouble())).toFloat()
+        previousGain = -(projection * currentGain)
+    }
+
+    /**
+     * wetPercent is 0..100, gainDb is a dB trim; [normalizedWetGain] is the
+     * input-gain normalisation produced by [decay] (stored on the first call).
+     */
+    fun mix(wetPercent: Float, gainDb: Float, normalizedWetGain: Float = this.normalizedWetGain) {
+        val gainExponent = gainDb * 0.05f
+        wetGain = 10.0.pow(gainExponent.toDouble()).toFloat() * normalizedWetGain
+        wetFraction = wetPercent * 0.01f
+    }
+
+    /**
+     * One-shot setup for simple callers (mirrors tahoe_reverb_stereo_initialize):
+     * prepare the rings, then derive decay and mix from the sample.
+     */
+    fun initialize(
+        minimumDelay: Float,
+        maximumDelay: Float,
+        seed: Int,
+        lowDecay: Float,
+        highDecay: Float,
+        wetPercent: Float,
+        gainDb: Float,
+        outputGain: Float = 1f,
+    ) {
+        prepare(minimumDelay, maximumDelay, seed)
+        decay(lowDecay, highDecay, outputGain)
+        normalizedWetGain = wetGain
+        mix(wetPercent, gainDb, normalizedWetGain)
+        initialized = true
+        generation = 0
+    }
+
+    /**
+     * Block entry point equivalent to tahoe_reverb_stereo_process:
+     *  - bypass copies dry -> out without touching cursors or a pending generation;
+     *  - the first call prepares the rings, decay and normalized gain;
+     *  - a changed [generation] recomputes decay (keeps ring history);
+     *  - then [mix] and [render].
+     *
+     * [frames] is the number of frames in each planar array; arrays must be at
+     * least that long. Returns false when the state could not be prepared.
+     */
+    fun processBlock(
+        left: FloatArray,
+        right: FloatArray,
+        leftOut: FloatArray,
+        rightOut: FloatArray,
+        frames: Int,
+        bypass: Boolean,
+        generation: Int,
+        minimumDelay: Float,
+        maximumDelay: Float,
+        seed: Int,
+        lowDecay: Float,
+        highDecay: Float,
+        wetPercent: Float,
+        gainDb: Float,
+    ): Boolean {
+        if (frames < 0) return false
+        if (bypass) {
+            for (index in 0 until frames) {
+                leftOut[index] = left[index]
+                rightOut[index] = right[index]
+            }
+            return true
+        }
+        if (!initialized) {
+            prepare(minimumDelay, maximumDelay, seed)
+            decay(lowDecay, highDecay, 1f)
+            normalizedWetGain = wetGain
+            this.generation = generation
+            initialized = true
+        } else if (this.generation != generation) {
+            decay(lowDecay, highDecay, 1f)
+            normalizedWetGain = wetGain
+            this.generation = generation
+        }
+        mix(wetPercent, gainDb, normalizedWetGain)
+        render(left, right, leftOut, rightOut, frames)
+        return true
+    }
+
+    /**
+     * tahoe_reverb_stereo_render: processes [frames] stereo frames. Output
+     * arrays may alias the inputs (the C code writes the wet/dry mix into
+     * separate buffers; aliasing is safe because each frame reads its dry
+     * values before writing).
+     */
+    fun render(
+        left: FloatArray,
+        right: FloatArray,
+        leftOut: FloatArray,
+        rightOut: FloatArray,
+        frames: Int,
+    ) {
+        require(frames >= 0) { "frames must not be negative" }
+        if (frames == 0) return
+        val lanes = FloatArray(DELAY_COUNT)
+        for (frame in 0 until frames) {
+            for (index in 0 until DELAY_COUNT) {
+                val readIndex = readFrames[index] and masks[index]
+                readFrames[index]++
+                val read = rings[index][readIndex]
+                val lane = read * ringGains[index] + historyGains[index] * histories[index]
+                lanes[index] = lane
+                histories[index] = lane
+            }
+            // 16-point Walsh-Hadamard transform (in place).
+            var span = 1
+            while (span < DELAY_COUNT) {
+                var group = 0
+                while (group < DELAY_COUNT) {
+                    for (index in group until group + span) {
+                        val a = lanes[index]
+                        val b = lanes[index + span]
+                        lanes[index] = a + b
+                        lanes[index + span] = a - b
+                    }
+                    group += span * 2
+                }
+                span *= 2
+            }
+            val wetLeft = (lanes[1] * currentGain + previousGain * previousLeft) * wetGain
+            val wetRight = (lanes[2] * currentGain + previousGain * previousRight) * wetGain
+            previousLeft = lanes[1]
+            previousRight = lanes[2]
+            val dryLeft = left[frame]
+            val dryRight = if (channelCount >= 2) right[frame] else dryLeft
+            leftOut[frame] = dryLeft + (wetLeft - dryLeft) * wetFraction
+            if (channelCount >= 2) {
+                rightOut[frame] = dryRight + (wetRight - dryRight) * wetFraction
+            } else {
+                rightOut[frame] = leftOut[frame]
+            }
+            val excitation = (dryLeft + dryRight) * 0.5f
+            for (index in 0 until DELAY_COUNT) {
+                val writeIndex = writeFrames[index] and masks[index]
+                writeFrames[index]++
+                rings[index][writeIndex] = excitation + lanes[index]
+            }
+        }
+    }
+
+    companion object {
+        const val DELAY_COUNT: Int = 16
+
+        private const val RANDOM_MAX = 2147483647.0
+        private const val DARWIN_SEED = 123459876
+
+        /** CoreAudio's next-prime ring length helper. */
+        fun nextPrime(frames: Int): Int {
+            if (frames <= 2) return 2
+            var candidate = frames or 1
+            while (true) {
+                var divisor = 3
+                while (divisor <= candidate / divisor && candidate % divisor != 0) divisor += 2
+                if (divisor > candidate / divisor) return candidate
+                candidate += 2
+            }
+        }
+
+        /** Ring capacity: the next power of two >= frames. */
+        fun ringCapacity(frames: Int): Int = 1 shl (32 - Integer.numberOfLeadingZeros(frames - 1))
+
+        /**
+         * Darwin libsystem_c srandom/random (31-word state, separation 3) from a
+         * seed; returns the 14 draws CoreAudio uses for the delay jitter.
+         */
+        fun draws(seed: Int): IntArray {
+            val state = IntArray(31)
+            state[0] = seed
+            for (index in 1 until 31) {
+                var previous = state[index - 1]
+                if (previous == 0) previous = DARWIN_SEED
+                var value = ((previous.toLong() * 16807L) % 2147483647L).toInt()
+                if (value < 0) value += 2147483647
+                state[index] = value
+            }
+            val draws = IntArray(14)
+            for (index in 0 until 310 + 14) {
+                val front = (index + 3) % 31
+                state[front] = state[front] + state[index % 31]
+                if (index >= 310) draws[index - 310] = state[front] ushr 1
+            }
+            return draws
+        }
+
+        /**
+         * CoreAudio's ring-length table: min/max seconds spread geometrically
+         * over 16 entries, jittered by the Darwin draws, each a prime number of
+         * frames; strictly increasing.
+         */
+        fun reverbLengths(
+            out: IntArray,
+            rate: Double,
+            minimum: Float,
+            maximum: Float,
+            draws: IntArray,
+        ) {
+            val spacing = (maximum / minimum).toDouble().pow(1.0 / 15.0)
+            out[0] = nextPrime(Math.fma(rate, minimum.toDouble(), 0.5).toInt())
+            out[15] = nextPrime(Math.fma(rate, maximum.toDouble(), 0.5).toInt())
+            var seconds = minimum.toDouble()
+            for (index in 1 until 15) {
+                seconds *= spacing
+                val jitter = (draws[index - 1] / RANDOM_MAX - 0.5) * 0.8
+                val adjusted = (seconds * spacing.pow(jitter)).toFloat().toDouble()
+                out[index] = nextPrime(Math.fma(rate, adjusted, 0.5).toInt())
+            }
+            for (index in 1 until 16) {
+                if (out[index] == out[index - 1]) out[index] = nextPrime(out[index] + 1)
+            }
+        }
+    }
+}
