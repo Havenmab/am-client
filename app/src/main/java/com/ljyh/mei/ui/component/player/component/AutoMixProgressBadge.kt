@@ -67,11 +67,13 @@ internal fun rememberAutoMixRailGlow(): State<Float> {
 @Composable
 internal fun AutoMixProgressBadge(status: State<AutoMixStatus>, style: TextStyle) {
     val title by remember(status) { derivedStateOf { status.value.incomingTitle } }
+    val styleName by remember(status) { derivedStateOf { status.value.styleName } }
     val activeLabel = stringResource(R.string.player_automix_active)
     val nextSongLabel = title?.takeIf { it.isNotBlank() }?.let {
         stringResource(R.string.player_automix_transitioning_to, it)
     }
-    val label = if (nextSongLabel == null) activeLabel else "$activeLabel, $nextSongLabel"
+    val baseLabel = if (nextSongLabel == null) activeLabel else "$activeLabel, $nextSongLabel"
+    val label = if (styleName.isNullOrBlank()) baseLabel else "$baseLabel, $styleName"
     val lifecycleStarted by rememberLifecycleStarted()
     val shimmer = if (lifecycleStarted) {
         rememberInfiniteTransition(label = "AutoMix label sheen").animateFloat(
@@ -87,8 +89,9 @@ internal fun AutoMixProgressBadge(status: State<AutoMixStatus>, style: TextStyle
             label = "AutoMix sheen time",
         )
     } else null
+    val mixing = stringResource(R.string.player_automix_mixing)
     Text(
-        text = stringResource(R.string.player_automix_mixing),
+        text = if (styleName.isNullOrBlank()) mixing else "$mixing · $styleName",
         modifier = (if (shimmer == null) Modifier else Modifier.autoMixTextSheen(shimmer))
             .clearAndSetSemantics { contentDescription = label },
         style = style.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),

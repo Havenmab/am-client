@@ -68,6 +68,8 @@ data class AutoMixRuntimeConfiguration(
 internal data class AutoMixStatus(
     val active: Boolean = false,
     val incomingTitle: String? = null,
+    /** The iOS style planning the running transition, shown in the badge when known. */
+    val styleName: String? = null,
     val progress: Float = 0f,
 )
 
@@ -717,6 +719,7 @@ class AutoMixController internal constructor(
         _status.value = AutoMixStatus(
             active = true,
             incomingTitle = incomingMetadata?.title ?: incoming.currentMediaItem?.mediaMetadata?.title?.toString(),
+            styleName = plan?.styleName,
         )
         transitionJob = scope.launch {
             while (isActive && activeTransition === transition) {
@@ -813,7 +816,7 @@ class AutoMixController internal constructor(
         } finally {
             isPromotingDeck = false
         }
-        _status.value = _status.value.copy(active = false, progress = 1f)
+        _status.value = _status.value.copy(active = false, progress = 1f, styleName = null)
         _mixTracks.value = _mixTracks.value?.copy(completed = true)
         oldActive.stop()
         oldActive.clearMediaItems()
@@ -834,7 +837,7 @@ class AutoMixController internal constructor(
         activeTransition = null
         if (transition != null) {
             // Retain the last progress while the indicator fades out.
-            _status.value = _status.value.copy(active = false)
+            _status.value = _status.value.copy(active = false, styleName = null)
             _mixTracks.value = null
             if (smoothRecovery && transition.wantsPlayback &&
                 player.activeDeck === transition.outgoingDeck &&
