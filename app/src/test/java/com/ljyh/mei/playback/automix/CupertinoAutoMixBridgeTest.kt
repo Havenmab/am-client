@@ -1,6 +1,8 @@
 package com.ljyh.mei.playback.automix
 
+import com.ljyh.mei.playback.AutoMixFilterState
 import com.ljyh.mei.playback.BeatNetTrackAnalysis
+import com.ljyh.mei.playback.autoMixFilterAt
 import com.ljyh.mei.source.apple.web.AppleAudioAnalysis
 import dev.amautomix.automix.catalog.StyleCatalog
 import dev.amautomix.automix.model.Tonality
@@ -273,5 +275,24 @@ class CupertinoAutoMixBridgeTest {
         assertTrue(effects!!.outgoing.hasDelay)
         assertNotNull(effects.outgoing.delayDryWet)
         assertTrue(effects.incoming.isEmpty)
+    }
+
+    @Test
+    fun danceStyleCarriesRemixFilters() {
+        // Style 17's REMIX_FX sweeps filter A (high-pass 20 -> 1000 Hz) and filter B (low-pass
+        // 20000 -> 20 Hz) on the outgoing lane.
+        val decision = CupertinoAutoMixBridge.plan(track(120_000L), track(90_000L), catalog)!!
+        assertEquals(17, decision.styleId)
+        val filters = decision.plan.styleFilters!!
+        assertNotNull(filters.outgoing.remixFilterACutoff)
+        assertNotNull(filters.outgoing.remixFilterBCutoff)
+
+        val end = autoMixFilterAt(1f, filters, filters.outgoing)!!
+        assertEquals(1_000f, end.remixFilterAHz, 5f)
+        assertTrue(end.remixFilterAHighPass)
+        assertEquals(20f, end.remixFilterBHz, 5f)
+        org.junit.Assert.assertFalse(end.remixFilterBHighPass)
+        // the lane's plain LP/HP stay untouched by style 17; the remix sweep does the filtering
+        assertEquals(AutoMixFilterState.DEFAULT_LOW_PASS_HZ, end.lowPassHz, 1f)
     }
 }

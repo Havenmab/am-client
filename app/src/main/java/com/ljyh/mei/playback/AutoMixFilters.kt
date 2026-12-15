@@ -15,6 +15,13 @@ data class AutoMixFilterSettings(
     val lowPassHz: Float = AutoMixFilterState.DEFAULT_LOW_PASS_HZ,
     val lowPassResonance: Float = 0f,
     val highPassHz: Float = AutoMixFilterState.DEFAULT_HIGH_PASS_HZ,
+    /** REMIX_FX filter A/B: cutoff in Hz; 0 means the filter is off. type 0 = low-pass, 1 = high-pass. */
+    val remixFilterAHz: Float = 0f,
+    val remixFilterAHighPass: Boolean = false,
+    val remixFilterAResonance: Float = 0f,
+    val remixFilterBHz: Float = 0f,
+    val remixFilterBHighPass: Boolean = false,
+    val remixFilterBResonance: Float = 0f,
 )
 
 /**
@@ -26,16 +33,38 @@ class AutoMixFilterState {
     @Volatile var lowPassHz: Float = DEFAULT_LOW_PASS_HZ
     @Volatile var lowPassResonance: Float = 0f
     @Volatile var highPassHz: Float = DEFAULT_HIGH_PASS_HZ
+    @Volatile var remixFilterAHz: Float = 0f
+    @Volatile var remixFilterAHighPass: Boolean = false
+    @Volatile var remixFilterAResonance: Float = 0f
+    @Volatile var remixFilterBHz: Float = 0f
+    @Volatile var remixFilterBHighPass: Boolean = false
+    @Volatile var remixFilterBResonance: Float = 0f
 
     fun apply(settings: AutoMixFilterSettings) {
         lowPassHz = settings.lowPassHz
         lowPassResonance = settings.lowPassResonance
         highPassHz = settings.highPassHz
+        remixFilterAHz = settings.remixFilterAHz
+        remixFilterAHighPass = settings.remixFilterAHighPass
+        remixFilterAResonance = settings.remixFilterAResonance
+        remixFilterBHz = settings.remixFilterBHz
+        remixFilterBHighPass = settings.remixFilterBHighPass
+        remixFilterBResonance = settings.remixFilterBResonance
     }
 
     fun reset() = apply(AutoMixFilterSettings())
 
-    fun snapshot(): AutoMixFilterSettings = AutoMixFilterSettings(lowPassHz, lowPassResonance, highPassHz)
+    fun snapshot(): AutoMixFilterSettings = AutoMixFilterSettings(
+        lowPassHz = lowPassHz,
+        lowPassResonance = lowPassResonance,
+        highPassHz = highPassHz,
+        remixFilterAHz = remixFilterAHz,
+        remixFilterAHighPass = remixFilterAHighPass,
+        remixFilterAResonance = remixFilterAResonance,
+        remixFilterBHz = remixFilterBHz,
+        remixFilterBHighPass = remixFilterBHighPass,
+        remixFilterBResonance = remixFilterBResonance,
+    )
 
     companion object {
         const val DEFAULT_LOW_PASS_HZ: Float = 22_000f
@@ -135,10 +164,16 @@ class AutoMixFilterProcessor(
     private var bypassed = true
     private var lowPassActive = false
     private var highPassActive = false
+    private var remixFilterAActive = false
+    private var remixFilterBActive = false
     private var lowPass = AutoMixBiquadCoefficients.PASSTHROUGH
     private var highPass = AutoMixBiquadCoefficients.PASSTHROUGH
+    private var remixFilterA = AutoMixBiquadCoefficients.PASSTHROUGH
+    private var remixFilterB = AutoMixBiquadCoefficients.PASSTHROUGH
     private var lowPassState = arrayOf<AutoMixBiquadState>()
     private var highPassState = arrayOf<AutoMixBiquadState>()
+    private var remixFilterAState = arrayOf<AutoMixBiquadState>()
+    private var remixFilterBState = arrayOf<AutoMixBiquadState>()
     private var channelCursor = 0
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
@@ -150,6 +185,8 @@ class AutoMixFilterProcessor(
         encoding = inputAudioFormat.encoding
         lowPassState = Array(channelCount) { AutoMixBiquadState() }
         highPassState = Array(channelCount) { AutoMixBiquadState() }
+        remixFilterAState = Array(channelCount) { AutoMixBiquadState() }
+        remixFilterBState = Array(channelCount) { AutoMixBiquadState() }
         channelCursor = 0
         appliedSampleRate = 0
         applied = null
@@ -186,6 +223,8 @@ class AutoMixFilterProcessor(
     override fun onFlush() {
         lowPassState.forEach { it.reset() }
         highPassState.forEach { it.reset() }
+        remixFilterAState.forEach { it.reset() }
+        remixFilterBState.forEach { it.reset() }
         channelCursor = 0
     }
 
@@ -198,10 +237,16 @@ class AutoMixFilterProcessor(
         bypassed = true
         lowPassActive = false
         highPassActive = false
+        remixFilterAActive = false
+        remixFilterBActive = false
         lowPass = AutoMixBiquadCoefficients.PASSTHROUGH
         highPass = AutoMixBiquadCoefficients.PASSTHROUGH
+        remixFilterA = AutoMixBiquadCoefficients.PASSTHROUGH
+        remixFilterB = AutoMixBiquadCoefficients.PASSTHROUGH
         lowPassState = arrayOf()
         highPassState = arrayOf()
+        remixFilterAState = arrayOf()
+        remixFilterBState = arrayOf()
         channelCursor = 0
     }
 
@@ -213,11 +258,15 @@ class AutoMixFilterProcessor(
 
         val wasLowPassActive = lowPassActive
         val wasHighPassActive = highPassActive
+        val wasRemixFilterAActive = remixFilterAActive
+        val wasRemixFilterBActive = remixFilterBActive
         val maxCutoff = min(AutoMixFilterState.LOW_PASS_BYPASS_HZ, sampleRate * 0.45f)
         lowPassActive = settings.lowPassHz < maxCutoff
         highPassActive = settings.highPassHz > AutoMixFilterState.HIGH_PASS_BYPASS_HZ &&
             settings.highPassHz < sampleRate * 0.45f
-        bypassed = !lowPassActive && !highPassActive
+        remixFilterAActive = settings.remixFilterAHz > 0f && settings.remixFilterAHz < sampleRate * 0.45f
+        remixFilterBActive = settings.remixFilterBHz > 0f && settings.remixFilterBHz < sampleRate * 0.45f
+        bypassed = !lowPassActive && !highPassActive && !remixFilterAActive && !remixFilterBActive
 
         lowPass = if (lowPassActive) {
             AutoMixBiquadCoefficients.lowPass(settings.lowPassHz.toDouble(), settings.lowPassResonance.toDouble(), sampleRate)
@@ -229,17 +278,32 @@ class AutoMixFilterProcessor(
         } else {
             AutoMixBiquadCoefficients.PASSTHROUGH
         }
+        remixFilterA = remixCoefficients(settings.remixFilterAHz, settings.remixFilterAHighPass, settings.remixFilterAResonance)
+        remixFilterB = remixCoefficients(settings.remixFilterBHz, settings.remixFilterBHighPass, settings.remixFilterBResonance)
         // The envelope moves cutoffs every 20 ms. The coefficients change, but the delay memory
         // must carry over; resetting it on every tick would restart the filter from zero 50 times a
         // second. Only a filter switching back on starts from clean memory.
         if (lowPassActive && !wasLowPassActive) lowPassState.forEach { it.reset() }
         if (highPassActive && !wasHighPassActive) highPassState.forEach { it.reset() }
+        if (remixFilterAActive && !wasRemixFilterAActive) remixFilterAState.forEach { it.reset() }
+        if (remixFilterBActive && !wasRemixFilterBActive) remixFilterBState.forEach { it.reset() }
+    }
+
+    private fun remixCoefficients(hertz: Float, highPass: Boolean, resonance: Float): AutoMixBiquadCoefficients {
+        if (hertz <= 0f) return AutoMixBiquadCoefficients.PASSTHROUGH
+        return if (highPass) {
+            AutoMixBiquadCoefficients.highPass(hertz.toDouble(), resonance.toDouble(), sampleRate)
+        } else {
+            AutoMixBiquadCoefficients.lowPass(hertz.toDouble(), resonance.toDouble(), sampleRate)
+        }
     }
 
     private fun process(input: Float, channel: Int): Float {
         var value = input
         if (lowPassActive) value = lowPassState[channel].process(value, lowPass)
         if (highPassActive) value = highPassState[channel].process(value, highPass)
+        if (remixFilterAActive) value = remixFilterAState[channel].process(value, remixFilterA)
+        if (remixFilterBActive) value = remixFilterBState[channel].process(value, remixFilterB)
         return value
     }
 }

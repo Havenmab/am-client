@@ -60,6 +60,32 @@ class AutoMixFilterTest {
     }
 
     @Test
+    fun remixFiltersStayOffUntilTheirOnValueCrossesHalf() {
+        val on = LaneTrack("REMIX_FX", "remixfx_filter_a_on", listOf(AutomationPoint(0.0, 0.0), AutomationPoint(10.0, 1.0)))
+        val cutoff = LaneTrack("REMIX_FX", "remixfx_filter_a_cutoff", listOf(AutomationPoint(0.0, 20.0), AutomationPoint(10.0, 1_000.0)))
+        val type = LaneTrack("REMIX_FX", "remixfx_filter_a_type", listOf(AutomationPoint(0.0, 1.0), AutomationPoint(10.0, 1.0)))
+        val filters = AutoMixStyleFilters(
+            durationSeconds = 10.0,
+            outgoing = AutoMixLaneFilter(
+                remixFilterAOn = on,
+                remixFilterAType = type,
+                remixFilterACutoff = cutoff,
+            ),
+            incoming = AutoMixLaneFilter(),
+        )
+
+        // on is below 0.5 at the very start: the cutoff is ignored and the filter stays off
+        assertEquals(0f, autoMixFilterAt(0f, filters, filters.outgoing)!!.remixFilterAHz, 1e-3f)
+        val half = autoMixFilterAt(0.5f, filters, filters.outgoing)!!
+        assertEquals(510f, half.remixFilterAHz, 5f)
+        assertTrue(half.remixFilterAHighPass)
+        val end = autoMixFilterAt(1f, filters, filters.outgoing)!!
+        assertEquals(1_000f, end.remixFilterAHz, 2f)
+        // filter B was never mentioned by this lane
+        assertEquals(0f, end.remixFilterBHz, 1e-3f)
+    }
+
+    @Test
     fun defaultFilterStateIsBypassed() {
         val state = AutoMixFilterState()
 

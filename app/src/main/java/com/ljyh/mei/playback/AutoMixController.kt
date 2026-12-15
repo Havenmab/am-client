@@ -359,6 +359,7 @@ class AutoMixController internal constructor(
         preparationGeneration++
         stopRecovery()
         transitionJob?.cancel()
+        resetAutoMixFilters()
         analysisTask.reset()
         monitorJob?.cancel()
         preferenceJob?.cancel()

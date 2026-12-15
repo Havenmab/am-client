@@ -396,5 +396,13 @@ object CupertinoAutoMixBridge {
         lowPassHz = lane.track(DspParameter.LP_CUTOFF_FREQ),
         lowPassResonance = lane.track(DspParameter.LP_RESO),
         highPassHz = lane.track(DspParameter.HP_CUTOFF_FREQ),
+        remixFilterAOn = lane.track("remixfx_filter_a_on"),
+        remixFilterAType = lane.track("remixfx_filter_a_type"),
+        remixFilterACutoff = lane.track("remixfx_filter_a_cutoff"),
+        remixFilterAResonance = lane.track("remixfx_filter_a_resonance"),
+        remixFilterBOn = lane.track("remixfx_filter_b_on"),
+        remixFilterBType = lane.track("remixfx_filter_b_type"),
+        remixFilterBCutoff = lane.track("remixfx_filter_b_cutoff"),
+        remixFilterBResonance = lane.track("remixfx_filter_b_resonance"),
     )
 }

@@ -105,8 +105,21 @@ data class AutoMixLaneFilter(
     val lowPassHz: LaneTrack? = null,
     val lowPassResonance: LaneTrack? = null,
     val highPassHz: LaneTrack? = null,
+    /** REMIX_FX filter A/B: on (0..1), type (0 = low-pass, 1 = high-pass), cutoff (Hz), resonance (0..1). */
+    val remixFilterAOn: LaneTrack? = null,
+    val remixFilterAType: LaneTrack? = null,
+    val remixFilterACutoff: LaneTrack? = null,
+    val remixFilterAResonance: LaneTrack? = null,
+    val remixFilterBOn: LaneTrack? = null,
+    val remixFilterBType: LaneTrack? = null,
+    val remixFilterBCutoff: LaneTrack? = null,
+    val remixFilterBResonance: LaneTrack? = null,
 ) {
-    val isEmpty: Boolean get() = lowPassHz == null && lowPassResonance == null && highPassHz == null
+    val isEmpty: Boolean
+        get() = lowPassHz == null && lowPassResonance == null && highPassHz == null &&
+            remixFilterAOn == null && remixFilterAType == null && remixFilterACutoff == null &&
+            remixFilterAResonance == null && remixFilterBOn == null && remixFilterBType == null &&
+            remixFilterBCutoff == null && remixFilterBResonance == null
 }
 
 /** Both lanes' filter automation for one transition. */
@@ -127,10 +140,21 @@ internal fun autoMixFilterAt(
 ): AutoMixFilterSettings? {
     if (lane.isEmpty) return null
     val t = progress.coerceIn(0f, 1f) * filters.durationSeconds
+    fun value(track: LaneTrack?, fallback: Float): Float = track?.valueAt(t)?.toFloat() ?: fallback
+    fun remixCutoff(on: LaneTrack?, cutoff: LaneTrack?): Float {
+        if (on != null && value(on, 0f) < 0.5f) return 0f
+        return value(cutoff, 0f)
+    }
     return AutoMixFilterSettings(
-        lowPassHz = lane.lowPassHz?.valueAt(t)?.toFloat() ?: AutoMixFilterState.DEFAULT_LOW_PASS_HZ,
-        lowPassResonance = lane.lowPassResonance?.valueAt(t)?.toFloat() ?: 0f,
-        highPassHz = lane.highPassHz?.valueAt(t)?.toFloat() ?: AutoMixFilterState.DEFAULT_HIGH_PASS_HZ,
+        lowPassHz = value(lane.lowPassHz, AutoMixFilterState.DEFAULT_LOW_PASS_HZ),
+        lowPassResonance = value(lane.lowPassResonance, 0f),
+        highPassHz = value(lane.highPassHz, AutoMixFilterState.DEFAULT_HIGH_PASS_HZ),
+        remixFilterAHz = remixCutoff(lane.remixFilterAOn, lane.remixFilterACutoff),
+        remixFilterAHighPass = value(lane.remixFilterAType, 0f) >= 0.5f,
+        remixFilterAResonance = value(lane.remixFilterAResonance, 0f),
+        remixFilterBHz = remixCutoff(lane.remixFilterBOn, lane.remixFilterBCutoff),
+        remixFilterBHighPass = value(lane.remixFilterBType, 0f) >= 0.5f,
+        remixFilterBResonance = value(lane.remixFilterBResonance, 0f),
     )
 }
 
