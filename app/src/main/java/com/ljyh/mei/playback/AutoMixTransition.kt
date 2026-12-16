@@ -68,6 +68,14 @@ data class SmartAutoMixPlan(
     val outgoingStartMs: Long,
     val incomingStartMs: Long,
     val durationMs: Long,
+    /**
+     * The incoming lane's own song-time region length (incomingEnd - incomingStart), 0 when the
+     * plan has no separate incoming region (legacy planner / fallback). The style automation is
+     * anchored in each lane's song-time region (TahoeDsp27 evaluates its ramps at song seconds),
+     * so the incoming lane's envelope must be sampled at its own content progress instead of the
+     * outgoing's transition duration when the two region spans differ.
+     */
+    val incomingSpanMs: Long = 0L,
     val outgoingEndRate: Float,
     val incomingStartRate: Float,
     val confidence: Double,
@@ -349,8 +357,40 @@ internal fun autoMixEffectAt(
     )
 }
 
+/**
+ * One lane's own progress through its style region, from its deck's content position. The style
+ * automation is authored relative to the lane's song-time region (TahoeDsp27 samples its ramps at
+ * song seconds), so the outgoing lane runs over [outgoingStart, outgoingEnd] and the incoming over
+ * [incomingStart, incomingEnd]. With equal spans this is the transition progress; a zero span
+ * (legacy planner or a fallback without a separate incoming region) keeps [fallbackProgress].
+ */
+internal fun autoMixLaneProgress(
+    positionMs: Long,
+    startMs: Long,
+    spanMs: Long,
+    fallbackProgress: Float,
+): Float {
+    if (spanMs <= 0L) return fallbackProgress.coerceIn(0f, 1f)
+    return ((positionMs - startMs).toFloat() / spanMs.toFloat()).coerceIn(0f, 1f)
+}
+
 internal fun autoMixStyleGainsAt(
     progress: Float,
+    baseOutgoing: Float,
+    baseIncoming: Float,
+    gains: AutoMixStyleGains?,
+): Pair<Float, Float> = autoMixStyleGainsAt(progress, progress, baseOutgoing, baseIncoming, gains)
+
+/**
+ * Samples the style's two-lane gain envelope with one progress per lane: the outgoing lane at
+ * [outgoingProgress], the incoming lane at [incomingProgress]. A lane whose song-time region is
+ * shorter than the outgoing region (e.g. styles 16/20, where the incoming region is trimmed to its
+ * beat span) then reaches its final gain earlier, as it does natively, instead of being stretched
+ * to the outgoing's transition duration.
+ */
+internal fun autoMixStyleGainsAt(
+    outgoingProgress: Float,
+    incomingProgress: Float,
     baseOutgoing: Float,
     baseIncoming: Float,
     gains: AutoMixStyleGains?,
@@ -359,23 +399,27 @@ internal fun autoMixStyleGainsAt(
     val first = gains.points.first()
     val last = gains.points.last()
     val span = last.timeSec - first.timeSec
-    val t = first.timeSec + progress.coerceIn(0f, 1f) * span
-    var right = 1
-    while (right < gains.points.size - 1 && gains.points[right].timeSec < t) right++
-    val r = gains.points[right]
-    val l = gains.points[right - 1]
-    val fraction = if (r.timeSec > l.timeSec) {
-        ((t - l.timeSec) / (r.timeSec - l.timeSec)).toFloat().coerceIn(0f, 1f)
-    } else {
-        1f
+    fun sample(progress: Float): Pair<Double, Double> {
+        val t = first.timeSec + progress.coerceIn(0f, 1f) * span
+        var right = 1
+        while (right < gains.points.size - 1 && gains.points[right].timeSec < t) right++
+        val r = gains.points[right]
+        val l = gains.points[right - 1]
+        val fraction = if (r.timeSec > l.timeSec) {
+            ((t - l.timeSec) / (r.timeSec - l.timeSec)).coerceIn(0.0, 1.0)
+        } else {
+            1.0
+        }
+        return (l.outgoingGain + (r.outgoingGain - l.outgoingGain) * fraction) to
+            (l.incomingGain + (r.incomingGain - l.incomingGain) * fraction)
     }
     val outgoing = if (gains.usesOutgoing) {
-        (l.outgoingGain + (r.outgoingGain - l.outgoingGain) * fraction).toFloat().coerceIn(0f, 1f)
+        sample(outgoingProgress).first.toFloat().coerceIn(0f, 1f)
     } else {
         baseOutgoing
     }
     val incoming = if (gains.usesIncoming) {
-        (l.incomingGain + (r.incomingGain - l.incomingGain) * fraction).toFloat().coerceIn(0f, 1f)
+        sample(incomingProgress).second.toFloat().coerceIn(0f, 1f)
     } else {
         baseIncoming
     }

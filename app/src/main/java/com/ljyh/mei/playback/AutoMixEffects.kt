@@ -406,8 +406,8 @@ internal class AutoMixEffectDsp {
      * Prepares the REMIX_FX AUReverb2 on first use and re-derives its decay when the style's
      * reverb time changes (the C generation-change path keeps the ring history). The REMIX_FX
      * JSON only carries one decay time, so the delay range/seed fall back to the catalogue
-     * defaults (0.008..0.05 s, seed 1) and the high-frequency decay is half the decay time - the
-     * 1.0 : 0.5 ratio of the smart-reverb defaults - which keeps the rings damped.
+     * defaults (0.008..0.05 s, seed 1); the high-frequency decay follows the native remix reverb
+     * ratio 0.7 (TahoeDsp27 L374: rxReverb.setParams(rxRevTime, rxRevTime * 0.7f, 100, 0)).
      */
     private fun ensureReverb(seconds: Float) {
         val reverb = reverb2 ?: AutoMixReverb2(sampleRate.toDouble()).also { reverb2 = it }
@@ -418,14 +418,14 @@ internal class AutoMixEffectDsp {
                 maximumDelay = REVERB_MAX_DELAY_SECONDS,
                 seed = REVERB_SEED,
                 lowDecay = low,
-                highDecay = low * HIGH_DECAY_RATIO,
+                highDecay = low * REMIX_REVERB_HIGH_DECAY_RATIO,
                 wetPercent = 100f,
                 gainDb = 0f,
             )
             reverbPrepared = true
             reverbSecondsApplied = seconds
         } else if (seconds != reverbSecondsApplied) {
-            reverb.update(low, low * HIGH_DECAY_RATIO, 100f, 0f)
+            reverb.update(low, low * REMIX_REVERB_HIGH_DECAY_RATIO, 100f, 0f)
             reverbSecondsApplied = seconds
         }
     }
@@ -448,7 +448,7 @@ internal class AutoMixEffectDsp {
                 minimumDelay = REVERB_MIN_DELAY_SECONDS,
                 maximumDelay = REVERB_MAX_DELAY_SECONDS,
                 lowDecay = low,
-                highDecay = low * HIGH_DECAY_RATIO,
+                highDecay = low * AUX_REVERB_HIGH_DECAY_RATIO,
                 seed = REVERB_SEED.toFloat(),
             ),
             sendGain = 1f,
@@ -530,12 +530,16 @@ internal class AutoMixEffectDsp {
             tapeDelayWriteCursor += 1
             if (tapeDelayWriteCursor >= maxTapeDelaySamples) tapeDelayWriteCursor = 0
         }
-        // 2. REMIX_FX reverb (AUReverb2: 100% wet, mixed here by dry/wet)
+        // 2. REMIX_FX reverb (AUReverb2: 100% wet, mixed here by dry/wet). remixfx_reverb_send is
+        //    the send into the reverb (TahoeDsp27 L487-490: rxReverb.processSample(l * rxRevSend,
+        //    r * rxRevSend)) - it fades the tail in with remixfx_reverb_on, so omitting it made the
+        //    reverb jump from silent to full input the moment the switch crossed 0.5 (style 20).
         if (reverbActive) {
             val reverb = reverb2
             if (reverb != null) {
-                val leftValue = frameValues[0]
-                val rightValue = if (channels >= 2) frameValues[1] else frameValues[0]
+                val send = active.reverbSend.coerceIn(0f, 1f)
+                val leftValue = frameValues[0] * send
+                val rightValue = (if (channels >= 2) frameValues[1] else frameValues[0]) * send
                 reverb.renderFrame(leftValue, rightValue, reverbOutputs, reverbScratch)
                 for (channel in 0 until channels) {
                     val wet = reverbOutputs[if (channel == 0) 0 else if (channel == 1) 1 else 0]
@@ -649,7 +653,10 @@ internal class AutoMixEffectDsp {
         private const val REVERB_MIN_DELAY_SECONDS: Float = 0.008f
         private const val REVERB_MAX_DELAY_SECONDS: Float = 0.05f
         private const val REVERB_SEED: Int = 1
-        private const val HIGH_DECAY_RATIO: Float = 0.5f
+        /** Smart-reverb / AUX_REVERB high-frequency decay ratio (fx_reverb defaults 1.0 : 0.5). */
+        private const val AUX_REVERB_HIGH_DECAY_RATIO: Float = 0.5f
+        /** REMIX_FX reverb high-frequency decay ratio (TahoeDsp27: rxRevTime * 0.7). */
+        private const val REMIX_REVERB_HIGH_DECAY_RATIO: Float = 0.7f
         private const val MIN_REVERB_SECONDS: Float = 0.05f
     }
 }

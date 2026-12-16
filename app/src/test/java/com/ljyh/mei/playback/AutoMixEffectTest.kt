@@ -157,6 +157,37 @@ class AutoMixEffectTest {
     }
 
     @Test
+    fun reverbSendScalesTheReverbInput() {
+        // remixfx_reverb_send fades the tail in: the reverb input is scaled by it (TahoeDsp27
+        // L487-490), so a send of 0.25 yields a quarter of the full-send tail sample by sample.
+        fun tail(send: Float): FloatArray {
+            val dsp = AutoMixEffectDsp()
+            dsp.configure(sampleRate, 1)
+            dsp.apply(
+                AutoMixEffectSettings(
+                    dryGain = 1f,
+                    wetGain = 0f,
+                    reverbOn = true,
+                    reverbSend = send,
+                    reverbDry = 0f,
+                    reverbWet = 1f,
+                    reverbSeconds = 2f,
+                )
+            )
+            return FloatArray(12_000) { index -> dsp.process(if (index == 0) 1f else 0f, 0) }
+        }
+
+        val full = tail(1f)
+        val quarter = tail(0.25f)
+        var energy = 0.0
+        for (index in 400 until full.size) {
+            assertEquals("frame " + index, full[index] * 0.25f, quarter[index], 1e-5f)
+            energy += full[index] * full[index].toDouble()
+        }
+        assertTrue("full-send reverb tail must not be silent", energy > 1e-4)
+    }
+
+    @Test
     fun reverbSamplerReadsTheRemixReverbTracks() {
         val on = LaneTrack("REMIX_FX", "remixfx_reverb_on", listOf(AutomationPoint(0.0, 0.0), AutomationPoint(10.0, 1.0)))
         val send = LaneTrack("REMIX_FX", "remixfx_reverb_send", listOf(AutomationPoint(0.0, 0.0), AutomationPoint(10.0, 0.56)))

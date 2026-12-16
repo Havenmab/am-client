@@ -352,6 +352,8 @@ object CupertinoAutoMixBridge {
                 outgoingStartMs = (outgoingRegion.start * 1_000).roundToLong(),
                 incomingStartMs = (incomingRegion.start * 1_000).roundToLong(),
                 durationMs = (outgoingSpan * 1_000).roundToLong(),
+                // The fallback gain ramps are authored on the transition clock (elapsed within
+                // each region), so they keep progress-based sampling: incomingSpanMs stays 0.
                 outgoingEndRate = 1f,
                 incomingStartRate = 1f,
                 confidence = score,
@@ -863,6 +865,9 @@ object CupertinoAutoMixBridge {
                 outgoingStartMs = outgoingStartMs,
                 incomingStartMs = incomingStartMs,
                 durationMs = (outgoingSpan * 1_000).toLong(),
+                // The style automation on the incoming lane is anchored in its own song-time
+                // region; its span may be shorter than the outgoing region (styles 16/20).
+                incomingSpanMs = ((decision.incoming.endSec - decision.incoming.startSec).coerceAtLeast(0.0) * 1_000.0).roundToLong(),
                 outgoingEndRate = outExitRate.toFloat(),
                 incomingStartRate = incomingStartRate.toFloat(),
                 confidence = decision.score,

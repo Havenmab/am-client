@@ -43,4 +43,26 @@ class AutoMixStyleGainsTest {
         assertEquals(0.7f, outgoing, 1e-4f)
         assertEquals(0.3f, incoming, 1e-4f)
     }
+
+    @Test
+    fun perLaneProgressSamplesEachLaneAtItsOwnRegionTime() {
+        // The outgoing lane at 25% of its own region (t=5 s -> 0.75) and the incoming lane at 75%
+        // of its own region (t=15 s -> 0.75) are independent: a shorter incoming region is not
+        // stretched onto the outgoing's transition duration.
+        val (outgoing, incoming) = autoMixStyleGainsAt(0.25f, 0.75f, 0.9f, 0.1f, gains)
+
+        assertEquals(0.75f, outgoing, 1e-4f)
+        assertEquals(0.75f, incoming, 1e-4f)
+    }
+
+    @Test
+    fun laneProgressFollowsTheLaneContentSpanAndFallsBackWhenSpanIsUnknown() {
+        // Incoming region [1000, 11000] ms: 3000 ms is 20% of the region, not of the transition.
+        assertEquals(0.2f, autoMixLaneProgress(3_000L, 1_000L, 10_000L, 0.9f), 1e-4f)
+        // Before the region start and past its end the lane progress clamps.
+        assertEquals(0f, autoMixLaneProgress(500L, 1_000L, 10_000L, 0.9f), 0f)
+        assertEquals(1f, autoMixLaneProgress(12_000L, 1_000L, 10_000L, 0.9f), 0f)
+        // No known incoming span (legacy planner / fallback): the transition progress rules.
+        assertEquals(0.42f, autoMixLaneProgress(3_000L, 1_000L, 0L, 0.42f), 1e-6f)
+    }
 }

@@ -112,6 +112,8 @@ class AutoMixController internal constructor(
         val outgoingStartPositionMs: Long,
         val incomingStartPositionMs: Long,
         val durationMs: Long,
+        /** The incoming lane's own song-time region length; 0 keeps progress-based sampling. */
+        val incomingSpanMs: Long = 0L,
         val fadeCurve: AutoMixFadeCurve,
         val outgoingEndRate: Float,
         val incomingStartRate: Float,
@@ -865,6 +867,7 @@ class AutoMixController internal constructor(
             outgoingStartPositionMs = outgoing.currentPosition.coerceAtLeast(0L),
             incomingStartPositionMs = incoming.currentPosition.coerceAtLeast(0L),
             durationMs = durationMs,
+            incomingSpanMs = plan?.incomingSpanMs ?: 0L,
             fadeCurve = configuration.fadeCurve,
             outgoingEndRate = plan?.outgoingEndRate ?: 1f,
             incomingStartRate = plan?.incomingStartRate ?: 1f,
@@ -913,11 +916,24 @@ class AutoMixController internal constructor(
                     rateRampEnd = transition.rateRampEnd,
                 )
                 transition.lastProgress = progress
+                val outgoingPositionMs = transition.outgoingDeck.currentPosition
+                val incomingPositionMs = transition.incomingDeck.currentPosition
+                // The style automation is anchored in each lane's own song-time region
+                // (TahoeDsp27 samples its ramps at song seconds), not in the outgoing region's
+                // transition clock: a shorter incoming region (styles 16/20) reaches its gain and
+                // filter endpoints earlier, as it does natively. Equal regions equal progress.
+                val outgoingLaneProgress = autoMixLaneProgress(
+                    outgoingPositionMs, transition.outgoingStartPositionMs, transition.durationMs, progress,
+                )
+                val incomingLaneProgress = autoMixLaneProgress(
+                    incomingPositionMs, transition.incomingStartPositionMs, transition.incomingSpanMs, progress,
+                )
                 val (baseOutgoingGain, baseIncomingGain) = autoMixGains(progress, transition.fadeCurve)
                 // The chosen iOS style carries its own two-lane gain envelope; a lane the style
                 // leaves alone keeps the crossfade curve above.
                 val (outgoingGain, incomingGain) = autoMixStyleGainsAt(
-                    progress,
+                    outgoingLaneProgress,
+                    incomingLaneProgress,
                     baseOutgoingGain,
                     baseIncomingGain,
                     transition.styleGains,
@@ -927,8 +943,8 @@ class AutoMixController internal constructor(
                 // Native rate schedule (RateSchedule step table) sampled at each deck's content
                 // position; the progress-driven linear ramp stays as the fallback when the lane is
                 // missing (legacy planner plans) or the position leaves the table.
-                val outgoingPositionSec = transition.outgoingDeck.currentPosition / 1000.0
-                val incomingPositionSec = transition.incomingDeck.currentPosition / 1000.0
+                val outgoingPositionSec = outgoingPositionMs / 1000.0
+                val incomingPositionSec = incomingPositionMs / 1000.0
                 updateTempo(
                     transition.outgoingDeck,
                     autoMixTempoRate(
@@ -945,7 +961,7 @@ class AutoMixController internal constructor(
                         autoMixTempoPlaybackRate(progress, transition.incomingStartRate, 1f, transition.rateRampStart, transition.rateRampEnd),
                     ),
                 )
-                applyStyleFilters(transition, progress)
+                applyStyleFilters(transition, outgoingLaneProgress, incomingLaneProgress)
                 if (progress >= 1f || transition.outgoingDeck.playbackState == Player.STATE_ENDED) {
                     finishTransition(transition.wantsPlayback)
                     return@launch
@@ -957,27 +973,35 @@ class AutoMixController internal constructor(
         }
     }
 
-    /** Writes the style's LP/HP cutoffs for the current progress onto the two deck processors. */
-    private fun applyStyleFilters(transition: ActiveTransition, progress: Float) {
-        val filters = transition.styleFilters ?: return
-        val states = autoMixFilters ?: return
-        autoMixFilterAt(progress, filters, filters.outgoing)?.let { settings ->
-            states.getOrNull(transition.outgoingSlot)?.apply(settings)
+    /**
+     * Writes the style's LP/HP cutoffs for the two lanes' own progress onto the two deck
+     * processors. Effects are applied even when the style has no filter lane (a style can use
+     * only AUX_DELAY / REMIX_FX parameters).
+     */
+    private fun applyStyleFilters(transition: ActiveTransition, outgoingProgress: Float, incomingProgress: Float) {
+        val filters = transition.styleFilters
+        if (filters != null) {
+            val states = autoMixFilters
+            if (states != null) {
+                autoMixFilterAt(outgoingProgress, filters, filters.outgoing)?.let { settings ->
+                    states.getOrNull(transition.outgoingSlot)?.apply(settings)
+                }
+                autoMixFilterAt(incomingProgress, filters, filters.incoming)?.let { settings ->
+                    states.getOrNull(transition.incomingSlot)?.apply(settings)
+                }
+            }
         }
-        autoMixFilterAt(progress, filters, filters.incoming)?.let { settings ->
-            states.getOrNull(transition.incomingSlot)?.apply(settings)
-        }
-        applyStyleEffects(transition, progress)
+        applyStyleEffects(transition, outgoingProgress, incomingProgress)
     }
 
-    /** Writes the style's send/delay chain (only lanes that use AUX_DELAY) onto the deck processors. */
-    private fun applyStyleEffects(transition: ActiveTransition, progress: Float) {
+    /** Writes the style's send/delay chain onto the deck processors, one progress per lane. */
+    private fun applyStyleEffects(transition: ActiveTransition, outgoingProgress: Float, incomingProgress: Float) {
         val effects = transition.styleEffects ?: return
         val states = autoMixEffects ?: return
-        autoMixEffectAt(progress, effects, effects.outgoing)?.let { settings ->
+        autoMixEffectAt(outgoingProgress, effects, effects.outgoing)?.let { settings ->
             states.getOrNull(transition.outgoingSlot)?.apply(settings)
         }
-        autoMixEffectAt(progress, effects, effects.incoming)?.let { settings ->
+        autoMixEffectAt(incomingProgress, effects, effects.incoming)?.let { settings ->
             states.getOrNull(transition.incomingSlot)?.apply(settings)
         }
     }
