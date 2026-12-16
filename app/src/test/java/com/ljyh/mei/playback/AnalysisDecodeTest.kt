@@ -61,6 +61,43 @@ class AnalysisDecodeTest {
     }
 
     @Test
+    fun negativePreRollIsSkippedInsteadOfEndingTheDecode() {
+        // Apple's E-AC-3 Atmos tracks start at a negative presentation time (edit-list encoder
+        // delay, observed -51.3 ms). The decoder loop must not read "< 0" as end-of-stream: those
+        // buffers are decoded and BeatNetPcmBuffer drops the frames before the requested window.
+        val pcm = BeatNetPcmBuffer(durationMs = 32_000L)
+        fun append(ptsUs: Long, value: Float) {
+            val frames = 1_536 // one E-AC-3 block group: 32 ms at 48 kHz
+            val buffer = ByteBuffer.allocate(frames * 2 * Float.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+            repeat(frames) {
+                buffer.putFloat(value)
+                buffer.putFloat(value)
+            }
+            pcm.append(
+                buffer = buffer,
+                offset = 0,
+                size = buffer.capacity(),
+                presentationTimeUs = ptsUs,
+                channels = 2,
+                encoding = AudioFormat.ENCODING_PCM_FLOAT,
+                sampleRate = 48_000,
+                requestedStartUs = 0L,
+                requestedEndUs = 32_000_000L,
+            )
+        }
+
+        append(-51_333L, 0.1f) // wholly before the window: dropped
+        append(-16_000L, 0.25f) // half before 0: 768 frames kept from 0 ms
+        append(16_000L, 1.0f) // full buffer
+        pcm.finish()
+
+        // 768 + 1536 frames at 48 kHz, resampled to 22.05 kHz.
+        assertEquals(1_058, pcm.sampleCount)
+        assertEquals(0.25f, pcm.samples[0], 1e-4f)
+        assertTrue(pcm.samples[pcm.sampleCount - 1] > 0.99f)
+    }
+
+    @Test
     fun atmosMimeTypesRouteToTheEac3Decoder() {
         assertTrue(isEac3Mime("audio/eac3-joc"))
         assertTrue(isEac3Mime("audio/eac3"))

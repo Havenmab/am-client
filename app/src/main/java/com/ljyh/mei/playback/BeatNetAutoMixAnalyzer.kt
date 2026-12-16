@@ -539,7 +539,15 @@ internal class AndroidAudioDecoder(
                             if (inputIndex >= 0) {
                                 val buffer = codec.getInputBuffer(inputIndex) ?: error("Audio decoder input is unavailable")
                                 val sampleTime = extractor.sampleTime
-                                val size = if (sampleTime < 0 || sampleTime >= endUs) -1 else extractor.readSampleData(buffer, 0)
+                                // Negative presentation times are the edit-list / encoder-delay
+                                // pre-roll of the track (the E-AC-3 Atmos tracks start at -51 ms);
+                                // only -1 means "no sample". BeatNetPcmBuffer skips the frames
+                                // before the requested window, so feed them like any other sample.
+                                val size = if (sampleTime == NO_SAMPLE_TIME || sampleTime >= endUs) {
+                                    -1
+                                } else {
+                                    extractor.readSampleData(buffer, 0)
+                                }
                                 if (size < 0) {
                                     codec.queueInputBuffer(inputIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                                     inputEnded = true
@@ -637,13 +645,16 @@ private fun decodeEac3(
         var decoded = 0
         var failed = 0
         var consecutiveFailed = 0
-        var firstPts = -1L
+        var firstPts: Long? = null
         var firstSync = -1
         val initialSampleTime = extractor.sampleTime
         while (true) {
             coroutineContext.ensureActive()
             val sampleTime = extractor.sampleTime
-            if (sampleTime < 0 || sampleTime >= endUs) break
+            // -1 is MediaExtractor's "no sample"; the negative values before it are the
+            // edit-list pre-roll (Apple's Atmos streams start at about -51 ms) and must be decoded,
+            // with BeatNetPcmBuffer dropping the frames before the requested window.
+            if (sampleTime == NO_SAMPLE_TIME || sampleTime >= endUs) break
             packet.clear()
             val size = extractor.readSampleData(packet, 0)
             if (size < 0) break
@@ -713,7 +724,7 @@ private fun decodeEac3(
             }
             if (written > 0) {
                 consecutiveFailed = 0
-                if (firstPts < 0) firstPts = sampleTime
+                if (firstPts == null) firstPts = sampleTime
                 pcm.append(
                     buffer = output,
                     offset = 0,
@@ -779,7 +790,7 @@ private fun decodeAlac(
         while (true) {
             coroutineContext.ensureActive()
             val sampleTime = extractor.sampleTime
-            if (sampleTime < 0 || sampleTime >= endUs) break
+            if (sampleTime == NO_SAMPLE_TIME || sampleTime >= endUs) break
             packet.clear()
             val size = extractor.readSampleData(packet, 0)
             if (size < 0) break
@@ -865,6 +876,14 @@ private const val EAC3_PACKET_CAPACITY = 64 * 1024
 
 /** A run this long of rejected packets means the independent audio itself is not decodable. */
 private const val EAC3_MAX_CONSECUTIVE_FAILURES = 8
+
+/**
+ * MediaExtractor.sampleTime's "no current sample" value. Negative presentation times other than
+ * -1 are real: the first samples of an edit-listed track carry the encoder-delay pre-roll (Apple's
+ * E-AC-3 Atmos streams start at about -51 ms, the ALAC ones at 0). The old "< 0" test treated that
+ * pre-roll as end-of-stream and returned no PCM for every Atmos track.
+ */
+private const val NO_SAMPLE_TIME = -1L
 private const val DECODE_TAG = "BeatNetAutoMixAnalyzer"
 
 /** Resamples directly into the model's bounded window without retaining source-rate PCM. */
