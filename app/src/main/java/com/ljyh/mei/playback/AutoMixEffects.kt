@@ -72,9 +72,19 @@ data class AutoMixEffectSettings(
     val tapeDelayRate: Float = 10f,
     val tapeDelayFeedback: Float = 0f,
     val tapeDelayLevel: Float = 0f,
-    /** AUX_REVERB in the wet branch (after the delay): dry/wet 0..1 and decay seconds. */
+    /**
+     * AUX_REVERB in the wet branch (after the delay). The AUReverb2 parameters are the engine's
+     * RV* graph parameters (AutomationEffectParameter table): RVdw dry/wet 0..1 (stored as a
+     * percentage), RVlf/RVhf decay seconds, RVmi/RVma min/max delay seconds, RVrr randomization
+     * 1..1000, RVga gain dB (default 1.0).
+     */
     val auxReverbDryWet: Float = 0f,
     val auxReverbSeconds: Float = 1f,
+    val auxReverbHighDecay: Float = 0.5f,
+    val auxReverbMinDelay: Float = 0.008f,
+    val auxReverbMaxDelay: Float = 0.05f,
+    val auxReverbRandomize: Float = 1f,
+    val auxReverbGainDb: Float = 1f,
     /** AUFilter peak EQ (Fcg1/Fcf1/Fbw1): centre Hz, gain dB and bandwidth octaves. */
     val peakEqHz: Float = 2500f,
     val peakEqGainDb: Float = 0f,
@@ -120,6 +130,11 @@ class AutoMixEffectState {
     @Volatile var tapeDelayLevel: Float = 0f
     @Volatile var auxReverbDryWet: Float = 0f
     @Volatile var auxReverbSeconds: Float = 1f
+    @Volatile var auxReverbHighDecay: Float = 0.5f
+    @Volatile var auxReverbMinDelay: Float = 0.008f
+    @Volatile var auxReverbMaxDelay: Float = 0.05f
+    @Volatile var auxReverbRandomize: Float = 1f
+    @Volatile var auxReverbGainDb: Float = 1f
     @Volatile var peakEqHz: Float = 2500f
     @Volatile var peakEqGainDb: Float = 0f
     @Volatile var peakEqBandwidthOctaves: Float = 2f
@@ -177,6 +192,11 @@ class AutoMixEffectState {
         tapeDelayLevel = settings.tapeDelayLevel
         auxReverbDryWet = settings.auxReverbDryWet
         auxReverbSeconds = settings.auxReverbSeconds
+        auxReverbHighDecay = settings.auxReverbHighDecay
+        auxReverbMinDelay = settings.auxReverbMinDelay
+        auxReverbMaxDelay = settings.auxReverbMaxDelay
+        auxReverbRandomize = settings.auxReverbRandomize
+        auxReverbGainDb = settings.auxReverbGainDb
         peakEqHz = settings.peakEqHz
         peakEqGainDb = settings.peakEqGainDb
         peakEqBandwidthOctaves = settings.peakEqBandwidthOctaves
@@ -221,6 +241,11 @@ class AutoMixEffectState {
         tapeDelayLevel = tapeDelayLevel,
         auxReverbDryWet = auxReverbDryWet,
         auxReverbSeconds = auxReverbSeconds,
+        auxReverbHighDecay = auxReverbHighDecay,
+        auxReverbMinDelay = auxReverbMinDelay,
+        auxReverbMaxDelay = auxReverbMaxDelay,
+        auxReverbRandomize = auxReverbRandomize,
+        auxReverbGainDb = auxReverbGainDb,
         peakEqHz = peakEqHz,
         peakEqGainDb = peakEqGainDb,
         peakEqBandwidthOctaves = peakEqBandwidthOctaves,
@@ -460,16 +485,22 @@ internal class AutoMixEffectDsp {
      * so the render path allocates nothing.
      */
     private fun buildAuxSample(settings: AutoMixEffectSettings): AutoMixSmartReverbSample {
-        val low = settings.auxReverbSeconds.coerceAtLeast(MIN_REVERB_SECONDS)
+        val low = settings.auxReverbSeconds.coerceIn(0.001f, 20f)
+        // The engine's RV* parameters (AutomationEffectParameter): RVlf/RVhf are separate decay
+        // times (not a fixed 1:0.5 ratio - styles 11/13/14/33/44 automate both, e.g. 6 s : 5 s),
+        // RVmi/RVma size the 16 delay rings (0.008..0.9 s in style 33), RVrr (333 in styles
+        // 11/33) seeds the reflection jitter, RVga is the gain in dB (default 1.0, not 0).
+        val minimumDelay = settings.auxReverbMinDelay.coerceIn(0.0001f, 1f)
+        val maximumDelay = maxOf(settings.auxReverbMaxDelay.coerceIn(0.0001f, 1f), minimumDelay + 0.001f)
         return AutoMixSmartReverbSample(
             reverb = AutoMixSmartReverbDefaults(
                 wetPercent = (settings.auxReverbDryWet * 100f).coerceIn(0f, 100f),
-                gainDb = 0f,
-                minimumDelay = REVERB_MIN_DELAY_SECONDS,
-                maximumDelay = REVERB_MAX_DELAY_SECONDS,
+                gainDb = settings.auxReverbGainDb.coerceIn(-20f, 20f),
+                minimumDelay = minimumDelay,
+                maximumDelay = maximumDelay,
                 lowDecay = low,
-                highDecay = low * AUX_REVERB_HIGH_DECAY_RATIO,
-                seed = REVERB_SEED.toFloat(),
+                highDecay = settings.auxReverbHighDecay.coerceIn(0.001f, 20f),
+                seed = settings.auxReverbRandomize.coerceIn(1f, 1000f),
             ),
             sendGain = 1f,
             returnGain = 1f,
@@ -673,8 +704,6 @@ internal class AutoMixEffectDsp {
         private const val REVERB_MIN_DELAY_SECONDS: Float = 0.008f
         private const val REVERB_MAX_DELAY_SECONDS: Float = 0.05f
         private const val REVERB_SEED: Int = 1
-        /** Smart-reverb / AUX_REVERB high-frequency decay ratio (fx_reverb defaults 1.0 : 0.5). */
-        private const val AUX_REVERB_HIGH_DECAY_RATIO: Float = 0.5f
         /** REMIX_FX reverb high-frequency decay ratio (TahoeDsp27: rxRevTime * 0.7). */
         private const val REMIX_REVERB_HIGH_DECAY_RATIO: Float = 0.7f
         private const val MIN_REVERB_SECONDS: Float = 0.05f

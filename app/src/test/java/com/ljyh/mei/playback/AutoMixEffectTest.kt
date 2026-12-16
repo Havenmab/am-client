@@ -101,6 +101,54 @@ class AutoMixEffectTest {
         assertEquals(0.5f, end.gaterPulseWidth, 1e-4f) // RXgw
         assertEquals(1f, end.auxReverbSeconds, 1e-3f) // RVlf
         assertEquals(0f, end.auxReverbDryWet, 1e-4f) // RVdw
+        assertEquals(0.5f, end.auxReverbHighDecay, 1e-4f) // RVhf
+        assertEquals(0.008f, end.auxReverbMinDelay, 1e-5f) // RVmi
+        assertEquals(0.05f, end.auxReverbMaxDelay, 1e-5f) // RVma
+        assertEquals(1f, end.auxReverbRandomize, 1e-4f) // RVrr
+        assertEquals(1f, end.auxReverbGainDb, 1e-4f) // RVga
+    }
+
+    @Test
+    fun auxReverbSamplerReadsTheEngineRvParameters() {
+        // AutomationEffectParameter table (27.2.1): fx_reverb_* -> RVdw/RVlf/RVhf/RVmi/RVma/RVrr/
+        // RVga. Styles 11/13/14/33/44 automate the high decay, min/max delay and randomization
+        // separately from the low decay; the old sampler ignored all four and forced RVhf = 0.5*RVlf.
+        fun track(name: String, start: Float, end: Float) =
+            LaneTrack("AUX_REVERB", name, listOf(AutomationPoint(0.0, start.toDouble()), AutomationPoint(10.0, end.toDouble())))
+        val effects = AutoMixStyleEffects(
+            durationSeconds = 10.0,
+            outgoing = AutoMixLaneEffect(
+                auxReverbDryWet = track("fx_reverb_dry_wet", 0f, 100f),
+                auxReverbSeconds = track("fx_reverb_low_frequency_decay_time", 0.001f, 5f),
+                auxReverbHighDecaySeconds = track("fx_reverb_high_frequency_decay_time", 0.001f, 6f),
+                auxReverbMinDelaySeconds = track("fx_reverb_min_delay_time", 0.008f, 0.01f),
+                auxReverbMaxDelaySeconds = track("fx_reverb_max_delay_time", 0.106f, 0.03f),
+                auxReverbRandomize = track("fx_reverb_randomize_reflections", 333f, 333f),
+                auxReverbGainDb = track("fx_reverb_gain", 1f, 1f),
+            ),
+            incoming = AutoMixLaneEffect(),
+        )
+
+        val end = autoMixEffectAt(1f, effects, effects.outgoing)!!
+        assertEquals(1f, end.auxReverbDryWet, 1e-4f) // RVdw 100/100
+        assertEquals(5f, end.auxReverbSeconds, 1e-3f) // RVlf
+        assertEquals(6f, end.auxReverbHighDecay, 1e-3f) // RVhf (not 0.5 * RVlf)
+        assertEquals(0.01f, end.auxReverbMinDelay, 1e-4f) // RVmi
+        assertEquals(0.03f, end.auxReverbMaxDelay, 1e-4f) // RVma
+        assertEquals(333f, end.auxReverbRandomize, 1e-3f) // RVrr
+        assertEquals(1f, end.auxReverbGainDb, 1e-4f) // RVga
+
+        // A minimum delay above the default maximum keeps maximumDelay > minimumDelay (AUReverb2).
+        val extreme = AutoMixStyleEffects(
+            durationSeconds = 10.0,
+            outgoing = AutoMixLaneEffect(
+                auxReverbMinDelaySeconds = track("fx_reverb_min_delay_time", 0.9f, 0.9f),
+            ),
+            incoming = AutoMixLaneEffect(),
+        )
+        val guard = autoMixEffectAt(1f, extreme, extreme.outgoing)!!
+        assertEquals(0.9f, guard.auxReverbMinDelay, 1e-3f)
+        assertTrue("max delay " + guard.auxReverbMaxDelay, guard.auxReverbMaxDelay > guard.auxReverbMinDelay)
     }
 
     @Test

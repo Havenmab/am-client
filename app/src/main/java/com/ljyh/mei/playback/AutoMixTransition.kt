@@ -271,7 +271,17 @@ data class AutoMixLaneEffect(
     val lfoPhaseSync: LaneTrack? = null,
     /** AUX_REVERB in the wet branch: dry/wet (0..100 in the style) and decay seconds. */
     val auxReverbDryWet: LaneTrack? = null,
+    /** fx_reverb_low_frequency_decay_time (RVlf). */
     val auxReverbSeconds: LaneTrack? = null,
+    /** fx_reverb_high_frequency_decay_time (RVhf). */
+    val auxReverbHighDecaySeconds: LaneTrack? = null,
+    /** fx_reverb_min_delay_time / fx_reverb_max_delay_time (RVmi / RVma). */
+    val auxReverbMinDelaySeconds: LaneTrack? = null,
+    val auxReverbMaxDelaySeconds: LaneTrack? = null,
+    /** fx_reverb_randomize_reflections (RVrr). */
+    val auxReverbRandomize: LaneTrack? = null,
+    /** fx_reverb_gain (RVga, dB). */
+    val auxReverbGainDb: LaneTrack? = null,
 ) {
     val isEmpty: Boolean
         get() = dryGain == null && wetGain == null && sendGain == null && delayDryWet == null &&
@@ -285,7 +295,10 @@ data class AutoMixLaneEffect(
             tapeDelayLevel == null &&
             peakEqHz == null && peakEqGainDb == null && peakEqBandwidthOctaves == null &&
             playerGain == null && lfoPhaseSync == null &&
-            auxReverbDryWet == null && auxReverbSeconds == null
+            auxReverbDryWet == null && auxReverbSeconds == null &&
+            auxReverbHighDecaySeconds == null && auxReverbMinDelaySeconds == null &&
+            auxReverbMaxDelaySeconds == null && auxReverbRandomize == null &&
+            auxReverbGainDb == null
 
     /** The dry/wet percentages in the style JSON (0..100) are scaled to 0..1 here. */
     val hasDelay: Boolean get() = delayDryWet != null || delayTime != null || delayFeedback != null
@@ -312,22 +325,31 @@ internal fun autoMixEffectAt(
     if (lane.isEmpty) return null
     val t = progress.coerceIn(0f, 1f) * effects.durationSeconds
     fun value(track: LaneTrack?, fallback: Float): Float = track?.valueAt(t)?.toFloat() ?: fallback
+    // AUReverb2 needs maximumDelay > minimumDelay; the engine's ranges overlap at 0.0001..1.
+    val auxMinDelay = value(lane.auxReverbMinDelaySeconds, 0.008f).coerceIn(0.0001f, 1f)
+    val auxMaxDelay = maxOf(
+        value(lane.auxReverbMaxDelaySeconds, 0.05f).coerceIn(0.0001f, 1f),
+        auxMinDelay + 0.001f,
+    )
     return AutoMixEffectSettings(
         dryGain = value(lane.dryGain, 1f),
         wetGain = value(lane.wetGain, 0f),
         sendGain = value(lane.sendGain, 1f),
         // Every fallback below is the 27.2.1 DSPGraph default (DSPGraph.dspg) / TahoeDsp27 eval
         // fallback, not zero: DLdw 0, DLdt 1, DLfb 50, DLlf 2500, RXvw 1, RXvt 1, RXfr 1, RXfm 1,
-        // RXff 0, RXfd 0, RXfc 0, RXgr 1, RXgd 1, RXpr 1, RXpm 1, RVdw 0, RVlf 1.
+        // RXff 0, RXfd 0, RXfc 0, RXgr 1, RXgd 1, RXpr 1, RXpm 1, RVdw 0, RVlf 1. The clamp ranges
+        // are the engine's AutomationEffectParameter.valueRange (see the table in the repo notes):
+        // DLfb +-99.9 (feedback may be negative), DLdt 0.0001..2.01, DLlf 10..22050,
+        // RXvt 1..200, RVlf/RVhf 0.001..20, RVmi/RVma 0.0001..1, RVrr 1..1000, RVga -20..20.01.
         delayDryWet = (value(lane.delayDryWet, 0f) / 100f).coerceIn(0f, 1f),
-        delaySeconds = value(lane.delayTime, 1f).coerceIn(0.01f, 2f),
-        delayFeedback = (value(lane.delayFeedback, 50f) / 100f).coerceIn(0f, 0.92f),
-        delayLowPassHz = value(lane.delayLowPassHz, 2500f).coerceIn(100f, 20000f),
+        delaySeconds = value(lane.delayTime, 1f).coerceIn(0.0001f, 2f),
+        delayFeedback = (value(lane.delayFeedback, 50f) / 100f).coerceIn(-0.999f, 0.999f),
+        delayLowPassHz = value(lane.delayLowPassHz, 2500f).coerceIn(10f, 22050f),
         reverbOn = value(lane.reverbOn, 0f) >= 0.5f,
         reverbSend = value(lane.reverbSend, 0f).coerceIn(0f, 1f),
         reverbDry = value(lane.reverbDry, 1f).coerceIn(0f, 1f),
         reverbWet = value(lane.reverbWet, 1f).coerceIn(0f, 1f),
-        reverbSeconds = value(lane.reverbTime, 1f).coerceIn(0.2f, 20f),
+        reverbSeconds = value(lane.reverbTime, 1f).coerceIn(1f, 200f),
         flangerOn = value(lane.flangerOn, 0f) >= 0.5f,
         flangerRate = value(lane.flangerRate, 1f).coerceIn(0f, 15f),
         flangerDepth = value(lane.flangerDepth, 0f).coerceIn(0f, 1f),
@@ -354,8 +376,13 @@ internal fun autoMixEffectAt(
         peakEqGainDb = value(lane.peakEqGainDb, 0f),
         peakEqBandwidthOctaves = value(lane.peakEqBandwidthOctaves, 2f),
         auxReverbDryWet = (value(lane.auxReverbDryWet, 0f) / 100f).coerceIn(0f, 1f),
-        auxReverbSeconds = value(lane.auxReverbSeconds, 1f).coerceIn(0.1f, 12f),
-        inputGain = value(lane.playerGain, 1f).coerceIn(0f, 2f),
+        auxReverbSeconds = value(lane.auxReverbSeconds, 1f).coerceIn(0.001f, 20f),
+        auxReverbHighDecay = value(lane.auxReverbHighDecaySeconds, 0.5f).coerceIn(0.001f, 20f),
+        auxReverbMinDelay = auxMinDelay,
+        auxReverbMaxDelay = auxMaxDelay,
+        auxReverbRandomize = value(lane.auxReverbRandomize, 1f).coerceIn(1f, 1000f),
+        auxReverbGainDb = value(lane.auxReverbGainDb, 1f).coerceIn(-20f, 20.01f),
+        inputGain = value(lane.playerGain, 1f).coerceIn(0f, 1f),
         lfoPhaseSync = value(lane.lfoPhaseSync, 0f) >= 0.5f,
     )
 }

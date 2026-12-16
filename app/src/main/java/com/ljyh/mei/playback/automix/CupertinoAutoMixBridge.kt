@@ -955,6 +955,11 @@ object CupertinoAutoMixBridge {
         val gaterOn = lane.track("remixfx_gater_on")
         val repeaterOn = lane.track("remixfx_repeater_on")
         val auxReverbDryWet = lane.track("fx_reverb_dry_wet")
+        val auxReverbHighDecay = lane.track("fx_reverb_high_frequency_decay_time")
+        val auxReverbMinDelay = lane.track("fx_reverb_min_delay_time")
+        val auxReverbMaxDelay = lane.track("fx_reverb_max_delay_time")
+        val auxReverbRandomize = lane.track("fx_reverb_randomize_reflections")
+        val auxReverbGainDb = lane.track("fx_reverb_gain")
         val playerGain = lane.track("player_gain")
         val lfoPhaseSync = lane.track("remixfx_lfo_phase_sync")
         val gaterNoiseLevel = lane.track("remixfx_gater_noise_level")
@@ -971,7 +976,9 @@ object CupertinoAutoMixBridge {
         if (delayDryWet == null && delayTime == null && delayFeedback == null &&
             reverbOn == null && reverbSend == null && reverbWet == null &&
             flangerOn == null && flangerMix == null && gaterOn == null && repeaterOn == null &&
-            auxReverbDryWet == null && playerGain == null && lfoPhaseSync == null &&
+            auxReverbDryWet == null && auxReverbHighDecay == null && auxReverbMinDelay == null &&
+            auxReverbMaxDelay == null && auxReverbRandomize == null && auxReverbGainDb == null &&
+            playerGain == null && lfoPhaseSync == null &&
             gaterNoiseLevel == null && gaterNoiseCutoff == null &&
             tapeDelayOn == null && tapeDelayRate == null && tapeDelayFeedback == null &&
             tapeDelayLevel == null &&
@@ -1014,6 +1021,11 @@ object CupertinoAutoMixBridge {
             peakEqBandwidthOctaves = peakEqBandwidthOctaves,
             auxReverbDryWet = auxReverbDryWet,
             auxReverbSeconds = lane.track("fx_reverb_low_frequency_decay_time"),
+            auxReverbHighDecaySeconds = auxReverbHighDecay,
+            auxReverbMinDelaySeconds = auxReverbMinDelay,
+            auxReverbMaxDelaySeconds = auxReverbMaxDelay,
+            auxReverbRandomize = auxReverbRandomize,
+            auxReverbGainDb = auxReverbGainDb,
             playerGain = playerGain,
             lfoPhaseSync = lfoPhaseSync,
             gaterNoiseLevel = gaterNoiseLevel,
