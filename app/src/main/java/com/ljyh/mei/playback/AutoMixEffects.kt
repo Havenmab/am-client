@@ -28,28 +28,32 @@ data class AutoMixEffectSettings(
     val dryGain: Float = 1f,
     val wetGain: Float = 0f,
     val sendGain: Float = 1f,
-    val delayDryWet: Float = 1f,
-    val delaySeconds: Float = 0.3f,
-    val delayFeedback: Float = 0.35f,
+    // The defaults below are the 27.2.1 DSPGraph parameter defaults (DSPGraph.dspg):
+    // DLdw 0, DLdt 1, DLfb 50, DLlf 2500, RXvw 1, RXvt 1, RXfr 1/RXfm 1/RXff 0/RXfd 0/RXfc 0,
+    // RXgr 1/RXgd 1/RXgw 0.5/RXgg 0.5/RXgf 0.5, RXpr 1/RXpm 1, RVdw 0, RVlf 1. A style that turns
+    // an effect on without automating one of its parameters keeps the graph's default, not zero.
+    val delayDryWet: Float = 0f,
+    val delaySeconds: Float = 1f,
+    val delayFeedback: Float = 0.5f,
     val delayLowPassHz: Float = 2500f,
     /** REMIX_FX reverb, applied in line: send into the reverb, mixed with dry by the dry/wet pair. */
     val reverbOn: Boolean = false,
     val reverbSend: Float = 0f,
     val reverbDry: Float = 1f,
-    val reverbWet: Float = 0f,
-    val reverbSeconds: Float = 2f,
+    val reverbWet: Float = 1f,
+    val reverbSeconds: Float = 1f,
     /** REMIX_FX flanger: LFO Hz, depth/center/mix 0..1, feedback 0..1. */
     val flangerOn: Boolean = false,
-    val flangerRate: Float = 2f,
-    val flangerDepth: Float = 0.3f,
-    val flangerFeedback: Float = 0.5f,
-    val flangerCenter: Float = 0.5f,
-    val flangerMix: Float = 0f,
+    val flangerRate: Float = 1f,
+    val flangerDepth: Float = 0f,
+    val flangerFeedback: Float = 0f,
+    val flangerCenter: Float = 0f,
+    val flangerMix: Float = 1f,
     /** REMIX_FX gater: cycles per second and depth 0..1. */
     val gaterOn: Boolean = false,
     /** remixfx_gater_rate: an index into REMIX_LFO_BEATS (beat-synced period), not Hz. */
-    val gaterRateHz: Float = 7f,
-    val gaterDepth: Float = 0f,
+    val gaterRateHz: Float = 1f,
+    val gaterDepth: Float = 1f,
     /** remixfx_gater_pw (0..1); the bridge does not sample it yet, so it keeps the native 0.5. */
     val gaterPulseWidth: Float = 0.5f,
     /** remixfx_gater_noise_level / _cutoff (0..1 each); the emitter gain is 10^(3*(level*cutoff-1)). */
@@ -57,8 +61,8 @@ data class AutoMixEffectSettings(
     val gaterNoiseCutoff: Float = 0f,
     /** REMIX_FX repeater: loop = one beat / rate; mix blends the loop with the live signal. */
     val repeaterOn: Boolean = false,
-    val repeaterRate: Float = 2f,
-    val repeaterMix: Float = 0f,
+    val repeaterRate: Float = 1f,
+    val repeaterMix: Float = 1f,
     val beatsPerMinute: Float = 120f,
     /**
      * REMIX_FX TapeDelay (remixfx_delay_*), after the flanger and before the remix reverb: on,
@@ -70,7 +74,7 @@ data class AutoMixEffectSettings(
     val tapeDelayLevel: Float = 0f,
     /** AUX_REVERB in the wet branch (after the delay): dry/wet 0..1 and decay seconds. */
     val auxReverbDryWet: Float = 0f,
-    val auxReverbSeconds: Float = 2f,
+    val auxReverbSeconds: Float = 1f,
     /** AUFilter peak EQ (Fcg1/Fcf1/Fbw1): centre Hz, gain dB and bandwidth octaves. */
     val peakEqHz: Float = 2500f,
     val peakEqGainDb: Float = 0f,
@@ -85,37 +89,37 @@ class AutoMixEffectState {
     @Volatile var dryGain: Float = 1f
     @Volatile var wetGain: Float = 0f
     @Volatile var sendGain: Float = 1f
-    @Volatile var delayDryWet: Float = 1f
-    @Volatile var delaySeconds: Float = 0.3f
-    @Volatile var delayFeedback: Float = 0.35f
+    @Volatile var delayDryWet: Float = 0f
+    @Volatile var delaySeconds: Float = 1f
+    @Volatile var delayFeedback: Float = 0.5f
     @Volatile var delayLowPassHz: Float = 2500f
     @Volatile var reverbOn: Boolean = false
     @Volatile var reverbSend: Float = 0f
     @Volatile var reverbDry: Float = 1f
-    @Volatile var reverbWet: Float = 0f
-    @Volatile var reverbSeconds: Float = 2f
+    @Volatile var reverbWet: Float = 1f
+    @Volatile var reverbSeconds: Float = 1f
     @Volatile var flangerOn: Boolean = false
-    @Volatile var flangerRate: Float = 2f
-    @Volatile var flangerDepth: Float = 0.3f
-    @Volatile var flangerFeedback: Float = 0.5f
-    @Volatile var flangerCenter: Float = 0.5f
-    @Volatile var flangerMix: Float = 0f
+    @Volatile var flangerRate: Float = 1f
+    @Volatile var flangerDepth: Float = 0f
+    @Volatile var flangerFeedback: Float = 0f
+    @Volatile var flangerCenter: Float = 0f
+    @Volatile var flangerMix: Float = 1f
     @Volatile var gaterOn: Boolean = false
-    @Volatile var gaterRateHz: Float = 7f
-    @Volatile var gaterDepth: Float = 0f
+    @Volatile var gaterRateHz: Float = 1f
+    @Volatile var gaterDepth: Float = 1f
     @Volatile var gaterPulseWidth: Float = 0.5f
     @Volatile var gaterNoiseLevel: Float = 0f
     @Volatile var gaterNoiseCutoff: Float = 0f
     @Volatile var repeaterOn: Boolean = false
-    @Volatile var repeaterRate: Float = 2f
-    @Volatile var repeaterMix: Float = 0f
+    @Volatile var repeaterRate: Float = 1f
+    @Volatile var repeaterMix: Float = 1f
     @Volatile var beatsPerMinute: Float = 120f
     @Volatile var tapeDelayOn: Boolean = false
     @Volatile var tapeDelayRate: Float = 10f
     @Volatile var tapeDelayFeedback: Float = 0f
     @Volatile var tapeDelayLevel: Float = 0f
     @Volatile var auxReverbDryWet: Float = 0f
-    @Volatile var auxReverbSeconds: Float = 2f
+    @Volatile var auxReverbSeconds: Float = 1f
     @Volatile var peakEqHz: Float = 2500f
     @Volatile var peakEqGainDb: Float = 0f
     @Volatile var peakEqBandwidthOctaves: Float = 2f

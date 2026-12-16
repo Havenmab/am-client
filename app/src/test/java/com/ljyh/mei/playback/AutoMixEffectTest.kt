@@ -62,6 +62,48 @@ class AutoMixEffectTest {
     }
 
     @Test
+    fun missingRemixParametersKeepTheDspGraphDefaults() {
+        // DSPGraph.dspg (27.2.1) parameter defaults: DLdw 0 / DLdt 1 / DLfb 50 / DLlf 2500,
+        // RXvw 1 / RXvt 1, RXfr 1 / RXfm 1 / RXff 0 / RXfd 0 / RXfc 0, RXgr 1 / RXgd 1,
+        // RXpr 1 / RXpm 1, RVdw 0 / RVlf 1. A style that switches an effect on without automating
+        // one of its parameters keeps that default. Style 19 (Dance - Any Key) turns the repeater
+        // on without remixfx_repeater_mix, so the default of 1 (full loop mix) is what makes the
+        // effect audible at all.
+        val effects = AutoMixStyleEffects(
+            durationSeconds = 10.0,
+            outgoing = AutoMixLaneEffect(
+                repeaterOn = LaneTrack(
+                    "REMIX_FX", "remixfx_repeater_on",
+                    listOf(AutomationPoint(0.0, 0.0), AutomationPoint(10.0, 1.0)),
+                ),
+            ),
+            incoming = AutoMixLaneEffect(),
+        )
+        val end = autoMixEffectAt(1f, effects, effects.outgoing)!!
+        assertTrue(end.repeaterOn)
+        assertEquals(1f, end.repeaterMix, 1e-4f) // RXpm
+        assertEquals(1f, end.repeaterRate, 1e-4f) // RXpr
+        assertEquals(1f, end.reverbWet, 1e-4f) // RXvw
+        assertEquals(1f, end.reverbSeconds, 1e-3f) // RXvt
+        assertEquals(1f, end.reverbDry, 1e-4f) // RXvd
+        assertEquals(0f, end.reverbSend, 1e-4f) // RXvs
+        assertEquals(0f, end.delayDryWet, 1e-4f) // DLdw
+        assertEquals(1f, end.delaySeconds, 1e-4f) // DLdt
+        assertEquals(0.5f, end.delayFeedback, 1e-4f) // DLfb 50/100
+        assertEquals(2500f, end.delayLowPassHz, 1e-3f) // DLlf
+        assertEquals(1f, end.flangerMix, 1e-4f) // RXfm
+        assertEquals(1f, end.flangerRate, 1e-4f) // RXfr
+        assertEquals(0f, end.flangerDepth, 1e-4f) // RXfd
+        assertEquals(0f, end.flangerFeedback, 1e-4f) // RXff
+        assertEquals(0f, end.flangerCenter, 1e-4f) // RXfc
+        assertEquals(1f, end.gaterDepth, 1e-4f) // RXgd
+        assertEquals(1f, end.gaterRateHz, 1e-4f) // RXgr
+        assertEquals(0.5f, end.gaterPulseWidth, 1e-4f) // RXgw
+        assertEquals(1f, end.auxReverbSeconds, 1e-3f) // RVlf
+        assertEquals(0f, end.auxReverbDryWet, 1e-4f) // RVdw
+    }
+
+    @Test
     fun dryOnlyIsTransparentWhileWetIsMuted() {
         val dsp = AutoMixEffectDsp()
         dsp.configure(sampleRate, 1)
@@ -299,7 +341,8 @@ class AutoMixEffectTest {
         assertTrue(end.flangerOn)
         assertEquals(0.45f, end.flangerMix, 1e-3f)
         assertEquals(2f, end.flangerRate, 1e-3f)
-        assertEquals(0.5f, end.flangerCenter, 1e-3f)
+        // DSPGraph default for the flanger centre (RXfc) is 0.0, not the old hand-written 0.5.
+        assertEquals(0f, end.flangerCenter, 1e-3f)
     }
 
     @Test
