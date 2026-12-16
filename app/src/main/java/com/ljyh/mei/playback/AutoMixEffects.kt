@@ -448,29 +448,33 @@ internal class AutoMixEffectDsp {
     }
 
     /**
-     * Prepares the REMIX_FX AUReverb2 on first use and re-derives its decay when the style's
-     * reverb time changes (the C generation-change path keeps the ring history). The REMIX_FX
-     * JSON only carries one decay time, so the delay range/seed fall back to the catalogue
-     * defaults (0.008..0.05 s, seed 1); the high-frequency decay follows the native remix reverb
-     * ratio 0.7 (TahoeDsp27 L374: rxReverb.setParams(rxRevTime, rxRevTime * 0.7f, 100, 0)).
+     * Prepares the REMIX_FX reverb on first use and re-derives its decay when the style's
+     * reverb time changes (the C generation-change path keeps the ring history).
+     *
+     * The real remix reverb is not AUReverb2: CLiveRemixerFX_FreezeReverb (SonicAudioUnits)
+     * runs CPlatinumVerb (5-tap early reflections + 7 feedback combs + 4 allpasses + tone
+     * filters), and its decay is one scalar T60 = 0.99 * RXvt seconds with NO frequency-dependent
+     * damping (comb feedback g = 10^(-3*delay/(Fs*time*0.99))). AUReverb2's low/high decay pair
+     * is therefore set equal (damping = 0) and scaled by 0.99 so the tail length matches RXvt;
+     * the structure (early reflections, comb density, tone) is still an approximation.
      */
     private fun ensureReverb(seconds: Float) {
         val reverb = reverb2 ?: AutoMixReverb2(sampleRate.toDouble()).also { reverb2 = it }
-        val low = seconds.coerceAtLeast(MIN_REVERB_SECONDS)
+        val low = REMIX_REVERB_T60_SCALE * seconds.coerceAtLeast(MIN_REVERB_SECONDS)
         if (!reverbPrepared) {
             reverb.initialize(
                 minimumDelay = REVERB_MIN_DELAY_SECONDS,
                 maximumDelay = REVERB_MAX_DELAY_SECONDS,
                 seed = REVERB_SEED,
                 lowDecay = low,
-                highDecay = low * REMIX_REVERB_HIGH_DECAY_RATIO,
+                highDecay = low,
                 wetPercent = 100f,
                 gainDb = 0f,
             )
             reverbPrepared = true
             reverbSecondsApplied = seconds
         } else if (seconds != reverbSecondsApplied) {
-            reverb.update(low, low * REMIX_REVERB_HIGH_DECAY_RATIO, 100f, 0f)
+            reverb.update(low, low, 100f, 0f)
             reverbSecondsApplied = seconds
         }
     }
@@ -704,8 +708,12 @@ internal class AutoMixEffectDsp {
         private const val REVERB_MIN_DELAY_SECONDS: Float = 0.008f
         private const val REVERB_MAX_DELAY_SECONDS: Float = 0.05f
         private const val REVERB_SEED: Int = 1
-        /** REMIX_FX reverb high-frequency decay ratio (TahoeDsp27: rxRevTime * 0.7). */
-        private const val REMIX_REVERB_HIGH_DECAY_RATIO: Float = 0.7f
+        /**
+         * REMIX_FX FreezeReverb / CPlatinumVerb: RT60 = 0.99 * RXvt with a single scalar decay
+         * (CLiveRemixerFX_FreezeReverb::SetReverbParameter passes the time straight to
+         * CPlatinumVerb::Coefficients; comb g = exp10(-3*delay/(Fs*time*0.99))).
+         */
+        private const val REMIX_REVERB_T60_SCALE: Float = 0.99f
         private const val MIN_REVERB_SECONDS: Float = 0.05f
     }
 }
