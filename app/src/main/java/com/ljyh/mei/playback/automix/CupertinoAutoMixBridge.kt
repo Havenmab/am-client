@@ -237,7 +237,19 @@ object CupertinoAutoMixBridge {
             multiplier = decision.relationship
         )
         val summary = inputSummary(outgoing, incoming)
-        return toDecision(decision, catalog.byId(decision.styleId), rates).copy(inputSummary = summary)
+        // Style scalars (bpm / beat_length / dynamic_beat_length) resolve against the lane's own
+        // region tempo, not the whole-song average: TahoePlanner27.resolveLane computes
+        // bpm = rint(120 * beatCount / regionSpan) * 0.5 and dynamic_beat_length = 60 / (bpm > 120
+        // ? bpm * 0.5 : bpm) (Hiphop Delay uses half tempo above 120). The engine resolves these
+        // through MappedAutomationValue at schedule time (DefaultSteppedTransitionScheduler).
+        val outgoingStyleBpm = nativeRegionBpm(
+            outgoingInfo, decision.outgoing.startSec, decision.outgoing.endSec, decision.outgoingBpm,
+        )
+        val incomingStyleBpm = nativeRegionBpm(
+            incomingInfo, decision.incoming.startSec, decision.incoming.endSec, decision.incomingBpm,
+        )
+        return toDecision(decision, catalog.byId(decision.styleId), rates, outgoingStyleBpm, incomingStyleBpm)
+            .copy(inputSummary = summary)
     }
 
     /**
@@ -842,10 +854,37 @@ object CupertinoAutoMixBridge {
         }
     }
 
+    /**
+     * The lane's region tempo as TahoePlanner27.resolveLane derives it: the beat grid interval
+     * inside [startSec, endSec) scaled to 120 and rounded to half a BPM (26B131 eae75c), falling
+     * back to the song tempo when no beat grid covers the region.
+     */
+    internal fun nativeRegionBpm(
+        info: TransitionInfo,
+        startSec: Double,
+        endSec: Double,
+        fallback: Double,
+    ): Double {
+        val span = endSec - startSec
+        if (!(span > 0.0)) return fallback
+        val beats = beatIntervals(info, startSec, endSec)
+        if (!(beats > 0.0)) return fallback
+        val rounded = kotlin.math.round(120.0 * beats / span) * 0.5
+        return if (rounded >= 20.0 && rounded <= 300.0) rounded else fallback
+    }
+
+    /** dynamic_beat_length: half tempo above 120 BPM (Hiphop Delay, TahoePlanner27.resolveLane). */
+    internal fun dynamicBeatLengthSec(bpm: Double): Double {
+        val safe = if (bpm > 20.0 && bpm < 300.0) bpm else 120.0
+        return 60.0 / (if (safe > 120.0) safe * 0.5 else safe)
+    }
+
     private fun toDecision(
         decision: PlannedTransition,
         style: StyleDef?,
-        rates: Pair<Double, Double>
+        rates: Pair<Double, Double>,
+        outgoingStyleBpm: Double,
+        incomingStyleBpm: Double,
     ): CupertinoAutoMixDecision {
         val outgoingStartMs = (decision.outgoing.startSec * 1_000).toLong()
         val incomingStartMs = (decision.incoming.startSec * 1_000).toLong()
@@ -854,7 +893,9 @@ object CupertinoAutoMixBridge {
         // 1x -> outgoingEndRate and the incoming starts at incomingStartRate and settles at 1x.
         val outExitRate = rates.first.coerceIn(MIN_RATE, MAX_RATE)
         val incomingStartRate = rates.second.coerceIn(MIN_RATE, MAX_RATE)
-        val styleRender = style?.let { def -> styleRender(def, decision, outgoingSpan) }
+        val styleRender = style?.let { def ->
+            styleRender(def, decision, outgoingSpan, outgoingStyleBpm, incomingStyleBpm)
+        }
         val ramp = style?.let { tsRampWindow(it, decision.outgoing.startSec, decision.outgoing.endSec, outExitRate) } ?: (0f to 1f)
         // Native rate schedule per lane: the beat-matched rates over the style's rate window
         // (song time). The controller samples the step table at each deck's content position.
@@ -902,16 +943,24 @@ object CupertinoAutoMixBridge {
      * Renders the chosen style's two-lane gain envelope and LOW_PASS / HI_PASS automation. Null when
      * the style has neither (nothing to apply beyond the crossfade).
      */
-    private fun styleRender(style: StyleDef, decision: PlannedTransition, transitionSeconds: Double): StyleRender? {
+    private fun styleRender(
+        style: StyleDef,
+        decision: PlannedTransition,
+        transitionSeconds: Double,
+        outgoingBpm: Double,
+        incomingBpm: Double,
+    ): StyleRender? {
         if (transitionSeconds <= 0.0) return null
         val program = PureDataRenderer().render(
             RenderRequest(
                 style = style,
                 outgoingRegion = TimeRegion(decision.outgoing.startSec, decision.outgoing.endSec),
                 incomingRegion = TimeRegion(decision.incoming.startSec, decision.incoming.endSec),
-                outgoingBpm = decision.outgoingBpm,
-                incomingBpm = decision.incomingBpm,
+                outgoingBpm = outgoingBpm,
+                incomingBpm = incomingBpm,
                 transitionSeconds = transitionSeconds,
+                outgoingDynamicBeatLengthSec = dynamicBeatLengthSec(outgoingBpm),
+                incomingDynamicBeatLengthSec = dynamicBeatLengthSec(incomingBpm),
             )
         )
         val gains = if (program.dualLaneMix.isEmpty()) {
