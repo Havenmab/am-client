@@ -121,6 +121,22 @@ class AutoMixEffectState {
     @Volatile var peakEqBandwidthOctaves: Float = 2f
     @Volatile var lfoPhaseSync: Boolean = false
 
+    /**
+     * Content position (microseconds) of the PCM the deck's [AutoMixEffectProcessor] has just
+     * processed: the write cursor, not the audible playhead. The AudioTrack buffer on this device
+     * is 1.6 s, so the style's filters/effects are heard 1.6 s after they are written; the
+     * controller samples them at this position to keep them aligned with the audible gain envelope.
+     */
+    @Volatile private var writtenContentUs: Long = C.TIME_UNSET
+
+    fun publishWrittenContent(contentUs: Long) {
+        writtenContentUs = contentUs
+    }
+
+    /** Write-cursor content position in ms; [Long.MIN_VALUE] while the processor has not flushed. */
+    fun writtenContentMs(): Long =
+        if (writtenContentUs == C.TIME_UNSET) Long.MIN_VALUE else writtenContentUs / 1_000L
+
     fun apply(settings: AutoMixEffectSettings) {
         inputGain = settings.inputGain
         dryGain = settings.dryGain
@@ -687,6 +703,9 @@ class AutoMixEffectProcessor(
     private var frameInput = FloatArray(2)
     private var frameOutput = FloatArray(2)
     private val dsp = AutoMixEffectDsp()
+    /** Content position of the stream started by the last flush (Media3 StreamMetadata). */
+    private var streamContentOffsetUs: Long = C.TIME_UNSET
+    private var processedFrames: Long = 0L
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding !in setOf(C.ENCODING_PCM_16BIT, C.ENCODING_PCM_FLOAT)) {
@@ -715,6 +734,8 @@ class AutoMixEffectProcessor(
             output.flip()
             return
         }
+        val frameBytes = channels * if (encoding == C.ENCODING_PCM_FLOAT) Float.SIZE_BYTES else Short.SIZE_BYTES
+        val frames = if (frameBytes > 0) inputBuffer.remaining() / frameBytes else 0
         // AUReverb2 couples the stereo pair, so the deck is processed frame by frame.
         when (encoding) {
             C.ENCODING_PCM_FLOAT -> {
@@ -738,10 +759,30 @@ class AutoMixEffectProcessor(
         }
         while (inputBuffer.hasRemaining() && output.hasRemaining()) output.put(inputBuffer.get())
         output.flip()
+        if (frames > 0) {
+            processedFrames += frames
+            val offset = streamContentOffsetUs
+            if (offset != C.TIME_UNSET && sampleRate > 0) {
+                state.publishWrittenContent(offset + processedFrames * 1_000_000L / sampleRate)
+            }
+        }
     }
 
     override fun onFlush() {
         dsp.flush()
+    }
+
+    /**
+     * Media3 flushes the processor chain at every stream (re)start and hands us the presentation
+     * time of the next buffer as [AudioProcessor.StreamMetadata.positionOffsetUs] - the content
+     * position this stream starts at (a seek target, the incoming start of a transition, 0 at the
+     * top of a track). Counting frames from there gives the exact write cursor.
+     */
+    override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
+        streamContentOffsetUs = streamMetadata.positionOffsetUs
+        processedFrames = 0L
+        state.publishWrittenContent(C.TIME_UNSET)
+        onFlush()
     }
 
     override fun onReset() {
@@ -752,6 +793,9 @@ class AutoMixEffectProcessor(
         appliedFilters = null
         frameInput = FloatArray(2)
         frameOutput = FloatArray(2)
+        streamContentOffsetUs = C.TIME_UNSET
+        processedFrames = 0L
+        state.publishWrittenContent(C.TIME_UNSET)
         dsp.flush()
     }
 

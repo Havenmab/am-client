@@ -961,7 +961,25 @@ class AutoMixController internal constructor(
                         autoMixTempoPlaybackRate(progress, transition.incomingStartRate, 1f, transition.rateRampStart, transition.rateRampEnd),
                     ),
                 )
-                applyStyleFilters(transition, outgoingLaneProgress, incomingLaneProgress)
+                // Filters/effects are baked into the PCM the decks are about to play, while the
+                // gain envelope is applied to deck.volume at playback time. On this device the
+                // AudioTrack buffer is 1.6 s, so the DSP state must be sampled at each deck's
+                // write-cursor content position to land at the same audible moment as the gains.
+                val outgoingDspProgress = autoMixDspProgress(
+                    transition,
+                    transition.outgoingSlot,
+                    transition.outgoingStartPositionMs,
+                    transition.durationMs,
+                    outgoingLaneProgress,
+                )
+                val incomingDspProgress = autoMixDspProgress(
+                    transition,
+                    transition.incomingSlot,
+                    transition.incomingStartPositionMs,
+                    transition.incomingSpanMs,
+                    incomingLaneProgress,
+                )
+                applyStyleFilters(transition, outgoingDspProgress, incomingDspProgress)
                 if (progress >= 1f || transition.outgoingDeck.playbackState == Player.STATE_ENDED) {
                     finishTransition(transition.wantsPlayback)
                     return@launch
@@ -971,6 +989,24 @@ class AutoMixController internal constructor(
                 delay(ENVELOPE_INTERVAL_MS)
             }
         }
+    }
+
+    /**
+     * Progress for the DSP write side: the write-cursor content position of the deck's effect
+     * processor, falling back to the audible lane progress when the processor has not reported a
+     * position yet. The write cursor is ahead of the audible playhead by the sink buffer, which is
+     * what makes this land the filters/effects at the audible gain envelope's time.
+     */
+    private fun autoMixDspProgress(
+        transition: ActiveTransition,
+        slot: Int,
+        startPositionMs: Long,
+        spanMs: Long,
+        audibleProgress: Float,
+    ): Float {
+        val writeMs = autoMixEffects?.getOrNull(slot)?.writtenContentMs() ?: Long.MIN_VALUE
+        if (writeMs == Long.MIN_VALUE) return audibleProgress
+        return autoMixLaneProgress(writeMs, startPositionMs, spanMs, audibleProgress)
     }
 
     /**

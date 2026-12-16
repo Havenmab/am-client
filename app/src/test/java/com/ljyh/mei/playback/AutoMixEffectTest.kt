@@ -23,6 +23,45 @@ class AutoMixEffectTest {
     private val sampleRate = 48_000
 
     @Test
+    fun processorPublishesTheWriteCursorFromTheStreamOffset() {
+        // Media3 hands the processor the content position of the stream in StreamMetadata
+        // (positionOffsetUs); frames counted from there are the write cursor - what the device's
+        // 1.6 s AudioTrack buffer holds ahead of the audible playhead. The controller samples the
+        // style's filters/effects at this cursor so they land with the audible gain envelope.
+        val state = AutoMixEffectState()
+        val processor = AutoMixEffectProcessor(state)
+        val format = AudioProcessor.AudioFormat(sampleRate, 2, C.ENCODING_PCM_16BIT)
+        assertEquals(format, processor.configure(format))
+        processor.flush(
+            AudioProcessor.StreamMetadata.Builder()
+                .setPositionOffsetUs(1_263_000L)
+                .build()
+        )
+        assertEquals(Long.MIN_VALUE, state.writtenContentMs())
+
+        fun feed(frames: Int) {
+            val buffer = ByteBuffer.allocateDirect(frames * 4).order(ByteOrder.nativeOrder())
+            processor.queueInput(buffer)
+            processor.getOutput().clear()
+        }
+
+        feed(4_800) // 100 ms at 48 kHz
+        assertEquals(1_363L, state.writtenContentMs())
+        feed(2_400) // 50 ms more
+        assertEquals(1_413L, state.writtenContentMs())
+
+        // A new stream restarts the cursor at its own offset (e.g. the transition's incoming start).
+        processor.flush(
+            AudioProcessor.StreamMetadata.Builder()
+                .setPositionOffsetUs(8_940_000L)
+                .build()
+        )
+        assertEquals(Long.MIN_VALUE, state.writtenContentMs())
+        feed(4_800)
+        assertEquals(9_040L, state.writtenContentMs())
+    }
+
+    @Test
     fun dryOnlyIsTransparentWhileWetIsMuted() {
         val dsp = AutoMixEffectDsp()
         dsp.configure(sampleRate, 1)
