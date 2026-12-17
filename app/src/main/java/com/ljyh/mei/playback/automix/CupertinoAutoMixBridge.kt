@@ -232,7 +232,34 @@ object CupertinoAutoMixBridge {
             followVocals = vocalRegions(incoming),
         )
         val diagnostics = ArrayList<String>()
-        val decision = planner.plan(input, diagnostics)
+        var decision = planner.plan(input, diagnostics)
+        if (decision == null && diagnostics.any { it.startsWith("families=[]") }) {
+            // The genre gate matched no strategy family. Apple's genre relationships sometimes
+            // answer only the root "Music" (J-Pop / Anime songs on 2026-12-17), and genres such
+            // as Soundtrack sit in no family's allowed set; the native chain then leaves the
+            // pair to its fallback tier, which for quiet song edges is dead air / gapless. Keep
+            // a beat-matched cross-fade for such pairs by re-running the generic filtered
+            // cross-fade family with the genre gate bypassed (logged per pair as a deviation).
+            val ungated = ArrayList<String>()
+            decision = planner.plan(
+                input,
+                ungated,
+                families = listOf(StrategyFamily.BEAT_MATCHED_FILTERED_CROSSFADE),
+                ignoreGenreGate = true,
+            )
+            if (decision != null) {
+                Timber.tag(TAG).d(
+                    "cupertino plan(ungated filtered): style=" + decision.styleId + " family=" +
+                        decision.family + " genres=" + outgoing.genreIds + "/" +
+                        incoming.genreIds + " " + inputSummary(outgoing, incoming),
+                )
+            } else {
+                Timber.tag(TAG).d(
+                    "cupertino decline: planner(ungated filtered) " + ungated.joinToString(" | ") +
+                        " " + inputSummary(outgoing, incoming),
+                )
+            }
+        }
         if (decision == null) {
             Timber.tag(TAG).d(
                 "cupertino decline: planner " + diagnostics.joinToString(" | ") +

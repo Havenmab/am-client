@@ -94,12 +94,24 @@ class AppleMusicAudioAnalysisSource @Inject constructor(
             ?: return emptySet()
         genreCache[id]?.let { return it }
         if (genreMissing.contains(id)) return emptySet()
-        val ids = fetch("/v1/catalog/%s/songs/%s".format(http.storefront(), id), id, mapOf("include" to "genres"))
+        val song = fetch("/v1/catalog/%s/songs/%s".format(http.storefront(), id), id, mapOf("include" to "genres"))
             ?.children("data")?.firstOrNull()
-            ?.child("relationships")?.child("genres")?.children("data")
+        val relationshipIds = song?.child("relationships")?.child("genres")?.children("data")
             ?.mapNotNull { it.text("id")?.toIntOrNull() }
+            ?.filterNot { it == GENRE_ROOT_ID }
             ?.toSet()
             .orEmpty()
+        // The genre relationship normally lists the song's genre chain up to the root "Music",
+        // but some storefront tracks answer only that root (2026-12-17 device log: J-Pop / Anime
+        // songs came back as [34] alone, leaving every BeatMatched family unmatched). Their
+        // attributes still carry genre names, so map those to catalog genre ids as a fallback.
+        val ids = if (relationshipIds.isNotEmpty()) {
+            relationshipIds
+        } else {
+            song?.child("attributes").strings("genreNames")
+                .mapNotNull { GENRE_IDS_BY_NAME[it] }
+                .toSet()
+        }
         if (ids.isEmpty()) {
             if (genreMissing.size >= MAX_CACHED) genreMissing.clear()
             genreMissing += id
@@ -190,5 +202,34 @@ class AppleMusicAudioAnalysisSource @Inject constructor(
         const val MAX_ID_LENGTH = 32
         const val IDS_PER_REQUEST = 50
         const val MAX_CACHED = 256
+
+        /** The catalog genre tree root ("Music"): every song's genre chain ends there. */
+        const val GENRE_ROOT_ID = 34
+
+        /**
+         * Genre names -> catalog genre ids, for the song attributes fallback when the genre
+         * relationship lists only the root. The names are the storefront (en-US) names of the
+         * ids the BeatMatched family tables use (StrategyFamily), plus the common top-level ones.
+         */
+        val GENRE_IDS_BY_NAME: Map<String, Int> = mapOf(
+            "Blues" to 2, "Children's Music" to 4, "Classical" to 5, "Country" to 6,
+            "Electronic" to 7, "Holiday" to 8, "Jazz" to 11, "Latin" to 12, "New Age" to 13,
+            "Pop" to 14, "R&B/Soul" to 15, "Soundtrack" to 16, "Dance" to 17,
+            "Hip-Hop/Rap" to 18, "Worldwide" to 19, "Alternative" to 20, "Rock" to 21,
+            "Christian" to 22, "Vocal" to 23, "Reggae" to 24, "J-Pop" to 27, "Anime" to 29,
+            "Alte" to 41, "Amapiano" to 42, "Afro-fusion" to 44, "African Dancehall" to 45,
+            "Fitness & Workout" to 50, "Karaoke" to 52, "Instrumental" to 53,
+            "Wedding Music" to 1032, "House" to 1048, "Lounge" to 1054,
+            "Christian Pop" to 1096, "Christian Rap" to 1097, "Contemporary Gospel" to 1100,
+            "Contemporary Latin" to 1116, "Pop Latino" to 1117, "Urbano latino" to 1119,
+            "Traditional Pop" to 1174, "Vocal Pop" to 1176, "Afro-Beat" to 1177,
+            "Afro-Pop" to 1178, "Indian Pop" to 1185, "Baile Funk" to 1229,
+            "Arabic Pop" to 1286, "Inspirational" to 100000, "EMO" to 100018,
+            "Pop Punk" to 100019, "Indie Pop" to 100020, "Punjabi Pop" to 100033,
+            "Malayalam" to 100035, "Kannada" to 100036, "Assamese" to 100039,
+            "Bhojpuri" to 100040, "Haryanvi" to 100041, "Odia" to 100042,
+            "Afro House" to 100049, "Afro Soul" to 100050, "Afrobeats" to 100051,
+            "Bongo-Flava" to 100053, "Coupé-Décalé" to 100054, "Gqom" to 100055,
+        )
     }
 }

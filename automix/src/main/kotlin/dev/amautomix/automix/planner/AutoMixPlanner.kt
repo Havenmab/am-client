@@ -71,8 +71,13 @@ class AutoMixPlanner(
      * receives one line per family/style with the reject counters of every gate plus the
      * genre/family summary; the bridge logs it when the pair declines.
      */
-    fun plan(input: PlannerInput, diagnostics: MutableList<String>? = null): PlannedTransition? {
-        val winners = evaluate(input, diagnostics)
+    fun plan(
+        input: PlannerInput,
+        diagnostics: MutableList<String>? = null,
+        families: Collection<StrategyFamily> = StrategyFamily.values().toList(),
+        ignoreGenreGate: Boolean = false,
+    ): PlannedTransition? {
+        val winners = evaluate(input, diagnostics, families, ignoreGenreGate)
         if (winners.isEmpty()) return null
         val outgoingSeconds = planningDuration(input.outgoing, input.outgoingPlanningSeconds)
         val incomingSeconds = planningDuration(input.incoming, input.incomingPlanningSeconds)
@@ -141,15 +146,20 @@ class AutoMixPlanner(
      * Returns the best candidate for every matching (family, style) pair, in a
      * deterministic order. Useful for diagnostics and selection tests.
      */
-    fun evaluate(input: PlannerInput, diagnostics: MutableList<String>? = null): List<PlannedTransition> {
+    fun evaluate(
+        input: PlannerInput,
+        diagnostics: MutableList<String>? = null,
+        families: Collection<StrategyFamily> = StrategyFamily.values().toList(),
+        ignoreGenreGate: Boolean = false,
+    ): List<PlannedTransition> {
         val outgoingDuration = planningDuration(input.outgoing, input.outgoingPlanningSeconds)
         val incomingDuration = planningDuration(input.incoming, input.incomingPlanningSeconds)
         val winners = ArrayList<PlannedTransition>()
         val matchedFamilies = ArrayList<String>()
 
-        for (family in StrategyFamily.values()) {
-            if (!StrategyFamily.matches(family, input.outgoingGenres, input.incomingGenres)) continue
-            matchedFamilies += family.key
+        for (family in families) {
+            if (!ignoreGenreGate && !StrategyFamily.matches(family, input.outgoingGenres, input.incomingGenres)) continue
+            matchedFamilies += if (ignoreGenreGate) family.key + "(ungated)" else family.key
             // Native grids for both sides; only when both are available do they replace the
             // old grid, so outgoing and incoming can never come from different models.
             val nativeOutgoing = nativeCandidates(input.outgoing, family, false, outgoingDuration)
