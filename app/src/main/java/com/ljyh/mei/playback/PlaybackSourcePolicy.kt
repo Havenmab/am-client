@@ -44,6 +44,7 @@ internal fun playbackQualityRequest(quality: AudioQuality, spatial: SpatialMode)
 internal fun normalizePlaybackQuality(quality: String): String {
     val parts = quality.trim().lowercase(Locale.ROOT).split('+')
     val rung = when (parts.first()) {
+        "efficient", "low", "aac64" -> AudioQuality.EFFICIENT.text
         "", "standard", "exhigh", "higher", "aac" -> AudioQuality.HIGH.text
         "lossless", "jyeffect", "sky" -> AudioQuality.LOSSLESS.text
         "hires", "jymaster", "dolby", "atmos" -> AudioQuality.HIRES.text
@@ -86,7 +87,8 @@ internal fun lowerPlaybackQualityRequest(served: String?, chosen: String): Strin
             normalizePlaybackQuality(chosen).substringBefore('+')
         StreamQuality.Tier.HIRES -> AudioQuality.LOSSLESS.text
         StreamQuality.Tier.LOSSLESS -> AudioQuality.HIGH.text
-        StreamQuality.Tier.HIGH -> null
+        StreamQuality.Tier.HIGH -> AudioQuality.EFFICIENT.text
+        StreamQuality.Tier.EFFICIENT -> null
     }
 }
 
@@ -102,6 +104,7 @@ internal fun nextLowerPlaybackQualityRequest(requested: String): String? {
         spatial.isNotEmpty() -> rung
         rung == AudioQuality.HIRES.text -> AudioQuality.LOSSLESS.text
         rung == AudioQuality.LOSSLESS.text -> AudioQuality.HIGH.text
+        rung == AudioQuality.HIGH.text -> AudioQuality.EFFICIENT.text
         else -> null
     }
 }

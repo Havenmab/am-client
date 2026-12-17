@@ -35,17 +35,6 @@ import com.ljyh.mei.constants.AudioOutputMode
 import com.ljyh.mei.constants.AudioOutputModeKey
 import com.ljyh.mei.constants.AutoMixDurationKey
 import com.ljyh.mei.constants.AutoMixEnabledKey
-import com.ljyh.mei.constants.AutoMixFadeCurve
-import com.ljyh.mei.constants.AutoMixFadeCurveKey
-import com.ljyh.mei.constants.AutoMixFallbackBehaviorKey
-import com.ljyh.mei.constants.AutoMixMaxTempoAdjustmentKey
-import com.ljyh.mei.constants.AutoMixMinimumConfidenceKey
-import com.ljyh.mei.constants.AutoMixMode
-import com.ljyh.mei.constants.AutoMixModeKey
-import com.ljyh.mei.constants.AutoMixSkipsQuietOpeningKey
-import com.ljyh.mei.constants.AutoMixTailCutBarsKey
-import com.ljyh.mei.constants.AutoMixTempoMatchingKey
-import com.ljyh.mei.constants.AutoMixTransitionBarsKey
 import com.ljyh.mei.constants.LoopPlaybackKey
 import com.ljyh.mei.constants.AudioQuality
 import com.ljyh.mei.constants.AudioQualityKey
@@ -76,7 +65,6 @@ import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.local.LocalPlayerConnection
 import com.ljyh.mei.ui.screen.Screen
-import com.ljyh.mei.playback.AutoMixFallbackBehavior
 import com.ljyh.mei.utils.rememberEnumPreference
 import com.ljyh.mei.utils.rememberPreference
 import kotlin.math.roundToInt
@@ -113,23 +101,12 @@ fun PlaySetting(
         ?: NotificationAction.None
     val (noAudioSource, onNoAudioSourceChange) = rememberPreference(NoAudioSourceKey, true)
     val (autoMixEnabled, onAutoMixEnabledChange) = rememberPreference(AutoMixEnabledKey, false)
-    val (autoMixMode, onAutoMixModeChange) = rememberEnumPreference(AutoMixModeKey, AutoMixMode.Smart)
+    // The iOS AutoMix exposes no per-song knobs: the decision chain picks the overlap itself and the
+    // only dial left is the crossfade length, used when a pair falls back to a plain fade.
     val (storedAutoMixDuration, onAutoMixDurationChange) = rememberPreference(AutoMixDurationKey, 8f)
-    val (fadeCurve, onFadeCurveChange) = rememberEnumPreference(AutoMixFadeCurveKey, AutoMixFadeCurve.EqualPower)
-    val (tempoMatching, onTempoMatchingChange) = rememberPreference(AutoMixTempoMatchingKey, true)
-    val (storedMaximumTempo, onMaximumTempoChange) = rememberPreference(AutoMixMaxTempoAdjustmentKey, 8f)
-    val (transitionBars, onTransitionBarsChange) = rememberPreference(AutoMixTransitionBarsKey, 8)
-    val (tailCutBars, onTailCutBarsChange) = rememberPreference(AutoMixTailCutBarsKey, 0)
-    val (skipsQuietOpening, onSkipsQuietOpeningChange) = rememberPreference(AutoMixSkipsQuietOpeningKey, true)
-    val (storedMinimumConfidence, onMinimumConfidenceChange) = rememberPreference(AutoMixMinimumConfidenceKey, 0.42f)
-    val (fallbackBehavior, onFallbackBehaviorChange) = rememberEnumPreference(AutoMixFallbackBehaviorKey, AutoMixFallbackBehavior.Crossfade)
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
     var autoMixDurationPreview by remember { mutableStateOf<Float?>(null) }
-    var maximumTempoPreview by remember { mutableStateOf<Float?>(null) }
-    var minimumConfidencePreview by remember { mutableStateOf<Float?>(null) }
     val autoMixDuration = autoMixDurationPreview ?: storedAutoMixDuration
-    val maximumTempo = maximumTempoPreview ?: storedMaximumTempo
-    val minimumConfidence = minimumConfidencePreview ?: storedMinimumConfidence
     val requiresXiaomiFloatingLyricsPermission = remember { isXiaomiFloatingLyricsPermissionRequired() }
     val floatingLyricsPermissionDescription = stringResource(
         if (requiresXiaomiFloatingLyricsPermission) R.string.notification_floating_lyrics_background_permission_description_xiaomi
@@ -161,6 +138,11 @@ fun PlaySetting(
                     systemName = "slider.vertical.3",
                     enabled = !usbBitPerfect,
                     onClick = { Screen.EqualizerSettings.navigate(navController) },
+                )
+                GlasmioListRow(
+                    title = stringResource(R.string.settings_karaoke),
+                    systemName = "music.mic",
+                    onClick = { Screen.KaraokeSettings.navigate(navController) },
                 )
                 ToggleRow(stringResource(R.string.loop_playback), "arrow.trianglehead.2.clockwise.rotate.90", loopPlayback, onLoopPlaybackChange)
                 ToggleRow(
@@ -272,96 +254,15 @@ fun PlaySetting(
         if (autoMixEnabled && !usbBitPerfect) {
             item {
                 SettingsGroupedList {
-                    GlasmioSegmentedControl(
-                        items = listOf(AutoMixMode.Smart to stringResource(R.string.automix_smart), AutoMixMode.Fixed to stringResource(R.string.automix_fixed)),
-                        selected = autoMixMode, onSelected = onAutoMixModeChange,
-                        modifier = Modifier.fillMaxWidth().padding(10.dp),
-                    )
                     SliderRow(
-                        // In Smart mode a plan decides the length; this is what a song pair without one gets.
-                        title = stringResource(
-                            if (autoMixMode == AutoMixMode.Smart) R.string.automix_fallback_duration
-                            else R.string.automix_duration,
-                            autoMixDuration.roundToInt(),
-                        ),
+                        title = stringResource(R.string.automix_duration, autoMixDuration.roundToInt()),
                         value = autoMixDuration,
                         onValueChange = { autoMixDurationPreview = it },
-                        range = 3f..20f,
+                        range = 1f..12f,
                         onValueChangeFinished = {
                             onAutoMixDurationChange(autoMixDurationPreview ?: storedAutoMixDuration)
                         },
                     )
-                    GlasmioSegmentedControl(
-                        items = listOf(
-                            AutoMixFadeCurve.EqualPower to stringResource(R.string.fade_equal_power),
-                            AutoMixFadeCurve.Smooth to stringResource(R.string.fade_smooth),
-                            AutoMixFadeCurve.Linear to stringResource(R.string.fade_linear),
-                        ), selected = fadeCurve, onSelected = onFadeCurveChange,
-                        modifier = Modifier.fillMaxWidth().padding(10.dp),
-                    )
-                    // Everything below plans a transition from the two songs' beats, which only Smart does.
-                    if (autoMixMode == AutoMixMode.Smart) {
-                        Text(
-                            stringResource(R.string.automix_transition_bars_title),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp),
-                        )
-                        GlasmioSegmentedControl(
-                            items = listOf(4, 8, 16).map { it to stringResource(R.string.automix_bars, it) },
-                            selected = transitionBars, onSelected = onTransitionBarsChange,
-                            modifier = Modifier.fillMaxWidth().padding(10.dp),
-                        )
-                        Text(
-                            stringResource(R.string.automix_tail_cut_title),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp),
-                        )
-                        GlasmioSegmentedControl(
-                            items = listOf(0, 2, 4, 8).map { it to if (it == 0) stringResource(R.string.automix_tail_none) else stringResource(R.string.automix_tail_bars, it) },
-                            selected = tailCutBars, onSelected = onTailCutBarsChange,
-                            modifier = Modifier.fillMaxWidth().padding(10.dp),
-                        )
-                        ToggleRow(stringResource(R.string.tempo_matching), "waveform.path", tempoMatching, onTempoMatchingChange)
-                        if (tempoMatching) SliderRow(
-                            title = stringResource(R.string.maximum_tempo_adjustment, maximumTempo.roundToInt()),
-                            value = maximumTempo,
-                            onValueChange = { maximumTempoPreview = it },
-                            range = 1f..8f,
-                            onValueChangeFinished = {
-                                onMaximumTempoChange(maximumTempoPreview ?: storedMaximumTempo)
-                            },
-                        )
-                        ToggleRow(
-                            stringResource(R.string.automix_skip_quiet_opening), "speaker.slash",
-                            skipsQuietOpening, onSkipsQuietOpeningChange,
-                        )
-                        SliderRow(
-                            title = stringResource(R.string.automix_minimum_confidence, (minimumConfidence * 100).roundToInt()),
-                            value = minimumConfidence,
-                            onValueChange = { minimumConfidencePreview = it },
-                            range = 0.2f..0.8f,
-                            onValueChangeFinished = {
-                                onMinimumConfidenceChange(minimumConfidencePreview ?: storedMinimumConfidence)
-                            },
-                        )
-                        Text(
-                            stringResource(R.string.automix_fallback_title),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp),
-                        )
-                        GlasmioSegmentedControl(
-                            items = listOf(
-                                AutoMixFallbackBehavior.Crossfade to stringResource(R.string.automix_fallback_crossfade),
-                                AutoMixFallbackBehavior.ShortCrossfade to stringResource(R.string.automix_fallback_short),
-                                AutoMixFallbackBehavior.Normal to stringResource(R.string.automix_fallback_normal),
-                            ),
-                            selected = fallbackBehavior, onSelected = onFallbackBehaviorChange,
-                            modifier = Modifier.fillMaxWidth().padding(10.dp),
-                        )
-                    }
                 }
             }
         }

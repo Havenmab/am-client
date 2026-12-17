@@ -11,6 +11,7 @@
 /.idea/assetWizardSettings.xml
 .DS_Store
 /build
+/automix/build
 /captures
 .externalNativeBuild
 .cxx
@@ -33,3 +34,4 @@ agent-notes/
 
 # Cadence engine: Apple StoreServices/FairPlay binaries staged by scripts/fetch-cadence-native.sh
 /app/src/main/jniLibs/
+design-refs/

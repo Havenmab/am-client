@@ -9,12 +9,12 @@ import app.cadence.backend.engine.media.HlsVariants
 import app.cadence.backend.engine.media.KdResolver
 import app.cadence.backend.engine.media.KeyPlan
 import app.cadence.backend.engine.media.NativeDrm
+import app.cadence.backend.engine.media.NativeWrapper
 import app.cadence.backend.engine.media.Track
 import app.cadence.backend.engine.media.WrapperKeyClient
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.SourceException
 import com.ljyh.mei.source.apple.web.AppleMusicHttp
-import com.google.gson.JsonObject
 import com.ljyh.mei.source.apple.web.child
 import com.ljyh.mei.source.apple.web.children
 import com.ljyh.mei.source.apple.web.integerNumber
@@ -64,18 +64,22 @@ class CadencePlayback @Inject constructor(
             if (hlsUrl == null) {
                 // A track Apple serves as lossy stereo only has no encrypted master; its plain AAC
                 // rendition is downloaded and played as it is.
-                return@withContext prepareLossy(trackId, quality, attributes, landed, onProgress)
+                return@withContext prepareM4p(trackId, quality, landed, onProgress)
             }
             val track = AppleCatalog.track(attributes, trackId, hlsUrl)
             // The rendition is chosen from the master by the quality that was asked for, so the landed
             // file is named for what it really is and not for the request.
             val plan = WrapperKeyClient.resolve(track, AppleCatalog.policy(quality))
             val actual = AppleCatalog.actual(plan)
-            // A previous preparation of the same track and quality is already playable.
-            if (landed.isFile && landed.length() > 0L) {
+            // A previous preparation of the same track and quality is already playable — but only when it
+            // finished: a decrypt interrupted by a crash leaves a truncated file that plays for a moment
+            // and ends, which the player reads as "the track is over" and skips (2026-12-10).
+            if (isPlayable(landed)) {
                 onProgress(1f)
+                Timber.tag(TAG).d("reusing landed %s (%d bytes)", landed.name, landed.length())
                 return@withContext Prepared(landed.absolutePath, actual, plan.codec)
             }
+            forgetLanded(landed)
             Timber.tag(TAG).d(
                 "resolved %s -> %s (%s %dbit %dHz) asked for %s",
                 trackId, plan.kind, plan.codec, plan.bitDepth, plan.sampleRate, quality,
@@ -117,6 +121,7 @@ class CadencePlayback @Inject constructor(
                 }
                 onProgress(1f)
                 Timber.tag(TAG).d("landed %s (%d bytes, %s)", landed.name, landed.length(), plan.codec)
+                markComplete(landed)
                 Prepared(landed.absolutePath, actual, plan.codec)
             } catch (cancelled: CancellationException) {
                 landed.delete()
@@ -131,61 +136,120 @@ class CadencePlayback @Inject constructor(
             }
         }
 
-    private suspend fun prepareLossy(
+    /**
+     * Apple publishes a few tracks only as iTunes-DRM .m4p assets (no enhancedHls). The engine's
+     * StoreServices session still holds the key for those: it hands out the asset URL together with a
+     * sample decryptor, and the decrypted file plays like any other landed one. Handing the .m4p to the
+     * player instead ends the track after a few milliseconds, which the host answers by skipping
+     * (2026-12-10).
+     */
+    private suspend fun prepareM4p(
         trackId: String,
         quality: String,
-        attributes: JsonObject,
         landed: File,
         onProgress: (Float) -> Unit,
-    ): Prepared {
-        val url = AppleCatalog.lossyUrl(attributes)
-            ?: throw SourceException(SourceErrorCode.UNAVAILABLE, "Track has no encrypted HLS asset and no lossy asset")
-        if (landed.isFile && landed.length() > 0L) {
+    ): Prepared = withContext(Dispatchers.IO) {
+        if (isPlayable(landed)) {
             onProgress(1f)
-            return Prepared(landed.absolutePath, LOSSY_QUALITY, "aac")
+            Timber.tag(TAG).d("reusing landed %s (%d bytes)", landed.name, landed.length())
+            return@withContext Prepared(landed.absolutePath, LOSSY_QUALITY, "aac")
         }
-        Timber.tag(TAG).d("resolved %s -> lossy AAC (asked for %s)", trackId, quality)
-        val partial = File(landed.absolutePath + ".part")
-        partial.delete()
+        forgetLanded(landed)
+        val asset = NativeWrapper.m4pAsset(trackId)
+            ?: throw SourceException(
+                SourceErrorCode.UNSUPPORTED, "The engine holds no key for this track's iTunes-DRM asset",
+            )
+        val packageFile = File(landed.absolutePath + ".m4p")
+        packageFile.delete()
         try {
-            val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+            Timber.tag(TAG).d("resolved %s -> iTunes-DRM asset, decrypting (asked for %s)", trackId, quality)
+            val connection = (java.net.URL(asset.url).openConnection() as java.net.HttpURLConnection).apply {
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", BROWSER_USER_AGENT)
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
             }
             if (connection.responseCode !in 200..299) {
-                throw SourceException(SourceErrorCode.UNAVAILABLE, "The lossy asset answered ${connection.responseCode}")
+                throw SourceException(SourceErrorCode.UNAVAILABLE, "The DRM asset answered " + connection.responseCode)
             }
             val total = connection.contentLengthLong
-            connection.inputStream.use { input ->
-                partial.outputStream().use { output ->
-                    val buffer = ByteArray(DOWNLOAD_BUFFER_BYTES)
-                    var copied = 0L
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        output.write(buffer, 0, read)
-                        copied += read
-                        if (total > 0L) onProgress((copied.toFloat() / total).coerceIn(0f, 1f))
+            try {
+                connection.inputStream.use { input ->
+                    packageFile.outputStream().use { output ->
+                        val buffer = ByteArray(DOWNLOAD_BUFFER_BYTES)
+                        var copied = 0L
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            copied += read
+                            if (total > 0L) onProgress((copied.toFloat() / total).coerceIn(0f, 1f) * 0.9f)
+                        }
                     }
                 }
+            } finally {
+                connection.disconnect()
             }
-            if (!partial.renameTo(landed)) {
-                partial.copyTo(landed, overwrite = true)
-                partial.delete()
+            onProgress(0.95f)
+            val rc = NativeDrm.decryptM4pWithMeta(
+                asset.decryptorCtx, packageFile.absolutePath, landed.absolutePath, "{}", null, null,
+            )
+            if (rc != 0 || !landed.isFile || landed.length() == 0L) {
+                landed.delete()
+                throw SourceException(SourceErrorCode.UNAVAILABLE, "The iTunes-DRM asset could not be decrypted (" + rc + ")")
             }
+            markComplete(landed)
+            onProgress(1f)
+            Timber.tag(TAG).d("decrypted %s (%d bytes, aac)", landed.name, landed.length())
+            Prepared(landed.absolutePath, LOSSY_QUALITY, "aac")
         } catch (cancelled: CancellationException) {
-            partial.delete()
             throw cancelled
-        } catch (failed: Exception) {
-            partial.delete()
-            throw failed
+        } finally {
+            packageFile.delete()
+            NativeWrapper.releaseM4pContext(asset.decryptorCtx)
         }
-        onProgress(1f)
-        Timber.tag(TAG).d("landed %s (%d bytes, aac)", landed.name, landed.length())
-        return Prepared(landed.absolutePath, LOSSY_QUALITY, "aac")
+    }
+
+    /**
+     * Whether [landed] was written to the end. The marker records the length the finished file had, so an
+     * interrupted write (or a file left by an older build) is never mistaken for a playable track: playing a
+     * truncated file ends after a few milliseconds, and the player answers that by skipping to the next song.
+     */
+    private fun isComplete(landed: File): Boolean {
+        if (!landed.isFile || landed.length() <= 0L) return false
+        val marker = File(landed.absolutePath + COMPLETE_MARKER)
+        val recorded = runCatching { marker.readText().trim().toLong() }.getOrNull() ?: return false
+        return recorded == landed.length()
+    }
+
+    /**
+     * A landed file this build can play: complete, and not the iTunes-DRM package itself. Builds before
+     * the m4p path landed downloaded that package and marked it complete, so the marker alone kept
+     * handing a protected file to the player, which ends it after a few milliseconds (2026-12-10).
+     */
+    private fun isPlayable(landed: File): Boolean =
+        isComplete(landed) && !carriesItunesDrm(landed)
+
+    /** The head of an .m4p holds sinf with an itun scheme; a clear AAC or ALAC file carries none. */
+    private fun carriesItunesDrm(file: File): Boolean = runCatching {
+        val head = ByteArray(DRM_PROBE_BYTES)
+        val count = file.inputStream().use { it.read(head) }
+        if (count <= 0) return@runCatching false
+        val text = String(head, 0, count, Charsets.ISO_8859_1)
+        text.contains("sinf") && text.contains("itun")
+    }.getOrDefault(false)
+
+    private fun markComplete(landed: File) {
+        runCatching {
+            File(landed.absolutePath + COMPLETE_MARKER).writeText(landed.length().toString())
+        }
+    }
+
+    private fun forgetLanded(landed: File) {
+        if (!landed.isFile) return
+        Timber.tag(TAG).d("dropping unusable landed %s (%d bytes)", landed.name, landed.length())
+        landed.delete()
+        File(landed.absolutePath + COMPLETE_MARKER).delete()
     }
 
     /** Only files this class landed in its own directory are valid playback resources (§7.2). */
@@ -214,5 +278,12 @@ class CadencePlayback @Inject constructor(
         const val PROGRESS_PLANNED = 0.02f
         const val PROGRESS_DOWNLOADED = 0.75f
         const val PROGRESS_KEYS = 0.8f
+
+        /** The head read to recognise an iTunes-DRM package among landed files. */
+        const val DRM_PROBE_BYTES = 64 * 1024
+
+        /** Suffix of the marker holding the length a finished landed file had. */
+        const val COMPLETE_MARKER = ".ok"
+
     }
 }

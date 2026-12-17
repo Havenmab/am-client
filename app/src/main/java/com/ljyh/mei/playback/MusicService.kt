@@ -62,6 +62,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.AudioOutputProvider
 import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import androidx.media3.exoplayer.audio.ForwardingAudioOutputProvider
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -118,6 +119,10 @@ import com.ljyh.mei.playback.CacheManager.findFullyCachedPlaybackKey
 import com.ljyh.mei.playback.CacheManager.removePlaybackEntries
 import com.ljyh.mei.playback.queue.ListQueue
 import com.ljyh.mei.playback.queue.Queue
+import com.ljyh.mei.sing.KaraokeVocalProcessor
+import com.ljyh.mei.sing.KaraokeSettingsState
+import com.ljyh.mei.sing.KaraokeRuntimeState
+import com.ljyh.mei.sing.KARAOKE_MODEL_FILE
 import com.ljyh.mei.utils.CoilBitmapLoader
 import com.ljyh.mei.utils.dataStore
 import com.ljyh.mei.utils.get
@@ -125,6 +130,7 @@ import com.ljyh.mei.utils.toEnum
 import com.ljyh.mei.widget.MusicWidgets
 import com.ljyh.mei.widget.WidgetLyrics
 import dagger.hilt.android.AndroidEntryPoint
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -179,6 +185,30 @@ class MusicService : MediaLibraryService(),
     internal val autoMixTracks get() = autoMixController.mixTracks
     internal fun incomingMixPositionMs() = autoMixController.incomingVisualPositionMs()
     private lateinit var equalizerConfigurationState: EqualizerConfigurationState
+
+    /** 唱歌：设置快照 + 每个 deck 一个处理器（未启用时整段直通）。强度走实时快照，拖动滑块不必等 DataStore。 */
+    private lateinit var karaokeSettingsState: KaraokeSettingsState
+
+    /**
+     * 唱歌处理器按 deck 各建一个。Media3 的 AudioProcessor 内部带着输出缓冲与待处理队列，
+     * 两个 sink 共用一个实例时，一边 configure/flush 会清掉另一边正在写的 buffer：播放线程
+     * 随后拿到的 ByteBuffer 位置/上限全乱，AutoMix 备用 deck 起播时就会报
+     * `newPosition > limit` 和 `getBuffer(index, limit=0)`，整首歌被判失败。
+     * 处理器本身很轻，模型是懒加载的。
+     */
+    private val karaokeProcessors = arrayOfNulls<KaraokeVocalProcessor>(2)
+
+    /** Per-deck AutoMix filter states (LOW_PASS / HI_PASS of the chosen style); one per deck slot. */
+    private val autoMixFilterStates = listOf(AutoMixFilterState(), AutoMixFilterState())
+
+    /** Per-deck AutoMix send/delay states (AUX_DELAY lanes of the chosen style); one per deck slot. */
+    private val autoMixEffectStates = listOf(AutoMixEffectState(), AutoMixEffectState())
+
+    private fun createKaraokeProcessor(deckSlot: Int): KaraokeVocalProcessor =
+        karaokeProcessors[deckSlot] ?: KaraokeVocalProcessor(
+            settings = { KaraokeRuntimeState.snapshot() },
+            modelFile = { File(filesDir, KARAOKE_MODEL_FILE) },
+        ).also { karaokeProcessors[deckSlot] = it }
     private lateinit var usbAudioOutput: UsbAudioOutput
     val audioOutputStatus get() = usbAudioOutput.status
     private var audioOutputMode = AudioOutputMode.AudioTrack
@@ -261,6 +291,9 @@ class MusicService : MediaLibraryService(),
     private var failureProgressJob: Job? = null
     private var sourceRecoveryJob: Job? = null
     private var sourceRecoveryMediaId: String? = null
+
+    /** The item whose finished preparation already rebuilt the source; one rebuild per item is enough. */
+    private var preparedRefreshMediaId: String? = null
     private var sourceRecoveryEntryId: String? = null
     private var sourceRecoveryAttempts = 0
     private var rangeRecoveryAttempts = 0
@@ -304,6 +337,10 @@ class MusicService : MediaLibraryService(),
             }
         }
         equalizerConfigurationState = EqualizerConfigurationState(this, scope)
+        karaokeSettingsState = KaraokeSettingsState(this, scope)
+        // 开关跳变（强度越过 1.0）由实时快照直接通知：界面拖动时逐帧生效，不再等 DataStore。
+        // 强度变化处理器每块都会读，开关还需要一次 flush 才听得到（见 onKaraokeSwitch）。
+        KaraokeRuntimeState.onEnabledTransition = { enabled -> onKaraokeSwitch(enabled) }
         usbAudioOutput = UsbAudioOutput(this) {
             scope.launch {
                 if (::player.isInitialized && audioOutputMode == AudioOutputMode.UsbBitPerfect) {
@@ -333,7 +370,7 @@ class MusicService : MediaLibraryService(),
                     .setLoadErrorHandlingPolicy(MusicLoadErrorHandlingPolicy()),
             )
             //渲染器工厂
-            .setRenderersFactory(createRenderersFactory())
+            .setRenderersFactory(createRenderersFactory(deckSlot = 0))
             //处理音频焦点变化和音频播放行为
             .setHandleAudioBecomingNoisy(true)
             //设置音频的唤醒模式，保证设备在网络连接上不进入休眠状态。
@@ -352,7 +389,7 @@ class MusicService : MediaLibraryService(),
                 DefaultMediaSourceFactory(createDataSourceFactory())
                     .setLoadErrorHandlingPolicy(MusicLoadErrorHandlingPolicy()),
             )
-            .setRenderersFactory(createRenderersFactory())
+            .setRenderersFactory(createRenderersFactory(deckSlot = 1))
             .setHandleAudioBecomingNoisy(false)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setAudioAttributes(playbackAudioAttributes, false)
@@ -443,7 +480,11 @@ class MusicService : MediaLibraryService(),
             },
             appleAudioAnalysis = appleAudioAnalysis,
             streaming = { appleStreaming.streamDataSource(verbose = false) },
+            autoMixFilters = autoMixFilterStates,
+            autoMixEffects = autoMixEffectStates,
         )
+        // 唱歌开着的时候自动混音必须停（关掉唱歌会自动恢复，不改用户的设置）。
+        autoMixController.setKaraokeActive(KaraokeRuntimeState.snapshot().enabled)
         audioPlayer = AudioPlayer(player) {
             autoMixController.isTransitioning || audioOutputMode == AudioOutputMode.UsbBitPerfect
         }
@@ -1566,6 +1607,7 @@ class MusicService : MediaLibraryService(),
         autoMixController.release()
         if (::audioPlayer.isInitialized) audioPlayer.release()
         equalizerConfigurationState.release()
+        karaokeSettingsState.release()
 
         closeAudioEffectSession()
         player.release()
@@ -1716,7 +1758,12 @@ class MusicService : MediaLibraryService(),
                     (System.nanoTime() - startedAt) / 1_000_000L)
                 // The start path may have given up before the download finished. Once the resource is ready
                 // the same entry is playable, so the source is rebuilt instead of leaving the error on screen.
-                if (player.currentMediaItem?.mediaId == mediaId && player.playerError != null) {
+                // Once per item only: a track whose source never becomes playable would otherwise rebuild the
+                // queue on every preparation and spin through the whole album (2026-12-10).
+                if (player.currentMediaItem?.mediaId == mediaId && player.playerError != null &&
+                    preparedRefreshMediaId != mediaId
+                ) {
+                    preparedRefreshMediaId = mediaId
                     refreshPlaybackSource(player.currentMediaItemIndex, player.currentPosition, player.playWhenReady)
                 }
             } catch (cancelled: CancellationException) {
@@ -1747,14 +1794,64 @@ class MusicService : MediaLibraryService(),
         ProfileAudioOutputProvider(mode, when (mode) {
             AudioOutputMode.AAudio -> NativeAudioOutputProvider(this, useOpenSles = false)
             AudioOutputMode.OpenSLES -> NativeAudioOutputProvider(this, useOpenSles = true)
-            // Media3 multiplies the HAL's minimum buffer by four by default, which on this device asked for
-            // two seconds of PCM; creating an AudioTrack that large hung the vendor audio HAL long enough
-            // for the audioserver watchdog to abort it (integration doc §8.4). One times the minimum is
-            // about half a second.
-            else -> AudioTrackAudioOutputProvider.Builder(this).build()
+            // 实测这台机器的 AudioTrack 拿到 176400 帧 = 44.1 kHz 下 4.0 秒的缓冲（日志
+            // `AudioTrack: set() ... frameCount 176400`）。缓冲越深，写进去的音频被听到得越晚：
+            // 唱歌开关、seek、切歌的响应全被它拖着走。Media3 默认目标只有 500 ms，所以这里显式
+            // 压到 ~320 ms 并关掉自适应放大。HAL 仍可能向上取整（会自动放大），日志里的
+            // frameCount 是唯一权威。
+            else -> AudioTrackAudioOutputProvider.Builder(this)
+                .setAudioTrackBufferSizeProvider(
+                    DefaultAudioTrackBufferSizeProvider.Builder()
+                        .setMinPcmBufferDurationUs(200_000)
+                        .setTargetPcmBufferDurationUs(320_000)
+                        .setMaxPcmBufferDurationUs(480_000)
+                        .setPcmBufferMultiplicationFactor(1)
+                        .build(),
+                )
+                .build()
         })
 
-    /** Reopen both physical outputs without replacing the queue or its entry identities. */
+    /**
+     * 唱歌开关是纯运行时开关：处理器始终以**输入格式**挂在音频链上，开关只改它内部的标志
+     * （推理线程暂停/恢复、强度从 1 渐变到目标值），因此不需要重建 sink，也不需要暂停播放。
+     *
+     * 但"写进 sink 的音频"和"现在听到的音频"之间隔着一整个 AudioTrack 缓冲——这颗机器的
+     * AudioTrack 是 176400 帧（44.1 kHz 下 4 秒），不处理的话开关要好几秒后才听到（实测日志）。
+     * 所以在原位置 seek 一次：这是 Media3 里唯一能让 sink flush、把缓冲区丢掉的手段，
+     * 解码器会从当前播放位置重新起播，代价是几十毫秒的重新解码，而不是重建管线那种一秒停顿。
+     *
+     * 早期实现是"淡出 → 暂停 → 重建 sink → 停一秒 → 恢复"：那既慢（重建 + 模型启步）
+     * 又在波形中间截断出爆音。现在 44.1k/96k/192k 的差异都在处理器内部用 PolyphaseResampler
+     * 双向重采样消化，格式永远不变。
+     */
+    private fun onKaraokeSwitch(enabled: Boolean) {
+        if (!::player.isInitialized) return
+        // 唱歌期间禁用自动混音：交叉淡入淡出要同时驱动两路音频，会和人声分离抢 CPU，
+        // 切换时的 flush/静音遮掩也会破坏淡入淡出包络。关掉唱歌后自动恢复。
+        if (::autoMixController.isInitialized) {
+            autoMixController.setKaraokeActive(enabled)
+        }
+        // 先把模型加载起来（约 130 ms），别让第一次开启时先安静一大截。只预热当前 deck 的
+        // 处理器：唱歌期间自动混音是停的，另一路不会出声，预热它只会白占一份模型内存。
+        if (enabled) karaokeProcessors[player.activeDeckSlot]?.preload()
+        val deck = player.activeDeck
+        if (deck.playbackState == Player.STATE_IDLE) return
+        // seek 之后解码器常从更早的 sync/segment 位置重新起播，那一小截会被重放一遍。
+        // 让处理器在 flush 后先出一段静音再淡入，把这段重放盖掉（是静音，不是暂停）。
+        karaokeProcessors.forEach { it?.requestSwitchMask() }
+        // 用"重开输出提供者"来 flush，而不是 seek：`seekTo(当前位置±1ms)` 会被 ExoPlayer 当成
+        // 同一位置而不触发 flush（实测 21:01 两次开关都没有 `karaoke: flush`），只有在某些缓冲
+        // 状态下才会真的重建管线。重建输出提供者是确定性的，代价是 ~240 ms 的一次性停顿，
+        // 正好也就是用户能接受、并且要求我们补上的那个"停顿"。
+        applyAudioOutputMode(audioOutputMode, force = true)
+        Timber.tag("MusicService").d("karaoke enabled=%s, rebuilt the audio output to flush", enabled)
+    }
+
+    /**
+     * 重开物理输出（换音频输出模式用）：不替换播放队列，也不改条目身份，但会重建 sink。
+     *
+     * 唱歌开关**不**走这里——处理器以输入格式常驻，切换不需要重新协商。
+     */
     private fun applyAudioOutputMode(mode: AudioOutputMode, force: Boolean = false) {
         if (!force && audioOutputMode == mode) return
         audioOutputMode = mode
@@ -1798,8 +1895,10 @@ class MusicService : MediaLibraryService(),
      */
     private val vanillaAudioForDiagnosis = false
 
-    private fun createRenderersFactory() =
-        object : DefaultRenderersFactory(this) {
+    private fun createRenderersFactory(deckSlot: Int): DefaultRenderersFactory {
+        // 每个 deck 一个唱歌处理器实例，理由见 karaokeProcessors 的注释。
+        val karaokeProcessor = createKaraokeProcessor(deckSlot)
+        return object : DefaultRenderersFactory(this) {
             /**
              * Android ships no ALAC decoder, so Apple Music's lossless rendition is decoded by the engine's
              * native decoder; Dolby Atmos (E-AC-3) is added after the platform renderers, which cannot take it.
@@ -1841,7 +1940,15 @@ class MusicService : MediaLibraryService(),
                     .setAudioProcessorChain(
                         DefaultAudioSink.DefaultAudioProcessorChain(
                             if (mode == AudioOutputMode.UsbBitPerfect) emptyArray()
-                            else arrayOf(TenBandEqualizerProcessor(equalizerConfigurationState)),
+                            else arrayOf(
+                                TenBandEqualizerProcessor(equalizerConfigurationState),
+                                // AutoMixFilterProcessor is not inserted any more (task-38): the main
+                                // LP/HP and remix Filter A/B run inside AutoMixEffectProcessor at
+                                // their native nodes (after the repeater / after the remix section),
+                                // keeping Gain1 -> AURemixFX -> main filters in one circuit.
+                                AutoMixEffectProcessor(autoMixEffectStates[deckSlot], autoMixFilterStates[deckSlot]),
+                                karaokeProcessor,
+                            ),
                             SilenceSkippingAudioProcessor(2_000_000, 0.01f, 2_000_000, 0, 256),
                             SonicAudioProcessor(),
                         ),
@@ -1851,6 +1958,7 @@ class MusicService : MediaLibraryService(),
                 } else fallback
             }
         }.setEnableDecoderFallback(true)
+    }
 
     inner class MusicBinder : Binder() {
         val service: MusicService
@@ -1944,6 +2052,7 @@ class MusicService : MediaLibraryService(),
                 if (scheduleSourceRecovery(
                         qualityFallback = true,
                         failedCacheKey = failedCacheKey,
+                        discardCached = true,
                     )
                 ) return
             }
@@ -2017,6 +2126,7 @@ class MusicService : MediaLibraryService(),
         failedCacheKey: String? = null,
         preserveCache: Boolean = false,
         temporaryFailure: Boolean = false,
+        discardCached: Boolean = false,
     ): Boolean {
         val mediaItem = player.currentMediaItem ?: return false
         val mediaId = mediaItem.mediaId.takeIf(String::isNotBlank) ?: return false
@@ -2069,6 +2179,9 @@ class MusicService : MediaLibraryService(),
                 ) return@launch
                 mediaUriProvider.invalidate(mediaId)
                 resetPlaybackSourcesForQualityChange()
+                // A decoder rejected these bytes, not this attempt: the source has to fetch them again,
+                // or the replay fails at the same sample and a restart reproduces it from the cache.
+                if (discardCached) mediaUriProvider.discardCachedPlayback(mediaId)
                 // Runtime, transport, and output stalls do not prove that cached media is corrupt.
                 val removedEntries = if (preserveCache) 0 else withContext(Dispatchers.IO) {
                     val cache = CacheManager.getSimpleCache(context)
@@ -2103,7 +2216,14 @@ class MusicService : MediaLibraryService(),
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         if (isRefreshingPlaybackSource) return
+        // Which item the player moved to, and why: a skip with no preceding error is otherwise invisible.
+        Timber.tag("MusicService").d(
+            "media item %s (reason=%s, state=%s, duration=%s, position=%s)",
+            mediaItem?.mediaId, reason, player.playbackState, player.duration, player.currentPosition,
+        )
         mediaItem?.metadata?.let { mediaUriProvider.rememberTrack(it, mediaItem.mediaId) }
+        // A different item may refresh once more; the same one must not.
+        if (mediaItem?.mediaId != preparedRefreshMediaId) preparedRefreshMediaId = null
         resolveMotionArtwork(mediaItem?.metadata)
         startFullTrackPreparation(mediaItem)
         playbackFailures.onMediaItemTransition(mediaItem?.queueEntryId ?: mediaItem?.mediaId, reason)

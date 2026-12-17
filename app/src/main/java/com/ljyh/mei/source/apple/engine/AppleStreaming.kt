@@ -16,6 +16,7 @@ import androidx.media3.datasource.TransferListener
 import app.cadence.backend.engine.media.Http
 import app.cadence.backend.engine.media.MasterPlaylist
 import app.cadence.backend.engine.media.WrapperKeyClient
+import app.cadence.backend.engine.stream.ClearStream
 import app.cadence.backend.engine.stream.ClearStreamReader
 import app.cadence.backend.engine.stream.HlsMedia
 import app.cadence.backend.engine.stream.HlsMediaParser
@@ -86,6 +87,9 @@ class AppleStreaming @Inject constructor(
     /** The master a preparation already read, for the same reason. */
     private val masters = ConcurrentHashMap<String, MasterEntry>()
 
+    /** Tracks this storefront cannot stream at all: logged once instead of once per attempt. */
+    private val unstreamable = ConcurrentHashMap.newKeySet<String>()
+
     /** What a preparation resolved: the URI the player reads, and the rendition it will really get. */
     data class Prepared(val uri: String, val quality: String)
 
@@ -104,7 +108,22 @@ class AppleStreaming @Inject constructor(
         val attributes = AppleCatalog.attributes(http, trackId)
         rememberCatalog(trackId, attributes)
         val hls = AppleCatalog.enhancedHls(attributes)
-            ?: throw SourceException(SourceErrorCode.UNAVAILABLE, "Track has no encrypted HLS asset")
+        if (hls == null) {
+            // Apple serves a few tracks as plain lossy AAC only; the landed-file path plays those, so it
+            // still gets the chance to. Without either asset the track cannot be played at all, and every
+            // retry only rebuilds the queue and skips (2026-12-10: an album's tracks had neither).
+            val lossy = AppleCatalog.lossyUrl(attributes) != null
+            if (!lossy && unstreamable.add(trackId)) {
+                Timber.tag(TAG).w(
+                    "track %s is not streamable in this storefront: no encrypted master and no lossy asset",
+                    trackId,
+                )
+            }
+            throw SourceException(
+                if (lossy) SourceErrorCode.UNAVAILABLE else SourceErrorCode.UNSUPPORTED,
+                if (lossy) "Track has no encrypted master" else "Track is not streamable in this storefront",
+            )
+        }
         // The master is read here, once, and kept for the open: choosing the rendition and opening the
         // stream must not each fetch it.
         val master = try {
@@ -143,6 +162,15 @@ class AppleStreaming @Inject constructor(
         if (devicePageSizeBytes() >= LARGE_PAGE_BYTES) return
         windowQuality = quality
         cache.setWindow(current, next, previous, StreamConfig())
+    }
+
+    /**
+     * Forgets everything cached for [trackId]. The player calls this after a decoder rejected the bytes
+     * it was served: a wrongly decrypted segment keeps its length, so leaving it on disk makes the same
+     * sample fail again at the same position, including after a restart.
+     */
+    fun discardCachedPlayback(trackId: String) {
+        cache.discard(trackId)
     }
 
     /** A factory whose data source serves streaming URIs and hands every other URI to [standard]. */
@@ -287,6 +315,7 @@ internal class AppleStreamDataSource(
     private val verbose: Boolean = true,
 ) : BaseDataSource(/* isNetwork = */ true) {
     private var uri: Uri? = null
+    private var stream: ClearStream? = null
     private var reader: ClearStreamReader? = null
     private var remaining = 0L
     private var opened = false
@@ -322,6 +351,7 @@ internal class AppleStreamDataSource(
             minOf(dataSpec.length, available)
         }
         reader = ClearStreamReader(stream, dataSpec.position)
+        this.stream = stream
         trackId = id
         position = dataSpec.position
         reads = 0
@@ -345,9 +375,12 @@ internal class AppleStreamDataSource(
         // (a licence exchange that never answers, a segment that never arrives) the loader thread would
         // block forever and the player only reports "stuck", so the read itself is bounded and fails.
         val count = try {
-            bounded(READ_TIMEOUT_SECONDS, "read") { reader.read(buffer, offset, want) }
+            readWithRetry(reader, buffer, offset, want)
         } catch (failed: IOException) {
-            Timber.tag(STREAM_TAG).w(failed, "stream read failed track=%s position=%d want=%d", trackId, position, want)
+            Timber.tag(STREAM_TAG).w(
+                failed, "stream read failed track=%s position=%d segment=%d want=%d",
+                trackId, position, segmentIndex(position), want,
+            )
             throw failed
         }
         if (count < 0) return C.RESULT_END_OF_INPUT
@@ -366,12 +399,42 @@ internal class AppleStreamDataSource(
         return count
     }
 
+    /**
+     * Reads [want] bytes, retrying once from a fresh reader when the first attempt outran its bound.
+     * A segment that is still being fetched or decrypted is not a dead stream: the licence round trip
+     * and the download both happen behind this read, so a second attempt resumes where it stopped.
+     * Handing the timeout straight to the player turns a slow segment into a stall instead — 2026-12-09
+     * the reads timed out at the second segment boundary, the player then reported "no progress for 30 s"
+     * and skipped the track.
+     */
+    private fun readWithRetry(reader: ClearStreamReader, buffer: ByteArray, offset: Int, want: Int): Int =
+        try {
+            bounded(READ_TIMEOUT_SECONDS, "read") { reader.read(buffer, offset, want) }
+        } catch (timedOut: IOException) {
+            val current = stream ?: throw timedOut
+            Timber.tag(STREAM_TAG).d(
+                "stream read timed out track=%s position=%d segment=%d; retrying",
+                trackId, position, segmentIndex(position),
+            )
+            runCatching { reader.close() }
+            val retried = ClearStreamReader(current, position)
+            this.reader = retried
+            bounded(READ_TIMEOUT_SECONDS, "read") { retried.read(buffer, offset, want) }
+        }
+
+    /** The segment [byte] falls in, or -1 while the reader is still in the clear init. */
+    private fun segmentIndex(byte: Long): Int {
+        val current = stream ?: return -1
+        return if (byte < current.layout.head.size) -1 else current.layout.segmentAt(byte)
+    }
+
     override fun getUri(): Uri? = uri
 
     override fun close() {
         uri = null
         reader?.close()
         reader = null
+        stream = null
         if (opened) {
             opened = false
             transferEnded()

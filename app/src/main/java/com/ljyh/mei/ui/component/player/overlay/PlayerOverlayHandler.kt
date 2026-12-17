@@ -22,6 +22,7 @@ import com.ljyh.mei.ui.component.player.state.PlayerStateContainer
 import com.ljyh.mei.ui.model.MoreAction
 import com.ljyh.mei.ui.model.availableFor
 import com.ljyh.mei.source.api.ProviderIds
+import com.ljyh.mei.source.api.TrackRef
 import com.ljyh.mei.ui.component.player.enterFloatingLyricsPip
 import io.github.neoruaa.glasmio.glass.GlasmioMenuAnchorState
 
@@ -91,6 +92,7 @@ class PlayerOverlayHandler(
         cover: String,
         anchorBounds: Rect? = null,
         viewportBounds: Rect? = null,
+        trackRef: TrackRef? = null,
     ) {
         val connection = stateContainer.playerConnection
         anchorBounds?.let { navigationMenuAnchor.bind(null, it) }
@@ -99,6 +101,7 @@ class PlayerOverlayHandler(
             playlistTitle = connection.queueTitle.value,
             playlistId = connection.service.queueManager.playlistSource?.playlistId,
             viewportBounds = viewportBounds,
+            trackRef = trackRef,
         )
     }
 

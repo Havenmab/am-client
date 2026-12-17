@@ -200,13 +200,26 @@ fun LyricScreen(
                     }
                     val inControlsArea = tapAreaTop != null && downY >= tapAreaTop
                     var moved = false
+                    var scrollDecided = false
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         val change = event.changes.singleOrNull() ?: break
                         if (change.id != down.id) break
-                        // A drag scrolls the lyrics to show the surrounding lines and never shows or
-                        // hides the controls. Only a tap on the controls area toggles them.
-                        if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
+                        val drag = change.position - down.position
+                        if (drag.getDistance() > viewConfiguration.touchSlop) moved = true
+                        // MeiloX paired the lyrics' drag direction with the controls: dragging up tucks
+                        // them away, dragging down brings them back. One decision per gesture, and only
+                        // for a drag that started on the lyrics (a seek must not hide the rail it uses).
+                        if (!scrollDecided && !inControlsArea && kotlin.math.abs(drag.y) > viewConfiguration.touchSlop &&
+                            kotlin.math.abs(drag.y) > kotlin.math.abs(drag.x)
+                        ) {
+                            scrollDecided = true
+                            if (drag.y < 0f) {
+                                if (controlsVisible) onToggleControls(false)
+                            } else if (!controlsVisible) {
+                                onToggleControls(true)
+                            }
+                        }
                         val held = change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis
                         if (change.changedToUpIgnoreConsumed()) {
                             if (inControlsArea && !moved && !held && !change.isConsumed) {

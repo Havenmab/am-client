@@ -74,6 +74,7 @@ internal object AppleCatalog {
     fun policy(quality: String): QualityPolicy {
         val parts = quality.trim().lowercase().split('+')
         val ceiling = when (parts.first()) {
+            RUNG_EFFICIENT -> RenditionSpec(QualityFamily.HE_AAC, kbps = EFFICIENT_KBPS)
             RUNG_HIGH -> RenditionSpec(QualityFamily.AAC_LC, kbps = 256)
             RUNG_LOSSLESS -> RenditionSpec(QualityFamily.LOSSLESS, bitDepth = 24, sampleRate = 48_000)
             else -> RenditionSpec(QualityFamily.LOSSLESS, bitDepth = 24, sampleRate = 192_000)
@@ -103,7 +104,11 @@ internal object AppleCatalog {
         } else {
             "lossless:${rendition.bitDepth}:${rendition.sampleRate}"
         }
-        else -> "high:${rendition.kbps}"
+        else -> if (rendition.kbps <= EFFICIENT_KBPS) {
+            "efficient:${rendition.kbps}"
+        } else {
+            "high:${rendition.kbps}"
+        }
     }
 
     /** The same name from a finished plan (the landed-file path resolves through the engine itself). */
@@ -113,6 +118,11 @@ internal object AppleCatalog {
         "alac" -> if (plan.sampleRate > 48_000) "hires:${plan.bitDepth}:${plan.sampleRate}" else "lossless:${plan.bitDepth}:${plan.sampleRate}"
         else -> "high:${plan.kbps}"
     }
+
+    const val RUNG_EFFICIENT = "efficient"
+
+    /** Apple's "efficient" tier: HE-AAC 64 kbps, about 1.5 MB for three minutes. */
+    const val EFFICIENT_KBPS = 64
 
     const val RUNG_HIGH = "high"
     const val RUNG_LOSSLESS = "lossless"

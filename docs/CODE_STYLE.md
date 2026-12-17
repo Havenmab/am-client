@@ -8,9 +8,12 @@
    可以本地构建。改完代码先本地跑 `./gradlew :app:assembleDebug`（或加 `:app:testDebugUnitTest`），
    CI（`scripts/ci.sh build`）仍是最终验收。
 2. 本机有 Android SDK，`adb` 与模拟器都可用；真机行为仍按第 4 条以真机可观测结果为准。
-3. Robolectric 首次运行要联网下载依赖。CI 偶发 `MavenArtifactFetcher` 失败属于网络抖动，重跑即可，不要为此改代码。
-4. 验收以**真机可观测结果**为准：APK、日志行、测试数。报告失败要写清哪一步、哪一行、哪次 CI run。
-5. `.secrets/` 下的任何内容不得进入提交、聊天、日志或截图。
+3. 跑 Gradle 一律加 `--no-daemon -Pkotlin.compiler.execution.strategy=in-process`，输出重定向到日志文件再 grep：
+   Gradle/Kotlin daemon 会继承输出管道并常驻，不加这两个参数时命令打印完 `BUILD SUCCESSFUL` 也不会返回。
+   `adb` 同理：先让 adb server 以独立后台任务起一次，前台 adb 命令才会正常退出（客户端会顺手拉起常驻 server）。
+4. Robolectric 首次运行要联网下载依赖。CI 偶发 `MavenArtifactFetcher` 失败属于网络抖动，重跑即可，不要为此改代码。
+5. 验收以**真机可观测结果**为准：APK、日志行、测试数。报告失败要写清哪一步、哪一行、哪次 CI run。
+6. `.secrets/` 下的任何内容不得进入提交、聊天、日志或截图。
 
 ## 2. Kotlin 基础
 

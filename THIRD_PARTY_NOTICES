@@ -136,6 +136,13 @@ MeiloX. It must not be extracted or redistributed separately,
 and public distribution of builds requires a fresh review of Apple's font
 license terms. Apple retains all rights in SF Pro.
 
+Apple Music Sing icon
+---------------------
+The `player_sing_*.xml` vector drawables contain the microphone and sparkle
+paths from `ic_nowplaying_vocal` in Apple Music for Android 7.0.3 (1626).
+The paths use separate layers to animate the sparkles. Apple retains all
+rights in the original artwork.
+
 Build and runtime libraries
 ---------------------------
 AndroidX, Media3, Hilt (Dagger), Room, kotlinx (coroutines, serialization),
@@ -144,3 +151,14 @@ https://www.apache.org/licenses/LICENSE-2.0
 
 JUnit is licensed under the Eclipse Public License 1.0:
 https://www.eclipse.org/legal/epl-v10.html
+
+---
+
+Band-SCNet streaming STFT front/back end (app/src/main/cpp/sing/bandscnet_dsp.*)
+Ported from sing-for-android, Copyright (c) 22cms, GPL-3.0.
+This project is distributed under AGPL-3.0-only; see https://github.com/22cms/sing-for-android
+
+---
+
+kissfft (app/src/main/cpp/sing/kissfft/)
+Copyright (c) 2003-2010 Mark Borgerding, BSD-3-Clause.

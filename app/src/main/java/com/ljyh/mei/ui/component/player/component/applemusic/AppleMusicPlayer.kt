@@ -49,6 +49,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -120,7 +121,13 @@ import com.ljyh.mei.ui.component.player.component.FluidBackground
 import com.ljyh.mei.ui.component.player.component.LyricScreen
 import com.ljyh.mei.ui.component.player.component.rememberLyricsAvailable
 import io.github.zennmn.lyrickt.LyricTypography
+import com.ljyh.mei.ui.component.player.component.LYRIC_TOOL_BUTTON_SIZE
+import com.ljyh.mei.ui.component.player.component.KARAOKE_DRAG_WIDTH
 import com.ljyh.mei.ui.component.player.component.PlayerControlsSection
+import com.ljyh.mei.sing.KaraokeEnabledKey
+import com.ljyh.mei.sing.KaraokeLevelKey
+import com.ljyh.mei.utils.rememberPreference
+import com.ljyh.mei.ui.component.player.component.PlayerLyricTools
 import com.ljyh.mei.ui.component.player.component.playerAdditiveLayer
 import com.ljyh.mei.ui.component.player.overlay.PlayerOverlayHandler
 import com.ljyh.mei.ui.component.player.state.PlayerStateContainer
@@ -169,6 +176,7 @@ fun AppleMusicPlayer(
         }
     }
     val showLyrics = page == AppleMusicPlayerPage.Lyrics
+    var lyricToolsInteracting by remember { mutableStateOf(false) }
     // A track the source says has no lyrics closes the page on its own.
     LaunchedEffect(lyricsAvailable) {
         if (!lyricsAvailable && page == AppleMusicPlayerPage.Lyrics) page = AppleMusicPlayerPage.Artwork
@@ -315,12 +323,14 @@ fun AppleMusicPlayer(
 
         val bottomControlsHeightDp = if (isCompactHeight || isLandscape) 220.dp else 300.dp
         val bottomControlsHeight = with(density) { bottomControlsHeightDp.toPx() }
-        var controlsBaselineHeightPx by remember(screenWidth, maxHeightPx) { mutableIntStateOf(0) }
+        var controlsBaselineHeightPx by remember(screenWidth, maxHeightPx) { mutableFloatStateOf(0f) }
         var albumRowSize by remember { mutableStateOf(IntSize.Zero) }
         val isCompactControls = isCompactHeight || isLandscape
         val defaultControlGap = with(density) { AppleMusicDimensions.controlsGap.toPx() }
         val minimumControlGap = with(density) { AppleMusicDimensions.minimumControlsGap.toPx() }
-        val baselineControlsHeight = controlsBaselineHeightPx.takeIf { it > 0 }?.toFloat() ?: bottomControlsHeight
+        // A gap that adapts to this height must not chase its own sub-pixel measurement noise.
+        val controlsBaselineHysteresisPx = with(density) { 4.dp.toPx() }
+        val baselineControlsHeight = controlsBaselineHeightPx.takeIf { it > 0f } ?: bottomControlsHeight
         val albumInformationHeight = albumRowSize.height.takeIf { it > 0 }?.toFloat()
             ?: with(density) { 42.sp.toPx() }
         val showAlbumInfo = !isCompactHeight && !isLandscape
@@ -336,6 +346,10 @@ fun AppleMusicPlayer(
         val metadataReservation = if (showAlbumInfo) albumInformationHeight + with(density) {
             AppleMusicDimensions.albumInfoBottomGap.toPx()
         } else 0f
+        // The gap adapts to the space the controls may take, and their height contains that gap twice, so
+        // the measurement below adds both back before the gap is derived from it again. Keeping the sum a
+        // Float matters: rounding it to whole pixels made the block bounce by a pixel every frame
+        // (2026-12-11: rail top oscillating 1316 <-> 1318 px).
         val controlGap = if (isCompactControls) minimumControlGap else appleMusicControlGap(
             preferredArtworkSize, artworkTopLimit,
             maxHeightPx - baselineControlsHeight - metadataReservation - minTopMargin,
@@ -343,9 +357,13 @@ fun AppleMusicPlayer(
         )
         val recoveredControlSpace = if (isCompactControls) 0f else (defaultControlGap - controlGap) * 2f
         val measuredControlsHeight = baselineControlsHeight - recoveredControlSpace
+        val lyricToolGap = 8.dp
+        val lyricControlsHeight = measuredControlsHeight + with(density) {
+            (LYRIC_TOOL_BUTTON_SIZE + lyricToolGap).toPx()
+        }
         // The lyrics give way as the controls slide in and take the space back when they leave.
         val lyricBottomObstruction by animateFloatAsState(
-            if (stateContainer.controlsVisible) measuredControlsHeight else 0f,
+            if (stateContainer.controlsVisible) lyricControlsHeight else 0f,
             spring(stiffness = Spring.StiffnessMediumLow),
             label = "LyricBottomObstruction",
         )
@@ -651,6 +669,7 @@ fun AppleMusicPlayer(
                                                                     overlayHandler.showAlbumArtist(
                                                                         metadata.album, metadata.artists, metadata.coverUrl,
                                                                         anchorBounds = playerMetadataAnchorBounds(headerTextCoordinates, headerRowCoordinates),
+                                                                        trackRef = metadata.trackRef,
                                                                     )
                                                                 },
                                                                 enabled = active && inlineHeaderVisible,
@@ -709,8 +728,9 @@ fun AppleMusicPlayer(
                                     controlsVisible = stateContainer.controlsVisible,
                                     onToggleControls = { stateContainer.controlsVisible = it },
                                     controlsTapContainer = { playerCoordinates },
-                                    controlsHeightPx = measuredControlsHeight,
-                                    controlsAutoHideBlocked = stateContainer.qualityMenuVisible,
+                                    controlsHeightPx = lyricControlsHeight,
+                                    controlsAutoHideBlocked =
+                                        stateContainer.qualityMenuVisible || lyricToolsInteracting,
                                 )
                             },
                         )
@@ -757,6 +777,7 @@ fun AppleMusicPlayer(
                                         metadata.artists,
                                         metadata.coverUrl,
                                         anchorBounds = playerMetadataAnchorBounds(albumTextCoordinates, albumRowCoordinates),
+                                        trackRef = metadata.trackRef,
                                     )
                                 },
                                 enabled = sheetExpanded && !showDetail && albumInteractive,
@@ -804,6 +825,7 @@ fun AppleMusicPlayer(
                                     metadata.artists,
                                     metadata.coverUrl,
                                     anchorBounds = playerMetadataAnchorBounds(headerTextCoordinates, headerRowCoordinates),
+                                    trackRef = metadata.trackRef,
                                 )
                             },
                             enabled = sheetExpanded && showDetail && headerInteractive && !showQueue,
@@ -858,8 +880,33 @@ fun AppleMusicPlayer(
                         DisposableEffect(Unit) {
                             onDispose { progressTrackTopInRoot = null }
                         }
-                        Box(Modifier.playerContentFade(controlsAlpha)
-                            .onSizeChanged { controlsBaselineHeightPx = (it.height + recoveredControlSpace).roundToInt() }) {
+                        Column(Modifier.playerContentFade(controlsAlpha)) {
+                            if (showLyrics) {
+                                // 唱歌按钮就是开关与档位：写进偏好，音频处理器按快照生效。
+                                val karaokeEnabledPreference = rememberPreference(KaraokeEnabledKey, false)
+                                val karaokeLevelPreference = rememberPreference(KaraokeLevelKey, 1f)
+                                LaunchedEffect(stateContainer.karaokeLevel) {
+                                    val level = stateContainer.karaokeLevel
+                                    karaokeLevelPreference.value = level
+                                    karaokeEnabledPreference.value = level < 1f
+                                }
+                                PlayerLyricTools(
+                                    playerConnection = stateContainer.playerConnection,
+                                    karaokeLevel = stateContainer.karaokeLevel,
+                                    karaokeResumeLevel = stateContainer.karaokeResumeLevel,
+                                    onKaraokeLevelChange = stateContainer::updateKaraokeLevel,
+                                    onKaraokeLevelPreview = stateContainer::previewKaraokeLevel,
+                                    // Measure the playback controls first so the tools can grow into the lyrics.
+                                    modifier = Modifier.weight(1f, fill = false).fillMaxWidth()
+                                        .padding(
+                                            start = AppleMusicDimensions.progressInset,
+                                            end = AppleMusicDimensions.progressInset -
+                                                (KARAOKE_DRAG_WIDTH - LYRIC_TOOL_BUTTON_SIZE) / 2,
+                                            bottom = lyricToolGap,
+                                        ),
+                                    onInteractionChanged = { lyricToolsInteracting = it },
+                                )
+                            }
                             PlayerControlsSection(
                                 position = { stateContainer.sliderPosition.toLong() },
                                 duration = { stateContainer.duration },
@@ -883,6 +930,13 @@ fun AppleMusicPlayer(
                                     overlayHandler.handleMoreAction(com.ljyh.mei.ui.model.MoreAction.DOWNLOAD)
                                 },
                                 onMoreClick = { overlayHandler.showMoreAction() },
+                                modifier = Modifier.onSizeChanged { measured ->
+                                    val next = measured.height + recoveredControlSpace
+                                    val heightChange = kotlin.math.abs(next - controlsBaselineHeightPx)
+                                    if (heightChange > controlsBaselineHysteresisPx) {
+                                        controlsBaselineHeightPx = next
+                                    }
+                                },
                                 isCompact = isCompactControls,
                                 controlSpacing = with(density) { controlGap.toDp() },
                                 onProgressTrackTopChanged = { progressTrackTopInRoot = it },

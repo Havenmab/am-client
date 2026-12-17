@@ -831,6 +831,8 @@
     <string name="track_quality_lossless">Lossless</string>
     <string name="audio_quality">Audio Quality</string>
     <string name="audio_quality_selection">Quality</string>
+    <string name="audio_quality_efficient">Efficient</string>
+    <string name="audio_quality_efficient_detail">AAC, uses less data</string>
     <string name="audio_quality_high">High Quality</string>
     <string name="audio_quality_high_detail">AAC 256 kbps</string>
     <string name="audio_quality_lossless">Lossless</string>
@@ -1337,4 +1339,19 @@
     <string name="apple_music_account_error_network">Couldn’t reach Apple. Check the connection and try again.</string>
     <string name="apple_music_account_error_engine">The playback engine isn’t available on this device.</string>
     <string name="apple_music_account_error_token">Signed in, but Apple hasn’t issued the account token yet. Try again.</string>
+    <string name="player_lyrics_annotations">Pronunciation &amp; translation</string>
+    <string name="player_show_pronunciation">Show pronunciation</string>
+    <string name="player_show_translation">Show translation</string>
+    <string name="player_hide_pronunciation">Hide pronunciation</string>
+    <string name="player_hide_translation">Hide translation</string>
+    <string name="player_karaoke">Sing</string>
+    <string name="settings_karaoke">Sing</string>
+    <string name="karaoke_group_model">Model</string>
+    <string name="karaoke_model_status">Imported: %1$s MB</string>
+    <string name="karaoke_model_hint">Pick a Band-SCNet ONNX file. It is copied into the app\'s private storage and never uploaded.</string>
+    <string name="karaoke_import">Import ONNX model</string>
+    <string name="karaoke_remove_model">Remove model</string>
+    <string name="karaoke_import_done">Model imported</string>
+    <string name="karaoke_import_failed">Could not import the model</string>
+    <string name="karaoke_import_too_small">That file is too small to be a model</string>
 </resources>

@@ -23,6 +23,7 @@ sealed class Screen(val route:String) {
     data object LyricsSettings:Screen("setting/lyrics")
     data object PlaySettings:Screen("setting/play")
     data object AudioQualitySettings:Screen("setting/audio-quality")
+    data object KaraokeSettings:Screen("setting/karaoke")
     data object EqualizerSettings:Screen("setting/equalizer")
     data object DownloadSettings:Screen("setting/download")
     data object StorageManagement:Screen("setting/storage")

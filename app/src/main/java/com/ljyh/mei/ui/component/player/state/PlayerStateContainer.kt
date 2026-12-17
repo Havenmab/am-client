@@ -1,5 +1,6 @@
 package com.ljyh.mei.ui.component.player.state
 
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -26,18 +27,24 @@ import com.ljyh.mei.data.model.room.Playlist
 import com.ljyh.mei.data.network.Resource
 import com.ljyh.mei.playback.PlayerConnection
 import com.ljyh.mei.playback.nextPlaybackMediaItemIndex
+import com.ljyh.mei.sing.KaraokeRuntimeState
 import com.ljyh.mei.ui.component.player.PlayerViewModel
 import com.ljyh.mei.ui.component.utils.LifecycleStartedEffect
+import com.ljyh.mei.utils.rememberPreference
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import timber.log.Timber
 
+private val KARAOKE_RESUME_LEVEL_KEY = floatPreferencesKey("karaoke.resumeLevel")
+private const val DEFAULT_KARAOKE_RESUME_LEVEL = 0.1f
+
 @UnstableApi
-class PlayerStateContainer(
+class PlayerStateContainer internal constructor(
     val playerViewModel: PlayerViewModel,
     val playerConnection: PlayerConnection,
     internal val landscapeDetailVisible: MutableState<Boolean>,
     internal val landscapeQueueSelected: MutableState<Boolean>,
+    private val karaokeResumePreference: MutableState<Float>,
 ) {
     var sliderPosition by mutableFloatStateOf(playerConnection.player.currentPosition.coerceAtLeast(0L).toFloat())
         internal set
@@ -92,6 +99,30 @@ class PlayerStateContainer(
     var qualityMenuVisible by mutableStateOf(false)
         internal set
 
+    internal var karaokeLevel by mutableFloatStateOf(1f)
+        private set
+
+    private var karaokeSessionLevel by mutableStateOf<Float?>(null)
+    internal val karaokeResumeLevel: Float
+        get() = karaokeSessionLevel ?: karaokeResumePreference.value
+
+    internal fun updateKaraokeLevel(level: Float) {
+        if (level < 1f && level != karaokeResumeLevel) {
+            karaokeSessionLevel = level
+            karaokeResumePreference.value = level
+        }
+        karaokeLevel = level
+    }
+
+    /**
+     * 拖动中的强度预览：直接把新强度推给音频线程，**不落盘、不重建**。
+     *
+     * 松手才走 [updateKaraokeLevel] 去写偏好；拖动过程只求"手上动，耳朵跟着动"。
+     */
+    internal fun previewKaraokeLevel(level: Float) {
+        KaraokeRuntimeState.previewLevel(level)
+    }
+
     internal fun refreshProgress() {
         val player = playerConnection.player
         val currentItem = player.currentMediaItem
@@ -129,12 +160,14 @@ fun rememberPlayerStateContainer(
 ): PlayerStateContainer {
     val landscapeDetailVisible = rememberSaveable { mutableStateOf(true) }
     val landscapeQueueSelected = rememberSaveable { mutableStateOf(false) }
-    val container = remember(playerConnection) {
+    val karaokeResumePreference = rememberPreference(KARAOKE_RESUME_LEVEL_KEY, DEFAULT_KARAOKE_RESUME_LEVEL)
+    val container = remember(playerConnection, karaokeResumePreference) {
         PlayerStateContainer(
             playerViewModel = playerViewModel,
             playerConnection = playerConnection,
             landscapeDetailVisible = landscapeDetailVisible,
             landscapeQueueSelected = landscapeQueueSelected,
+            karaokeResumePreference = karaokeResumePreference,
         )
     }
 

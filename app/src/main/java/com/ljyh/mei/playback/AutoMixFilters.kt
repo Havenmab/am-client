@@ -1,0 +1,499 @@
+package com.ljyh.mei.playback
+
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.BaseAudioProcessor
+import com.ljyh.mei.playback.automix.AutoMixFilterKind
+import com.ljyh.mei.playback.automix.AutoMixStyle8Filter
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sinh
+
+/**
+ * AURemixFX filter shape (TahoeDsp27.configureRemixFilter, 0x2ad623e70): the filter type 0 = LP,
+ * 1 = HP, 2 = combined DJ LP/HP, resolved with the cutoff knob, gives (highPass, cutoffHz) or null
+ * when the effect leaves the filter off (LP at >= 19.5 kHz, HP at <= 22 Hz, cutoff <= 0).
+ *
+ * Type 2 sweeps one knob over both filters: norm = log10(min(fc, 20000)/20)/3; for norm < 0.5 it
+ * is a low-pass at 20*10^(3*(2*norm)) (= fc^2 / 20), otherwise a high-pass at
+ * 20*10^(3*(2*norm-1)) (= fc^2 / 20000), so the knob opens a low-pass up to 20 kHz at mid-travel
+ * and then closes a high-pass from 20 Hz at the top.
+ */
+internal fun remixFilterShapeOf(type: Int, cutoffHz: Float): Pair<Boolean, Double>? {
+    if (cutoffHz <= 0f || !cutoffHz.isFinite()) return null
+    val fc = cutoffHz.toDouble()
+    val clampedType = type.coerceIn(0, 2)
+    var highPass: Boolean
+    var effective = fc
+    if (clampedType == 2) {
+        val norm = if (fc < 20.0) 0.0 else kotlin.math.log10(minOf(fc, 20_000.0) / 20.0) / 3.0
+        if (norm < 0.5) {
+            highPass = false
+            effective = 20.0 * 10.0.pow(3.0 * (2.0 * norm))
+        } else {
+            highPass = true
+            effective = 20.0 * 10.0.pow(3.0 * (2.0 * norm - 1.0))
+        }
+    } else {
+        highPass = clampedType == 1
+    }
+    val enabled = if (highPass) effective > 22.0 else effective < 19_500.0
+    return if (enabled) highPass to effective else null
+}
+
+/** Which filter values a transition wants on one deck; the DSPGraph defaults bypass both filters. */
+data class AutoMixFilterSettings(
+    val lowPassHz: Float = AutoMixFilterState.DEFAULT_LOW_PASS_HZ,
+    val lowPassResonance: Float = 0f,
+    val highPassHz: Float = AutoMixFilterState.DEFAULT_HIGH_PASS_HZ,
+    /** hp_reso: dB resonance of the main high-pass (Q = 10^(reso*0.05)); 0 is Q 1. */
+    val highPassResonance: Float = 0f,
+    /** REMIX_FX filter A/B: cutoff in Hz; 0 means the filter is off. */
+    val remixFilterAHz: Float = 0f,
+    /** AURemixFX filter type: 0 = LP, 1 = HP, 2 = combined DJ LP/HP (configureRemixFilter). */
+    val remixFilterAType: Int = 0,
+    val remixFilterAResonance: Float = 0f,
+    val remixFilterBHz: Float = 0f,
+    val remixFilterBType: Int = 0,
+    val remixFilterBResonance: Float = 0f,
+) {
+    /** 1 = HP; type 2 (combined) starts as a low-pass, see [remixFilterShape]. */
+    val remixFilterAHighPass: Boolean get() = remixFilterAType == 1
+    val remixFilterBHighPass: Boolean get() = remixFilterBType == 1
+}
+
+/**
+ * The live filter settings of one deck: the AutoMix transition loop writes it, the audio thread
+ * reads it. Only the three volatile floats cross the threads; a 20 ms envelope tolerates reading a
+ * mix of two adjacent writes.
+ */
+class AutoMixFilterState {
+    @Volatile var lowPassHz: Float = DEFAULT_LOW_PASS_HZ
+    @Volatile var lowPassResonance: Float = 0f
+    @Volatile var highPassHz: Float = DEFAULT_HIGH_PASS_HZ
+    @Volatile var highPassResonance: Float = 0f
+    @Volatile var remixFilterAHz: Float = 0f
+    @Volatile var remixFilterAType: Int = 0
+    @Volatile var remixFilterAResonance: Float = 0f
+    @Volatile var remixFilterBHz: Float = 0f
+    @Volatile var remixFilterBType: Int = 0
+    @Volatile var remixFilterBResonance: Float = 0f
+
+    fun apply(settings: AutoMixFilterSettings) {
+        lowPassHz = settings.lowPassHz
+        lowPassResonance = settings.lowPassResonance
+        highPassHz = settings.highPassHz
+        highPassResonance = settings.highPassResonance
+        remixFilterAHz = settings.remixFilterAHz
+        remixFilterAType = settings.remixFilterAType
+        remixFilterAResonance = settings.remixFilterAResonance
+        remixFilterBHz = settings.remixFilterBHz
+        remixFilterBType = settings.remixFilterBType
+        remixFilterBResonance = settings.remixFilterBResonance
+    }
+
+    fun reset() = apply(AutoMixFilterSettings())
+
+    fun snapshot(): AutoMixFilterSettings = AutoMixFilterSettings(
+        lowPassHz = lowPassHz,
+        lowPassResonance = lowPassResonance,
+        highPassHz = highPassHz,
+        highPassResonance = highPassResonance,
+        remixFilterAHz = remixFilterAHz,
+        remixFilterAType = remixFilterAType,
+        remixFilterAResonance = remixFilterAResonance,
+        remixFilterBHz = remixFilterBHz,
+        remixFilterBType = remixFilterBType,
+        remixFilterBResonance = remixFilterBResonance,
+    )
+
+    companion object {
+        const val DEFAULT_LOW_PASS_HZ: Float = 22_000f
+        const val DEFAULT_HIGH_PASS_HZ: Float = 10f
+
+        /** A cutoff this high is the DSPGraph default: the filter is left alone (bypassed). */
+        const val LOW_PASS_BYPASS_HZ: Float = 19_500f
+        const val HIGH_PASS_BYPASS_HZ: Float = 15f
+    }
+}
+
+/**
+ * Apple's Tahoe biquad coefficients, already divided by a0.
+ *
+ * The design is the DSP graph's (And-Mix apple-schedule/style8_filter.c, ported as
+ * [AutoMixStyle8Filter]): normalized = 2*max(cutoff,10)/sampleRate; angle = min(normalized,0.99)*pi;
+ * Q = 10^(resonance*0.05) (resonance 0..1); omega = min(angle, 3.1101767270538954);
+ * alpha = sin(omega)/(2Q); a1 = -2cos(omega)/(1+alpha); a2 = (1-alpha)/(1+alpha);
+ * b0 = b2 = numerator/(1+alpha); b1 = middle/(1+alpha) with
+ * numerator = (1-cos)/2 (LP) or (1+cos)/2 (HP) and middle = +/-2*numerator.
+ *
+ * This replaces the earlier RBJ guess (Q = 0.7071 + resonance*9.3, cutoff clamped at 0.45*fs).
+ * The field order stays (b0, b1, b2, a1, a2) for the existing callers/tests.
+ */
+internal data class AutoMixBiquadCoefficients(
+    val b0: Float,
+    val b1: Float,
+    val b2: Float,
+    val a1: Float,
+    val a2: Float,
+) {
+    companion object {
+        /** Apple biquad filterAngle upper clamp (TahoeDsp27.Biquad.MAX_ANGLE). */
+        private const val MAX_ANGLE: Double = 3.1101767270538954
+
+        val PASSTHROUGH = AutoMixBiquadCoefficients(1f, 0f, 0f, 0f, 0f)
+
+        fun lowPass(cutoffHz: Double, resonance: Double, sampleRate: Int): AutoMixBiquadCoefficients =
+            of(AutoMixFilterKind.LOWPASS, cutoffHz, resonance, sampleRate)
+
+        fun highPass(cutoffHz: Double, resonance: Double, sampleRate: Int): AutoMixBiquadCoefficients =
+            of(AutoMixFilterKind.HIGHPASS, cutoffHz, resonance, sampleRate)
+
+        /**
+         * AURemixFX Filter A/B (And-Mix TahoeDsp27.configureRemixFilter, 0x2ad623e70..0x2ad623f44):
+         * type 0 = LP, 1 = HP, 2 = combined DJ LP/HP (sampled by the bridge), and resonance is a
+         * 0..0.95 factor mapped to Q = 0.70710678 / (1 - 0.82 * resonance), not the dB formula of
+         * the main lane filters.
+         */
+        fun remix(highPass: Boolean, cutoffHz: Double, resonance: Double, sampleRate: Int): AutoMixBiquadCoefficients {
+            if (sampleRate <= 0 || cutoffHz <= 0.0) return PASSTHROUGH
+            val clamped = resonance.coerceIn(0.0, 0.95)
+            val q = 0.70710678 / (1.0 - 0.82 * clamped)
+            val apple = AutoMixStyle8Filter.coefficientsForQ(
+                kind = if (highPass) AutoMixFilterKind.HIGHPASS else AutoMixFilterKind.LOWPASS,
+                cutoff = cutoffHz.toFloat(),
+                q = q,
+                sampleRate = sampleRate.toDouble(),
+            )
+            return AutoMixBiquadCoefficients(
+                b0 = apple[2].toFloat(), b1 = apple[3].toFloat(), b2 = apple[4].toFloat(),
+                a1 = apple[0].toFloat(), a2 = apple[1].toFloat(),
+            )
+        }
+
+        /**
+         * AUFilter peak EQ (TahoeDsp27.Biquad.configurePeak, L694-704): Fcf1 = centre Hz (clamped to
+         * >= 10 Hz and angle <= 3.1101767270538954 rad, the same filterAngle as the other Apple
+         * biquads), Fcg1 = gain in dB (amplitude = 10^(gainDb/40)), Fbw1 = bandwidth in octaves.
+         * The filter is the RBJ peaking-EQ form; at 0 dB it is the identity.
+         */
+        fun peak(
+            cutoffHz: Double,
+            gainDb: Double,
+            bandwidthOctaves: Double,
+            sampleRate: Int,
+        ): AutoMixBiquadCoefficients {
+            if (sampleRate <= 0 || !cutoffHz.isFinite() || !gainDb.isFinite() ||
+                !bandwidthOctaves.isFinite()
+            ) {
+                return PASSTHROUGH
+            }
+            val omega = min(2.0 * PI * max(10.0, cutoffHz) / sampleRate, MAX_ANGLE)
+            val sinOmega = sin(omega)
+            val amplitude = 10.0.pow(gainDb / 40.0)
+            val alpha = sinOmega * sinh(0.5 * ln(2.0) * bandwidthOctaves * omega / sinOmega)
+            val a0 = 1.0 + alpha / amplitude
+            if (!a0.isFinite() || a0 == 0.0) return PASSTHROUGH
+            val invA0 = 1.0 / a0
+            val cosOmega = cos(omega)
+            val coefficients = AutoMixBiquadCoefficients(
+                b0 = ((1.0 + alpha * amplitude) * invA0).toFloat(),
+                b1 = (-2.0 * cosOmega * invA0).toFloat(),
+                b2 = ((1.0 - alpha * amplitude) * invA0).toFloat(),
+                a1 = (-2.0 * cosOmega * invA0).toFloat(),
+                a2 = ((1.0 - alpha / amplitude) * invA0).toFloat(),
+            )
+            return if (coefficients.b0.isFinite() && coefficients.b1.isFinite() &&
+                coefficients.b2.isFinite() && coefficients.a1.isFinite() && coefficients.a2.isFinite()
+            ) {
+                coefficients
+            } else {
+                PASSTHROUGH
+            }
+        }
+
+        /**
+         * A cutoff <= 0 means "this filter is off" for the AutoMix settings; the Apple formula
+         * itself clamps the cutoff to at least 10 Hz.
+         */
+        private fun of(
+            kind: AutoMixFilterKind,
+            cutoffHz: Double,
+            resonance: Double,
+            sampleRate: Int,
+        ): AutoMixBiquadCoefficients {
+            if (sampleRate <= 0 || cutoffHz <= 0.0) return PASSTHROUGH
+            val apple = AutoMixStyle8Filter.coefficients(
+                kind = kind,
+                cutoff = cutoffHz.toFloat(),
+                resonance = resonance.toFloat(),
+                sampleRate = sampleRate.toDouble(),
+            )
+            // Apple order is a1, a2, b0, b1, b2.
+            return AutoMixBiquadCoefficients(
+                b0 = apple[2].toFloat(),
+                b1 = apple[3].toFloat(),
+                b2 = apple[4].toFloat(),
+                a1 = apple[0].toFloat(),
+                a2 = apple[1].toFloat(),
+            )
+        }
+    }
+}
+
+/**
+ * One channel of the Apple direct-form-I biquad (the C's am_apple_style8_filter_process):
+ *   y[n] = b0*x[n] + b1*x[n-1] + b2*x[n-2] - a1*y[n-1] - a2*y[n-2]
+ * with the two previous inputs/outputs kept in double precision, as in the reference.
+ */
+internal class AutoMixBiquadState {
+    private var x1: Double = 0.0
+    private var x2: Double = 0.0
+    private var y1: Double = 0.0
+    private var y2: Double = 0.0
+
+    fun process(input: Float, coefficients: AutoMixBiquadCoefficients): Float {
+        val x = input.toDouble()
+        val y = coefficients.b0 * x + coefficients.b1 * x1 + coefficients.b2 * x2 -
+            coefficients.a1 * y1 - coefficients.a2 * y2
+        x2 = x1
+        x1 = x
+        y2 = y1
+        y1 = y
+        return y.toFloat()
+    }
+
+    fun reset() {
+        x1 = 0.0
+        x2 = 0.0
+        y1 = 0.0
+        y2 = 0.0
+    }
+}
+
+/**
+ * The pure DSP of the AutoMix lane filters (TahoeDsp27.processSubBlock): the main LOW_PASS /
+ * HI_PASS pair and the AURemixFX Filter A/B pair, each with its own per-channel biquad memory.
+ *
+ * [AutoMixEffectDsp] drives this inside the deck's effect chain so the filters sit at the native
+ * nodes: repeater -> [processRemix] (Filter A -> Filter B) -> gater -> flanger -> remix reverb
+ * -> [processMain] (AUHP1 -> AULP1) -> dry/send. [AutoMixFilterProcessor] keeps the old standalone
+ * placement (both pairs in one processor ahead of the effect chain) for callers that still insert
+ * it directly.
+ */
+internal class AutoMixFilterDsp {
+    private var sampleRate = 0
+    private var channelCount = 0
+    private var applied: AutoMixFilterSettings? = null
+    private var appliedSampleRate = 0
+    private var bypassed = true
+    private var lowPassActive = false
+    private var highPassActive = false
+    private var remixFilterAActive = false
+    private var remixFilterBActive = false
+    private var lowPass = AutoMixBiquadCoefficients.PASSTHROUGH
+    private var highPass = AutoMixBiquadCoefficients.PASSTHROUGH
+    private var remixFilterA = AutoMixBiquadCoefficients.PASSTHROUGH
+    private var remixFilterB = AutoMixBiquadCoefficients.PASSTHROUGH
+    private var lowPassState = arrayOf<AutoMixBiquadState>()
+    private var highPassState = arrayOf<AutoMixBiquadState>()
+    private var remixFilterAState = arrayOf<AutoMixBiquadState>()
+    private var remixFilterBState = arrayOf<AutoMixBiquadState>()
+
+    /** True while all four filters are bypassed (the default settings). */
+    val isBypassed: Boolean get() = bypassed
+
+    fun configure(sampleRate: Int, channelCount: Int) {
+        this.sampleRate = sampleRate
+        this.channelCount = channelCount
+        lowPassState = Array(channelCount) { AutoMixBiquadState() }
+        highPassState = Array(channelCount) { AutoMixBiquadState() }
+        remixFilterAState = Array(channelCount) { AutoMixBiquadState() }
+        remixFilterBState = Array(channelCount) { AutoMixBiquadState() }
+        appliedSampleRate = 0
+        applied = null
+        bypassed = true
+        lowPassActive = false
+        highPassActive = false
+        remixFilterAActive = false
+        remixFilterBActive = false
+        lowPass = AutoMixBiquadCoefficients.PASSTHROUGH
+        highPass = AutoMixBiquadCoefficients.PASSTHROUGH
+        remixFilterA = AutoMixBiquadCoefficients.PASSTHROUGH
+        remixFilterB = AutoMixBiquadCoefficients.PASSTHROUGH
+    }
+
+    /**
+     * Updates the coefficients when [settings] or the sample rate changed. The transition envelope
+     * moves cutoffs every 20 ms; the biquad delay memory must carry over, resetting it on every
+     * tick would restart the filter from zero 50 times a second. Only a filter switching back on
+     * starts from clean memory.
+     */
+    fun apply(settings: AutoMixFilterSettings) {
+        if (sampleRate <= 0 || channelCount <= 0) return
+        if (settings == applied && sampleRate == appliedSampleRate) return
+        applied = settings
+        appliedSampleRate = sampleRate
+
+        val wasLowPassActive = lowPassActive
+        val wasHighPassActive = highPassActive
+        val wasRemixFilterAActive = remixFilterAActive
+        val wasRemixFilterBActive = remixFilterBActive
+        val maxCutoff = min(AutoMixFilterState.LOW_PASS_BYPASS_HZ, sampleRate * 0.45f)
+        lowPassActive = settings.lowPassHz < maxCutoff
+        highPassActive = settings.highPassHz > AutoMixFilterState.HIGH_PASS_BYPASS_HZ &&
+            settings.highPassHz < sampleRate * 0.45f
+        // TahoeDsp27.configureRemixFilter: a low-pass is active below 19.5 kHz, a high-pass above
+        // 22 Hz (the thresholds the native effect reports as enabled).
+        val shapeA = remixFilterShapeOf(settings.remixFilterAType, settings.remixFilterAHz)
+        val shapeB = remixFilterShapeOf(settings.remixFilterBType, settings.remixFilterBHz)
+        remixFilterAActive = shapeA != null
+        remixFilterBActive = shapeB != null
+        bypassed = !lowPassActive && !highPassActive && !remixFilterAActive && !remixFilterBActive
+
+        lowPass = if (lowPassActive) {
+            AutoMixBiquadCoefficients.lowPass(settings.lowPassHz.toDouble(), settings.lowPassResonance.toDouble(), sampleRate)
+        } else {
+            AutoMixBiquadCoefficients.PASSTHROUGH
+        }
+        highPass = if (highPassActive) {
+            AutoMixBiquadCoefficients.highPass(settings.highPassHz.toDouble(), settings.highPassResonance.toDouble(), sampleRate)
+        } else {
+            AutoMixBiquadCoefficients.PASSTHROUGH
+        }
+        remixFilterA = shapeA?.let {
+            AutoMixBiquadCoefficients.remix(it.first, it.second, settings.remixFilterAResonance.toDouble(), sampleRate)
+        } ?: AutoMixBiquadCoefficients.PASSTHROUGH
+        remixFilterB = shapeB?.let {
+            AutoMixBiquadCoefficients.remix(it.first, it.second, settings.remixFilterBResonance.toDouble(), sampleRate)
+        } ?: AutoMixBiquadCoefficients.PASSTHROUGH
+        if (lowPassActive && !wasLowPassActive) lowPassState.forEach { it.reset() }
+        if (highPassActive && !wasHighPassActive) highPassState.forEach { it.reset() }
+        if (remixFilterAActive && !wasRemixFilterAActive) remixFilterAState.forEach { it.reset() }
+        if (remixFilterBActive && !wasRemixFilterBActive) remixFilterBState.forEach { it.reset() }
+    }
+
+    /** Main lane filters in the native order: AUHP1 then AULP1 (TahoeDsp27.processSubBlock L499-505). */
+    fun processMain(input: Float, channel: Int): Float {
+        var value = input
+        if (highPassActive) value = highPassState[channel].process(value, highPass)
+        if (lowPassActive) value = lowPassState[channel].process(value, lowPass)
+        return value
+    }
+
+    /** AURemixFX Filter A then Filter B (TahoeDsp27.processSubBlock L428-435). */
+    fun processRemix(input: Float, channel: Int): Float {
+        var value = input
+        if (remixFilterAActive) value = remixFilterAState[channel].process(value, remixFilterA)
+        if (remixFilterBActive) value = remixFilterBState[channel].process(value, remixFilterB)
+        return value
+    }
+
+    /** Legacy single-processor order: main filters, then the remix pair. */
+    fun process(input: Float, channel: Int): Float = processRemix(processMain(input, channel), channel)
+
+    fun flush() {
+        lowPassState.forEach { it.reset() }
+        highPassState.forEach { it.reset() }
+        remixFilterAState.forEach { it.reset() }
+        remixFilterBState.forEach { it.reset() }
+    }
+
+    fun reset() {
+        sampleRate = 0
+        channelCount = 0
+        applied = null
+        appliedSampleRate = 0
+        bypassed = true
+        lowPassActive = false
+        highPassActive = false
+        remixFilterAActive = false
+        remixFilterBActive = false
+        lowPass = AutoMixBiquadCoefficients.PASSTHROUGH
+        highPass = AutoMixBiquadCoefficients.PASSTHROUGH
+        remixFilterA = AutoMixBiquadCoefficients.PASSTHROUGH
+        remixFilterB = AutoMixBiquadCoefficients.PASSTHROUGH
+        lowPassState = arrayOf()
+        highPassState = arrayOf()
+        remixFilterAState = arrayOf()
+        remixFilterBState = arrayOf()
+    }
+}
+
+/**
+ * The AutoMix style filters as a standalone per-deck audio processor: the transition loop writes
+ * cutoffs into the deck's [AutoMixFilterState] and this processor applies the main low-pass /
+ * high-pass and the remix Filter A/B biquads. Values at (or past) the DSPGraph defaults bypass the
+ * matching filter, so a deck with no transition running is bit-transparent.
+ *
+ * **Not inserted in the deck chain any more** (task-38): [AutoMixEffectDsp] drives
+ * [AutoMixFilterDsp] inside the effect chain so remix Filter A/B run after the repeater and the
+ * main LP/HP after the remix section, as in TahoeDsp27. This wrapper keeps the old standalone
+ * placement (both pairs ahead of the effect chain) for callers and tests that still use it
+ * directly.
+ */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+class AutoMixFilterProcessor(
+    private val state: AutoMixFilterState,
+) : BaseAudioProcessor() {
+    private var channelCount = 0
+    private var encoding = C.ENCODING_INVALID
+    private var channelCursor = 0
+    private val dsp = AutoMixFilterDsp()
+
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        if (inputAudioFormat.encoding !in setOf(C.ENCODING_PCM_16BIT, C.ENCODING_PCM_FLOAT)) {
+            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        }
+        channelCount = inputAudioFormat.channelCount
+        encoding = inputAudioFormat.encoding
+        channelCursor = 0
+        dsp.configure(inputAudioFormat.sampleRate, channelCount)
+        return inputAudioFormat
+    }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        if (!inputBuffer.hasRemaining()) return
+
+        val output = replaceOutputBuffer(inputBuffer.remaining()).order(ByteOrder.nativeOrder())
+        inputBuffer.order(ByteOrder.nativeOrder())
+        dsp.apply(state.snapshot())
+        if (dsp.isBypassed) {
+            output.put(inputBuffer)
+            output.flip()
+            return
+        }
+        when (encoding) {
+            C.ENCODING_PCM_FLOAT -> while (inputBuffer.remaining() >= Float.SIZE_BYTES) {
+                output.putFloat(dsp.process(inputBuffer.float, channelCursor))
+                channelCursor = (channelCursor + 1) % channelCount
+            }
+            C.ENCODING_PCM_16BIT -> while (inputBuffer.remaining() >= Short.SIZE_BYTES) {
+                val sample = inputBuffer.short / Short.MAX_VALUE.toFloat()
+                val rendered = (dsp.process(sample, channelCursor).coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()
+                output.putShort(rendered)
+                channelCursor = (channelCursor + 1) % channelCount
+            }
+        }
+        output.flip()
+    }
+
+    override fun onFlush() {
+        dsp.flush()
+        channelCursor = 0
+    }
+
+    override fun onReset() {
+        channelCount = 0
+        encoding = C.ENCODING_INVALID
+        channelCursor = 0
+        dsp.reset()
+    }
+}

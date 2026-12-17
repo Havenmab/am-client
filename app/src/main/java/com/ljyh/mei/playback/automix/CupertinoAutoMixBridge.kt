@@ -1,0 +1,1230 @@
+package com.ljyh.mei.playback.automix
+
+import com.ljyh.mei.playback.AutoMixLaneEffect
+import com.ljyh.mei.playback.AutoMixLaneFilter
+import com.ljyh.mei.playback.AutoMixStyleEffects
+import com.ljyh.mei.playback.AutoMixStyleFilters
+import com.ljyh.mei.playback.AutoMixRateLane
+import com.ljyh.mei.playback.AutoMixRateStep
+import com.ljyh.mei.playback.AutoMixStyleGains
+import com.ljyh.mei.playback.BeatNetTrackAnalysis
+import com.ljyh.mei.playback.SmartAutoMixPlan
+import com.ljyh.mei.source.apple.web.AppleAudioAnalysis
+import dev.amautomix.automix.catalog.StyleCatalog
+import dev.amautomix.automix.catalog.StyleDef
+import dev.amautomix.automix.model.Beat
+import dev.amautomix.automix.model.Downbeat
+import dev.amautomix.automix.model.LoudnessModel
+import dev.amautomix.automix.model.LoudnessSample
+import dev.amautomix.automix.model.Phrase
+import dev.amautomix.automix.model.Section
+import dev.amautomix.automix.model.StableRange
+import dev.amautomix.automix.model.TempoSegment
+import dev.amautomix.automix.model.Tonality
+import dev.amautomix.automix.model.TonalityMode
+import dev.amautomix.automix.model.TonalityRules
+import dev.amautomix.automix.model.TonalityTag
+import dev.amautomix.automix.model.TonalityTonic
+import dev.amautomix.automix.model.TransitionInfo
+import dev.amautomix.automix.model.VocalActivityRegion
+import dev.amautomix.automix.planner.AutoMixPlanner
+import dev.amautomix.automix.planner.FallbackGainRamp
+import dev.amautomix.automix.planner.LoudnessProvider
+import dev.amautomix.automix.planner.PlannerInput
+import dev.amautomix.automix.planner.PlannedTransition
+import dev.amautomix.automix.planner.Candidate
+import dev.amautomix.automix.planner.RecipeBars
+import dev.amautomix.automix.planner.StrategyFamily
+import timber.log.Timber
+import dev.amautomix.automix.planner.TimeSpan
+import dev.amautomix.automix.scheduler.ClockOrigin
+import dev.amautomix.automix.scheduler.RateSchedule
+import dev.amautomix.automix.render.DspParameter
+import dev.amautomix.automix.render.DualLaneMixPoint
+import dev.amautomix.automix.render.LaneProgram
+import dev.amautomix.automix.render.PureDataRenderer
+import dev.amautomix.automix.render.RenderRequest
+import dev.amautomix.automix.render.TimeRegion
+import kotlin.math.abs
+import kotlin.math.roundToLong
+
+/**
+ * One side of a planned transition: the beat analysis plus the Apple metadata the
+ * cupertino decision chain needs. Times in [BeatNetTrackAnalysis] are song-local.
+ *
+ * [windowStartMs] is where the 50 fps BeatNet window starts; only the loudness
+ * samples need it to be placed back on the song timeline.
+ */
+data class CupertinoTrack(
+    val analysis: BeatNetTrackAnalysis,
+    val apple: AppleAudioAnalysis?,
+    val genreIds: Set<Int>,
+    val durationMs: Long,
+    val windowStartMs: Long,
+    /** Phrase / section boundaries from the StructuralFeatures model, when it has ran. */
+    val structure: AutoMixStructure? = null,
+    /**
+     * InstrumentActivity rows (vocals/drums/bass/others), when it has ran. The controller path
+     * carries them inside [structure] (the structure scan includes a budgeted instrument scan);
+     * this field lets tests and other callers pass them directly.
+     */
+    val instrument: AutoMixInstrumentActivity? = null,
+)
+
+/** Which pass of the A1 chain produced a [CupertinoAutoMixDecision]. */
+enum class CupertinoAutoMixSource {
+    /** A beat-matched style won in AutoMixPlanner.plan. */
+    BeatMatched,
+
+    /**
+     * No beat-matched winner: the A1 fallback candidate stands in — the constant-power cross-fade
+     * over the last 2 s of the outgoing and the first 2 s of the incoming.
+     */
+    FallbackCrossfade,
+
+    /**
+     * No beat-matched winner and both BeatNet loudness curves describe a dead-air region: the
+     * gapless variant (outgoing fades out over the last 0.3 s of dead air, incoming stays at 1).
+     */
+    FallbackDeadAir,
+}
+
+/**
+ * The decision the iOS-27.2.1 chain made, next to the [SmartAutoMixPlan] shape the
+ * controller already consumes. [styleId]/[styleName] are carried for logging/UI.
+ *
+ * A beat-matched decision carries its family, relationship and matched bars; the A1 fallback
+ * candidate (see [CupertinoAutoMixSource.FallbackCrossfade] / [CupertinoAutoMixSource.FallbackDeadAir])
+ * has no beat-matched family, keeps a 1x relationship and carries the catalog id/name of the
+ * non-beat-matched style whose gain instructions its ramps match (1 "constant-power cross-fade",
+ * 0 "Gapless").
+ */
+data class CupertinoAutoMixDecision(
+    val plan: SmartAutoMixPlan,
+    val styleId: Int,
+    val styleName: String,
+    /** The beat-matched strategy family; null for the A1 fallback candidate. */
+    val family: StrategyFamily?,
+    val relationship: Double,
+    val matchedBars: Int,
+    val score: Double,
+    /** Which pass produced this decision; [CupertinoAutoMixSource.BeatMatched] by default. */
+    val source: CupertinoAutoMixSource = CupertinoAutoMixSource.BeatMatched,
+    /** Debug-only per-side provenance: struct=model/derived vocals=apple/model instr=ok/none. */
+    val inputSummary: String = "",
+    /** Debug-only: effective outgoing/incoming window ends in song-local ms. */
+    val outgoingEndMs: Long = 0L,
+    val incomingEndMs: Long = 0L,
+) {
+    /** True when the A1 fallback candidate (cross-fade or dead-air/gapless) produced this plan. */
+    val fallback: Boolean get() = source != CupertinoAutoMixSource.BeatMatched
+}
+
+/**
+ * Bridges am-client's analysis to the cupertino-mix decision layer.
+ *
+ * What comes from where:
+ *  - beats / downbeats / bpm: Apple's audio-analysis when it answered (whole song), otherwise the
+ *    local BeatNet window; either way the times are already song-local.
+ *  - key -> tonalityTag, bpm beginning/ending -> tempo segments; vocal activity: Apple's
+ *    audio-analysis vocalActivity first, otherwise (when it is missing) the InstrumentActivity
+ *    model's significant-vocal intervals (strength rank 3), for leadingVocals and the vocal
+ *    crossing regions.
+ *  - phrases / sections: not in Apple's public analysis, so they are derived on a bar grid
+ *    (8-bar phrases, 16-bar sections) and the section starts also mark Downbeat.sectionBoundary,
+ *    which is what the lastSection candidate grids anchor on.
+ *  - loudness: the BeatNet 50 fps loudnessDb curves (last 32 s outgoing / first 32 s incoming)
+ *    feed the trailingLoudnessRatio provider, the outgoing loudness gate and the A1 dead-air
+ *    scan; the structure scan's whole-song coarse curve (AutoMixLoudnessCurve) takes precedence
+ *    when it ran (A12).
+ *  - genres: Apple catalog genre ids; without them no beat-matched family matches and [plan]
+ *    declines. [planWithFallback] then hands the pair to the A1 fallback candidate; the legacy
+ *    MeloX planner still takes over when even that cannot run (either track shorter than 2 s).
+ */
+object CupertinoAutoMixBridge {
+    private const val TAG = "CupertinoAutoMixBridge"
+    /** Fallback beats-per-bar when the beat/bar grid is unusable. */
+    private const val DEFAULT_BEATS_PER_BAR = 4
+    private const val PHRASE_BARS = 8
+    // Eight-bar derived sections: the native incoming grids need a section boundary in the first
+    // ten bars (last-section families, TahoePlanner27.incomingCandidatesLastSection) and one at
+    // or after bar 16 (am_apple_incoming_end_downbeats drops the first section before bar 16).
+    private const val SECTION_BARS = 8
+    private const val SIGNAL_FRAMES_PER_SECOND = 50.0
+    private const val MIN_RATE = 0.5
+    private const val MAX_RATE = 2.0
+
+    /** preferred_step of am_apple_build_beat_matched_steps / the smoke vectors. */
+    private const val RATE_STEP_SECONDS = 0.5
+
+    /** Strength rank for an InstrumentActivity significant-vocal interval: 3 = "high". */
+    private const val MODEL_VOCAL_STRENGTH = 3
+
+    // A1 fallback: the native fallback candidate is not one of the 27.2.1 beat-matched styles. Its
+    // gain ramps (ease-in-0.5 1 -> 0 / ease-out-0.5 0 -> 1, tags 0 / 64) are exactly what catalog
+    // style 1 "constant-power cross-fade" renders over the same regions, and the dead-air ramps
+    // (outgoing placement [1.0, -0.3]..[1.0], incoming [0.0]..[0.0, +0.3]) are catalog style 0
+    // "Gapless". Those ids/names are carried for logs/UI; no beat-matched family applies.
+    private const val FALLBACK_STYLE_ID = 1
+    private const val FALLBACK_STYLE_NAME = "constant-power cross-fade"
+    private const val DEAD_AIR_STYLE_ID = 0
+    private const val DEAD_AIR_STYLE_NAME = "Gapless"
+
+    // 25A354 lower-policy base scores (TahoeLowerPolicyScore): dead air outranks the plain fallback
+    // (25G83 outer order Beat -> Smart -> DeadAir -> Fallback); the endpoint term of that score is
+    // not applicable to a single candidate.
+    private const val FALLBACK_POLICY_SCORE = 1.0
+    private const val DEAD_AIR_POLICY_SCORE = 2.0
+
+    // A dead-air region shorter than the native gapless fade-out window (0.3 s, gapless_gain
+    // defaults) would only have a truncated outgoing fade, and the controller's minimum plan
+    // window is 0.3 s too; those pairs take the 2 s fallback cross-fade instead. Regions from
+    // 0.3 s up run at their real dead-air length (task-39).
+    private const val MIN_DEAD_AIR_SECONDS = 0.3
+
+    /** Native render sampling period (LaneExpander.DEFAULT_SAMPLE_PERIOD_SECONDS). */
+    private const val GAIN_SAMPLE_SECONDS = 0.02
+
+    fun plan(
+        outgoing: CupertinoTrack,
+        incoming: CupertinoTrack,
+        catalog: StyleCatalog,
+    ): CupertinoAutoMixDecision? {
+        if (outgoing.durationMs <= 1_000L || incoming.durationMs <= 1_000L) {
+            Timber.tag(TAG).d(
+                "cupertino decline: track too short out=" + outgoing.durationMs + " in=" + incoming.durationMs,
+            )
+            return null
+        }
+        // 27.2.1 transition-complexity downgrade: both items not subscription -> .fallback
+        // (oslog "Transition complexity downgraded to .fallback ..."). Only Apple catalog
+        // (subscription) tracks carry Apple analysis/genres here, so a pair with a side missing
+        // them cannot enter the beat-matched families and planWithFallback drops to the A1
+        // fallback - the same observable outcome for our library (approximation: native allows a
+        // mixed subscription/non-subscription pair, we treat any non-Apple side as fallback-only).
+        if (outgoing.genreIds.isEmpty() || incoming.genreIds.isEmpty()) {
+            Timber.tag(TAG).d(
+                "cupertino decline: genres out=" + outgoing.genreIds.size + " in=" + incoming.genreIds.size,
+            )
+            return null
+        }
+        val outgoingInfo = transitionInfo(outgoing)
+        val incomingInfo = transitionInfo(incoming)
+        if (outgoingInfo.downbeatList.size < 2 || incomingInfo.downbeatList.size < 2) {
+            Timber.tag(TAG).d(
+                "cupertino decline: downbeats out=" + outgoingInfo.downbeatList.size +
+                    " in=" + incomingInfo.downbeatList.size + " beats=" + outgoingInfo.beats.size +
+                    "/" + incomingInfo.beats.size + " apple=" + (outgoing.apple != null) +
+                    "/" + (incoming.apple != null) + " " + inputSummary(outgoing, incoming),
+            )
+            return null
+        }
+
+        val planner = AutoMixPlanner(catalog = catalog, loudness = loudnessProvider(outgoing, incoming))
+        val input = PlannerInput(
+            outgoing = outgoingInfo,
+            incoming = incomingInfo,
+            outgoingGenres = outgoing.genreIds,
+            incomingGenres = incoming.genreIds,
+            tonalityTag = tonalityTag(outgoing.apple, incoming.apple),
+            leadingVocals = leadingVocals(incoming, incomingInfo),
+            leadVocals = vocalRegions(outgoing),
+            followVocals = vocalRegions(incoming),
+        )
+        val diagnostics = ArrayList<String>()
+        var decision = planner.plan(input, diagnostics)
+        if (decision == null && diagnostics.any { it.startsWith("families=[]") }) {
+            // The genre gate matched no strategy family. Apple's genre relationships sometimes
+            // answer only the root "Music" (J-Pop / Anime songs on 2026-12-17), and genres such
+            // as Soundtrack sit in no family's allowed set; the native chain then leaves the
+            // pair to its fallback tier, which for quiet song edges is dead air / gapless. Keep
+            // a beat-matched cross-fade for such pairs by re-running the generic filtered
+            // cross-fade family with the genre gate bypassed (logged per pair as a deviation).
+            val ungated = ArrayList<String>()
+            decision = planner.plan(
+                input,
+                ungated,
+                families = listOf(StrategyFamily.BEAT_MATCHED_FILTERED_CROSSFADE),
+                ignoreGenreGate = true,
+            )
+            if (decision != null) {
+                Timber.tag(TAG).d(
+                    "cupertino plan(ungated filtered): style=" + decision.styleId + " family=" +
+                        decision.family + " genres=" + outgoing.genreIds + "/" +
+                        incoming.genreIds + " " + inputSummary(outgoing, incoming),
+                )
+            } else {
+                Timber.tag(TAG).d(
+                    "cupertino decline: planner(ungated filtered) " + ungated.joinToString(" | ") +
+                        " " + inputSummary(outgoing, incoming),
+                )
+            }
+        }
+        if (decision == null) {
+            Timber.tag(TAG).d(
+                "cupertino decline: planner " + diagnostics.joinToString(" | ") +
+                    " " + inputSummary(outgoing, incoming),
+            )
+            return null
+        }
+        // Field-debug dump: the winning style's candidate grid and the effective windows the
+        // planner picked (after trim/shift), so a device log can be replayed offline.
+        val gridFamily = decision.family
+        if (gridFamily != null) {
+            val recipeBars = RecipeBars.forStyle(decision.styleId, catalog)
+            Timber.tag(TAG).d(
+                "cupertino grid: style=" + decision.styleId +
+                    " out=[" + candidateSummary(planner.generateCandidates(outgoingInfo, gridFamily, recipeBars, false)) + "]" +
+                    " in=[" + candidateSummary(planner.generateCandidates(incomingInfo, gridFamily, recipeBars, true)) + "]" +
+                    " effOut=[" + candidateSummary(listOf(decision.outgoing)) + "]" +
+                    " effIn=[" + candidateSummary(listOf(decision.incoming)) + "]",
+            )
+        }
+        val rates = tempoRideRates(
+            outgoingIntervals = beatIntervals(outgoingInfo, decision.outgoing.startSec, decision.outgoing.endSec),
+            incomingIntervals = beatIntervals(incomingInfo, decision.incoming.startSec, decision.incoming.endSec),
+            outgoingSpan = decision.outgoing.endSec - decision.outgoing.startSec,
+            incomingSpan = decision.incoming.endSec - decision.incoming.startSec,
+            incomingStartSec = decision.incoming.startSec,
+            incomingEndSec = decision.incoming.endSec,
+            multiplier = decision.relationship
+        )
+        val summary = inputSummary(outgoing, incoming)
+        // Style scalars (bpm / beat_length / dynamic_beat_length) resolve against the lane's own
+        // region tempo, not the whole-song average: TahoePlanner27.resolveLane computes
+        // bpm = rint(120 * beatCount / regionSpan) * 0.5 and dynamic_beat_length = 60 / (bpm > 120
+        // ? bpm * 0.5 : bpm) (Hiphop Delay uses half tempo above 120). The engine resolves these
+        // through MappedAutomationValue at schedule time (DefaultSteppedTransitionScheduler).
+        val outgoingStyleBpm = nativeRegionBpm(
+            outgoingInfo, decision.outgoing.startSec, decision.outgoing.endSec, decision.outgoingBpm,
+        )
+        val incomingStyleBpm = nativeRegionBpm(
+            incomingInfo, decision.incoming.startSec, decision.incoming.endSec, decision.incomingBpm,
+        )
+        return toDecision(decision, catalog.byId(decision.styleId), rates, outgoingStyleBpm, incomingStyleBpm)
+            .copy(inputSummary = summary)
+    }
+
+    /**
+     * The A1 ordering at the bridge: a beat-matched winner when [plan] finds one, otherwise the
+     * native fallback candidate from [AutoMixPlanner.fallbackPlan] (the same "beat-matched first,
+     * fallback when it declines" order AutoMixPlanner.planWithFallback models).
+     *
+     * Returns null only when neither pass can plan the pair: no beat-matched winner and the
+     * fallback declined too, which happens when either track is shorter than the 2 s fallback
+     * window. The caller then keeps its legacy MeloX planner as a last resort.
+     */
+    fun planWithFallback(
+        outgoing: CupertinoTrack,
+        incoming: CupertinoTrack,
+        catalog: StyleCatalog,
+    ): CupertinoAutoMixDecision? =
+        plan(outgoing, incoming, catalog) ?: fallbackDecision(outgoing, incoming, catalog)
+
+    /**
+     * A1 fallback candidate for a pair the beat-matched chain declined. Everything geometric comes
+     * from the pure FallbackStyle functions through [AutoMixPlanner.fallbackPlan]:
+     *
+     *  - DeadAir/gapless (catalog style 0): when BOTH song loudness curves are present (the native
+     *    DeadAir prerequisite is leadLoudness && followLoudness; whole-song curve from the
+     *    structure scan when it ran, otherwise the BeatNet 50 fps window) and the dead-air regions
+     *    from FallbackStyle.deadAirRegions are at least [MIN_DEAD_AIR_SECONDS] long, the
+     *    transition runs over those regions: outgoing fades 1 -> 0 (tag 0) over the last 0.3 s of
+     *    dead air, incoming holds 1 (tag 64) for its first 0.3 s. The ordering below follows the
+     *    25G83 adapter's outer order Beat -> Smart -> DeadAir -> Fallback, so dead air wins when it
+     *    is usable; 27.2.1 only evidences the beat-matched / non-beat-matched / fallback tiers
+     *    (audit §8).
+     *  - Fallback cross-fade (catalog style 1): otherwise the last 2 s of the outgoing cross-fade
+     *    with the first 2 s of the incoming (1 -> 0 tag 0 / 0 -> 1 tag 64 over the whole window).
+     *
+     * Mapping onto [SmartAutoMixPlan]: the regions become outgoingStartMs/incomingStartMs, the
+     * outgoing region length becomes durationMs, and the FallbackStyle gain ramps become
+     * [AutoMixStyleGains] sampled at the native 0.02 s render period on both lanes (so the
+     * controller's deck.volume envelope uses the native ramps instead of the generic fadeCurve).
+     * No tempo ride (rates stay 1x, no rate lanes) and no filters/effects: styles 0/1 carry only
+     * RECEIVE_MIXER out_gain instructions.
+     */
+    private fun fallbackDecision(
+        outgoing: CupertinoTrack,
+        incoming: CupertinoTrack,
+        catalog: StyleCatalog,
+    ): CupertinoAutoMixDecision? {
+        val outgoingSeconds = outgoing.durationMs / 1000.0
+        val incomingSeconds = incoming.durationMs / 1000.0
+        // FallbackStyle.fallbackRegions requires both tracks >= 2 s; checking first also keeps us
+        // from building loudness curves for a pair that cannot transition.
+        if (!(outgoingSeconds >= 2.0 && incomingSeconds >= 2.0)) return null
+        val outgoingLoudness = songLoudnessSamples(outgoing)
+        val incomingLoudness = songLoudnessSamples(incoming)
+        // Dead air is a pair property: feed the curves to fallbackPlan only when both sides have
+        // one, so its deadAir/gaplessGains fields stay null for one-sided loudness.
+        val pairLoudness = !outgoingLoudness.isNullOrEmpty() && !incomingLoudness.isNullOrEmpty()
+        val planner = AutoMixPlanner(catalog = catalog)
+        val input = PlannerInput(
+            outgoing = TransitionInfo(expectedStereoDuration = outgoingSeconds),
+            incoming = TransitionInfo(expectedStereoDuration = incomingSeconds),
+        )
+        val fallback = planner.fallbackPlan(
+            input = input,
+            leadSeconds = outgoingSeconds,
+            followSeconds = incomingSeconds,
+            outgoingLoudness = if (pairLoudness) outgoingLoudness.orEmpty() else emptyList(),
+            incomingLoudness = if (pairLoudness) incomingLoudness.orEmpty() else emptyList(),
+        ) ?: return null
+        val deadAir = fallback.deadAir
+        val gapless = fallback.gaplessGains
+        val deadAirChoice = if (
+            deadAir != null && gapless != null && gapless.size == 2 &&
+            deadAir.outgoing.end - deadAir.outgoing.start >= MIN_DEAD_AIR_SECONDS &&
+            deadAir.incoming.end - deadAir.incoming.start >= MIN_DEAD_AIR_SECONDS
+        ) {
+            deadAir to gapless
+        } else {
+            null
+        }
+        val outgoingRegion: TimeSpan
+        val incomingRegion: TimeSpan
+        val ramps: List<FallbackGainRamp>
+        val styleId: Int
+        val styleName: String
+        val source: CupertinoAutoMixSource
+        val score: Double
+        if (deadAirChoice != null) {
+            val regions = deadAirChoice.first
+            outgoingRegion = regions.outgoing
+            incomingRegion = regions.incoming
+            ramps = deadAirChoice.second
+            styleId = DEAD_AIR_STYLE_ID
+            styleName = catalog.byId(DEAD_AIR_STYLE_ID)?.name ?: DEAD_AIR_STYLE_NAME
+            source = CupertinoAutoMixSource.FallbackDeadAir
+            score = DEAD_AIR_POLICY_SCORE
+        } else {
+            outgoingRegion = fallback.regions.outgoing
+            incomingRegion = fallback.regions.incoming
+            ramps = fallback.crossfadeGains
+            styleId = FALLBACK_STYLE_ID
+            styleName = catalog.byId(FALLBACK_STYLE_ID)?.name ?: FALLBACK_STYLE_NAME
+            source = CupertinoAutoMixSource.FallbackCrossfade
+            score = FALLBACK_POLICY_SCORE
+        }
+        val outgoingSpan = outgoingRegion.end - outgoingRegion.start
+        val incomingSpan = incomingRegion.end - incomingRegion.start
+        if (ramps.size != 2 || !(outgoingSpan > 0.0) || !(incomingSpan > 0.0)) return null
+        return CupertinoAutoMixDecision(
+            plan = SmartAutoMixPlan(
+                // Round rather than truncate: the 50 fps song grid (0.02 s steps) is not exact
+                // in binary floating point, and 4.02 * 1000 truncates to 4019 ms.
+                outgoingStartMs = (outgoingRegion.start * 1_000).roundToLong(),
+                incomingStartMs = (incomingRegion.start * 1_000).roundToLong(),
+                durationMs = (outgoingSpan * 1_000).roundToLong(),
+                // The fallback gain ramps are authored on the transition clock (elapsed within
+                // each region), so they keep progress-based sampling: incomingSpanMs stays 0.
+                outgoingEndRate = 1f,
+                incomingStartRate = 1f,
+                confidence = score,
+                styleId = styleId,
+                styleName = styleName,
+                styleGains = fallbackGains(outgoingRegion, incomingRegion, ramps[0], ramps[1]),
+                styleFilters = null,
+                rateRampStart = 0f,
+                rateRampEnd = 1f,
+                styleEffects = null,
+                outgoingRateLane = null,
+                incomingRateLane = null,
+            ),
+            styleId = styleId,
+            styleName = styleName,
+            family = null,
+            relationship = 1.0,
+            matchedBars = 0,
+            score = score,
+            source = source,
+            inputSummary = inputSummary(outgoing, incoming),
+            outgoingEndMs = (outgoingRegion.end * 1_000).roundToLong(),
+            incomingEndMs = (incomingRegion.end * 1_000).roundToLong(),
+        )
+    }
+
+    /**
+     * The fallback/dead-air gain ramps as transition-relative [AutoMixStyleGains]: the outgoing
+     * ramp is evaluated at outgoingRegion.start + elapsed, the incoming ramp at
+     * incomingRegion.start + elapsed (both regions have the same length). Sampling at the native
+     * 0.02 s render period keeps the sqrt curve tags (0 / 64) rather than a two-point linear
+     * approximation; the final point always lands on the transition end.
+     */
+    private fun fallbackGains(
+        outgoingRegion: TimeSpan,
+        incomingRegion: TimeSpan,
+        outgoingRamp: FallbackGainRamp,
+        incomingRamp: FallbackGainRamp,
+    ): AutoMixStyleGains {
+        val durationSeconds = outgoingRegion.end - outgoingRegion.start
+        val points = ArrayList<DualLaneMixPoint>()
+        var elapsed = 0.0
+        while (elapsed < durationSeconds - 1e-9) {
+            points.add(fallbackGainPoint(elapsed, outgoingRegion, incomingRegion, outgoingRamp, incomingRamp))
+            elapsed += GAIN_SAMPLE_SECONDS
+        }
+        points.add(fallbackGainPoint(durationSeconds, outgoingRegion, incomingRegion, outgoingRamp, incomingRamp))
+        return AutoMixStyleGains(points = points, usesOutgoing = true, usesIncoming = true)
+    }
+
+    private fun fallbackGainPoint(
+        elapsed: Double,
+        outgoingRegion: TimeSpan,
+        incomingRegion: TimeSpan,
+        outgoingRamp: FallbackGainRamp,
+        incomingRamp: FallbackGainRamp,
+    ): DualLaneMixPoint = DualLaneMixPoint(
+        timeSec = elapsed,
+        outgoingGain = outgoingRamp.value(outgoingRegion.start + elapsed).coerceIn(0.0, 1.0),
+        incomingGain = incomingRamp.value(incomingRegion.start + elapsed).coerceIn(0.0, 1.0),
+    )
+
+    /**
+     * Tempo-ride rates, ported from am_apple_beat_matched_rates (tempo_relationship.c:309 and
+     * now shared with the rate schedule in RateSchedule.beatMatchedRates). The native ramp is
+     * Apple's continuous automation curve tag 128, i.e. linear (ramp-reverse finding).
+     */
+    internal fun tempoRideRates(
+        outgoingIntervals: Double,
+        incomingIntervals: Double,
+        outgoingSpan: Double,
+        incomingSpan: Double,
+        incomingStartSec: Double,
+        incomingEndSec: Double,
+        multiplier: Double
+    ): Pair<Double, Double> {
+        val relationshipIndex = when {
+            multiplier < 1.0 -> 0
+            multiplier > 1.0 -> 2
+            else -> 1
+        }
+        val rates = RateSchedule.beatMatchedRates(
+            outgoingStart = 0.0,
+            outgoingEnd = outgoingSpan,
+            incomingStart = incomingStartSec,
+            incomingEnd = incomingEndSec,
+            outgoingIntervals = outgoingIntervals,
+            incomingIntervals = incomingIntervals,
+            relationshipIndex = relationshipIndex
+        ) ?: return 1.0 to 1.0
+        return rates.outgoingEnd to rates.incomingStart
+    }
+
+    /**
+     * Beat intervals inside a candidate region. am_apple_beat_matched_rates receives the
+     * candidate's full event-ordinal span (lastBeat - firstBeat); this model counts the beats
+     * that fall inside [startSec, endSec), falling back to the average tempo when the analysis
+     * carries no beat grid.
+     */
+    private fun beatIntervals(info: TransitionInfo, startSec: Double, endSec: Double): Double {
+        if (!(endSec > startSec)) return 0.0
+        val count = info.beats.count { it.time >= startSec - 1e-9 && it.time < endSec - 1e-9 }
+        if (count > 0) return count.toDouble()
+        val bpm = if (info.averageTempo > 0.0 && info.averageTempo.isFinite()) info.averageTempo else 120.0
+        val beatsPerBar = info.beatsPerBar.coerceAtLeast(1)
+        val barSeconds = 60.0 / bpm * beatsPerBar
+        return (endSec - startSec) / barSeconds * beatsPerBar
+    }
+
+    /** Builds the song structure the planner consumes. */
+    internal fun transitionInfo(track: CupertinoTrack): TransitionInfo {
+        val durationSeconds = track.durationMs / 1000.0
+        val apple = track.apple
+        val appleGrid = apple != null && apple.beatsMs.isNotEmpty()
+        val beatsMs = (if (appleGrid) apple!!.beatsMs else track.analysis.beatsMs).toList()
+        if (beatsMs.isEmpty()) return TransitionInfo()
+        val barsMs = (if (appleGrid && apple!!.barsMs.isNotEmpty()) apple.barsMs else track.analysis.downbeatsMs).toList()
+
+        val sectionStarts = sectionStartBars(barsMs)
+        val structure = track.structure
+        val modelSections = structure?.sections.orEmpty().filter { it.isFinite() && it >= 0.0 }
+        val boundaryBars = if (modelSections.isNotEmpty()) {
+            // TahoeFlexEvent.snapSectionsToPhraseGrid: raw section markers snap to the nearest
+            // four-bar phrase-grid downbeat (tie goes to the later one) and are deduplicated;
+            // replaces the earlier "nearest downbeat within 1 s, drop otherwise" rule.
+            phraseGridBoundaryBars(barsMs, modelSections)
+        } else {
+            sectionStarts
+        }
+        val downbeats = barsMs.mapIndexed { index, ms ->
+            Downbeat(
+                time = ms / 1000.0,
+                barIndex = index,
+                sectionBoundary = boundaryBars.contains(index),
+            )
+        }
+        val beats = beatsMs.mapIndexed { index, ms -> Beat(time = ms / 1000.0, index = index) }
+        val bpm = if (appleGrid) apple!!.bpm else track.analysis.bpm
+        val modelPhrases = structure?.phrases.orEmpty().filter { it.isFinite() && it >= 0.0 }
+        return TransitionInfo(
+            beats = beats,
+            downbeats = downbeats,
+            phrases = if (modelPhrases.isNotEmpty()) spansOf(modelPhrases, durationSeconds) { s, e, i -> Phrase(s, e, i) } else phrasesOf(barsMs, durationSeconds),
+            sections = if (modelSections.isNotEmpty()) spansOf(modelSections, durationSeconds) { s, e, i -> Section(s, e, i) } else sectionsOf(barsMs, durationSeconds),
+            averageTempo = bpm,
+            beatsPerBar = beatsPerBarOf(beatsMs, barsMs),
+            expectedStereoDuration = durationSeconds,
+            tempoSegments = tempoSegments(apple, durationSeconds, bpm),
+            beatStabilityMap = beatStabilityMap(apple, durationSeconds, bpm),
+        )
+    }
+
+    /**
+     * TahoeFlexEvent.stableRanges: the beat stability map the candidate builder runs its stable
+     * suffix over comes from the song's tempo segments (each constant-tempo segment is one range).
+     * Apple's analysis gives one bpm for the whole song, so this is one range over the full
+     * duration; without an Apple grid the map stays empty and the planner keeps the nominal
+     * window (documented deviation: the native candidate builder would yield no candidate).
+     */
+    private fun beatStabilityMap(
+        apple: AppleAudioAnalysis?,
+        durationSeconds: Double,
+        bpm: Double
+    ): List<StableRange> = tempoSegments(apple, durationSeconds, bpm).map { segment ->
+        StableRange(startTime = segment.startTime, endTime = segment.endTime)
+    }
+
+    /**
+     * Beats per bar from the analysis: Apple keeps bars as every N-th beat, so counting the beats
+     * inside the first bar yields N (TahoeFlexEvent.firstTimeSignature counts beat events between
+     * downbeats the same way). Falls back to 4 when the grid is unusable.
+     */
+    private fun beatsPerBarOf(beatsMs: List<Long>, barsMs: List<Long>): Int {
+        if (barsMs.size < 2) return DEFAULT_BEATS_PER_BAR
+        val from = barsMs[0]
+        val to = barsMs[1]
+        if (to <= from) return DEFAULT_BEATS_PER_BAR
+        val count = beatsMs.count { it >= from && it < to }
+        return if (count in 1..DEFAULT_BEATS_PER_BAR * 2) count else DEFAULT_BEATS_PER_BAR
+    }
+
+    /**
+     * TahoeFlexEvent.snapSectionsToPhraseGrid (25G83 0x27ecb56d0 / 26B131 0x2b5e8bae8) applied to
+     * the model's section times: first map each time to its nearest downbeat (our raw markers),
+     * then snap those to the four-bar phrase grid anchored at the first phrase downbeat, keeping
+     * strictly increasing downbeat indices.
+     */
+    private fun phraseGridBoundaryBars(barsMs: List<Long>, sectionTimes: List<Double>): Set<Int> {
+        if (barsMs.isEmpty() || sectionTimes.isEmpty()) return emptySet()
+        val rawBars = sectionTimes.map { start ->
+            var best = 0
+            var bestDelta = Double.MAX_VALUE
+            for (index in barsMs.indices) {
+                val delta = kotlin.math.abs(barsMs[index] / 1000.0 - start)
+                if (delta < bestDelta) {
+                    bestDelta = delta
+                    best = index
+                }
+            }
+            best
+        }.sorted().distinct()
+        val anchor = firstPhraseDownbeatBar(barsMs.size, rawBars) ?: return rawBars.toSet()
+        val grid = (0 until barsMs.size).filter { it >= anchor && (it - anchor) % 4 == 0 }
+        if (grid.isEmpty()) return rawBars.toSet()
+        val snapped = ArrayList<Int>()
+        for (raw in rawBars) {
+            val time = barsMs[raw]
+            var previous = -1
+            var next = -1
+            for (bar in grid) {
+                if (barsMs[bar] <= time) previous = bar
+                if (barsMs[bar] >= time) {
+                    next = bar
+                    break
+                }
+            }
+            val chosen = when {
+                previous < 0 -> next
+                next < 0 -> previous
+                (time - barsMs[previous]) < (barsMs[next] - time) - 1e-9 -> previous
+                else -> next
+            }
+            if (chosen >= 0 && (snapped.isEmpty() || chosen > snapped.last())) snapped.add(chosen)
+        }
+        return snapped.toSet()
+    }
+
+    /** TahoeFlexEvent.firstPhraseDownbeat: anchor bar of the four-bar phrase grid. */
+    private fun firstPhraseDownbeatBar(barCount: Int, rawBars: List<Int>): Int? {
+        if (rawBars.isEmpty()) return null
+        var anchor: Int? = null
+        var previous: Int? = null
+        for (bar in rawBars) {
+            if (anchor == null) anchor = bar
+            if (previous != null && (bar - previous) % 4 == 0) {
+                anchor = previous
+                break
+            }
+            previous = bar
+        }
+        val first = anchor ?: return null
+        val target = first % 4
+        return (0 until barCount).firstOrNull { it % 4 == target }
+    }
+
+    private fun candidateSummary(candidates: List<Candidate>): String =
+        candidates.joinToString(" ") { c ->
+            ((c.startSec * 10).roundToLong() / 10.0).toString() + "-" +
+                ((c.endSec * 10).roundToLong() / 10.0).toString() + "s"
+        }
+
+    private fun sectionStartBars(barsMs: List<Long>): Set<Int> {
+        if (barsMs.isEmpty()) return emptySet()
+        val starts = HashSet<Int>()
+        var index = 0
+        while (index < barsMs.size) {
+            starts.add(index)
+            index += SECTION_BARS
+        }
+        return starts
+    }
+
+    /** Converts boundary start times into contiguous spans ending at the next boundary. */
+    private inline fun <T> spansOf(
+        times: List<Double>,
+        durationSeconds: Double,
+        build: (Double, Double, Int) -> T,
+    ): List<T> {
+        val sorted = times.sorted().distinct()
+        return sorted.mapIndexed { index, start ->
+            val end = sorted.getOrNull(index + 1) ?: durationSeconds
+            build(start, maxOf(start, end), index)
+        }
+    }
+
+    private fun phrasesOf(barsMs: List<Long>, durationSeconds: Double): List<Phrase> {
+        if (barsMs.isEmpty()) return emptyList()
+        val starts = ArrayList<Double>()
+        var index = 0
+        while (index < barsMs.size) {
+            starts.add(barsMs[index] / 1000.0)
+            index += PHRASE_BARS
+        }
+        return starts.mapIndexed { i, start ->
+            val end = starts.getOrNull(i + 1) ?: durationSeconds
+            Phrase(startTime = start, endTime = maxOf(start, end), index = i)
+        }
+    }
+
+    private fun sectionsOf(barsMs: List<Long>, durationSeconds: Double): List<Section> {
+        if (barsMs.isEmpty()) return emptyList()
+        val starts = ArrayList<Double>()
+        var index = 0
+        while (index < barsMs.size) {
+            starts.add(barsMs[index] / 1000.0)
+            index += SECTION_BARS
+        }
+        return starts.mapIndexed { i, start ->
+            val end = starts.getOrNull(i + 1) ?: durationSeconds
+            Section(startTime = start, endTime = maxOf(start, end), index = i)
+        }
+    }
+
+    private fun tempoSegments(apple: AppleAudioAnalysis?, durationSeconds: Double, bpm: Double): List<TempoSegment> {
+        val beginning = apple?.bpmBeginning?.takeIf { it > 0.0 } ?: return emptyList()
+        val ending = apple?.bpmEnding?.takeIf { it > 0.0 } ?: return emptyList()
+        if (abs(beginning - ending) < 0.5) return listOf(TempoSegment(0.0, durationSeconds, bpm))
+        val middle = durationSeconds * 0.5
+        return listOf(
+            TempoSegment(0.0, middle, beginning),
+            TempoSegment(middle, durationSeconds, ending),
+        )
+    }
+
+    /**
+     * tonalityTag: > 0 compatible, 0 missing, < 0 incompatible (dig-tonality.md §4).
+     * melodicness insignificance is left false: its threshold is not resolved, so the
+     * strict relation (incompatible) applies.
+     */
+    internal fun tonalityTag(outgoing: AppleAudioAnalysis?, incoming: AppleAudioAnalysis?): Int {
+        val lead = tonalityOf(outgoing?.key) ?: return 0
+        val follow = tonalityOf(incoming?.key) ?: return 0
+        val relationship = TonalityRules.relationship(lead, follow)
+        return TonalityTag.gateValue(relationship, melodicnessInsignificant = false)
+    }
+
+    internal fun tonalityOf(key: String?): Tonality? {
+        val tokens = key?.replace('\u266f', '#')?.replace('\u266d', 'b')?.trim()?.split(Regex("\\s+"))
+            ?: return null
+        if (tokens.size != 2) return null
+        val tonic = tonicOf(tokens[0]) ?: return null
+        val mode = when (tokens[1].lowercase()) {
+            "major" -> TonalityMode.MAJOR
+            "minor" -> TonalityMode.MINOR
+            else -> return null
+        }
+        return Tonality(tonic, mode)
+    }
+
+    private fun tonicOf(name: String): TonalityTonic? = when (name.trim().lowercase()) {
+        "a" -> TonalityTonic.A
+        "a#", "bb" -> TonalityTonic.B_FLAT
+        "b" -> TonalityTonic.B
+        "c" -> TonalityTonic.C
+        "c#", "db" -> TonalityTonic.D_FLAT
+        "d" -> TonalityTonic.D
+        "d#", "eb" -> TonalityTonic.E_FLAT
+        "e" -> TonalityTonic.E
+        "f" -> TonalityTonic.F
+        "f#", "gb" -> TonalityTonic.G_FLAT
+        "g" -> TonalityTonic.G
+        "g#", "ab" -> TonalityTonic.A_FLAT
+        else -> null
+    }
+
+    /**
+     * leadingVocals: a significant incoming vocal region starting at or before the reference
+     * time. The native check uses the beat four beats before the candidate start; the planner
+     * input carries one flag for the pair, so the first phrase boundary stands in.
+     */
+    internal fun leadingVocals(incoming: CupertinoTrack, info: TransitionInfo): Boolean {
+        val regions = vocalRegions(incoming)
+        if (regions.isEmpty()) return false
+        val reference = info.firstPhraseStartTime ?: 0.0
+        return LoudnessModel.leadingVocals(regions, reference)
+    }
+
+    /**
+     * Vocal regions for one side of the pair. Apple's audio-analysis vocalActivity comes first;
+     * only when it is empty (or the API did not answer) do the InstrumentActivity model's
+     * significant-vocal intervals stand in. The model's rows are the raw activations of
+     * [AutoMixInstrumentActivity]; a significant interval maps to strength rank 3 ("high"), the
+     * lowest bucket [VocalActivityRegion.isSignificant] accepts. Note the model scan may cover
+     * only the first part of the song when the structure scan was slow (see
+     * BeatNetAutoMixAnalyzer.structure): that is the part the leading-vocal check reads, while a
+     * crossing lookup past the scanned window behaves like "no vocal region" (sentinel 5).
+     */
+    internal fun vocalRegions(track: CupertinoTrack): List<VocalActivityRegion> {
+        val apple = vocalRegions(track.apple)
+        if (apple.isNotEmpty()) return apple
+        val instrument = instrumentOf(track) ?: return emptyList()
+        return instrument.vocalIntervals().map { interval ->
+            VocalActivityRegion(
+                start = interval.startSeconds,
+                end = interval.endSeconds,
+                strength = MODEL_VOCAL_STRENGTH,
+            )
+        }
+    }
+
+    private fun instrumentOf(track: CupertinoTrack): AutoMixInstrumentActivity? =
+        track.instrument ?: track.structure?.instrument
+
+    /** Field-log provenance for both sides: where structure, vocal regions and instrument rows came from. */
+    internal fun inputSummary(outgoing: CupertinoTrack, incoming: CupertinoTrack): String {
+        fun structureSource(track: CupertinoTrack): String =
+            if (!track.structure?.sections.isNullOrEmpty()) "model" else "derived"
+        fun vocalSource(track: CupertinoTrack): String = when {
+            vocalRegions(track.apple).isNotEmpty() -> "apple"
+            instrumentOf(track)?.vocalIntervals()?.isNotEmpty() == true -> "model"
+            else -> "none"
+        }
+        fun instrumentSource(track: CupertinoTrack): String =
+            if (instrumentOf(track) != null) "ok" else "none"
+        fun gridSource(track: CupertinoTrack): String =
+            if (track.apple?.beatsMs?.isNotEmpty() == true) "apple" else "model"
+        fun beatsOf(track: CupertinoTrack): Int =
+            if (track.apple?.beatsMs?.isNotEmpty() == true) track.apple!!.beatsMs.size
+            else track.analysis.beatsMs.size
+        fun barsOf(track: CupertinoTrack): Int =
+            if (track.apple?.beatsMs?.isNotEmpty() == true && track.apple!!.barsMs.isNotEmpty()) {
+                track.apple!!.barsMs.size
+            } else {
+                track.analysis.downbeatsMs.size
+            }
+        return "struct=" + structureSource(outgoing) + "/" + structureSource(incoming) +
+            " vocals=" + vocalSource(outgoing) + "/" + vocalSource(incoming) +
+            " instr=" + instrumentSource(outgoing) + "/" + instrumentSource(incoming) +
+            " grid=" + gridSource(outgoing) + "/" + gridSource(incoming) +
+            " genres=" + outgoing.genreIds.size + "/" + incoming.genreIds.size +
+            " beats=" + beatsOf(outgoing) + "/" + beatsOf(incoming) +
+            " bars=" + barsOf(outgoing) + "/" + barsOf(incoming) +
+            " loud=" + (songLoudnessSamples(outgoing)?.size ?: 0) + "/" +
+            (songLoudnessSamples(incoming)?.size ?: 0)
+    }
+
+    internal fun vocalRegions(apple: AppleAudioAnalysis?): List<VocalActivityRegion> =
+        apple?.vocalActivity.orEmpty().mapNotNull { region ->
+            val strength = region.strengthRank ?: return@mapNotNull null
+            VocalActivityRegion(
+                start = region.startMs / 1000.0,
+                end = region.endMs / 1000.0,
+                strength = strength,
+            )
+        }
+
+    /**
+     * The BeatNet 50 fps loudnessDb window on the song timeline: sample time is
+     * windowStartMs / 1000 + frame / 50 (the outgoing window covers the last 32 s, the incoming
+     * window the first 32 s). This is the A1 dead-air input (FallbackStyle.deadAirRegions) and the
+     * fallback when the structure scan did not produce a whole-song curve.
+     */
+    private fun loudnessSamples(track: CupertinoTrack): List<LoudnessSample>? {
+        val signals = track.analysis.signals ?: return null
+        val windowSeconds = track.windowStartMs / 1000.0
+        return signals.loudnessDb.mapIndexed { index, value ->
+            LoudnessSample(value.toDouble(), windowSeconds + index / SIGNAL_FRAMES_PER_SECOND)
+        }.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * Song loudness for the planner (A12): the whole-song 50 fps curve the structure scan derived
+     * from its decoded audio ([AutoMixStructure.loudness], see AutoMixLoudnessCurve), extended by
+     * any BeatNet window samples beyond its end (the scan stops at 299 s while the outgoing window
+     * covers the last 32 s). Without the structure curve the 32 s window map stands alone. This
+     * gives the outgoing loudness gate and the incoming trailing-loudness ratio samples for
+     * candidates outside the 32 s windows; the A1 dead-air scan reads its last 10 s / first 10 s
+     * from the same curve.
+     */
+    private fun songLoudnessSamples(track: CupertinoTrack): List<LoudnessSample>? {
+        val window = loudnessSamples(track)
+        val full = track.structure?.loudness?.takeIf { it.isNotEmpty() } ?: return window
+        if (window == null) return full
+        val fullEnd = full.last().songTime
+        val tail = window.filter { it.songTime > fullEnd + 1e-9 }
+        return if (tail.isEmpty()) full else full + tail
+    }
+
+    /**
+     * Loudness inputs for the beat-matched planner: the incoming curve feeds trailingLoudnessRatio
+     * and the outgoing curve feeds the outgoing loudness gate
+     * (TahoeSmartCrossFade.evaluateOutgoingLoudnessGate, 25G83 0x27ecc9568). Both prefer the
+     * whole-song curve from the structure scan (A12); the 32 s BeatNet window maps remain the
+     * fallback.
+     */
+    private fun loudnessProvider(outgoing: CupertinoTrack, incoming: CupertinoTrack): LoudnessProvider {
+        val incomingSamples = songLoudnessSamples(incoming)
+        val outgoingSamples = songLoudnessSamples(outgoing)
+        if (incomingSamples == null && outgoingSamples == null) return LoudnessProvider.NONE
+        return object : LoudnessProvider {
+            override fun trailingLoudnessRatio(
+                incoming: TransitionInfo,
+                startSec: Double,
+                endSec: Double,
+                leadingVocals: Boolean,
+            ): Double? {
+                val samples = incomingSamples ?: return null
+                val times = LoudnessModel.windowTimes(startSec, endSec)
+                return LoudnessModel.trailingLoudnessRatio(samples, times[0], times[1], times[1], times[2])
+            }
+
+            override fun outgoingLoudnessPasses(
+                info: TransitionInfo,
+                startSec: Double,
+                endSec: Double
+            ): Boolean {
+                val samples = outgoingSamples ?: return true
+                // The BeatNet curve only covers its 32 s window; regions outside the window have
+                // no loudness data, so they pass like a missing map does natively.
+                if (samples.none { it.songTime >= startSec && it.songTime <= endSec }) return true
+                return LoudnessModel.outgoingLoudnessGate(samples, startSec, endSec)
+            }
+        }
+    }
+
+    /**
+     * The lane's region tempo as TahoePlanner27.resolveLane derives it: the beat grid interval
+     * inside [startSec, endSec) scaled to 120 and rounded to half a BPM (26B131 eae75c), falling
+     * back to the song tempo when no beat grid covers the region.
+     */
+    internal fun nativeRegionBpm(
+        info: TransitionInfo,
+        startSec: Double,
+        endSec: Double,
+        fallback: Double,
+    ): Double {
+        val span = endSec - startSec
+        if (!(span > 0.0)) return fallback
+        val beats = beatIntervals(info, startSec, endSec)
+        if (!(beats > 0.0)) return fallback
+        val rounded = kotlin.math.round(120.0 * beats / span) * 0.5
+        return if (rounded >= 20.0 && rounded <= 300.0) rounded else fallback
+    }
+
+    /** dynamic_beat_length: half tempo above 120 BPM (Hiphop Delay, TahoePlanner27.resolveLane). */
+    internal fun dynamicBeatLengthSec(bpm: Double): Double {
+        val safe = if (bpm > 20.0 && bpm < 300.0) bpm else 120.0
+        return 60.0 / (if (safe > 120.0) safe * 0.5 else safe)
+    }
+
+    private fun toDecision(
+        decision: PlannedTransition,
+        style: StyleDef?,
+        rates: Pair<Double, Double>,
+        outgoingStyleBpm: Double,
+        incomingStyleBpm: Double,
+    ): CupertinoAutoMixDecision {
+        val outgoingStartMs = (decision.outgoing.startSec * 1_000).toLong()
+        val incomingStartMs = (decision.incoming.startSec * 1_000).toLong()
+        val outgoingSpan = decision.outgoing.endSec - decision.outgoing.startSec
+        // Tempo ride from am_apple_beat_matched_rates (see tempoRideRates): the outgoing runs
+        // 1x -> outgoingEndRate and the incoming starts at incomingStartRate and settles at 1x.
+        val outExitRate = rates.first.coerceIn(MIN_RATE, MAX_RATE)
+        val incomingStartRate = rates.second.coerceIn(MIN_RATE, MAX_RATE)
+        val styleRender = style?.let { def ->
+            styleRender(def, decision, outgoingSpan, outgoingStyleBpm, incomingStyleBpm)
+        }
+        val ramp = style?.let { tsRampWindow(it, decision.outgoing.startSec, decision.outgoing.endSec, outExitRate) } ?: (0f to 1f)
+        // Native rate schedule per lane: the beat-matched rates over the style's rate window
+        // (song time). The controller samples the step table at each deck's content position.
+        val outgoingRateLane = rateLane(style, true, decision.outgoing.startSec, decision.outgoing.endSec, 1.0, outExitRate)
+        val incomingRateLane = rateLane(style, false, decision.incoming.startSec, decision.incoming.endSec, incomingStartRate, 1.0)
+        return CupertinoAutoMixDecision(
+            plan = SmartAutoMixPlan(
+                outgoingStartMs = outgoingStartMs,
+                incomingStartMs = incomingStartMs,
+                durationMs = (outgoingSpan * 1_000).toLong(),
+                // The style automation on the incoming lane is anchored in its own song-time
+                // region; its span may be shorter than the outgoing region (styles 16/20).
+                incomingSpanMs = ((decision.incoming.endSec - decision.incoming.startSec).coerceAtLeast(0.0) * 1_000.0).roundToLong(),
+                outgoingEndRate = outExitRate.toFloat(),
+                incomingStartRate = incomingStartRate.toFloat(),
+                confidence = decision.score,
+                styleId = decision.styleId,
+                styleName = decision.styleName,
+                styleGains = styleRender?.gains,
+                styleFilters = styleRender?.filters,
+                rateRampStart = ramp.first,
+                rateRampEnd = ramp.second,
+                styleEffects = styleRender?.effects,
+                outgoingRateLane = outgoingRateLane,
+                incomingRateLane = incomingRateLane,
+            ),
+            styleId = decision.styleId,
+            styleName = decision.styleName,
+            family = decision.family,
+            relationship = decision.relationship,
+            matchedBars = decision.matchedBars,
+            score = decision.score,
+            outgoingEndMs = (decision.outgoing.endSec * 1_000).roundToLong(),
+            incomingEndMs = (decision.incoming.endSec * 1_000).roundToLong(),
+        )
+    }
+
+    private class StyleRender(
+        val gains: AutoMixStyleGains?,
+        val filters: AutoMixStyleFilters?,
+        val effects: AutoMixStyleEffects?,
+    )
+
+    /**
+     * Renders the chosen style's two-lane gain envelope and LOW_PASS / HI_PASS automation. Null when
+     * the style has neither (nothing to apply beyond the crossfade).
+     */
+    private fun styleRender(
+        style: StyleDef,
+        decision: PlannedTransition,
+        transitionSeconds: Double,
+        outgoingBpm: Double,
+        incomingBpm: Double,
+    ): StyleRender? {
+        if (transitionSeconds <= 0.0) return null
+        val program = PureDataRenderer().render(
+            RenderRequest(
+                style = style,
+                outgoingRegion = TimeRegion(decision.outgoing.startSec, decision.outgoing.endSec),
+                incomingRegion = TimeRegion(decision.incoming.startSec, decision.incoming.endSec),
+                outgoingBpm = outgoingBpm,
+                incomingBpm = incomingBpm,
+                transitionSeconds = transitionSeconds,
+                outgoingDynamicBeatLengthSec = dynamicBeatLengthSec(outgoingBpm),
+                incomingDynamicBeatLengthSec = dynamicBeatLengthSec(incomingBpm),
+            )
+        )
+        val gains = if (program.dualLaneMix.isEmpty()) {
+            null
+        } else {
+            AutoMixStyleGains(
+                points = program.dualLaneMix,
+                usesOutgoing = program.outgoing.gainTrack() != null,
+                usesIncoming = program.incoming.gainTrack() != null,
+            )
+        }
+        val filters = AutoMixStyleFilters(
+            durationSeconds = transitionSeconds,
+            outgoing = laneFilter(program.outgoing),
+            incoming = laneFilter(program.incoming),
+        ).takeIf { !it.outgoing.isEmpty || !it.incoming.isEmpty }
+        val effects = AutoMixStyleEffects(
+            durationSeconds = transitionSeconds,
+            outgoing = laneEffect(program.outgoing),
+            incoming = laneEffect(program.incoming),
+        ).takeIf { !it.outgoing.isEmpty || !it.incoming.isEmpty }
+        if (gains == null && filters == null && effects == null) return null
+        return StyleRender(gains, filters, effects)
+    }
+
+    /**
+     * The lane's AutoMix effect tracks: the send/delay chain, AURemixFX (filters, repeater, gater,
+     * flanger, TapeDelay, reverb), the AUFilter peak EQ and INPUT_GAIN. A missing track stays null
+     * and the DSP keeps its DSPGraph default; no current 27.2.1 style carries remixfx_delay_* or
+     * the peak-EQ (FILTER) parameters, so those collections stay null in the catalog.
+     */
+    internal fun laneEffect(lane: LaneProgram): AutoMixLaneEffect {
+        val delayDryWet = lane.track(DspParameter.FX_DELAY_DRY_WET)
+        val delayTime = lane.track(DspParameter.FX_DELAY_DELAY_TIME)
+        val delayFeedback = lane.track(DspParameter.FX_DELAY_FEEDBACK)
+        val reverbOn = lane.track("remixfx_reverb_on")
+        val reverbSend = lane.track("remixfx_reverb_send")
+        val reverbWet = lane.track("remixfx_reverb_wet")
+        val flangerOn = lane.track("remixfx_flanger_on")
+        val flangerMix = lane.track("remixfx_flanger_mix")
+        val gaterOn = lane.track("remixfx_gater_on")
+        val repeaterOn = lane.track("remixfx_repeater_on")
+        val auxReverbDryWet = lane.track("fx_reverb_dry_wet")
+        val auxReverbHighDecay = lane.track("fx_reverb_high_frequency_decay_time")
+        val auxReverbMinDelay = lane.track("fx_reverb_min_delay_time")
+        val auxReverbMaxDelay = lane.track("fx_reverb_max_delay_time")
+        val auxReverbRandomize = lane.track("fx_reverb_randomize_reflections")
+        val auxReverbGainDb = lane.track("fx_reverb_gain")
+        val playerGain = lane.track("player_gain")
+        val lfoPhaseSync = lane.track("remixfx_lfo_phase_sync")
+        val gaterNoiseLevel = lane.track("remixfx_gater_noise_level")
+        val gaterNoiseCutoff = lane.track("remixfx_gater_noise_cutoff")
+        // REMIX_FX TapeDelay (TahoeDsp27 L322-325); unreachable in the 24-style catalog.
+        val tapeDelayOn = lane.track("remixfx_delay_on")
+        val tapeDelayRate = lane.track("remixfx_delay_rate")
+        val tapeDelayFeedback = lane.track("remixfx_delay_feedback")
+        val tapeDelayLevel = lane.track("remixfx_delay_level")
+        // AUFilter peak EQ (TahoeDsp27 L114/L239-242); unreachable in the 24-style catalog.
+        val peakEqHz = lane.track("Fcf1")
+        val peakEqGainDb = lane.track("Fcg1")
+        val peakEqBandwidthOctaves = lane.track("Fbw1")
+        if (delayDryWet == null && delayTime == null && delayFeedback == null &&
+            reverbOn == null && reverbSend == null && reverbWet == null &&
+            flangerOn == null && flangerMix == null && gaterOn == null && repeaterOn == null &&
+            auxReverbDryWet == null && auxReverbHighDecay == null && auxReverbMinDelay == null &&
+            auxReverbMaxDelay == null && auxReverbRandomize == null && auxReverbGainDb == null &&
+            playerGain == null && lfoPhaseSync == null &&
+            gaterNoiseLevel == null && gaterNoiseCutoff == null &&
+            tapeDelayOn == null && tapeDelayRate == null && tapeDelayFeedback == null &&
+            tapeDelayLevel == null &&
+            peakEqHz == null && peakEqGainDb == null && peakEqBandwidthOctaves == null
+        ) {
+            return AutoMixLaneEffect()
+        }
+        return AutoMixLaneEffect(
+            dryGain = lane.track(DspParameter.FX_MIXER_DRY),
+            wetGain = lane.track(DspParameter.FX_MIXER_WET),
+            sendGain = lane.track(DspParameter.SEND_MIXER_GAIN),
+            delayDryWet = delayDryWet,
+            delayTime = delayTime,
+            delayFeedback = delayFeedback,
+            delayLowPassHz = lane.track(DspParameter.FX_DELAY_LP_CUTOFF_FREQUENCY),
+            reverbOn = reverbOn,
+            reverbSend = reverbSend,
+            reverbDry = lane.track("remixfx_reverb_dry"),
+            reverbWet = reverbWet,
+            reverbTime = lane.track("remixfx_reverb_time"),
+            flangerOn = flangerOn,
+            flangerRate = lane.track("remixfx_flanger_rate"),
+            flangerDepth = lane.track("remixfx_flanger_depth"),
+            flangerFeedback = lane.track("remixfx_flanger_feedback"),
+            flangerCenter = lane.track("remixfx_flanger_center"),
+            flangerMix = flangerMix,
+            gaterOn = gaterOn,
+            gaterRate = lane.track("remixfx_gater_rate"),
+            gaterDepth = lane.track("remixfx_gater_depth"),
+            repeaterOn = repeaterOn,
+            repeaterRate = lane.track("remixfx_repeater_rate"),
+            repeaterMix = lane.track("remixfx_repeater_mix"),
+            beatsPerMinute = lane.track("remixfx_beats_per_minute"),
+            tapeDelayOn = tapeDelayOn,
+            tapeDelayRate = tapeDelayRate,
+            tapeDelayFeedback = tapeDelayFeedback,
+            tapeDelayLevel = tapeDelayLevel,
+            peakEqHz = peakEqHz,
+            peakEqGainDb = peakEqGainDb,
+            peakEqBandwidthOctaves = peakEqBandwidthOctaves,
+            auxReverbDryWet = auxReverbDryWet,
+            auxReverbSeconds = lane.track("fx_reverb_low_frequency_decay_time"),
+            auxReverbHighDecaySeconds = auxReverbHighDecay,
+            auxReverbMinDelaySeconds = auxReverbMinDelay,
+            auxReverbMaxDelaySeconds = auxReverbMaxDelay,
+            auxReverbRandomize = auxReverbRandomize,
+            auxReverbGainDb = auxReverbGainDb,
+            playerGain = playerGain,
+            lfoPhaseSync = lfoPhaseSync,
+            gaterNoiseLevel = gaterNoiseLevel,
+            gaterNoiseCutoff = gaterNoiseCutoff,
+        )
+    }
+
+    /**
+     * The style's ts_rate ramp window normalised to transition progress (the native ts_rate
+     * anchors are relative to the region): some styles finish their tempo ride at 50% or 75%.
+     */
+    /**
+     * Rate ramp window in transition progress (am_apple_resolve_style_rate_ramp, fallback_style.c:147):
+     * the TIME_STRETCHING placement inside the candidate region first, then the ts_rate anchors
+     * inside that window. The 27.2.1 styles place TIME_STRETCHING over the whole region, so the
+     * window equals the old ts_rate relative anchors for the reachable styles; offset placements
+     * (style 10: 0.75..1, style 11: 0.5..1) are now resolved correctly.
+     */
+    /**
+     * Native rate schedule for one lane: RateSchedule.resolveStyleRateRamp gives the song-time
+     * ramp (TIME_STRETCHING placement -> ts_rate anchors; fallback_style.c:147) and the grid from
+     * RateSchedule.generateBoundaries(preferred_step = 0.5 s) is sampled with
+     * RateSchedule.measureStretchedSpan; each step's rate = song span / stretched span
+     * (am_apple_playback_rate).
+     */
+    private fun rateLane(
+        style: StyleDef?,
+        outgoing: Boolean,
+        regionStartSec: Double,
+        regionEndSec: Double,
+        startRate: Double,
+        endRate: Double,
+    ): AutoMixRateLane? {
+        val placement = RateSchedule.ratePlacement(style, outgoing) ?: return null
+        val ramp = RateSchedule.resolveStyleRateRamp(placement, regionStartSec, regionEndSec, startRate, endRate)
+            ?: return null
+        val anchors = RateSchedule.prepareLaneAnchors(
+            listOf(regionStartSec, ramp.songStart, ramp.songEnd, regionEndSec)
+        ) ?: return null
+        val boundaries = RateSchedule.generateBoundaries(anchors, RATE_STEP_SECONDS) ?: return null
+        val origin = ClockOrigin(regionStartSec, regionStartSec, 0.0)
+        val steps = ArrayList<AutoMixRateStep>(boundaries.size)
+        for (index in 1 until boundaries.size) {
+            val from = boundaries[index - 1]
+            val to = boundaries[index]
+            val stretched = RateSchedule.measureStretchedSpan(from, to, origin, ramp) ?: continue
+            if (!(stretched > 0.0)) continue
+            steps.add(AutoMixRateStep(from, to, ((to - from) / stretched).toFloat()))
+        }
+        return AutoMixRateLane(ramp.songStart, ramp.songEnd, ramp.startRate, ramp.endRate, steps)
+    }
+
+    internal fun tsRampWindow(
+        style: StyleDef,
+        regionStartSec: Double,
+        regionEndSec: Double,
+        endRate: Double
+    ): Pair<Float, Float> {
+        val placement = RateSchedule.ratePlacement(style, outgoing = true) ?: return 0f to 1f
+        val ramp = RateSchedule.resolveStyleRateRamp(placement, regionStartSec, regionEndSec, 1.0, endRate)
+            ?: return 0f to 1f
+        val span = regionEndSec - regionStartSec
+        if (!(span > 0.0)) return 0f to 1f
+        val start = ((ramp.songStart - regionStartSec) / span).toFloat().coerceIn(0f, 1f)
+        val end = ((ramp.songEnd - regionStartSec) / span).toFloat().coerceIn(start, 1f)
+        return start to end
+    }
+
+    internal fun laneFilter(lane: LaneProgram): AutoMixLaneFilter = AutoMixLaneFilter(
+        lowPassHz = lane.track(DspParameter.LP_CUTOFF_FREQ),
+        lowPassResonance = lane.track(DspParameter.LP_RESO),
+        highPassHz = lane.track(DspParameter.HP_CUTOFF_FREQ),
+        highPassResonance = lane.track("hp_reso"),
+        remixFilterAOn = lane.track("remixfx_filter_a_on"),
+        remixFilterAType = lane.track("remixfx_filter_a_type"),
+        remixFilterACutoff = lane.track("remixfx_filter_a_cutoff"),
+        remixFilterAResonance = lane.track("remixfx_filter_a_resonance"),
+        remixFilterBOn = lane.track("remixfx_filter_b_on"),
+        remixFilterBType = lane.track("remixfx_filter_b_type"),
+        remixFilterBCutoff = lane.track("remixfx_filter_b_cutoff"),
+        remixFilterBResonance = lane.track("remixfx_filter_b_resonance"),
+    )
+}

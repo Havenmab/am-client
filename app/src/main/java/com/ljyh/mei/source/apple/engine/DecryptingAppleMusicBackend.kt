@@ -31,6 +31,15 @@ class DecryptingAppleMusicBackend @Inject constructor(
      */
     override suspend fun availableQualities(ref: TrackRef): List<String> = QUALITIES
 
+    /**
+     * A decoder rejection means the bytes themselves are unusable; the same segments must not be served
+     * again, before or after a restart. The landed-file path keeps nothing that matters here.
+     */
+    override suspend fun discardCachedPlayback(ref: TrackRef) {
+        if (!STREAMING_ENABLED) return
+        streaming.discardCachedPlayback(playableRef(ref).trackId)
+    }
+
     override suspend fun prepare(
         ref: TrackRef,
         quality: String,

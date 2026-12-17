@@ -16,6 +16,7 @@ import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DecoderAudioRenderer
 import app.cadence.backend.api.AlacDecoderSession
+import timber.log.Timber
 
 @OptIn(UnstableApi::class)
 internal class AlacDecoderException : DecoderException {
@@ -36,6 +37,9 @@ internal class AlacDecoder(
     val pcmEncoding: @C.PcmEncoding Int = if (outputFloat) C.ENCODING_PCM_FLOAT else C.ENCODING_PCM_16BIT
 
     private val session: AlacDecoderSession
+
+    /** Samples dropped in a row: one bad sample is a glitch, a run of them means the stream is broken. */
+    private var droppedSamples = 0
 
     init {
         val cookie = format.initializationData.firstOrNull()
@@ -71,8 +75,22 @@ internal class AlacDecoder(
         val outData = outputBuffer.init(inputBuffer.timeUs, session.maxOutputBytes)
         val written = session.decode(inData, inOffset, inLen, outData, outputFloat)
         if (written < 0) {
-            return AlacDecoderException("ALAC decode failed (code=$written, inBytes=$inLen, outCap=${outData.capacity()})")
+            // One unusable sample must not take the track down: a renderer error makes the player skip to
+            // the next song, while dropping the sample costs a few milliseconds of audio. The same sample
+            // failed again after the stream cache was dropped and refetched (2026-12-10), so the bytes are
+            // reproducible rather than a one-off network artefact.
+            droppedSamples++
+            val givingUp = droppedSamples >= MAX_DROPPED_SAMPLES
+            Timber.tag("AlacAudioRenderer").w(
+                "ALAC sample rejected (code=%s, inBytes=%s, outCap=%s); %s",
+                written, inLen, outData.capacity(),
+                if (givingUp) "giving up on this track" else "dropping it",
+            )
+            if (givingUp) return AlacDecoderException("ALAC decode failed after $droppedSamples bad samples")
+            outputBuffer.init(inputBuffer.timeUs, 0)
+            return null
         }
+        droppedSamples = 0
         outData.position(0)
         outData.limit(written)
         return null
@@ -86,6 +104,9 @@ internal class AlacDecoder(
     companion object {
         private const val NUM_BUFFERS = 16
         private const val DEFAULT_INPUT_BUFFER_SIZE = 32 * 1024
+
+        /** How many samples in a row may be dropped before the stream is treated as broken. */
+        private const val MAX_DROPPED_SAMPLES = 8
     }
 }
 

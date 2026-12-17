@@ -45,6 +45,7 @@ fun PlayerControlsSection(
     onAddToPlaylistClick: () -> Unit,
     onDownloadClick: () -> Unit,
     onMoreClick: () -> Unit,
+    modifier: Modifier = Modifier,
     isCompact: Boolean = false,
     controlSpacing: Dp? = null,
     onProgressTrackTopChanged: ((Float) -> Unit)? = null,
@@ -55,7 +56,7 @@ fun PlayerControlsSection(
     val spacerHeight = controlSpacing ?: if (isCompact) 8.dp else AppleMusicDimensions.controlsGap
 
     Column(
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth(),
     ) {
         PlayerProgressSection(position, duration, isPlaying, playerConnection, onProgressTrackTopChanged,
             onQualityMenuVisibilityChanged, onSeekPreviewChanged, viewportBounds = viewportBounds)

@@ -831,6 +831,8 @@
     <string name="track_quality_lossless">无损</string>
     <string name="audio_quality">音频质量</string>
     <string name="audio_quality_selection">音质</string>
+    <string name="audio_quality_efficient">高效</string>
+    <string name="audio_quality_efficient_detail">AAC，数据用量较低</string>
     <string name="audio_quality_high">高质量</string>
     <string name="audio_quality_high_detail">AAC 256 kbps</string>
     <string name="audio_quality_lossless">无损</string>
@@ -1332,4 +1334,19 @@
     <string name="apple_music_account_error_network">无法连接 Apple，请检查网络后重试。</string>
     <string name="apple_music_account_error_engine">此设备无法使用播放引擎。</string>
     <string name="apple_music_account_error_token">已登录，但 Apple 尚未签发账号凭据，请重试。</string>
+    <string name="player_lyrics_annotations">发音与翻译</string>
+    <string name="player_show_pronunciation">显示发音</string>
+    <string name="player_show_translation">显示翻译</string>
+    <string name="player_hide_pronunciation">隐藏发音</string>
+    <string name="player_hide_translation">隐藏翻译</string>
+    <string name="player_karaoke">唱歌</string>
+    <string name="settings_karaoke">唱歌</string>
+    <string name="karaoke_group_model">模型</string>
+    <string name="karaoke_model_status">已导入：%1$s MB</string>
+    <string name="karaoke_model_hint">选择 Band-SCNet 的 ONNX 文件，会复制到应用私有目录，不会上传。</string>
+    <string name="karaoke_import">导入 ONNX 模型</string>
+    <string name="karaoke_remove_model">移除模型</string>
+    <string name="karaoke_import_done">模型已导入</string>
+    <string name="karaoke_import_failed">模型导入失败</string>
+    <string name="karaoke_import_too_small">文件太小，不像模型文件</string>
 </resources>

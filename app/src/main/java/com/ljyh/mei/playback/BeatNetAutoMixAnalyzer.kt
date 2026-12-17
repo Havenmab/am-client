@@ -3,6 +3,7 @@ package com.ljyh.mei.playback
 import android.content.Context
 import android.media.AudioFormat
 import app.cadence.backend.api.AlacDecoderSession
+import app.cadence.backend.api.Eac3DecoderSession
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -15,11 +16,25 @@ import androidx.media3.datasource.cache.CacheDataSource
 import com.ljyh.mei.source.api.TrackRefCodec
 import com.ljyh.mei.source.apple.engine.AppleStreaming
 import com.ljyh.mei.source.apple.web.AppleMusicAudioAnalysisSource
+import com.ljyh.mei.playback.automix.AutoMixInstrumentActivity
+import com.ljyh.mei.playback.automix.AutoMixInstrumentAnalyzer
+import com.ljyh.mei.playback.automix.AutoMixLoudnessCurve
+import com.ljyh.mei.playback.automix.AutoMixMelFrontend
+import com.ljyh.mei.playback.automix.AutoMixStructure
+import com.ljyh.mei.playback.automix.AutoMixStructureAnalyzer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
+import timber.log.Timber
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.IOException
@@ -68,8 +83,274 @@ class BeatNetAutoMixAnalyzer(
     private val audioDecoder = AndroidAudioDecoder(context, streaming = streaming)
     private val featureExtractor = BeatNetFeatureExtractor()
     private val analysisMutex = Mutex()
+    /** One structure scan at a time: decoding and ONNX must not compete for the CPU. */
+    private val structureMutex = Mutex()
+    /** Owns structure scans so a caller timing out only cancels its await, not the scan. */
+    private val structureScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /** In-flight structure scans by media id; structureScans guards itself. */
+    private val structureScans = LinkedHashMap<String, Deferred<AutoMixStructure?>>()
+    @Volatile
+    private var closed = false
     private val cache = object : LinkedHashMap<CacheKey, BeatNetTrackAnalysis>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CacheKey, BeatNetTrackAnalysis>?) = size > 8
+    }
+    private val structureCache = object : LinkedHashMap<String, AutoMixStructure?>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AutoMixStructure?>?) = size > 8
+    }
+    private val instrumentCache = object : LinkedHashMap<String, AutoMixInstrumentActivity?>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AutoMixInstrumentActivity?>?) = size > 8
+    }
+    private var structureAnalyzerInstance: AutoMixStructureAnalyzer? = null
+    private var instrumentAnalyzerInstance: AutoMixInstrumentAnalyzer? = null
+
+    private fun structureAnalyzer(): AutoMixStructureAnalyzer =
+        structureAnalyzerInstance ?: AutoMixStructureAnalyzer(context).also { structureAnalyzerInstance = it }
+
+    private fun instrumentAnalyzer(): AutoMixInstrumentAnalyzer =
+        instrumentAnalyzerInstance ?: AutoMixInstrumentAnalyzer(context).also { instrumentAnalyzerInstance = it }
+
+    /**
+     * Decodes a song into the 24 kHz mono PCM both MusicUnderstanding models read, capped at
+     * [MAX_STRUCTURE_FRAMES] frames. The decoder only yields 32 s windows, so the song is decoded
+     * in [STRUCTURE_CHUNK_MS] pieces and the 22.05 kHz result is resampled to 24 kHz.
+     */
+    private suspend fun decodeModelAudio(source: ResolvedMediaSource, durationMs: Long): FloatArray? {
+        val totalMs = durationMs.coerceAtMost(STRUCTURE_DURATION_MS)
+        if (totalMs < MIN_STRUCTURE_DURATION_MS) return null
+        val chunks = ArrayList<FloatArray>()
+        var positionMs = 0L
+        while (positionMs < totalMs) {
+            val step = minOf(STRUCTURE_CHUNK_MS, totalMs - positionMs)
+            val decoded = try {
+                withContext(Dispatchers.IO) { audioDecoder.decode(source, positionMs, step) }
+            } catch (error: Exception) {
+                if (positionMs == 0L) throw error
+                break
+            }
+            chunks.add(decoded)
+            positionMs += step
+        }
+        currentCoroutineContext().ensureActive()
+        var audio = FloatArray(chunks.sumOf { it.size })
+        var offset = 0
+        for (chunk in chunks) {
+            chunk.copyInto(audio, offset)
+            offset += chunk.size
+        }
+        chunks.clear()
+        audio = AutoMixMelFrontend.resample(audio, BeatNetPcmBuffer.SAMPLE_RATE, AutoMixMelFrontend.SAMPLE_RATE)
+        val maxSamples = (MAX_STRUCTURE_FRAMES - 1) * AutoMixMelFrontend.HOP
+        if (audio.size > maxSamples) audio = audio.copyOf(maxSamples)
+        return audio
+    }
+
+    /**
+     * Runs the InstrumentActivity model over the first [frames] frames of 24 kHz [audio]
+     * (128 mel bins, unlike StructuralFeatures' 256). Null when it declines or throws.
+     */
+    private fun analyzeInstrument(audio: FloatArray, frames: Int): AutoMixInstrumentActivity? {
+        if (frames < AutoMixInstrumentAnalyzer.MIN_FRAMES) return null
+        val total = AutoMixMelFrontend.frameCount(audio.size)
+        val samples = (frames - 1) * AutoMixMelFrontend.HOP
+        val slice = if (frames >= total) audio else audio.copyOf(samples)
+        val mel = AutoMixMelFrontend.mel(slice, AutoMixInstrumentAnalyzer.MEL_BINS)
+        return instrumentAnalyzer().analyze(mel, minOf(frames, AutoMixMelFrontend.frameCount(slice.size)))
+    }
+
+    /**
+     * Runs the InstrumentActivity model over a song (whole song, capped at 6000 frames) and
+     * returns its per-frame vocals/drums/bass/others rows; cached per media id. Not on the
+     * structure path - [structure] includes a budgeted scan of its own.
+     */
+    internal suspend fun instrument(
+        mediaId: String,
+        source: ResolvedMediaSource,
+        durationMs: Long,
+    ): AutoMixInstrumentActivity? {
+        synchronized(instrumentCache) { instrumentCache[mediaId] }?.let { return it }
+        val result = try {
+            withContext(Dispatchers.Default) {
+                val audio = decodeModelAudio(source, durationMs) ?: return@withContext null
+                val frames = AutoMixMelFrontend.frameCount(audio.size)
+                analyzeInstrument(audio, frames)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Timber.tag(TAG).w(error, "InstrumentActivity analysis failed for " + mediaId)
+            null
+        }
+        synchronized(instrumentCache) { instrumentCache[mediaId] = result }
+        return result
+    }
+
+    /**
+     * Runs the StructuralFeatures model over a song (the first [STRUCTURE_DURATION_MS]) and returns
+     * its phrase / section boundaries in song-local seconds. Null when the model declines or the
+     * audio cannot be decoded; the result is cached per media id.
+     *
+     * Concurrent calls for the same media id share one in-flight scan. Scans themselves run one at
+     * a time on [structureScope], so a caller timing out only stops waiting; the scan still
+     * finishes and fills the cache for the next call.
+     *
+     * The decoder only yields 32 s windows, so the song is decoded in [STRUCTURE_CHUNK_MS] pieces
+     * and the 22.05 kHz mono result is resampled to the model's 24 kHz.
+     */
+    internal suspend fun structure(
+        mediaId: String,
+        source: ResolvedMediaSource,
+        durationMs: Long,
+    ): AutoMixStructure? {
+        synchronized(structureCache) { structureCache[mediaId] }?.let { return it }
+        if (closed) return null
+        var joined = false
+        // Same-media callers await the shared Deferred; they never queue on structureMutex.
+        val scan = synchronized(structureScans) {
+            val existing = structureScans[mediaId]
+            if (existing != null) {
+                joined = true
+                existing
+            } else if (closed) {
+                null
+            } else {
+                // A scan may have filled the cache while this caller waited for the map lock.
+                synchronized(structureCache) { structureCache[mediaId] }?.let { return it }
+                structureScope.async { scanStructure(mediaId, source, durationMs) }.also { created ->
+                    structureScans[mediaId] = created
+                    created.invokeOnCompletion {
+                        synchronized(structureScans) {
+                            if (structureScans[mediaId] === created) structureScans.remove(mediaId)
+                        }
+                    }
+                }
+            }
+        } ?: return null
+        if (joined) {
+            Timber.tag(TAG).d("structure join: mediaId=" + mediaId)
+        }
+        return try {
+            scan.await()
+        } catch (cancelled: CancellationException) {
+            // Only a cancelled caller rethrows; a cancelled shared scan reads as a miss.
+            currentCoroutineContext().ensureActive()
+            null
+        }
+    }
+
+    /**
+     * One single-flight structure scan, run on [structureScope]. [structureMutex] serialises the
+     * decode/ONNX work; the cache is filled here rather than in [structure], so the result survives
+     * a caller timing out. A scan cancelled by [cancelStructure], [cancelAllStructures] or [close]
+     * never writes the cache.
+     */
+    private suspend fun scanStructure(
+        mediaId: String,
+        source: ResolvedMediaSource,
+        durationMs: Long,
+    ): AutoMixStructure? {
+        val scanContext = currentCoroutineContext()
+        val scanJob = checkNotNull(scanContext[Job]) { "Structure scan has no Job" }
+        val waitStart = System.nanoTime()
+        val result = try {
+            structureMutex.withLock {
+                val waitedMs = (System.nanoTime() - waitStart) / 1_000_000L
+                Timber.tag(TAG).d(
+                    "structure start: mediaId=" + mediaId + " durationMs=" + durationMs +
+                        " waitedMs=" + waitedMs,
+                )
+                withContext(Dispatchers.Default) {
+                    val startedAt = System.nanoTime()
+                    val audio = decodeModelAudio(source, durationMs) ?: return@withContext null
+                    // Whole-song loudness rides on the decode this scan already paid for (zero extra
+                    // I/O); it rides back on the structure result like the instrument rows below.
+                    val loudness = AutoMixLoudnessCurve.samples(audio)
+                    val frames = AutoMixMelFrontend.frameCount(audio.size)
+                    val mel = AutoMixMelFrontend.mel(audio, 256)
+                    currentCoroutineContext().ensureActive()
+                    val bpm = providerAnalysis?.analysis(TrackRefCodec.decode(mediaId))?.bpm ?: 120.0
+                    val structure = structureAnalyzer().analyze(mel, frames, bpm)
+                    // A scan cancelled while the model ran stops here instead of logging success
+                    // and spending the instrument budget on a result that will not be cached.
+                    currentCoroutineContext().ensureActive()
+                    // InstrumentActivity rides along when the structural part left room inside the
+                    // controller's 15 s budget (aarch64 server: 6000-frame structural ~1.1 s, the
+                    // instrument model ~0.8 s; a phone is several times slower). A slow structural
+                    // scan only gets the first 60 s of instrument rows, an even slower one none - the
+                    // structure result is never put at risk by the extra scan.
+                    if (structure == null) return@withContext null
+                    // Success used to be silent, so a missing failure line could not tell "the model ran"
+                    // from "decode miss / timeout"; field logs need this line.
+                    Timber.tag(TAG).d(
+                        "structure ok: mediaId=" + mediaId + " frames=" + frames +
+                            " phrases=" + structure.phrases.size + " sections=" + structure.sections.size +
+                            " sectionTimes=" + structure.sections.joinToString(",") {
+                                (kotlin.math.round(it * 100.0) / 100.0).toString()
+                            } +
+                            " ms=" + ((System.nanoTime() - startedAt) / 1_000_000L),
+                    )
+                    val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
+                    val instrumentFrames = when {
+                        elapsedMs <= INSTRUMENT_FAST_BUDGET_MS -> minOf(frames, MAX_STRUCTURE_FRAMES)
+                        elapsedMs <= INSTRUMENT_SLOW_BUDGET_MS -> minOf(frames, INSTRUMENT_PARTIAL_FRAMES)
+                        else -> 0
+                    }
+                    val instrument = if (instrumentFrames > 0) {
+                        val instrumentStart = System.nanoTime()
+                        val rows = try {
+                            analyzeInstrument(audio, instrumentFrames)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            Timber.tag(TAG).w(error, "InstrumentActivity scan failed for " + mediaId)
+                            null
+                        }
+                        Timber.tag(TAG).d(
+                            "instrument ok: mediaId=" + mediaId + " frames=" + instrumentFrames +
+                                " mode=" + (if (instrumentFrames >= frames) "full" else "partial") +
+                                " ms=" + ((System.nanoTime() - instrumentStart) / 1_000_000L) +
+                                " rows=" + (rows != null),
+                        )
+                        rows
+                    } else {
+                        Timber.tag(TAG).d(
+                            "instrument skipped: mediaId=" + mediaId + " structureMs=" + elapsedMs +
+                                " budgets=" + INSTRUMENT_FAST_BUDGET_MS + "/" + INSTRUMENT_SLOW_BUDGET_MS,
+                        )
+                        null
+                    }
+                    structure.copy(instrument = instrument, loudness = loudness)
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Timber.tag(TAG).w(error, "StructuralFeatures analysis failed for " + mediaId)
+            null
+        }
+        synchronized(structureScans) {
+            // Checked under the map lock: cancelStructure/cancelAllStructures/close remove the
+            // mapping first, so a cancelled scan must not write the cache (not even a null).
+            scanContext.ensureActive()
+            if (structureScans[mediaId] !== scanJob) {
+                throw CancellationException("Structure scan for " + mediaId + " was cancelled")
+            }
+            synchronized(structureCache) { structureCache[mediaId] = result }
+        }
+        return result
+    }
+
+    /** Cancels the in-flight structure scan for [mediaId]; its result will not be cached. */
+    internal fun cancelStructure(mediaId: String) {
+        val scan = synchronized(structureScans) { structureScans.remove(mediaId) }
+        scan?.cancel()
+    }
+
+    /** Cancels every in-flight structure scan; their results will not be cached. */
+    internal fun cancelAllStructures() {
+        val scans = synchronized(structureScans) {
+            structureScans.values.toList().also { structureScans.clear() }
+        }
+        scans.forEach { it.cancel() }
     }
 
     internal suspend fun analyzePair(
@@ -94,6 +375,14 @@ class BeatNetAutoMixAnalyzer(
         val decoded = withContext(Dispatchers.IO) {
             audioDecoder.decode(source, startMs, WINDOW_DURATION_MS)
         }
+        // A silent or partial window decode leaves the pair without BeatNet signals; log the count
+        // next to the source so a decline can be told apart from a gate rejection.
+        Timber.tag(TAG).d(
+            "pair audio: mediaId=" + mediaId + " startMs=" + startMs + " samples=" + decoded.size +
+                " expected=" + (WINDOW_DURATION_MS * BeatNetPcmBuffer.SAMPLE_RATE / 1000) +
+                " uri=" + source.uri.scheme + " quality=" + source.actualQuality +
+                " cacheKey=" + (source.cacheKey != null),
+        )
         val features = featureExtractor.extract(decoded, startMs)
         currentCoroutineContext().ensureActive()
         val provided = providerAnalysis?.analysis(TrackRefCodec.decode(mediaId))
@@ -117,6 +406,14 @@ class BeatNetAutoMixAnalyzer(
             currentCoroutineContext().ensureActive()
             BeatNetTemporalDecoder.decode(activations, startMs, features.signals)
         }
+        Timber.tag(TAG).d(
+            "pair analysis: mediaId=" + mediaId + " startMs=" + startMs +
+                " provider=" + (provided != null) +
+                " appleBeats=" + (provided?.beatsMs?.size ?: 0) +
+                " appleBars=" + (provided?.barsMs?.size ?: 0) +
+                " beats=" + analysis.beatsMs.size + " downbeats=" + analysis.downbeatsMs.size +
+                " bpm=" + analysis.bpm + " signals=" + (analysis.signals != null),
+        )
         return analysis.also { synchronized(cache) { cache[key] = it } }
     }
 
@@ -134,11 +431,34 @@ class BeatNetAutoMixAnalyzer(
     }
 
     override fun close() {
+        closed = true
+        val scans = synchronized(structureScans) {
+            structureScans.values.toList().also { structureScans.clear() }
+        }
+        scans.forEach { it.cancel() }
+        structureScope.cancel()
         synchronized(cache) { cache.clear() }
+        synchronized(structureCache) { structureCache.clear() }
+        synchronized(instrumentCache) { instrumentCache.clear() }
+        structureAnalyzerInstance?.close()
+        structureAnalyzerInstance = null
+        instrumentAnalyzerInstance?.close()
+        instrumentAnalyzerInstance = null
     }
 
     companion object {
         const val WINDOW_DURATION_MS = 32_000L
+        /** StructuralFeatures scans at most the first 299 s (6000 frames at 24 kHz). */
+        internal const val STRUCTURE_DURATION_MS = 299_000L
+        internal const val MIN_STRUCTURE_DURATION_MS = 20_000L
+        private const val STRUCTURE_CHUNK_MS = 30_000L
+
+        /** Structural time after which only the first [INSTRUMENT_PARTIAL_FRAMES] get instrument rows. */
+        private const val INSTRUMENT_FAST_BUDGET_MS = 2_500L
+        private const val INSTRUMENT_SLOW_BUDGET_MS = 6_000L
+        private const val INSTRUMENT_PARTIAL_FRAMES = 1_200
+        private const val MAX_STRUCTURE_FRAMES = 6_000
+        private const val TAG = "BeatNetAutoMixAnalyzer"
         private const val MIN_TRUSTED_BEATS = 8
     }
 }
@@ -201,6 +521,21 @@ internal class AndroidAudioDecoder(
                             extractor, inputFormat, startUs, endUs, durationMs, coroutineContext, streamSource,
                         )
                     }
+                    // AC-3 / E-AC-3 (Dolby Atmos): the platform MediaCodec path produced no PCM for
+                    // the Apple atmos:768 tracks (the extractor hands the ec-3 track over as
+                    // audio/eac3, so MediaCodec could pick a decoder that emits nothing - 8x
+                    // "Audio decoder returned no samples" in the 2026-12-15 log, only for Atmos
+                    // tracks, while the player's own Dolby decoder plays them fine). Decode with the
+                    // app's cadence-eac3 decoder instead: the same one Eac3AudioRenderer falls back
+                    // to, which parses the E-AC-3 syncframe itself, ignores the JOC object layer and
+                    // BS.775-downmixes the independent 5.1 bed to stereo - exactly the model input.
+                    if (isEac3Mime(mime)) {
+                        decodeEac3(
+                            extractor, inputFormat, startUs, endUs, durationMs, coroutineContext,
+                        )?.let { return@runInterruptible it }
+                        // The native decoder could not use the packets: rewind for the platform path.
+                        extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                    }
                     codec = MediaCodec.createDecoderByType(mime).apply {
                         configure(inputFormat, null, null, 0)
                         start()
@@ -220,7 +555,15 @@ internal class AndroidAudioDecoder(
                             if (inputIndex >= 0) {
                                 val buffer = codec.getInputBuffer(inputIndex) ?: error("Audio decoder input is unavailable")
                                 val sampleTime = extractor.sampleTime
-                                val size = if (sampleTime < 0 || sampleTime >= endUs) -1 else extractor.readSampleData(buffer, 0)
+                                // Negative presentation times are the edit-list / encoder-delay
+                                // pre-roll of the track (the E-AC-3 Atmos tracks start at -51 ms);
+                                // only -1 means "no sample". BeatNetPcmBuffer skips the frames
+                                // before the requested window, so feed them like any other sample.
+                                val size = if (sampleTime == NO_SAMPLE_TIME || sampleTime >= endUs) {
+                                    -1
+                                } else {
+                                    extractor.readSampleData(buffer, 0)
+                                }
                                 if (size < 0) {
                                     codec.queueInputBuffer(inputIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                                     inputEnded = true
@@ -261,13 +604,17 @@ internal class AndroidAudioDecoder(
                         }
                     }
                     pcm.finish()
-                    check(pcm.sampleCount > 0) { "Audio decoder returned no samples" }
+                    check(pcm.sampleCount > 0) {
+                        "Audio decoder returned no samples (mime=" + mime + ", channels=" + outputChannels +
+                            ", rate=" + outputSampleRate + ")"
+                    }
                     pcm.samples
                 } finally {
                     runCatching { codec?.stop() }
                     runCatching { codec?.release() }
                     runCatching { extractor.release() }
                     runCatching { dataSource?.close() }
+                    runCatching { streamSource?.close() }
                 }
             }
         } catch (error: Exception) {
@@ -275,6 +622,157 @@ internal class AndroidAudioDecoder(
             coroutineContext.ensureActive()
             throw error
         }
+    }
+}
+
+/**
+ * Decodes an AC-3 / E-AC-3 track packet by packet with the app's own cadence-eac3 decoder
+ * ([Eac3DecoderSession], the one Eac3AudioRenderer uses when the platform has no Dolby decoder).
+ *
+ * Each extractor sample is one AC-3 / E-AC-3 access unit: the decoder parses its first (independent)
+ * syncframe, ignores any JOC dependent substreams and BS.775-downmixes the 5.1 bed to stereo PCM,
+ * which BeatNetPcmBuffer then folds to the mono model input like any stereo source. This is the
+ * Atmos path the platform MediaCodec decoder never produced PCM for. Returns null when the native
+ * decoder is unavailable or the packets decode to nothing, so the caller can fall back to MediaCodec.
+ */
+private fun decodeEac3(
+    extractor: MediaExtractor,
+    inputFormat: MediaFormat,
+    startUs: Long,
+    endUs: Long,
+    durationMs: Long,
+    coroutineContext: kotlin.coroutines.CoroutineContext,
+): FloatArray? {
+    val mime = inputFormat.getString(MediaFormat.KEY_MIME).orEmpty()
+    val sampleRate = inputFormat.integerOrDefault(MediaFormat.KEY_SAMPLE_RATE, 48_000)
+    // The native session always outputs stereo (its channels argument is clamped to 1..2 and only
+    // kept for compatibility), so ask for the stereo mix we feed to the mono analysis buffer.
+    val session = try {
+        Eac3DecoderSession.open(sampleRate, 2, false)
+    } catch (failed: Throwable) {
+        Timber.tag(DECODE_TAG).w(failed, "eac3: native decoder unavailable for " + mime)
+        null
+    } ?: return null
+    try {
+        val pcm = BeatNetPcmBuffer(durationMs)
+        val packet = ByteBuffer.allocateDirect(EAC3_PACKET_CAPACITY)
+        val output = ByteBuffer.allocateDirect(session.maxOutputBytes).order(ByteOrder.LITTLE_ENDIAN)
+        var packets = 0
+        var decoded = 0
+        var failed = 0
+        var consecutiveFailed = 0
+        var firstPts: Long? = null
+        var firstSync = -1
+        val initialSampleTime = extractor.sampleTime
+        while (true) {
+            coroutineContext.ensureActive()
+            val sampleTime = extractor.sampleTime
+            // -1 is MediaExtractor's "no sample"; the negative values before it are the
+            // edit-list pre-roll (Apple's Atmos streams start at about -51 ms) and must be decoded,
+            // with BeatNetPcmBuffer dropping the frames before the requested window.
+            if (sampleTime == NO_SAMPLE_TIME || sampleTime >= endUs) break
+            packet.clear()
+            val size = extractor.readSampleData(packet, 0)
+            if (size < 0) break
+            if (size == 0) {
+                extractor.advance()
+                continue
+            }
+            val sync = if (size >= 2) {
+                ((packet.get(0).toInt() and 0xFF) shl 8) or (packet.get(1).toInt() and 0xFF)
+            } else {
+                -1
+            }
+            val streamType = if (size >= 3) (packet.get(2).toInt() shr 6) and 0x03 else -1
+            val bsid = if (size >= 5) (packet.get(4).toInt() shr 3) and 0x1F else -1
+            if (packets == 0) firstSync = sync
+            packets++
+            output.clear()
+            val written = try {
+                session.decode(packet, 0, size, output, false)
+            } catch (error: Exception) {
+                failed++
+                consecutiveFailed++
+                if (failed <= 2) {
+                    Timber.tag(DECODE_TAG).w(
+                        error, "eac3: native decode threw: mime=" + mime + " size=" + size +
+                            " sync=" + Integer.toHexString(sync),
+                    )
+                }
+                if (consecutiveFailed >= EAC3_MAX_CONSECUTIVE_FAILURES) {
+                    Timber.tag(DECODE_TAG).w(
+                        "eac3: aborting the native decode: " + consecutiveFailed + " packets in a row failed" +
+                            " (mime=" + mime + " sampleTime=" + sampleTime + ")",
+                    )
+                    return null
+                }
+                extractor.advance()
+                continue
+            }
+            if (written < 0) {
+                // JOC streams carry dependent substreams (strmtyp=1) in their own access units; the
+                // cadence-eac3 decoder only decodes independent ones. Skip a rejected packet and keep
+                // going: the independent substreams still cover the timeline (an access unit that
+                // contains both decodes its independent frame first). Two log lines are enough.
+                failed++
+                consecutiveFailed++
+                if (failed <= 2) {
+                    Timber.tag(DECODE_TAG).w(
+                        "eac3: native decoder rejected a packet: mime=" + mime + " size=" + size +
+                            " sync=" + Integer.toHexString(sync) + " strmtyp=" + streamType + " bsid=" + bsid +
+                            " err=" + written + " decoded=" + decoded,
+                    )
+                }
+                // A rejected dependent-substream AU is expected (one or two in a row); a long run of
+                // rejected packets means the independent audio itself is not decodable here, and the
+                // timeline would silently compress if we kept going: hand the window back to the
+                // platform decoder instead.
+                if (consecutiveFailed >= EAC3_MAX_CONSECUTIVE_FAILURES) {
+                    Timber.tag(DECODE_TAG).w(
+                        "eac3: aborting the native decode: " + consecutiveFailed + " packets in a row rejected" +
+                            " (mime=" + mime + " sampleTime=" + sampleTime + " strmtyp=" + streamType +
+                            " bsid=" + bsid + ")",
+                    )
+                    return null
+                }
+                extractor.advance()
+                continue
+            }
+            if (written > 0) {
+                consecutiveFailed = 0
+                if (firstPts == null) firstPts = sampleTime
+                pcm.append(
+                    buffer = output,
+                    offset = 0,
+                    size = written,
+                    presentationTimeUs = sampleTime,
+                    channels = 2,
+                    encoding = AudioFormat.ENCODING_PCM_16BIT,
+                    sampleRate = sampleRate,
+                    requestedStartUs = startUs,
+                    requestedEndUs = endUs,
+                )
+                decoded++
+            }
+            extractor.advance()
+        }
+        pcm.finish()
+        if (pcm.sampleCount == 0) {
+            Timber.tag(DECODE_TAG).w(
+                "eac3: native decoder produced no PCM: mime=" + mime + " packets=" + packets +
+                    " decoded=" + decoded + " failed=" + failed + " firstSync=" + Integer.toHexString(firstSync) +
+                    " firstPts=" + firstPts + " initialSampleTime=" + initialSampleTime +
+                    " windowUs=" + startUs + ".." + endUs,
+            )
+            return null
+        }
+        Timber.tag(DECODE_TAG).d(
+            "eac3: native decode ok: mime=" + mime + " packets=" + packets + " decoded=" + decoded +
+                " failed=" + failed + " pcm=" + pcm.sampleCount + " firstPts=" + firstPts,
+        )
+        return pcm.samples
+    } finally {
+        session.close()
     }
 }
 
@@ -308,7 +806,7 @@ private fun decodeAlac(
         while (true) {
             coroutineContext.ensureActive()
             val sampleTime = extractor.sampleTime
-            if (sampleTime < 0 || sampleTime >= endUs) break
+            if (sampleTime == NO_SAMPLE_TIME || sampleTime >= endUs) break
             packet.clear()
             val size = extractor.readSampleData(packet, 0)
             if (size < 0) break
@@ -385,6 +883,25 @@ private const val ALAC_CONFIG_SIZE = 24
 private const val ALAC_ATOM_SIZE = ALAC_ATOM_PREFIX_SIZE + ALAC_CONFIG_SIZE
 private const val ALAC_PACKET_CAPACITY = 4 * 1024 * 1024
 
+/**
+ * One MP4 access unit (one extractor sample) can hold the independent syncframe plus JOC dependent
+ * substreams (up to a few syncframes, 4 KiB each in E-AC-3); 64 KiB is far above the largest one.
+ * The cadence-eac3 decoder decodes the first (independent) syncframe and ignores the rest.
+ */
+private const val EAC3_PACKET_CAPACITY = 64 * 1024
+
+/** A run this long of rejected packets means the independent audio itself is not decodable. */
+private const val EAC3_MAX_CONSECUTIVE_FAILURES = 8
+
+/**
+ * MediaExtractor.sampleTime's "no current sample" value. Negative presentation times other than
+ * -1 are real: the first samples of an edit-listed track carry the encoder-delay pre-roll (Apple's
+ * E-AC-3 Atmos streams start at about -51 ms, the ALAC ones at 0). The old "< 0" test treated that
+ * pre-roll as end-of-stream and returned no PCM for every Atmos track.
+ */
+private const val NO_SAMPLE_TIME = -1L
+private const val DECODE_TAG = "BeatNetAutoMixAnalyzer"
+
 /** Resamples directly into the model's bounded window without retaining source-rate PCM. */
 internal class BeatNetPcmBuffer(durationMs: Long) {
     init {
@@ -431,10 +948,38 @@ internal class BeatNetPcmBuffer(durationMs: Long) {
             limit(offset + endFrames * frameSize)
             position(offset + skipFrames * frameSize)
         }
+        val frame = if (channels > 2) FloatArray(channels) else null
         repeat(endFrames - skipFrames) {
-            var mono = 0f
-            repeat(channels) { mono += source.readAnalysisPcmSample(encoding) }
-            mono /= channels
+            val mono = if (frame == null) {
+                var sum = 0f
+                repeat(channels) { sum += source.readAnalysisPcmSample(encoding) }
+                sum / channels
+            } else {
+                // Dolby Atmos (E-AC-3 JOC) is 7.1.4 PCM on the platform decoder: apply the same
+                // BS.775 downmix the karaoke processor feeds its model (FL FR FC LFE BL BR SL SR
+                // TFL TFR TBL TBR; centre -3 dB, surround -6 dB, height -9 dB, LFE left out) and
+                // fold the stereo result to mono.
+                for (channel in 0 until channels) frame[channel] = source.readAnalysisPcmSample(encoding)
+                var left = 0f
+                var right = 0f
+                for (channel in 0 until channels) {
+                    val sample = frame[channel]
+                    when (channel) {
+                        0 -> left += sample
+                        1 -> right += sample
+                        2 -> {
+                            left += CENTER_WEIGHT * sample
+                            right += CENTER_WEIGHT * sample
+                        }
+                        3 -> Unit
+                        else -> {
+                            val weight = if (channel >= 8) HEIGHT_WEIGHT else SURROUND_WEIGHT
+                            if (channel % 2 == 0) left += weight * sample else right += weight * sample
+                        }
+                    }
+                }
+                (left + right) * 0.5f * DOWNMIX_SCALE
+            }
             // Keep interpolation phase across codec buffers, including the previous mono frame.
             while (sampleCount < samples.size && sampleCount.toLong() * sourceRate <= sourceFrames * SAMPLE_RATE) {
                 val fraction = if (sourceFrames == 0L) 1f else {
@@ -459,7 +1004,23 @@ internal class BeatNetPcmBuffer(durationMs: Long) {
 
     companion object {
         const val SAMPLE_RATE = 22_050
+
+        /** BS.775 downmix weights for the multichannel (Atmos 7.1.4) PCM, matching karaoke's. */
+        const val CENTER_WEIGHT = 0.707f
+        const val SURROUND_WEIGHT = 0.5f
+        const val HEIGHT_WEIGHT = 0.35f
+        const val DOWNMIX_SCALE = 0.5f
     }
+}
+
+/// The MIME types the cadence-eac3 decoder (or the platform Dolby decoder) handles.
+internal fun isEac3Mime(mime: String): Boolean = when {
+    mime.equals("audio/eac3-joc", ignoreCase = true) -> true
+    mime.equals("audio/eac3", ignoreCase = true) -> true
+    mime.equals("audio/eac-3", ignoreCase = true) -> true
+    mime.equals("audio/ac3", ignoreCase = true) -> true
+    mime.equals("audio/ac-3", ignoreCase = true) -> true
+    else -> false
 }
 
 internal fun ByteBuffer.readAnalysisPcmSample(encoding: Int): Float = when (encoding) {

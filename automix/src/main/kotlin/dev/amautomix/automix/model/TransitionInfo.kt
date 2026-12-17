@@ -1,0 +1,73 @@
+package dev.amautomix.automix.model
+
+/**
+ * Per-song structure handed to the transition planner. Field names follow the
+ * native TransitionInfo (automix-spec.md section 1) so that a MediaAPI /
+ * offline parser can map 1:1.
+ *
+ * [tempoSegments] is an implementation extension: the native planner resolves
+ * candidate tempo from tempo segments (And-Mix TahoeDuration.candidateTempos),
+ * while the public TransitionInfo metadata only exposes averageTempo. Keeping
+ * both lets callers provide either source.
+ *
+ * Times are song-local seconds. Nothing in this class is Android-specific.
+ */
+data class TransitionInfo(
+    val beats: List<Beat> = emptyList(),
+    val downbeats: List<Downbeat> = emptyList(),
+    val phrases: List<Phrase> = emptyList(),
+    val sections: List<Section> = emptyList(),
+    val beatStabilityMap: List<StableRange> = emptyList(),
+    val averageTempo: Double = 0.0,
+    val beatsPerBar: Int = 4,
+    val expectedStereoDuration: Double = 0.0,
+    val expectedSpatialDuration: Double = 0.0,
+    val endOffsetInMilliseconds: Double = 0.0,
+    val tempoSegments: List<TempoSegment> = emptyList()
+) {
+    /**
+     * Song duration in seconds, preferring the stereo asset duration and
+     * falling back to the spatial duration / last beat.
+     */
+    val planningDurationSeconds: Double
+        get() {
+            if (expectedStereoDuration > 0.0 && expectedStereoDuration.isFinite()) {
+                return expectedStereoDuration
+            }
+            if (expectedSpatialDuration > 0.0 && expectedSpatialDuration.isFinite()) {
+                return expectedSpatialDuration
+            }
+            val last = beats.maxOfOrNull { it.time }
+                ?: downbeats.maxOfOrNull { it.time }
+            return if (last != null && last > 0.0) last else 0.0
+        }
+
+    /**
+     * Downbeats in time order. If the caller only supplied beats, downbeats are
+     * derived from beat.isDownbeat so candidate generation still works.
+     */
+    val downbeatList: List<Downbeat>
+        get() {
+            if (downbeats.isNotEmpty()) return downbeats.sortedBy { it.time }
+            return beats.filter { it.isDownbeat }
+                .sortedBy { it.time }
+                .mapIndexed { index, beat -> Downbeat(beat.time, index) }
+        }
+
+    val firstPhraseStartTime: Double?
+        get() = phrases.minOfOrNull { it.startTime }
+
+    val lastSectionStartTime: Double?
+        get() = sections.maxOfOrNull { it.startTime }
+
+    /** Mean bar length derived from beatsPerBar and averageTempo. */
+    val barSeconds: Double
+        get() {
+            val bpm = if (averageTempo > 0.0 && averageTempo.isFinite()) averageTempo else 120.0
+            val perBar = if (beatsPerBar > 0) beatsPerBar else 4
+            return 60.0 / bpm * perBar
+        }
+
+    fun meanBpm(startSec: Double, endSec: Double): Double =
+        TempoMap.meanBpm(this, startSec, endSec)
+}

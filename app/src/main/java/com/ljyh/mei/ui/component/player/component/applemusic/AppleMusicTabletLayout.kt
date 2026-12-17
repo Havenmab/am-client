@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -45,6 +46,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
@@ -62,11 +64,17 @@ import com.kyant.shapes.Capsule
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.LoopPlaybackKey
 import com.ljyh.mei.ui.component.player.component.LyricScreen
+import com.ljyh.mei.ui.component.player.component.KARAOKE_DRAG_WIDTH
+import com.ljyh.mei.ui.component.player.component.PLAYER_ACTION_BUTTON_SIZE
+import com.ljyh.mei.ui.component.player.component.PLAYER_ACTION_OPACITY
 import com.ljyh.mei.ui.component.player.component.rememberLyricsAvailable
 import io.github.zennmn.lyrickt.LyricTypography
 import com.ljyh.mei.ui.component.player.component.PlayerControls
 import com.ljyh.mei.ui.component.player.component.PlayerPageActionButton
 import com.ljyh.mei.ui.component.player.component.PlayerProgressSection
+import com.ljyh.mei.sing.KaraokeEnabledKey
+import com.ljyh.mei.sing.KaraokeLevelKey
+import com.ljyh.mei.ui.component.player.component.PlayerLyricTools
 import com.ljyh.mei.ui.component.player.overlay.PlayerOverlayHandler
 import com.ljyh.mei.ui.component.player.state.PlayerStateContainer
 import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
@@ -214,6 +222,7 @@ fun AppleMusicTabletLayout(
                                         it.album, it.artists, it.coverUrl,
                                         anchorBounds = playerMetadataAnchorBounds(headerTextCoordinates, headerRowCoordinates),
                                         viewportBounds = controlPaneBounds,
+                                        trackRef = it.trackRef,
                                     )
                                 },
                                 titleStyle = albumTitleStyle,
@@ -379,10 +388,36 @@ fun AppleMusicTabletLayout(
                         },
                     )
                 }
+                if (lyricsAvailable && showDetail && !isShowingPlaylist) {
+                    // 唱歌按钮就是开关与档位：写进偏好，音频处理器按快照生效。
+                    val karaokeEnabledPreference = rememberPreference(KaraokeEnabledKey, false)
+                    val karaokeLevelPreference = rememberPreference(KaraokeLevelKey, 1f)
+                    LaunchedEffect(stateContainer.karaokeLevel) {
+                        val level = stateContainer.karaokeLevel
+                        karaokeLevelPreference.value = level
+                        karaokeEnabledPreference.value = level < 1f
+                    }
+                    PlayerLyricTools(
+                        playerConnection = stateContainer.playerConnection,
+                        karaokeLevel = stateContainer.karaokeLevel,
+                        karaokeResumeLevel = stateContainer.karaokeResumeLevel,
+                        onKaraokeLevelChange = stateContainer::updateKaraokeLevel,
+                        onKaraokeLevelPreview = stateContainer::previewKaraokeLevel,
+                        modifier = Modifier
+                            .zIndex(2f)
+                            .align(Alignment.TopEnd)
+                            .padding(
+                                top = tabletMargin + 12.dp,
+                                end = actionEnd - (KARAOKE_DRAG_WIDTH - PLAYER_ACTION_BUTTON_SIZE) / 2,
+                            )
+                            .width(KARAOKE_DRAG_WIDTH),
+                        vertical = true,
+                    )
+                }
                 Row(
                     Modifier.align(Alignment.BottomEnd)
                         .padding(end = actionEnd, bottom = actionBottom)
-                        .playerAdditiveBlend().alpha(0.5f),
+                        .playerAdditiveBlend().alpha(PLAYER_ACTION_OPACITY),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

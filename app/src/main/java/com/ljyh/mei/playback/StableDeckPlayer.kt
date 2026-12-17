@@ -202,6 +202,10 @@ class StableDeckPlayer(
     val activeDeck: ExoPlayer
         get() = decks[activeDeckIndex]
 
+    /** Which slot [activeDeck] occupies, for per-deck resources such as the karaoke processor. */
+    internal val activeDeckSlot: Int
+        get() = activeDeckIndex
+
     val standbyDeck: ExoPlayer
         get() = decks[1 - activeDeckIndex]
 

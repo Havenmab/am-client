@@ -1,5 +1,7 @@
 package com.ljyh.mei.playback
 
+import dev.amautomix.automix.render.DualLaneMixPoint
+import dev.amautomix.automix.scheduler.LaneTrack
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -66,10 +68,393 @@ data class SmartAutoMixPlan(
     val outgoingStartMs: Long,
     val incomingStartMs: Long,
     val durationMs: Long,
+    /**
+     * The incoming lane's own song-time region length (incomingEnd - incomingStart), 0 when the
+     * plan has no separate incoming region (legacy planner / fallback). The style automation is
+     * anchored in each lane's song-time region (TahoeDsp27 evaluates its ramps at song seconds),
+     * so the incoming lane's envelope must be sampled at its own content progress instead of the
+     * outgoing's transition duration when the two region spans differ.
+     */
+    val incomingSpanMs: Long = 0L,
     val outgoingEndRate: Float,
     val incomingStartRate: Float,
     val confidence: Double,
+    /**
+     * The iOS 27.2.1 style that planned this pair; null when the MeloX planner produced it. The A1
+     * fallback candidate carries the non-beat-matched catalog style whose gain ramps it matches
+     * (1 constant-power cross-fade, 0 Gapless).
+     */
+    val styleId: Int? = null,
+    val styleName: String? = null,
+    /**
+     * The two-lane gain automation (see autoMixStyleGainsAt): the chosen style's envelope, or the
+     * A1 fallback/dead-air ramps when the beat-matched families declined.
+     */
+    val styleGains: AutoMixStyleGains? = null,
+    /** The style's LOW_PASS / HI_PASS automation, when it has one (see autoMixFilterAt). */
+    val styleFilters: AutoMixStyleFilters? = null,
+    /** The style's ts_rate ramp window in transition progress (0..1); a full ramp by default. */
+    val rateRampStart: Float = 0f,
+    val rateRampEnd: Float = 1f,
+    /** The style's SEND_MIXER / AUX_DELAY chain, when that lane uses a delay (see autoMixEffectAt). */
+    val styleEffects: AutoMixStyleEffects? = null,
+    /**
+     * Native per-lane rate schedule (song-time ramp + 0.5 s step table, from RateSchedule).
+     * When present the controller samples it at each deck's content position; null keeps the
+     * progress-driven linear ramp above (legacy planner plans / styles without ts_rate).
+     */
+    val outgoingRateLane: AutoMixRateLane? = null,
+    val incomingRateLane: AutoMixRateLane? = null,
 )
+
+/** One song-time step of the native rate schedule (RateSchedule.packSteps / playbackRate). */
+data class AutoMixRateStep(val songStartSec: Double, val songEndSec: Double, val rate: Float)
+
+/**
+ * One lane of the native rate schedule: am_apple_resolve_style_rate_ramp's ramp in song time
+ * (startRate before [songStartSec], endRate after [songEndSec], linear between) plus its step
+ * table sampled on the 0.5 s grid. Rate values come from am_apple_beat_matched_rates.
+ */
+data class AutoMixRateLane(
+    val songStartSec: Double,
+    val songEndSec: Double,
+    val startRate: Double,
+    val endRate: Double,
+    val steps: List<AutoMixRateStep> = emptyList(),
+) {
+    /** The continuous ramp law (RateRamp.rateAt, curve tag 128 = linear). */
+    fun rateAt(songSec: Double): Float {
+        val value = if (!(songEndSec > songStartSec)) {
+            if (songSec >= songEndSec) endRate else startRate
+        } else when {
+            songSec <= songStartSec -> startRate
+            songSec >= songEndSec -> endRate
+            else -> startRate + (endRate - startRate) * (songSec - songStartSec) / (songEndSec - songStartSec)
+        }
+        return value.toFloat()
+    }
+}
+
+/**
+ * The chosen style's two-lane gain envelope in transition-relative seconds. [usesOutgoing] /
+ * [usesIncoming] say whether that lane actually carried an out_gain ramp in the style: lanes without
+ * one keep the controller's crossfade curve instead of a made-up default.
+ */
+data class AutoMixStyleGains(
+    val points: List<DualLaneMixPoint>,
+    val usesOutgoing: Boolean,
+    val usesIncoming: Boolean,
+)
+
+/**
+ * Samples the style gain envelope at [progress] (0..1) and falls back per lane to the controller's
+ * own crossfade gains when the style has no ramp for that lane.
+ */
+/** One lane's filter automation from the chosen style; times are transition-relative seconds. */
+data class AutoMixLaneFilter(
+    val lowPassHz: LaneTrack? = null,
+    val lowPassResonance: LaneTrack? = null,
+    val highPassHz: LaneTrack? = null,
+    /** hp_reso: the dB resonance of the main high-pass (TahoeDsp27.resonanceQ). */
+    val highPassResonance: LaneTrack? = null,
+    /** REMIX_FX filter A/B: on (0..1), type (0 = low-pass, 1 = high-pass), cutoff (Hz), resonance (0..1). */
+    val remixFilterAOn: LaneTrack? = null,
+    val remixFilterAType: LaneTrack? = null,
+    val remixFilterACutoff: LaneTrack? = null,
+    val remixFilterAResonance: LaneTrack? = null,
+    val remixFilterBOn: LaneTrack? = null,
+    val remixFilterBType: LaneTrack? = null,
+    val remixFilterBCutoff: LaneTrack? = null,
+    val remixFilterBResonance: LaneTrack? = null,
+) {
+    val isEmpty: Boolean
+        get() = lowPassHz == null && lowPassResonance == null && highPassHz == null &&
+            highPassResonance == null &&
+            remixFilterAOn == null && remixFilterAType == null && remixFilterACutoff == null &&
+            remixFilterAResonance == null && remixFilterBOn == null && remixFilterBType == null &&
+            remixFilterBCutoff == null && remixFilterBResonance == null
+}
+
+/** Both lanes' filter automation for one transition. */
+data class AutoMixStyleFilters(
+    val durationSeconds: Double,
+    val outgoing: AutoMixLaneFilter,
+    val incoming: AutoMixLaneFilter,
+)
+
+/**
+ * Samples a lane's filter tracks at [progress] (0..1); null when the style leaves that lane's
+ * filters alone (the deck keeps its bypassed DSPGraph defaults).
+ */
+internal fun autoMixFilterAt(
+    progress: Float,
+    filters: AutoMixStyleFilters,
+    lane: AutoMixLaneFilter,
+): AutoMixFilterSettings? {
+    if (lane.isEmpty) return null
+    val t = progress.coerceIn(0f, 1f) * filters.durationSeconds
+    fun value(track: LaneTrack?, fallback: Float): Float = track?.valueAt(t)?.toFloat() ?: fallback
+    fun remixCutoff(on: LaneTrack?, cutoff: LaneTrack?): Float {
+        if (on != null && value(on, 0f) < 0.5f) return 0f
+        return value(cutoff, 0f)
+    }
+    return AutoMixFilterSettings(
+        lowPassHz = value(lane.lowPassHz, AutoMixFilterState.DEFAULT_LOW_PASS_HZ),
+        lowPassResonance = value(lane.lowPassResonance, 0f),
+        highPassHz = value(lane.highPassHz, AutoMixFilterState.DEFAULT_HIGH_PASS_HZ),
+        highPassResonance = value(lane.highPassResonance, 0f),
+        remixFilterAHz = remixCutoff(lane.remixFilterAOn, lane.remixFilterACutoff),
+        remixFilterAType = value(lane.remixFilterAType, 0f).let { kotlin.math.round(it).toInt() }.coerceIn(0, 2),
+        remixFilterAResonance = value(lane.remixFilterAResonance, 0f),
+        remixFilterBHz = remixCutoff(lane.remixFilterBOn, lane.remixFilterBCutoff),
+        remixFilterBType = value(lane.remixFilterBType, 0f).let { kotlin.math.round(it).toInt() }.coerceIn(0, 2),
+        remixFilterBResonance = value(lane.remixFilterBResonance, 0f),
+    )
+}
+
+/**
+ * One lane's send/delay automation from the chosen style; times are transition-relative seconds.
+ * Tracks the style does not mention stay null and take the DSPGraph defaults.
+ */
+data class AutoMixLaneEffect(
+    val dryGain: LaneTrack? = null,
+    val wetGain: LaneTrack? = null,
+    val sendGain: LaneTrack? = null,
+    val delayDryWet: LaneTrack? = null,
+    val delayTime: LaneTrack? = null,
+    val delayFeedback: LaneTrack? = null,
+    val delayLowPassHz: LaneTrack? = null,
+    /** REMIX_FX reverb: on (0..1), send, dry, wet, decay seconds. */
+    val reverbOn: LaneTrack? = null,
+    val reverbSend: LaneTrack? = null,
+    val reverbDry: LaneTrack? = null,
+    val reverbWet: LaneTrack? = null,
+    val reverbTime: LaneTrack? = null,
+    /** REMIX_FX flanger: on (0..1), LFO Hz, depth/center/mix (0..1), feedback (0..1). */
+    val flangerOn: LaneTrack? = null,
+    val flangerRate: LaneTrack? = null,
+    val flangerDepth: LaneTrack? = null,
+    val flangerFeedback: LaneTrack? = null,
+    val flangerCenter: LaneTrack? = null,
+    val flangerMix: LaneTrack? = null,
+    /** REMIX_FX gater: on, rate (Hz), depth (0..1). */
+    val gaterOn: LaneTrack? = null,
+    val gaterRate: LaneTrack? = null,
+    val gaterDepth: LaneTrack? = null,
+    /** remixfx_gater_noise_level / _cutoff (0..1 each; Java evaluates missing ones as 0.5). */
+    val gaterNoiseLevel: LaneTrack? = null,
+    val gaterNoiseCutoff: LaneTrack? = null,
+    /** REMIX_FX repeater: on, rate (1..5), mix (0..1); beatsPerMinute resolves the loop length. */
+    val repeaterOn: LaneTrack? = null,
+    val repeaterRate: LaneTrack? = null,
+    val repeaterMix: LaneTrack? = null,
+    val beatsPerMinute: LaneTrack? = null,
+    /**
+     * REMIX_FX TapeDelay (remixfx_delay_on / _rate / _feedback / _level): after the flanger and
+     * before the remix reverb. No 27.2.1 style currently carries these parameters.
+     */
+    val tapeDelayOn: LaneTrack? = null,
+    val tapeDelayRate: LaneTrack? = null,
+    val tapeDelayFeedback: LaneTrack? = null,
+    val tapeDelayLevel: LaneTrack? = null,
+    /**
+     * AUFilter peak EQ (FILTER instruction): Fcf1 centre Hz, Fcg1 gain dB, Fbw1 bandwidth octaves.
+     * No 27.2.1 style currently carries them; the app's TenBandEqualizerProcessor is a user EQ,
+     * not this lane node.
+     */
+    val peakEqHz: LaneTrack? = null,
+    val peakEqGainDb: LaneTrack? = null,
+    val peakEqBandwidthOctaves: LaneTrack? = null,
+    /** INPUT_GAIN player_gain: the lane input gain (Gain1, before AURemixFX). */
+    val playerGain: LaneTrack? = null,
+    /** remixfx_lfo_phase_sync: while > 0.5 the gater and flanger LFOs restart on the rising edge. */
+    val lfoPhaseSync: LaneTrack? = null,
+    /** AUX_REVERB in the wet branch: dry/wet (0..100 in the style) and decay seconds. */
+    val auxReverbDryWet: LaneTrack? = null,
+    /** fx_reverb_low_frequency_decay_time (RVlf). */
+    val auxReverbSeconds: LaneTrack? = null,
+    /** fx_reverb_high_frequency_decay_time (RVhf). */
+    val auxReverbHighDecaySeconds: LaneTrack? = null,
+    /** fx_reverb_min_delay_time / fx_reverb_max_delay_time (RVmi / RVma). */
+    val auxReverbMinDelaySeconds: LaneTrack? = null,
+    val auxReverbMaxDelaySeconds: LaneTrack? = null,
+    /** fx_reverb_randomize_reflections (RVrr). */
+    val auxReverbRandomize: LaneTrack? = null,
+    /** fx_reverb_gain (RVga, dB). */
+    val auxReverbGainDb: LaneTrack? = null,
+) {
+    val isEmpty: Boolean
+        get() = dryGain == null && wetGain == null && sendGain == null && delayDryWet == null &&
+            delayTime == null && delayFeedback == null && delayLowPassHz == null &&
+            reverbOn == null && reverbSend == null && reverbDry == null && reverbWet == null &&
+            reverbTime == null && flangerOn == null && flangerRate == null && flangerDepth == null &&
+            flangerFeedback == null && flangerCenter == null && flangerMix == null &&
+            gaterOn == null && gaterRate == null && gaterDepth == null && gaterNoiseLevel == null && gaterNoiseCutoff == null && repeaterOn == null &&
+            repeaterRate == null && repeaterMix == null && beatsPerMinute == null &&
+            tapeDelayOn == null && tapeDelayRate == null && tapeDelayFeedback == null &&
+            tapeDelayLevel == null &&
+            peakEqHz == null && peakEqGainDb == null && peakEqBandwidthOctaves == null &&
+            playerGain == null && lfoPhaseSync == null &&
+            auxReverbDryWet == null && auxReverbSeconds == null &&
+            auxReverbHighDecaySeconds == null && auxReverbMinDelaySeconds == null &&
+            auxReverbMaxDelaySeconds == null && auxReverbRandomize == null &&
+            auxReverbGainDb == null
+
+    /** The dry/wet percentages in the style JSON (0..100) are scaled to 0..1 here. */
+    val hasDelay: Boolean get() = delayDryWet != null || delayTime != null || delayFeedback != null
+
+    val hasReverb: Boolean get() = reverbOn != null || reverbSend != null || reverbWet != null
+}
+
+/** Both lanes' send/delay automation for one transition. */
+data class AutoMixStyleEffects(
+    val durationSeconds: Double,
+    val outgoing: AutoMixLaneEffect,
+    val incoming: AutoMixLaneEffect,
+)
+
+/**
+ * Samples a lane's send/delay chain at [progress] (0..1); null when the style leaves the lane's
+ * dry/wet chain alone (the DSPGraph defaults apply: full dry, muted wet).
+ */
+internal fun autoMixEffectAt(
+    progress: Float,
+    effects: AutoMixStyleEffects,
+    lane: AutoMixLaneEffect,
+): AutoMixEffectSettings? {
+    if (lane.isEmpty) return null
+    val t = progress.coerceIn(0f, 1f) * effects.durationSeconds
+    fun value(track: LaneTrack?, fallback: Float): Float = track?.valueAt(t)?.toFloat() ?: fallback
+    // AUReverb2 needs maximumDelay > minimumDelay; the engine's ranges overlap at 0.0001..1.
+    val auxMinDelay = value(lane.auxReverbMinDelaySeconds, 0.008f).coerceIn(0.0001f, 1f)
+    val auxMaxDelay = maxOf(
+        value(lane.auxReverbMaxDelaySeconds, 0.05f).coerceIn(0.0001f, 1f),
+        auxMinDelay + 0.001f,
+    )
+    return AutoMixEffectSettings(
+        dryGain = value(lane.dryGain, 1f),
+        wetGain = value(lane.wetGain, 0f),
+        sendGain = value(lane.sendGain, 1f),
+        // Every fallback below is the 27.2.1 DSPGraph default (DSPGraph.dspg) / TahoeDsp27 eval
+        // fallback, not zero: DLdw 0, DLdt 1, DLfb 50, DLlf 2500, RXvw 1, RXvt 1, RXfr 1, RXfm 1,
+        // RXff 0, RXfd 0, RXfc 0, RXgr 1, RXgd 1, RXpr 1, RXpm 1, RVdw 0, RVlf 1. The clamp ranges
+        // are the engine's AutomationEffectParameter.valueRange (see the table in the repo notes):
+        // DLfb +-99.9 (feedback may be negative), DLdt 0.0001..2.01, DLlf 10..22050,
+        // RXvt 1..200, RVlf/RVhf 0.001..20, RVmi/RVma 0.0001..1, RVrr 1..1000, RVga -20..20.01.
+        delayDryWet = (value(lane.delayDryWet, 0f) / 100f).coerceIn(0f, 1f),
+        delaySeconds = value(lane.delayTime, 1f).coerceIn(0.0001f, 2f),
+        delayFeedback = (value(lane.delayFeedback, 50f) / 100f).coerceIn(-0.999f, 0.999f),
+        delayLowPassHz = value(lane.delayLowPassHz, 2500f).coerceIn(10f, 22050f),
+        reverbOn = value(lane.reverbOn, 0f) >= 0.5f,
+        reverbSend = value(lane.reverbSend, 0f).coerceIn(0f, 1f),
+        reverbDry = value(lane.reverbDry, 1f).coerceIn(0f, 1f),
+        reverbWet = value(lane.reverbWet, 1f).coerceIn(0f, 1f),
+        reverbSeconds = value(lane.reverbTime, 1f).coerceIn(1f, 200f),
+        flangerOn = value(lane.flangerOn, 0f) >= 0.5f,
+        flangerRate = value(lane.flangerRate, 1f).coerceIn(0f, 15f),
+        flangerDepth = value(lane.flangerDepth, 0f).coerceIn(0f, 1f),
+        flangerFeedback = value(lane.flangerFeedback, 0f).coerceIn(0f, 0.95f),
+        flangerCenter = value(lane.flangerCenter, 0f).coerceIn(0f, 1f),
+        flangerMix = value(lane.flangerMix, 1f).coerceIn(0f, 1f),
+        gaterOn = value(lane.gaterOn, 0f) >= 0.5f,
+        gaterRateHz = value(lane.gaterRate, 1f).coerceIn(0f, 15f),
+        gaterDepth = value(lane.gaterDepth, 1f).coerceIn(0f, 1f),
+        // TahoeDsp27 eval fallback for the two noise parameters is 0.5 when the style omits them.
+        gaterNoiseLevel = value(lane.gaterNoiseLevel, 0.5f).coerceIn(0f, 1f),
+        gaterNoiseCutoff = value(lane.gaterNoiseCutoff, 0.5f).coerceIn(0f, 1f),
+        repeaterOn = value(lane.repeaterOn, 0f) >= 0.5f,
+        repeaterRate = value(lane.repeaterRate, 1f).coerceIn(0f, 7f),
+        repeaterMix = value(lane.repeaterMix, 1f).coerceIn(0f, 1f),
+        beatsPerMinute = value(lane.beatsPerMinute, 120f),
+        // TahoeDsp27 L322-325: on >= 0.5, rate 0..23, feedback 0..0.90, level 0..1.
+        tapeDelayOn = value(lane.tapeDelayOn, 0f) >= 0.5f,
+        tapeDelayRate = value(lane.tapeDelayRate, 10f).coerceIn(0f, 23f),
+        tapeDelayFeedback = value(lane.tapeDelayFeedback, 0f).coerceIn(0f, 0.90f),
+        tapeDelayLevel = value(lane.tapeDelayLevel, 0f).coerceIn(0f, 1f),
+        // TahoeDsp27 L239-244: Fcf1 2500 Hz, Fcg1 0 dB, Fbw1 2 octaves when the style omits them.
+        peakEqHz = value(lane.peakEqHz, 2500f),
+        peakEqGainDb = value(lane.peakEqGainDb, 0f),
+        peakEqBandwidthOctaves = value(lane.peakEqBandwidthOctaves, 2f),
+        auxReverbDryWet = (value(lane.auxReverbDryWet, 0f) / 100f).coerceIn(0f, 1f),
+        auxReverbSeconds = value(lane.auxReverbSeconds, 1f).coerceIn(0.001f, 20f),
+        auxReverbHighDecay = value(lane.auxReverbHighDecaySeconds, 0.5f).coerceIn(0.001f, 20f),
+        auxReverbMinDelay = auxMinDelay,
+        auxReverbMaxDelay = auxMaxDelay,
+        auxReverbRandomize = value(lane.auxReverbRandomize, 1f).coerceIn(1f, 1000f),
+        auxReverbGainDb = value(lane.auxReverbGainDb, 1f).coerceIn(-20f, 20.01f),
+        inputGain = value(lane.playerGain, 1f).coerceIn(0f, 1f),
+        lfoPhaseSync = value(lane.lfoPhaseSync, 0f) >= 0.5f,
+    )
+}
+
+/**
+ * One lane's own progress through its style region, from its deck's content position. The style
+ * automation is authored relative to the lane's song-time region (TahoeDsp27 samples its ramps at
+ * song seconds), so the outgoing lane runs over [outgoingStart, outgoingEnd] and the incoming over
+ * [incomingStart, incomingEnd]. With equal spans this is the transition progress; a zero span
+ * (legacy planner or a fallback without a separate incoming region) keeps [fallbackProgress].
+ */
+internal fun autoMixLaneProgress(
+    positionMs: Long,
+    startMs: Long,
+    spanMs: Long,
+    fallbackProgress: Float,
+): Float {
+    if (spanMs <= 0L) return fallbackProgress.coerceIn(0f, 1f)
+    return ((positionMs - startMs).toFloat() / spanMs.toFloat()).coerceIn(0f, 1f)
+}
+
+internal fun autoMixStyleGainsAt(
+    progress: Float,
+    baseOutgoing: Float,
+    baseIncoming: Float,
+    gains: AutoMixStyleGains?,
+): Pair<Float, Float> = autoMixStyleGainsAt(progress, progress, baseOutgoing, baseIncoming, gains)
+
+/**
+ * Samples the style's two-lane gain envelope with one progress per lane: the outgoing lane at
+ * [outgoingProgress], the incoming lane at [incomingProgress]. A lane whose song-time region is
+ * shorter than the outgoing region (e.g. styles 16/20, where the incoming region is trimmed to its
+ * beat span) then reaches its final gain earlier, as it does natively, instead of being stretched
+ * to the outgoing's transition duration.
+ */
+internal fun autoMixStyleGainsAt(
+    outgoingProgress: Float,
+    incomingProgress: Float,
+    baseOutgoing: Float,
+    baseIncoming: Float,
+    gains: AutoMixStyleGains?,
+): Pair<Float, Float> {
+    if (gains == null || gains.points.size < 2) return baseOutgoing to baseIncoming
+    val first = gains.points.first()
+    val last = gains.points.last()
+    val span = last.timeSec - first.timeSec
+    fun sample(progress: Float): Pair<Double, Double> {
+        val t = first.timeSec + progress.coerceIn(0f, 1f) * span
+        var right = 1
+        while (right < gains.points.size - 1 && gains.points[right].timeSec < t) right++
+        val r = gains.points[right]
+        val l = gains.points[right - 1]
+        val fraction = if (r.timeSec > l.timeSec) {
+            ((t - l.timeSec) / (r.timeSec - l.timeSec)).coerceIn(0.0, 1.0)
+        } else {
+            1.0
+        }
+        return (l.outgoingGain + (r.outgoingGain - l.outgoingGain) * fraction) to
+            (l.incomingGain + (r.incomingGain - l.incomingGain) * fraction)
+    }
+    val outgoing = if (gains.usesOutgoing) {
+        sample(outgoingProgress).first.toFloat().coerceIn(0f, 1f)
+    } else {
+        baseOutgoing
+    }
+    val incoming = if (gains.usesIncoming) {
+        sample(incomingProgress).second.toFloat().coerceIn(0f, 1f)
+    } else {
+        baseIncoming
+    }
+    return outgoing to incoming
+}
 
 /** What a track pair falls back to when no smart plan can be made. */
 enum class AutoMixFallbackBehavior { Crossfade, ShortCrossfade, Normal }

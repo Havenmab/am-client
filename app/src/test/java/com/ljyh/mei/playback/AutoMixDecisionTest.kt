@@ -1,6 +1,7 @@
 package com.ljyh.mei.playback
 
 import android.media.AudioFormat
+import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import com.ljyh.mei.constants.AudioOutputMode
@@ -487,5 +488,45 @@ class AutoMixDecisionTest {
         val midpointGain = (sqrt(2.0) / 2.0).toFloat()
         assertEquals(midpointGain, outgoing, 0.0001f)
         assertEquals(midpointGain, incoming, 0.0001f)
+    }
+
+    @Test
+    fun repeatOneLoopsTheCurrentItemWhileOtherModesFollowTheNavigationNextItem() {
+        // Player.nextMediaItemIndex is Media3's navigation index: it maps repeat-one to repeat-off,
+        // so on a multi-song queue it returns the FOLLOWING song even though the transport loops
+        // the current one. The automatic transition must follow the transport: repeat-one loops
+        // the current item into its own head (the old repeat-one gate is why single-song repeat
+        // never transitioned); repeat-all over a one-song queue also loops, and repeat-all /
+        // repeat-off keep the navigation next item.
+        fun target(repeatMode: Int, current: Int, next: Int, count: Int) =
+            autoMixTargetIndex(repeatMode = repeatMode, currentMediaItemIndex = current,
+                nextMediaItemIndex = next, mediaItemCount = count)
+
+        assertEquals(2, target(Player.REPEAT_MODE_ONE, current = 2, next = 3, count = 5))
+        assertEquals(4, target(Player.REPEAT_MODE_ONE, current = 4, next = C.INDEX_UNSET, count = 5))
+        assertEquals(0, target(Player.REPEAT_MODE_ONE, current = 0, next = C.INDEX_UNSET, count = 1))
+        assertEquals(0, target(Player.REPEAT_MODE_ALL, current = 0, next = 0, count = 1))
+        assertEquals(0, target(Player.REPEAT_MODE_ALL, current = 2, next = 0, count = 3))
+        assertEquals(3, target(Player.REPEAT_MODE_OFF, current = 2, next = 3, count = 5))
+        assertEquals(C.INDEX_UNSET, target(Player.REPEAT_MODE_OFF, current = 4, next = C.INDEX_UNSET, count = 5))
+        assertEquals(C.INDEX_UNSET, target(Player.REPEAT_MODE_ONE, current = C.INDEX_UNSET, next = 0, count = 0))
+    }
+
+    @Test
+    fun loopTransitionProgressMeasuresEachDeckFromItsOwnStart() {
+        // A loop transition plays the same song on both decks: the outgoing one at its tail, the
+        // incoming one restarted at its head. Progress only compares each deck with its own start,
+        // so the shared media id and overlapping song positions need no special case.
+        val progress = autoMixTransitionProgress(
+            lastProgress = 0f,
+            outgoingPositionMs = 104_000L,
+            incomingPositionMs = 4_000L,
+            outgoingStartPositionMs = 100_000L,
+            incomingStartPositionMs = 0L,
+            durationMs = 8_000L,
+            outgoingEndRate = 1f,
+            incomingStartRate = 1f,
+        )
+        assertEquals(0.5f, progress, 0.001f)
     }
 }

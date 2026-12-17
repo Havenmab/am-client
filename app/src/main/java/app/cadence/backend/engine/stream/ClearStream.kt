@@ -54,7 +54,24 @@ class ClearStream internal constructor(
 
     private fun file(index: Int) = File(dir, "$index.seg")
 
-    fun isCached(index: Int): Boolean = file(index).length() == layout.segmentLengths[index]
+    fun isCached(index: Int): Boolean =
+        file(index).length() == layout.segmentLengths[index] && startsLikeFragment(index)
+
+    /**
+     * A cached segment is only usable when its first box reads. FairPlay keeps the length of a wrongly
+     * decrypted segment, so a wrong key leaves a file of the right size that is pure noise; treating it
+     * as cached is what makes a decode failure repeat at the same sample after a restart.
+     */
+    private fun startsLikeFragment(index: Int): Boolean {
+        val file = file(index)
+        return runCatching {
+            RandomAccessFile(file, "r").use { stream ->
+                val head = ByteArray(FRAGMENT_HEADER_BYTES)
+                stream.readFully(head)
+                isFragmentStart(head, file.length())
+            }
+        }.getOrDefault(false)
+    }
 
     fun cachedSegments(): Int = (0 until segmentCount).count(::isCached)
 
@@ -177,7 +194,14 @@ class ClearStream internal constructor(
         val file = file(index)
         val clear = source.clear(trackId, segment, originalInit, encrypted)
         // The layout was published to the player on the promise that sizes do not change.
-        if (clear.size != encrypted.size) throw IOException("Segment ${index + 1} of $trackId changed size when decrypted")
+        if (clear.size != encrypted.size) {
+            throw IOException("Segment ${index + 1} of $trackId changed size when decrypted")
+        }
+        // Bad plaintext must never reach the disk: the next play would read it again from the cache.
+        if (!isFragmentStart(clear, clear.size.toLong())) {
+            onFetchFailed(this)
+            throw IOException("Segment ${index + 1} of $trackId is not a readable fragment")
+        }
         dir.mkdirs()
         val part = File(dir, "$index.part")
         part.writeBytes(clear)
@@ -240,3 +264,19 @@ class ClearStreamReader(private val stream: ClearStream, private var position: L
         openIndex = -1
     }
 }
+/**
+ * The boxes a clear fragmented-MP4 segment may start with. A failed FairPlay decryption yields random
+ * bytes: their "size" field is wild and their type is not one of these, so the pair identifies it.
+ */
+private fun isFragmentStart(head: ByteArray, totalLength: Long): Boolean {
+    if (head.size < FRAGMENT_HEADER_BYTES) return false
+    val size = ((head[0].toInt() and 0xFF) shl 24) or ((head[1].toInt() and 0xFF) shl 16) or
+        ((head[2].toInt() and 0xFF) shl 8) or (head[3].toInt() and 0xFF)
+    if (size < FRAGMENT_HEADER_BYTES || size > totalLength) return false
+    val type = String(head, 4, 4, Charsets.ISO_8859_1)
+    return type in FRAGMENT_START_BOXES
+}
+
+private const val FRAGMENT_HEADER_BYTES = 8
+
+private val FRAGMENT_START_BOXES = setOf("styp", "sidx", "moof", "mdat", "prft", "emsg")

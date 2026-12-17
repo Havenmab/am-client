@@ -40,6 +40,7 @@ dependencyResolutionManagement {
 rootProject.name = "music"
 include(":app")
 include(":lyrics")
+include(":automix")
 
 // Local and CI source builds use a sibling checkout; CI provisions its pinned revision.
 if (providers.gradleProperty("glasmio.source").orNull == "true") {
@@ -85,6 +86,15 @@ if (providers.gradleProperty("glasmio.source").orNull == "true") {
         generatedSdkProperties.readText() != sdkProperties.readText())
     ) {
         sdkProperties.copyTo(generatedSdkProperties, overwrite = true)
+    }
+    // 本项目只分发 arm64-v8a。Glasmio 的各子工程默认给四个 ABI 各编一遍 native，
+    // 给这份副本钉死 ABI，本地和 CI 都省掉四分之三的原生编译。
+    val abiProperties = patchedSource.resolve("gradle.properties")
+    val abiProperty = "android.injected.build.abi=arm64-v8a"
+    val abiText = if (abiProperties.isFile) abiProperties.readText() else ""
+    if (abiText.lineSequence().none { it.trim() == abiProperty }) {
+        val separator = if (abiText.isEmpty() || abiText.endsWith("\n")) "" else "\n"
+        abiProperties.appendText(separator + abiProperty + "\n")
     }
     includeBuild(patchedSource) {
         name = "glasmio-player-menu"

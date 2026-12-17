@@ -273,6 +273,7 @@ dependencies {
     // Vendored Cadence engine (app/cadence/backend/**, see docs/cadence-engine-integration.md):
     // its models are @Serializable and its publish step writes through SAF documents.
     implementation(libs.kotlinx.serialization.json)
+    implementation(project(":automix"))
     implementation(libs.androidx.documentfile)
 
     implementation(libs.oboe)
@@ -358,6 +359,9 @@ dependencies {
     implementation(project(":lyrics"))
     implementation(libs.provider)
     implementation(libs.superlyricapi)
+
+    // Band-SCNet 推理（唱歌）：仅打包 arm64-v8a，见 abiFilters。
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.31.0")
     implementation(libs.zoomable)
     implementation(libs.timber)
     implementation(libs.compose.cloudy)
