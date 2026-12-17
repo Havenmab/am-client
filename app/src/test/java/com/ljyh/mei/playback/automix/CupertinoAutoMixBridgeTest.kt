@@ -277,6 +277,32 @@ class CupertinoAutoMixBridgeTest {
     }
 
     @Test
+    fun repeatOneLoopPairPlansTheSongIntoItsOwnHead() {
+        // Repeat-one hands the controller the current item as the next one. The bridge must plan
+        // that (song, song) pair like any other: outgoing is the tail 32 s window, incoming the
+        // head 32 s window. The A1 fallback covers the same pair when no genre family matches.
+        val outgoing = track(120_000L)
+        val incoming = track(120_000L).copy(windowStartMs = 0L)
+
+        val decision = CupertinoAutoMixBridge.plan(outgoing, incoming, catalog)!!
+        assertEquals(17, decision.styleId)
+        assertEquals(32_000L, decision.plan.durationMs)
+        assertTrue(decision.plan.outgoingStartMs >= 75_000L)
+        assertEquals(0L, decision.plan.incomingStartMs)
+
+        val noGenres = track(120_000L, genres = emptySet())
+        val fallback = CupertinoAutoMixBridge.planWithFallback(
+            noGenres,
+            noGenres.copy(windowStartMs = 0L),
+            catalog,
+        )!!
+        assertEquals(CupertinoAutoMixSource.FallbackCrossfade, fallback.source)
+        assertEquals(118_000L, fallback.plan.outgoingStartMs)
+        assertEquals(0L, fallback.plan.incomingStartMs)
+        assertEquals(2_000L, fallback.plan.durationMs)
+    }
+
+    @Test
     fun noBeatGridMeansNoPlan() {
         val empty = CupertinoTrack(quietAnalysis(), null, setOf(17), 120_000L, 88_000L)
         assertNull(CupertinoAutoMixBridge.plan(empty, track(90_000L), catalog))

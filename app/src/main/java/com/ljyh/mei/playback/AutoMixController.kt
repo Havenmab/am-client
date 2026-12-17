@@ -87,6 +87,9 @@ internal data class AutoMixTracks(
  *
  * The standby deck owns the complete playlist, seeks to the incoming start while paused, and is
  * promoted in place after the overlap. Promotion never pauses or seeks the incoming audio.
+ * Repeat-one (and a one-song queue with repeat-all) targets the current item as the next
+ * transition, so the same mechanism loops a song into its own head with the usual planned
+ * transition.
  */
 class AutoMixController internal constructor(
     context: Context,
@@ -404,13 +407,19 @@ class AutoMixController internal constructor(
         cancelTransition(prepareAfterCancel = false)
     }
 
+    /** The loop-aware next AutoMix target index; see [autoMixTargetIndex]. */
+    private fun nextAutoMixTargetIndex(): Int = autoMixTargetIndex(
+        repeatMode = player.repeatMode,
+        currentMediaItemIndex = player.currentMediaItemIndex,
+        nextMediaItemIndex = player.nextMediaItemIndex,
+        mediaItemCount = player.mediaItemCount,
+    )
+
     private fun prepareNext(
         force: Boolean = false,
         isScheduledRetry: Boolean = false,
     ) {
-        if (released || !effectiveEnabled || isTransitioning ||
-            player.repeatMode == Player.REPEAT_MODE_ONE || player.mediaItemCount < 2
-        ) {
+        if (released || !effectiveEnabled || isTransitioning) {
             if (!isTransitioning) clearStandby(resetRetry = true)
             return
         }
@@ -419,8 +428,11 @@ class AutoMixController internal constructor(
             if (preparedMediaId != null) clearStandby(resetRetry = true)
             return
         }
-        val nextIndex = player.nextMediaItemIndex
-        if (nextIndex == C.INDEX_UNSET || nextIndex !in 0 until player.mediaItemCount) {
+        // Repeat-one resolves the target to the current item (see nextAutoMixTargetIndex): that
+        // is a loop transition, not a missing target. The standby deck starts the same song at the
+        // plan's incoming start so the outgoing tail overlaps the new loop.
+        val nextIndex = nextAutoMixTargetIndex()
+        if (nextIndex == C.INDEX_UNSET) {
             clearStandby(resetRetry = true)
             return
         }
@@ -529,7 +541,6 @@ class AutoMixController internal constructor(
 
     private fun monitorPosition() {
         if (released || !effectiveEnabled || isTransitioning || !player.isPlaying) return
-        if (player.repeatMode == Player.REPEAT_MODE_ONE) return
         val duration = player.duration
         if (duration <= 0L || duration == C.TIME_UNSET) return
         val remaining = duration - player.currentPosition
@@ -665,7 +676,7 @@ class AutoMixController internal constructor(
      */
     private fun prefetchStructureWindow() {
         val current = player.currentMediaItem
-        val nextIndex = player.nextMediaItemIndex
+        val nextIndex = nextAutoMixTargetIndex()
         val next = if (nextIndex != C.INDEX_UNSET && nextIndex in 0 until player.mediaItemCount) {
             player.getMediaItemAt(nextIndex)
         } else {
@@ -825,7 +836,7 @@ class AutoMixController internal constructor(
         val targetId = preparedMediaId ?: return false
         val targetPosition = plan?.incomingStartMs ?: 0L
         val standby = player.standbyDeck
-        return preparedTargetIndex == player.nextMediaItemIndex &&
+        return preparedTargetIndex == nextAutoMixTargetIndex() &&
             preparedIncomingStartMs == targetPosition &&
             isAutoMixStandbyReady(
                 preparedMediaId = targetId,
@@ -843,7 +854,7 @@ class AutoMixController internal constructor(
         if (activeTransition != null || transitionJob != null) return
         val targetId = preparedMediaId ?: return
         val targetIndex = preparedTargetIndex
-        if (targetIndex != player.nextMediaItemIndex || !standbyReadyForTransition(plan)) return
+        if (targetIndex != nextAutoMixTargetIndex() || !standbyReadyForTransition(plan)) return
         val outgoing = player.activeDeck
         val incoming = player.standbyDeck
         val outgoingSlot = player.activeDeckSlot
@@ -885,6 +896,14 @@ class AutoMixController internal constructor(
             incomingRateLane = plan?.incomingRateLane,
             wantsPlayback = wantsPlayback,
         )
+        if (targetIndex == outgoing.currentMediaItemIndex) {
+            Timber.tag(TAG).d(
+                "loop transition: mediaId=" + targetId + " index=" + targetIndex +
+                    " outgoingStartMs=" + transition.outgoingStartPositionMs +
+                    " incomingStartMs=" + transition.incomingStartPositionMs +
+                    " durationMs=" + transition.durationMs,
+            )
+        }
         activeTransition = transition
         outgoing.setPauseAtEndOfMediaItems(true)
         outgoing.volume = 1f
@@ -1214,7 +1233,7 @@ class AutoMixController internal constructor(
         retryJob = scope.launch {
             delay(STANDBY_RETRY_DELAY_MS)
             retryJob = null
-            if (player.nextMediaItemIndex == targetIndex &&
+            if (nextAutoMixTargetIndex() == targetIndex &&
                 player.getMediaItemAtOrNull(targetIndex)?.mediaId == mediaId
             ) {
                 prepareNext(force = true, isScheduledRetry = true)
@@ -1357,6 +1376,27 @@ internal fun isAutoMixStandbyReady(
 ): Boolean = !hasPlayerError && playbackState == Player.STATE_READY &&
     currentMediaId == preparedMediaId && currentMediaItemIndex == preparedTargetIndex &&
     abs(currentPositionMs - preparedPositionMs) <= 1_000L
+
+/**
+ * The queue index the next AutoMix transition plays into, or [C.INDEX_UNSET] when there is none.
+ *
+ * [Player.nextMediaItemIndex] is the navigation index: Media3 maps repeat-one to repeat-off for
+ * navigation (BasePlayer.getRepeatModeForNavigation), so on a multi-song queue it points at the
+ * song after the current one even though the transport itself loops the current one. AutoMix must
+ * follow the transport: repeat-one loops the current item into its own head, so that index is the
+ * target; every other repeat mode keeps the navigation next index (a one-song queue with
+ * repeat-all already resolves to the current item). Mirrors PlaybackOrder.nextPlaybackMediaItemIndex.
+ */
+internal fun autoMixTargetIndex(
+    repeatMode: Int,
+    currentMediaItemIndex: Int,
+    nextMediaItemIndex: Int,
+    mediaItemCount: Int,
+): Int {
+    if (currentMediaItemIndex !in 0 until mediaItemCount) return C.INDEX_UNSET
+    if (repeatMode == Player.REPEAT_MODE_ONE) return currentMediaItemIndex
+    return if (nextMediaItemIndex in 0 until mediaItemCount) nextMediaItemIndex else C.INDEX_UNSET
+}
 
 /** Shortest transition window a planned (beat-matched winner / A1 fallback) transition may run. */
 internal const val AUTO_MIX_MIN_PLAN_TRANSITION_MS: Long = 300L
