@@ -190,17 +190,35 @@ object CupertinoAutoMixBridge {
         incoming: CupertinoTrack,
         catalog: StyleCatalog,
     ): CupertinoAutoMixDecision? {
-        if (outgoing.durationMs <= 1_000L || incoming.durationMs <= 1_000L) return null
+        if (outgoing.durationMs <= 1_000L || incoming.durationMs <= 1_000L) {
+            Timber.tag(TAG).d(
+                "cupertino decline: track too short out=" + outgoing.durationMs + " in=" + incoming.durationMs,
+            )
+            return null
+        }
         // 27.2.1 transition-complexity downgrade: both items not subscription -> .fallback
         // (oslog "Transition complexity downgraded to .fallback ..."). Only Apple catalog
         // (subscription) tracks carry Apple analysis/genres here, so a pair with a side missing
         // them cannot enter the beat-matched families and planWithFallback drops to the A1
         // fallback - the same observable outcome for our library (approximation: native allows a
         // mixed subscription/non-subscription pair, we treat any non-Apple side as fallback-only).
-        if (outgoing.genreIds.isEmpty() || incoming.genreIds.isEmpty()) return null
+        if (outgoing.genreIds.isEmpty() || incoming.genreIds.isEmpty()) {
+            Timber.tag(TAG).d(
+                "cupertino decline: genres out=" + outgoing.genreIds.size + " in=" + incoming.genreIds.size,
+            )
+            return null
+        }
         val outgoingInfo = transitionInfo(outgoing)
         val incomingInfo = transitionInfo(incoming)
-        if (outgoingInfo.downbeatList.size < 2 || incomingInfo.downbeatList.size < 2) return null
+        if (outgoingInfo.downbeatList.size < 2 || incomingInfo.downbeatList.size < 2) {
+            Timber.tag(TAG).d(
+                "cupertino decline: downbeats out=" + outgoingInfo.downbeatList.size +
+                    " in=" + incomingInfo.downbeatList.size + " beats=" + outgoingInfo.beats.size +
+                    "/" + incomingInfo.beats.size + " apple=" + (outgoing.apple != null) +
+                    "/" + (incoming.apple != null) + " " + inputSummary(outgoing, incoming),
+            )
+            return null
+        }
 
         val planner = AutoMixPlanner(catalog = catalog, loudness = loudnessProvider(outgoing, incoming))
         val input = PlannerInput(
@@ -213,7 +231,15 @@ object CupertinoAutoMixBridge {
             leadVocals = vocalRegions(outgoing),
             followVocals = vocalRegions(incoming),
         )
-        val decision = planner.plan(input) ?: return null
+        val diagnostics = ArrayList<String>()
+        val decision = planner.plan(input, diagnostics)
+        if (decision == null) {
+            Timber.tag(TAG).d(
+                "cupertino decline: planner " + diagnostics.joinToString(" | ") +
+                    " " + inputSummary(outgoing, incoming),
+            )
+            return null
+        }
         // Field-debug dump: the winning style's candidate grid and the effective windows the
         // planner picked (after trim/shift), so a device log can be replayed offline.
         val gridFamily = decision.family
@@ -770,9 +796,26 @@ object CupertinoAutoMixBridge {
         }
         fun instrumentSource(track: CupertinoTrack): String =
             if (instrumentOf(track) != null) "ok" else "none"
+        fun gridSource(track: CupertinoTrack): String =
+            if (track.apple?.beatsMs?.isNotEmpty() == true) "apple" else "model"
+        fun beatsOf(track: CupertinoTrack): Int =
+            if (track.apple?.beatsMs?.isNotEmpty() == true) track.apple!!.beatsMs.size
+            else track.analysis.beatsMs.size
+        fun barsOf(track: CupertinoTrack): Int =
+            if (track.apple?.beatsMs?.isNotEmpty() == true && track.apple!!.barsMs.isNotEmpty()) {
+                track.apple!!.barsMs.size
+            } else {
+                track.analysis.downbeatsMs.size
+            }
         return "struct=" + structureSource(outgoing) + "/" + structureSource(incoming) +
             " vocals=" + vocalSource(outgoing) + "/" + vocalSource(incoming) +
-            " instr=" + instrumentSource(outgoing) + "/" + instrumentSource(incoming)
+            " instr=" + instrumentSource(outgoing) + "/" + instrumentSource(incoming) +
+            " grid=" + gridSource(outgoing) + "/" + gridSource(incoming) +
+            " genres=" + outgoing.genreIds.size + "/" + incoming.genreIds.size +
+            " beats=" + beatsOf(outgoing) + "/" + beatsOf(incoming) +
+            " bars=" + barsOf(outgoing) + "/" + barsOf(incoming) +
+            " loud=" + (songLoudnessSamples(outgoing)?.size ?: 0) + "/" +
+            (songLoudnessSamples(incoming)?.size ?: 0)
     }
 
     internal fun vocalRegions(apple: AppleAudioAnalysis?): List<VocalActivityRegion> =

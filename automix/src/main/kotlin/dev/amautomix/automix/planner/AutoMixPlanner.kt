@@ -66,9 +66,13 @@ class AutoMixPlanner(
 ) {
     private val scorer = Scorer(tonality)
 
-    /** Runs selection and returns the winning transition, or null. */
-    fun plan(input: PlannerInput): PlannedTransition? {
-        val winners = evaluate(input)
+    /**
+     * Runs selection and returns the winning transition, or null. [diagnostics], when given,
+     * receives one line per family/style with the reject counters of every gate plus the
+     * genre/family summary; the bridge logs it when the pair declines.
+     */
+    fun plan(input: PlannerInput, diagnostics: MutableList<String>? = null): PlannedTransition? {
+        val winners = evaluate(input, diagnostics)
         if (winners.isEmpty()) return null
         val outgoingSeconds = planningDuration(input.outgoing, input.outgoingPlanningSeconds)
         val incomingSeconds = planningDuration(input.incoming, input.incomingPlanningSeconds)
@@ -137,13 +141,15 @@ class AutoMixPlanner(
      * Returns the best candidate for every matching (family, style) pair, in a
      * deterministic order. Useful for diagnostics and selection tests.
      */
-    fun evaluate(input: PlannerInput): List<PlannedTransition> {
+    fun evaluate(input: PlannerInput, diagnostics: MutableList<String>? = null): List<PlannedTransition> {
         val outgoingDuration = planningDuration(input.outgoing, input.outgoingPlanningSeconds)
         val incomingDuration = planningDuration(input.incoming, input.incomingPlanningSeconds)
         val winners = ArrayList<PlannedTransition>()
+        val matchedFamilies = ArrayList<String>()
 
         for (family in StrategyFamily.values()) {
             if (!StrategyFamily.matches(family, input.outgoingGenres, input.incomingGenres)) continue
+            matchedFamilies += family.key
             // Native grids for both sides; only when both are available do they replace the
             // old grid, so outgoing and incoming can never come from different models.
             val nativeOutgoing = nativeCandidates(input.outgoing, family, false, outgoingDuration)
@@ -157,14 +163,33 @@ class AutoMixPlanner(
                     else fallbackCandidates(input.outgoing, family, recipeBars, false)
                 val incomingCandidates = if (useNative) nativeIncoming
                     else fallbackCandidates(input.incoming, family, recipeBars, true)
-                if (outgoingCandidates.isEmpty() || incomingCandidates.isEmpty()) continue
+                if (outgoingCandidates.isEmpty() || incomingCandidates.isEmpty()) {
+                    diagnostics?.add(
+                        "style=" + styleId + " " + family.key + " no-candidates out=" +
+                            outgoingCandidates.size + " in=" + incomingCandidates.size,
+                    )
+                    continue
+                }
+                var rejectedStability = 0
+                var rejectedTempo = 0
+                var rejectedTrim = 0
+                var rejectedPlacement = 0
+                var rejectedLoudness = 0
+                var rejectedBars = 0
+                var rejectedScore = 0
 
                 var best: PlannedTransition? = null
                 for (outgoing in outgoingCandidates) {
-                    if (!stability.isUsable(input.outgoing, outgoing.startSec, outgoing.endSec)) continue
+                    if (!stability.isUsable(input.outgoing, outgoing.startSec, outgoing.endSec)) {
+                        rejectedStability++
+                        continue
+                    }
                     val outgoingBpm = input.outgoing.meanBpm(outgoing.startSec, outgoing.endSec)
                     for (incoming in incomingCandidates) {
-                        if (!stability.isUsable(input.incoming, incoming.startSec, incoming.endSec)) continue
+                        if (!stability.isUsable(input.incoming, incoming.startSec, incoming.endSec)) {
+                            rejectedStability++
+                            continue
+                        }
                         val incomingBpm = input.incoming.meanBpm(incoming.startSec, incoming.endSec)
                         val gateMode = gateModeFor(family, styleId)
                         for (multiplier in config.rateMultipliers) {
@@ -183,6 +208,7 @@ class AutoMixPlanner(
                                 )
                             }
                             if (!tempoOk) {
+                                rejectedTempo++
                                 continue
                             }
                             val relationshipIndex = relationshipIndex(multiplier)
@@ -191,24 +217,38 @@ class AutoMixPlanner(
                             // trimmed to its last recipeBars bars, then the incoming window is
                             // trimmed to the beat span that matches it under the relationship.
                             val trimmedOutgoing = trimOutgoing(outgoing, recipeBars, input.outgoing)
-                                ?: continue
+                            if (trimmedOutgoing == null) {
+                                rejectedTrim++
+                                continue
+                            }
                             var effectiveOutgoing = trimmedOutgoing
                             var effectiveIncoming = if (styleId == 12) {
                                 styleTwelveIncoming(effectiveOutgoing, incoming, relationshipIndex, input.incoming)
                             } else {
                                 trimIncoming(effectiveOutgoing, incoming, relationshipIndex, input.outgoing, input.incoming)
                             }
-                            if (effectiveIncoming == null) continue
+                            if (effectiveIncoming == null) {
+                                rejectedTrim++
+                                continue
+                            }
                             // 26B131 style bar shifts: 15 out+1/in+1, 16 in+1, 20 out+2.
                             val outgoingShift = if (styleId == 15) 1 else if (styleId == 20) 2 else 0
                             val incomingShift = if (styleId == 15 || styleId == 16) 1 else 0
                             if (outgoingShift != 0) {
-                                effectiveOutgoing = shiftBars(effectiveOutgoing, outgoingShift, input.outgoing)
-                                    ?: continue
+                                val shifted = shiftBars(effectiveOutgoing, outgoingShift, input.outgoing)
+                                if (shifted == null) {
+                                    rejectedTrim++
+                                    continue
+                                }
+                                effectiveOutgoing = shifted
                             }
                             if (incomingShift != 0) {
-                                effectiveIncoming = shiftBars(effectiveIncoming, incomingShift, input.incoming)
-                                    ?: continue
+                                val shifted = shiftBars(effectiveIncoming, incomingShift, input.incoming)
+                                if (shifted == null) {
+                                    rejectedTrim++
+                                    continue
+                                }
+                                effectiveIncoming = shifted
                             }
                             if (!fitsPlacement(
                                     effectiveOutgoing,
@@ -218,6 +258,7 @@ class AutoMixPlanner(
                                     incomingDuration
                                 )
                             ) {
+                                rejectedPlacement++
                                 continue
                             }
                             // 25G83 0x27ecc9568 (TahoeSmartCrossFade.evaluateOutgoingLoudnessGate):
@@ -226,10 +267,14 @@ class AutoMixPlanner(
                                     input.outgoing, effectiveOutgoing.startSec, effectiveOutgoing.endSec
                                 )
                             ) {
+                                rejectedLoudness++
                                 continue
                             }
                             val matchedBars = matchedBars(effectiveOutgoing, effectiveIncoming, multiplier)
-                            if (!satisfiesMatchedBars(family, recipeBars, effectiveOutgoing, matchedBars)) continue
+                            if (!satisfiesMatchedBars(family, recipeBars, effectiveOutgoing, matchedBars)) {
+                                rejectedBars++
+                                continue
+                            }
                             // TahoePlanner27.scoreStyle27 / TahoeVocalActivity.leading: leading vocals
                             // are evaluated per incoming candidate (four events before its first beat),
                             // not once for the whole song; the pair-level flag stands in without a
@@ -266,7 +311,10 @@ class AutoMixPlanner(
                                 crossing = crossing,
                                 barCount = bars.barCount
                             )
-                            if (!score.isFinite() || score <= 0.0) continue
+                            if (!score.isFinite() || score <= 0.0) {
+                                rejectedScore++
+                                continue
+                            }
                             if (best == null || score > best.score) {
                                 best = PlannedTransition(
                                     family = family,
@@ -286,8 +334,20 @@ class AutoMixPlanner(
                     }
                 }
                 if (best != null) winners.add(best)
+                diagnostics?.add(
+                    "style=" + styleId + " " + family.key + " stability=" + rejectedStability +
+                        " tempo=" + rejectedTempo + " trim=" + rejectedTrim +
+                        " place=" + rejectedPlacement + " loud=" + rejectedLoudness +
+                        " bars=" + rejectedBars + " score=" + rejectedScore +
+                        " best=" + (best != null),
+                )
             }
         }
+        diagnostics?.add(
+            "families=" + matchedFamilies + " outGenres=" + input.outgoingGenres +
+                " inGenres=" + input.incomingGenres + " tonality=" + input.tonalityTag +
+                " trailingLoudness=" + input.trailingLoudnessRatio,
+        )
         return winners
     }
 

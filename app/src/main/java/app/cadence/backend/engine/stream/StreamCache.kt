@@ -22,8 +22,12 @@ fun interface StreamResolver {
 
 /** How much audio to prepare around the playing track, and how much disk it may use. */
 data class StreamConfig(
-    /** Seconds of the next track decrypted ahead of time; 0 = none, [WHOLE] = all of it. */
-    val nextSeconds: Int = 30,
+    /**
+     * Seconds of the next track decrypted ahead of time; 0 = none, [WHOLE] = all of it. Kept
+     * above the 32 s AutoMix pair-analysis window (BeatNetAutoMixAnalyzer.WINDOW_DURATION_MS): a
+     * shorter opening leaves the incoming window to be fetched segment by segment on a cold track.
+     */
+    val nextSeconds: Int = 45,
     /** Seconds of the previous track kept ready, so "back" starts at once; same encoding. */
     val previousSeconds: Int = 15,
     /** Disk budget for decrypted audio; older tracks are dropped beyond it. */

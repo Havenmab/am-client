@@ -590,6 +590,9 @@ class AutoMixController internal constructor(
         // The structure/instrument scan only feeds the beat-matched planner; without genres on
         // both sides that planner declines before reading it, so the fallback path skips it.
         val beatMatchPossible = outgoingGenres.isNotEmpty() && incomingGenres.isNotEmpty()
+        if (!beatMatchPossible) {
+            Timber.tag(TAG).d("cupertino: genres missing out=" + outgoingGenres + " in=" + incomingGenres)
+        }
         val outgoingStructure = if (beatMatchPossible) structureOf(outgoing, outgoingDurationMs) else null
         val incomingStructure = if (beatMatchPossible) structureOf(incoming, incomingDurationMs) else null
         val decision = CupertinoAutoMixBridge.planWithFallback(

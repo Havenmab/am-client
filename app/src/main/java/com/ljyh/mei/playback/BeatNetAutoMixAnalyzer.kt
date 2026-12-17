@@ -375,6 +375,14 @@ class BeatNetAutoMixAnalyzer(
         val decoded = withContext(Dispatchers.IO) {
             audioDecoder.decode(source, startMs, WINDOW_DURATION_MS)
         }
+        // A silent or partial window decode leaves the pair without BeatNet signals; log the count
+        // next to the source so a decline can be told apart from a gate rejection.
+        Timber.tag(TAG).d(
+            "pair audio: mediaId=" + mediaId + " startMs=" + startMs + " samples=" + decoded.size +
+                " expected=" + (WINDOW_DURATION_MS * BeatNetPcmBuffer.SAMPLE_RATE / 1000) +
+                " uri=" + source.uri.scheme + " quality=" + source.actualQuality +
+                " cacheKey=" + (source.cacheKey != null),
+        )
         val features = featureExtractor.extract(decoded, startMs)
         currentCoroutineContext().ensureActive()
         val provided = providerAnalysis?.analysis(TrackRefCodec.decode(mediaId))
@@ -398,6 +406,14 @@ class BeatNetAutoMixAnalyzer(
             currentCoroutineContext().ensureActive()
             BeatNetTemporalDecoder.decode(activations, startMs, features.signals)
         }
+        Timber.tag(TAG).d(
+            "pair analysis: mediaId=" + mediaId + " startMs=" + startMs +
+                " provider=" + (provided != null) +
+                " appleBeats=" + (provided?.beatsMs?.size ?: 0) +
+                " appleBars=" + (provided?.barsMs?.size ?: 0) +
+                " beats=" + analysis.beatsMs.size + " downbeats=" + analysis.downbeatsMs.size +
+                " bpm=" + analysis.bpm + " signals=" + (analysis.signals != null),
+        )
         return analysis.also { synchronized(cache) { cache[key] = it } }
     }
 
