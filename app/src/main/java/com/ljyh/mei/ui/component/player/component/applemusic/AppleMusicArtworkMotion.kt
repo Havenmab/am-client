@@ -10,6 +10,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import com.ljyh.mei.ui.component.utils.lerp
 
 internal fun AnimatedContentTransitionScope<*>.appleMusicArtworkTransition(): ContentTransform =
@@ -149,4 +150,15 @@ internal fun appleMusicQueueArtworkTarget(
     val bounds = Rect(header.left, top, header.right, top + header.height)
     val visibleHeight = (minOf(bounds.bottom, viewportBottom) - maxOf(bounds.top, viewportTop)).coerceAtLeast(0f)
     return AppleMusicQueueArtworkTarget(bounds, (visibleHeight / header.height.coerceAtLeast(1f)).coerceIn(0f, 1f))
+}
+
+internal fun portraitCardAlpha(progress: Float): Float =
+    (2f * progress - 1f).coerceIn(0f, 1f)
+
+/** Follow the moving square's top edge while keeping the whole composition in proportion. */
+internal fun portraitArtworkBounds(viewport: Size, square: Rect, progress: Float): Rect {
+    val p = progress.coerceIn(0f, 1f)
+    val width = lerp(viewport.width, square.width, p)
+    val height = viewport.height * (width / viewport.width.coerceAtLeast(1f))
+    return Rect(square.topLeft * p, Size(width, height))
 }

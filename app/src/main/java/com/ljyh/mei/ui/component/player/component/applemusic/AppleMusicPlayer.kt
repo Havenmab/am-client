@@ -65,11 +65,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.foundation.Image
-import androidx.compose.ui.draw.alpha
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.ui.graphics.Brush
-import coil3.compose.AsyncImage
-import com.ljyh.mei.ui.component.MotionArtwork
 import com.ljyh.mei.ui.component.player.LocalPlayerArtwork
 import com.ljyh.mei.ui.component.utils.rememberDeviceInfo
 import com.ljyh.mei.utils.appleArtworkEdge
@@ -81,7 +77,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.LayerOutsets
@@ -184,8 +179,8 @@ fun AppleMusicPlayer(
     // A phone in portrait shows a tall moving cover as a wallpaper behind the controls, as the
     // official player does; every other layout keeps the cover card.
     val playerMotion by stateContainer.playerConnection.service.currentMotionArtwork.collectAsStateWithLifecycle()
-    val tallMotionWallpaper = configuration.orientation != Configuration.ORIENTATION_LANDSCAPE &&
-        !rememberDeviceInfo().isTablet && playerMotion?.tallUrl != null && page == AppleMusicPlayerPage.Artwork
+    val device = rememberDeviceInfo()
+    val portraitUrl = playerMotion?.tallUrl?.takeIf { device.isPortrait && !device.isTablet && it.isNotBlank() }
     val showQueue = page == AppleMusicPlayerPage.Queue
     val showDetail = page != AppleMusicPlayerPage.Artwork
     var lastDetailPage by rememberSaveable { mutableStateOf(AppleMusicPlayerPage.Lyrics) }
@@ -234,16 +229,10 @@ fun AppleMusicPlayer(
     val sheetContentVisible by remember(state, sheetLayers) {
         derivedStateOf { state.isContentVisible || sheetLayers?.isTransitioning == true }
     }
-    // The wallpaper is on screen from the first pixel of the opening gesture, exactly like the official
-    // burst: the panel itself rises, and the sheet clips its background content to the panel's rounded
-    // bounds, so the clip grows with the panel and ends up full-bleed. It only switches off again when the
-    // sheet is back to the collapsed capsule, where the mini player keeps showing its own small cover.
-    val wallpaperShown by remember(state, sheetLayers, tallMotionWallpaper) {
+    val wallpaperShown by remember(state, portraitUrl) {
         derivedStateOf {
-            tallMotionWallpaper && (
-                state.isExpanded || state.isDragging || state.isTransitioning ||
-                    state.progress > WALLPAPER_OPEN_PROGRESS
-                )
+            portraitUrl != null && (state.isExpanded || state.isDragging || state.isTransitioning ||
+                state.progress > WALLPAPER_OPEN_PROGRESS)
         }
     }
     // A very short fade so the first visible frame is not a hard cut.
@@ -288,6 +277,7 @@ fun AppleMusicPlayer(
     val lyricVisibilityAlpha = remember { derivedStateOf { appleMusicLyricsAlpha(lyricAnimFraction.value) } }
     val albumInteractive by remember { derivedStateOf { lyricAnimFraction.value == 0f } }
     val headerInteractive by remember { derivedStateOf { lyricAnimFraction.value == 1f } }
+    val showWallpaperLayer = wallpaperShown && !headerInteractive
     val queueHeaderSettled by remember { derivedStateOf { queueHeaderFraction.value == 1f } }
     val animateQueueEntryScroll by remember {
         derivedStateOf { lyricAnimFraction.value > 0f && queueHeaderFraction.value > 0f }
@@ -425,7 +415,11 @@ fun AppleMusicPlayer(
             )
         }
         val headerArtworkOpacity = { 1f - (1f - queueTarget().opacity) * queueHeaderFraction.value }
-        val artworkOpacity = { 1f - (1f - headerArtworkOpacity()) * lyricAnimFraction.value }
+        val artworkOpacity = {
+            val p = lyricAnimFraction.value
+            val cardAlpha = if (wallpaperShown) portraitCardAlpha(p) else 1f
+            cardAlpha * (1f - (1f - headerArtworkOpacity()) * p)
+        }
         val inlineHeaderVisible = showQueue && headerInteractive && queueHeaderSettled
         // Metadata hands off to the real row, not the artwork's clamped endpoint.
         val metadataHeaderTop = {
@@ -466,7 +460,12 @@ fun AppleMusicPlayer(
         val artworkFrame = {
             appleMusicArtworkFrame(
                 normalBounds, headerBounds(), normalRadius, headerRadius, normalShadow,
-                if (currentExpanded.value) animatedPlaybackCoverScale.value else if (currentPlaying.value) 1f else 0.75f,
+                when {
+                    wallpaperShown -> 1f
+                    currentExpanded.value -> animatedPlaybackCoverScale.value
+                    currentPlaying.value -> 1f
+                    else -> 0.75f
+                },
                 lyricAnimFraction.value,
             )
         }
@@ -502,48 +501,16 @@ fun AppleMusicPlayer(
                         backdrop = playerBackgroundBackdrop,
                         behindLyrics = showLyrics,
                     )
-                    // Only after the sheet has finished expanding: during the expand gesture the cover card
-                    // is the only artwork on screen, so the two can never be visible at the same time.
-                    if (wallpaperShown) {
-                        // The clip fills the player; its lower part is erased by a vertical gradient so the
-                        // player's own background (the fluid background drawn above) shows through. No black
-                        // plate and no mirrored echo — the simple treatment the user asked for.
-                        val still = playerMotion?.tallPreviewUrl ?: coverUrl?.appleArtworkEdge(1600)
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    alpha = wallpaperAlpha.value
-                                    compositingStrategy = CompositingStrategy.Offscreen
-                                }
-                        ) {
-                            still?.let { url ->
-                                AsyncImage(
-                                    model = url,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                            // The still frame stays underneath until the clip's first frame is drawn.
-                            MotionArtwork(playerMotion?.tallUrl, Modifier.fillMaxSize())
-                            // Bottom fade: opaque clip on top, fully erased below ~90% so the player's own
-                            // background takes over where the title and the controls sit.
-                            Box(
-                                Modifier.fillMaxSize().drawWithContent {
-                                    drawContent()
-                                    drawRect(
-                                        brush = Brush.verticalGradient(
-                                            0f to Color.Black,
-                                            0.45f to Color.Black,
-                                            0.9f to Color.Transparent,
-                                            1f to Color.Transparent,
-                                        ),
-                                        blendMode = BlendMode.DstIn,
-                                    )
-                                }
-                            )
-                        }
+                    if (wallpaperShown && portraitUrl != null) {
+                        PortraitArtwork(
+                            url = portraitUrl,
+                            preview = playerMotion?.tallPreviewUrl ?: coverUrl?.appleArtworkEdge(1600),
+                            titleTop = if (showAlbumInfo) albumTop else maxHeightPx * 0.63f,
+                            progress = lyricProgress,
+                            visible = showWallpaperLayer,
+                            artworkFrame = artworkFrame,
+                            opacity = { wallpaperAlpha.value },
+                        )
                     }
                 }
             },
@@ -970,23 +937,12 @@ fun AppleMusicPlayer(
                         .playerArtworkMotion(artworkFrame)
                         .size(with(density) { artworkLayoutSize.toDp() })
                         .playerArtwork(
-                            // While the clip is on screen the sheet's shared artwork layer must not draw the
-                            // card at all (it would paint the cover and its placeholder over the clip during
-                            // the whole transition). With sharing off its overlay skips every layer; the mini
-                            // player draws its own thumbnail instead, which is what it does when collapsed.
-                            shared = !wallpaperShown,
-                            // The shared overlay fills this colour at the card's rect; with the wallpaper up
-                            // that would be a translucent light square over the clip.
-                            backgroundColor =
-                                if (wallpaperShown) Color.Transparent
-                                else MaterialTheme.colorScheme.surfaceVariant,
+                            shared = !showWallpaperLayer,
                             geometry = {
                                 PlayerArtworkGeometry(
                                     artworkFrame().bounds,
                                     IntSize(artworkLayoutSize, artworkLayoutSize),
-                                    // The wallpaper replaces the card while it is shown, and the sheet's
-                                    // shared overlay draws that card, so it is faded out as well.
-                                    opacity = if (wallpaperShown) 0f else artworkOpacity(),
+                                    opacity = artworkOpacity(),
                                     clipBounds = if (queueHeaderFraction.value > 0f) {
                                         val clipProgress = lyricAnimFraction.value * queueHeaderFraction.value
                                         Rect(
@@ -1001,37 +957,21 @@ fun AppleMusicPlayer(
                                 with(density) { (frame.cornerRadius * artworkLayoutSize / frame.bounds.width.coerceAtLeast(1f)).toDp() }
                             },
                             shadowElevation = {
-                                if (wallpaperShown) 0.dp else {
-                                    val frame = artworkFrame()
-                                    with(density) {
-                                        (frame.shadowElevation * artworkLayoutSize /
-                                            frame.bounds.width.coerceAtLeast(1f)).toDp()
-                                    }
+                                val frame = artworkFrame()
+                                with(density) {
+                                    (frame.shadowElevation * artworkLayoutSize /
+                                        frame.bounds.width.coerceAtLeast(1f)).toDp()
                                 }
                             },
                         )
-                        // The appearance layer owns the card's native shadow; it sits outside the faded
-                        // content, so it takes the same switch as the card itself.
-                        .playerArtworkAppearance(artworkFrame) {
-                            if (wallpaperShown) 0f else artworkOpacity()
-                        }
+                        .playerArtworkAppearance(artworkFrame, artworkOpacity)
                         .then(
                             if (sheetExpanded && !inlineHeaderVisible) Modifier.clickable {
                                 page = if (showDetail) AppleMusicPlayerPage.Artwork else AppleMusicPlayerPage.Lyrics
                             }
                             else Modifier.clearAndSetSemantics { },
                         )
-                        // The wallpaper replaces the card while it is shown. The background lives outside
-                        // the faded content (alpha below only fades the inner drawing), so it has to be
-                        // dropped here as well or it stays as a grey rounded square over the clip.
-                        .background(
-                            if (wallpaperShown) Color.Transparent
-                            else MaterialTheme.colorScheme.surfaceVariant
-                        )
-                        // The wallpaper replaces the card only once the sheet has settled, so the card is
-                        // fully visible during the expand gesture and disappears in the same frame the
-                        // wallpaper fades in.
-                        .then(if (wallpaperShown) Modifier.alpha(0f) else Modifier)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
                 ) { currentCoverUrl ->
                     Box(Modifier.fillMaxSize()) {
                         if (currentCoverUrl != null) {

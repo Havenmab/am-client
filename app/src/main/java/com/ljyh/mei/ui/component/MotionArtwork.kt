@@ -56,6 +56,7 @@ fun MotionArtwork(
      * moment it comes back instead of showing the still artwork again.
      */
     playerCache: MotionPlayerCache? = null,
+    play: Boolean = true,
 ) {
     if (url.isNullOrBlank()) return
     val context = LocalContext.current
@@ -77,7 +78,7 @@ fun MotionArtwork(
     // A later player snaps in on its first frame instead: the still artwork still holds the space until
     // then, so the cover never flashes, but there is no second static-to-moving transition.
     val clipAlpha = if (revealed) (if (rendered) 1f else 0f) else fadeAlpha
-    DisposableEffect(player, lifecycleOwner) {
+    DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() {
                 rendered = true
@@ -90,20 +91,24 @@ fun MotionArtwork(
             }
         }
         player.addListener(listener)
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE -> player.pause()
-                Lifecycle.Event.ON_RESUME -> player.play()
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
             player.removeListener(listener)
             // The page owns a reused player; only one this composable built itself dies here.
             if (playerCache?.owns(player) != true) player.release()
         }
+    }
+    DisposableEffect(player, lifecycleOwner, play) {
+        val lifecycle = lifecycleOwner.lifecycle
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> player.pause()
+                Lifecycle.Event.ON_RESUME -> if (play) player.play()
+                else -> Unit
+            }
+        }
+        player.playWhenReady = play && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
     }
     AndroidView(
         factory = { viewContext ->
