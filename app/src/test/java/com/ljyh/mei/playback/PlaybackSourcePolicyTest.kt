@@ -2,7 +2,7 @@ package com.ljyh.mei.playback
 
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import com.ljyh.mei.constants.MusicQuality
+import com.ljyh.mei.constants.AudioQuality
 import com.ljyh.mei.source.api.*
 import com.ljyh.mei.data.model.SongUrl
 import com.ljyh.mei.data.model.isFullSourceFor
@@ -139,25 +139,14 @@ class PlaybackSourcePolicyTest {
 
     @Test
     fun qualityFallbacksFollowTheRequestedQuality() {
-        assertEquals(
-            listOf("jymaster", "hires", "lossless", "exhigh", "standard"),
-            playbackQualityFallbacks("JYMASTER"),
-        )
-        assertEquals(
-            listOf("jyeffect", "lossless", "exhigh", "standard"),
-            playbackQualityFallbacks("jyeffect"),
-        )
-        assertEquals(listOf("standard"), playbackQualityFallbacks(" standard "))
-        assertEquals(
-            listOf("dolby", "sky", "jyeffect", "hires", "lossless", "exhigh", "standard"),
-            playbackQualityFallbacks("dolby"),
-        )
-        assertEquals(
-            listOf("sky", "jyeffect", "hires", "lossless", "exhigh", "standard"),
-            playbackQualityFallbacks("dolby", allowDolby = false),
-        )
-        assertEquals("standard", normalizePlaybackQuality("higher"))
-        assertEquals("standard", effectivePlaybackQuality("higher", "exhigh"))
+        assertEquals(listOf("hires"), playbackQualityFallbacks("JYMASTER"))
+        assertEquals(listOf("lossless"), playbackQualityFallbacks("jyeffect"))
+        assertEquals(listOf("high"), playbackQualityFallbacks(" standard "))
+        assertEquals(listOf("hires+atmos"), playbackQualityFallbacks("hires+atmos"))
+        assertEquals("hires", nextLowerPlaybackQualityRequest("hires+atmos"))
+        assertEquals("lossless", nextLowerPlaybackQualityRequest("hires"))
+        assertEquals("high", normalizePlaybackQuality("higher"))
+        assertEquals("high", effectivePlaybackQuality("higher", "exhigh"))
     }
 
     @Test
@@ -167,11 +156,11 @@ class PlaybackSourcePolicyTest {
             playbackCacheKey(" 123 ", "exhigh", "abcdef", 10L),
         )
         assertEquals(
-            "meilox-media-v3:123:exhigh:abcdef",
+            "meilox-media-v3:123:high:abcdef",
             playbackCacheKey("123", "EXHIGH", "ABCDEF", 10L),
         )
         assertEquals(
-            "meilox-media-v3:123:exhigh:size-1024",
+            "meilox-media-v3:123:high:size-1024",
             playbackCacheKey("123", "exhigh", "", 1_024L),
         )
         assertFalse(playbackCacheKey("123", "exhigh", "a", 10L) == "123")
@@ -196,13 +185,13 @@ class PlaybackSourcePolicyTest {
     @Test
     fun effectiveQualityUsesTheServerLevelWhenFallbackIsUsed() {
         assertEquals("lossless", effectivePlaybackQuality("LOSSLESS", "jymaster"))
-        assertEquals("exhigh", effectivePlaybackQuality(null, "EXHIGH"))
-        assertEquals("dolby", effectivePlaybackQuality(" ", "DOLBY"))
+        assertEquals("high", effectivePlaybackQuality(null, "EXHIGH"))
+        assertEquals("hires", effectivePlaybackQuality(" ", "DOLBY"))
     }
 
     @Test
     fun supportedPlaybackLevelsExcludeUnrecognizedServerFormats() {
-        for (quality in MusicQuality.entries) {
+        for (quality in AudioQuality.entries) {
             assertTrue(isSupportedPlaybackQuality(quality.text))
             assertTrue(isSupportedPlaybackQuality(" ${quality.text.uppercase()} "))
         }
@@ -214,7 +203,7 @@ class PlaybackSourcePolicyTest {
 
     @Test
     fun cachedQualityRequiresTheCurrentSongAndASupportedReportedLevel() {
-        for (quality in MusicQuality.entries) {
+        for (quality in AudioQuality.entries) {
             assertEquals(
                 quality.text,
                 cachedPlaybackQuality("123", playbackCacheKey("123", quality.text, "source", 10L)),

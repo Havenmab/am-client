@@ -76,6 +76,9 @@ class AppleMusicHttp @Inject constructor(
     suspend fun get(path: String, params: Map<String, String> = emptyMap()): JsonObject =
         send(path, params, METHOD_GET, null)
 
+    suspend fun put(path: String, body: JsonObject): JsonObject =
+        send(path, emptyMap(), "PUT", body)
+
     suspend fun post(path: String, body: JsonObject = JsonObject()): JsonObject =
         send(path, emptyMap(), METHOD_POST, body)
 
@@ -268,6 +271,7 @@ class AppleMusicHttp @Inject constructor(
         val elapsedMs = (System.nanoTime() - startedAt) / NANOS_PER_MILLI
         Timber.tag(TAG).d("%s %s?%s -> %d in %dms", method, url.encodedPath, url.encodedQuery, raw.code, elapsedMs)
         return when {
+            raw.code == 204 && method != METHOD_GET -> JsonObject()
             raw.code in 200..299 -> parse(raw.text)
             raw.code == HTTP_UNAUTHORIZED || raw.code == HTTP_FORBIDDEN -> throw SourceException(
                 SourceErrorCode.AUTH_EXPIRED,

@@ -1,5 +1,6 @@
 package com.ljyh.mei.ui.component.player.component.sheet
 
+import com.ljyh.mei.ui.component.sheet.SheetCardGroupSpacing
 import com.ljyh.mei.ui.component.sheet.MeiloXBottomSheet
 import android.widget.Toast
 import androidx.compose.foundation.layout.*
@@ -51,7 +52,7 @@ fun PlayerActionSettingsSheet(onDismiss: () -> Unit) {
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp,
                 top = padding.calculateTopPadding() + 8.dp,
                 bottom = padding.calculateBottomPadding() + 16.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
+            verticalArrangement = Arrangement.spacedBy(SheetCardGroupSpacing),
         ) {
             item("selected") {
                 Column {

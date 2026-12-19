@@ -17,6 +17,7 @@ sealed class Screen(val route:String) {
     data object PlayList:Screen("playlist")
     data object Setting:Screen("setting")
     data object ContentSettings:Screen(("setting/content"))
+    data object LiquidGlassSettings : Screen("setting/appearance/liquid-glass")
     data object AppearanceSettings:Screen("setting/appearance")
     data object GeneralSettings:Screen("setting/general")
     data object LocalMcpSettings:Screen("setting/general/local-mcp")

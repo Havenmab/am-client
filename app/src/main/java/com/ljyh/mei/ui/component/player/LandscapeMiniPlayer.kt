@@ -3,7 +3,6 @@ package com.ljyh.mei.ui.component.player
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -12,8 +11,8 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -34,7 +33,6 @@ import com.ljyh.mei.utils.rememberPreference
 import com.ljyh.mei.constants.LandscapeMiniPlayerHeight
 import com.ljyh.mei.extensions.togglePlayPause
 import com.ljyh.mei.ui.component.player.component.applemusic.AppleMusicSkipIcon
-import com.ljyh.mei.ui.component.player.component.applemusic.AppleMusicMarqueeText
 import com.ljyh.mei.ui.component.player.component.applemusic.AppleMusicPlayPauseMotionContent
 import com.ljyh.mei.ui.component.player.component.applemusic.playbackControlSymbol
 import com.ljyh.mei.ui.component.player.component.PlayerTransportButton
@@ -54,51 +52,54 @@ import io.github.neoruaa.glasmio.icons.SfSymbol
 internal fun LandscapeMiniPlayer(
     modifier: Modifier,
     backdrop: Backdrop,
-    onClick: () -> Unit,
-    onMoreClick: () -> Unit,
-    onLyricsClick: () -> Unit,
-    onQueueClick: () -> Unit,
-    onCoverBoundsChanged: ((Rect) -> Unit)? = null,
+    restoring: Boolean,
+    artwork: Pair<String, Painter>?,
+    firstArtworkReady: Boolean,
+    actions: MiniPlayerActions,
     gestureModifier: Modifier = Modifier,
 ) {
-    val connection = LocalPlayerConnection.current ?: return
+    val connection = LocalPlayerConnection.current
     val sheet = LocalPlayerSheet.current
     val sheetPresentation = rememberPlayerSheetPresentation(sheet?.state)
     SideEffect { sheet?.miniArtworkCornerRadius = 6.dp }
     val colors = LocalGlassColors.current
-    val metadata by connection.mediaMetadata.collectAsState()
-    val playing by connection.isPlaying.collectAsState()
-    val playbackState by connection.playbackState.collectAsState()
-    val error by connection.error.collectAsState()
-    val previous by connection.canSkipPrevious.collectAsState()
-    val next by connection.canSkipNext.collectAsState()
+    val metadata = connection?.mediaMetadata?.collectAsState()?.value
+    val hasTrack = metadata != null && !restoring
+    val showArtworkPlaceholder = !firstArtworkReady || metadata == null
+    val playing = connection?.isPlaying?.collectAsState()?.value == true
+    val playbackState = connection?.playbackState?.collectAsState()?.value ?: Player.STATE_IDLE
+    val error = connection?.error?.collectAsState()?.value
+    val previous = hasTrack && connection?.canSkipPrevious?.collectAsState()?.value == true
+    val next = hasTrack && connection?.canSkipNext?.collectAsState()?.value == true
     var previousClicks by remember(connection) { mutableIntStateOf(0) }
     var nextClicks by remember(connection) { mutableIntStateOf(0) }
-    val shuffle by connection.shuffleModeEnabled.collectAsState()
+    val shuffle = connection?.shuffleModeEnabled?.collectAsState()?.value == true
     val (_, setLoopPlayback) = rememberPreference(LoopPlaybackKey, true)
-    var repeat by remember(connection) { mutableIntStateOf(connection.player.repeatMode) }
+    var repeat by remember(connection) { mutableIntStateOf(connection?.player?.repeatMode ?: Player.REPEAT_MODE_OFF) }
     DisposableEffect(connection) {
+        val player = connection?.player ?: return@DisposableEffect onDispose { }
         val listener = object : Player.Listener {
             override fun onRepeatModeChanged(repeatMode: Int) {
                 repeat = repeatMode
             }
         }
-        connection.player.addListener(listener)
-        onDispose { connection.player.removeListener(listener) }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
     }
     val stringPrevious = stringResource(R.string.pip_previous)
     val stringNext = stringResource(R.string.player_next)
     val playPauseDescription = stringResource(if (playing) R.string.player_pause else R.string.player_play)
-    val artwork = LocalPlayerArtwork.current
     val transitioning by remember(sheet) { derivedStateOf { sheet?.isTransitioning == true } }
-    Box(
+    BoxWithConstraints(
         modifier.widthIn(max = 768.dp).fillMaxWidth()
             .padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center,
     ) {
+        val showAllActions = maxWidth >= 544.dp
+        val showSkipButtons = maxWidth >= 368.dp
         GlassSurface(
             modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().height(LandscapeMiniPlayerHeight)
-                .then(gestureModifier)
+                .then(if (hasTrack) gestureModifier else Modifier)
                 .testTag("MeiloXLandscapeMiniPlayer")
                 .onGloballyPositioned {
                     sheet?.miniBounds = Rect(it.localToRoot(Offset.Zero),
@@ -110,10 +111,12 @@ internal fun LandscapeMiniPlayer(
             onVisualBoundsChanged = { bounds, light -> sheet?.updateMiniPressHighlight(bounds, light) },
             cancelPressFeedback = transitioning,
             pressHighlight = remember(sheet) { { sheet?.collapsedPressHighlight } },
-            onClick = {
-                sheet?.prepareTransition()
-                sheet?.releasePressHighlight()
-                onClick()
+            onClick = actions.onClick?.takeIf { hasTrack }?.let { expand ->
+                {
+                    sheet?.prepareTransition()
+                    sheet?.releasePressHighlight()
+                    expand()
+                }
             },
         ) {
             Row(
@@ -128,11 +131,11 @@ internal fun LandscapeMiniPlayer(
                         warmWhileVisible = true) { !sheet.isTransitioning } else Modifier),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                LandscapePlayerButton("shuffle", stringResource(R.string.notification_mode_shuffle),
-                    iconSize = 20.dp, selected = shuffle, toggle = true,
-                    onClick = { connection.service.setShuffleModeEnabled(!shuffle) })
-                PlayerTransportButton(
-                    onClick = { previousClicks++; connection.seekToPrevious() },
+                if (showAllActions) LandscapePlayerButton("shuffle", stringResource(R.string.notification_mode_shuffle),
+                    iconSize = 20.dp, selected = shuffle, toggle = true, enabled = hasTrack,
+                    onClick = { connection?.service?.setShuffleModeEnabled(!shuffle) })
+                if (showSkipButtons) PlayerTransportButton(
+                    onClick = { previousClicks++; connection?.seekToPrevious() },
                     enabled = previous,
                     modifier = Modifier.size(44.dp).semantics {
                         contentDescription = stringPrevious
@@ -143,11 +146,14 @@ internal fun LandscapeMiniPlayer(
                         weight = FontWeight.SemiBold)
                 }
                 PlayerTransportButton(
+                    enabled = hasTrack,
                     onClick = {
-                        if (playbackState == Player.STATE_ENDED) {
-                            connection.player.seekTo(0, 0)
-                            connection.player.playWhenReady = true
-                        } else connection.player.togglePlayPause()
+                        connection?.player?.let { player ->
+                            if (playbackState == Player.STATE_ENDED) {
+                                player.seekTo(0, 0)
+                                player.playWhenReady = true
+                            } else player.togglePlayPause()
+                        }
                     },
                     modifier = Modifier.size(44.dp).semantics {
                         contentDescription = playPauseDescription
@@ -162,8 +168,8 @@ internal fun LandscapeMiniPlayer(
                             modifier = Modifier.absoluteOffset(x = if (symbol == "play.fill") 2.dp else 0.dp))
                     }
                 }
-                PlayerTransportButton(
-                    onClick = { nextClicks++; connection.seekToNext() },
+                if (showSkipButtons) PlayerTransportButton(
+                    onClick = { nextClicks++; connection?.seekToNext() },
                     enabled = next,
                     modifier = Modifier.size(44.dp).semantics {
                         contentDescription = stringNext
@@ -173,15 +179,16 @@ internal fun LandscapeMiniPlayer(
                         tint = colors.content.copy(alpha = if (next) 1f else .3f),
                         weight = FontWeight.SemiBold)
                 }
-                LandscapePlayerButton(if (repeat == Player.REPEAT_MODE_ONE) "repeat.1" else "repeat",
+                if (showAllActions) LandscapePlayerButton(if (repeat == Player.REPEAT_MODE_ONE) "repeat.1" else "repeat",
                     stringResource(R.string.loop_playback), iconSize = 20.dp, selected = repeat != Player.REPEAT_MODE_OFF, toggle = true,
+                    enabled = hasTrack,
                     onClick = {
                         val nextMode = when (repeat) {
                             Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
                             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
                             else -> Player.REPEAT_MODE_OFF
                         }
-                        connection.player.repeatMode = nextMode
+                        connection?.player?.repeatMode = nextMode
                         setLoopPlayback(nextMode != Player.REPEAT_MODE_OFF)
                     })
                 Spacer(Modifier.width(8.dp))
@@ -191,15 +198,21 @@ internal fun LandscapeMiniPlayer(
                         sheet?.miniLayoutBounds(coordinates)?.let { bounds ->
                             sheet.miniArtworkBounds = bounds
                         }
-                        onCoverBoundsChanged?.invoke(coordinates.boundsInRoot())
                     }
                     .drawWithContent { if (sheet?.sharesArtwork != true) drawContent() }
                     .clip(ContinuousRoundedRectangle(6.dp))
-                    .background(colors.content.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
-                    if (artwork != null) Image(artwork.second, null, contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize().testTag("LandscapeMiniArtwork"))
-                    else SfIcon("music.note", null, tint = colors.secondaryContent, size = 24.dp)
-                    if (error != null) Box(
+                    .then(if (showArtworkPlaceholder) Modifier else Modifier.background(colors.content.copy(alpha = 0.08f))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (showArtworkPlaceholder) {
+                        MiniPlayerArtworkPlaceholder()
+                    } else if (artwork != null) {
+                        Image(artwork.second, null, contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize().testTag("LandscapeMiniArtwork"))
+                    } else {
+                        SfIcon("music.note", null, tint = colors.secondaryContent, size = 24.dp)
+                    }
+                    if (error != null && !restoring) Box(
                         Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -207,28 +220,16 @@ internal fun LandscapeMiniPlayer(
                             tint = androidx.compose.material3.MaterialTheme.colorScheme.error, size = 24.dp)
                     }
                 }
-                Column(Modifier.weight(1f).padding(horizontal = 8.dp),
-                    verticalArrangement = Arrangement.Center) {
-                    val track = metadata
-                    val titleStyle = IosTypography.body.copy(
-                        fontSize = 15.sp, fontWeight = FontWeight.Medium,
-                    )
-                    val artistStyle = IosTypography.body.copy(fontSize = 14.sp, fontWeight = FontWeight.Normal)
-                    if (track != null) MiniPlayerTrackSwipe(connection, track) { visibleTrack, allowMarquee ->
-                        AppleMusicMarqueeText(
-                            text = visibleTrack.title, style = titleStyle,
-                            color = colors.content, edgeWidth = if (allowMarquee) 8.dp else 0.dp,
-                            enabled = allowMarquee && sheetPresentation.isCollapsed,
-                        )
-                        val artists = visibleTrack.artists.joinToString { it.name }
-                        if (artists.isNotBlank()) AppleMusicMarqueeText(
-                            text = artists, style = artistStyle,
-                            color = colors.content, edgeWidth = if (allowMarquee) 8.dp else 0.dp,
-                            enabled = allowMarquee && sheetPresentation.isCollapsed,
-                        )
-                    } else Text(stringResource(R.string.landscape_player_not_playing), style = titleStyle,
-                        color = colors.secondaryContent, maxLines = 1)
-                }
+                MiniPlayerTitles(
+                    metadata = metadata,
+                    restoring = restoring,
+                    titleStyle = IosTypography.body.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium),
+                    artistStyle = IosTypography.body.copy(fontSize = 14.sp, fontWeight = FontWeight.Normal),
+                    marqueeEnabled = sheetPresentation.isCollapsed,
+                    color = colors.content,
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                    lineSpacing = 0.dp,
+                )
                 Row(Modifier
                     .onGloballyPositioned { coordinates ->
                         sheet?.miniTrailingCoordinates = coordinates
@@ -238,12 +239,14 @@ internal fun LandscapeMiniPlayer(
                         sheet, sheet.miniTrailingContent, warmWhileVisible = true,
                     ) { !sheet.isTransitioning } else Modifier),
                 ) {
-                    LandscapePlayerButton("ellipsis", stringResource(R.string.more_actions_title),
-                        targetSize = 48.dp, iconSize = 24.dp, onClick = onMoreClick)
-                    LandscapePlayerButton("quote.bubble", stringResource(R.string.player_action_lyrics),
-                        targetSize = 48.dp, iconSize = 24.dp, onClick = onLyricsClick)
+                    if (showAllActions) {
+                        LandscapePlayerButton("ellipsis", stringResource(R.string.more_actions_title),
+                            targetSize = 48.dp, iconSize = 24.dp, enabled = hasTrack, onClick = { actions.onMoreClick?.invoke() })
+                        LandscapePlayerButton("quote.bubble", stringResource(R.string.player_action_lyrics),
+                            targetSize = 48.dp, iconSize = 24.dp, enabled = hasTrack, onClick = { actions.onLyricsClick?.invoke() })
+                    }
                     LandscapePlayerButton("list.bullet", stringResource(R.string.player_action_queue),
-                        targetSize = 48.dp, iconSize = 24.dp, onClick = onQueueClick)
+                        targetSize = 48.dp, iconSize = 24.dp, enabled = hasTrack, onClick = { actions.onQueueClick?.invoke() })
                 }
             }
         }

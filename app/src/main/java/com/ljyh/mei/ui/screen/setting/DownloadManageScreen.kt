@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -89,7 +88,6 @@ private fun aggregateDownloadTasks(tasks: List<DownloadTask>): DownloadTaskAggre
 
 @Composable
 fun DownloadManageScreen(
-    @Suppress("UNUSED_PARAMETER") scrollBehavior: TopAppBarScrollBehavior,
     isNavigationTab: Boolean = false,
 ) {
     val navController = LocalNavController.current

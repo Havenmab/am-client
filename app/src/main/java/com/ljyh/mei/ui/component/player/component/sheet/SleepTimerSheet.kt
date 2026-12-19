@@ -1,5 +1,9 @@
 package com.ljyh.mei.ui.component.player.component.sheet
 
+import androidx.compose.foundation.layout.fillMaxSize
+import com.ljyh.mei.ui.component.sheet.SheetFooterButtonSpacing
+import com.ljyh.mei.ui.component.sheet.MeiloXSheetFooterLayout
+import com.ljyh.mei.ui.component.sheet.SheetCardGroupSpacing
 import android.os.Build
 import com.ljyh.mei.ui.component.sheet.MeiloXBottomSheet
 import android.Manifest
@@ -50,8 +54,8 @@ import io.github.neoruaa.glasmio.ui.GlasmioButtonSize
 import io.github.neoruaa.glasmio.ui.GlasmioButton
 import io.github.neoruaa.glasmio.glass.GlassEmphasis
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
+import io.github.neoruaa.glasmio.ui.GlasmioSectionTitle
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
-import io.github.neoruaa.glasmio.ui.LocalGlasmioSheetContentPadding
 import io.github.neoruaa.glasmio.ui.GlasmioSheetTopToolbar
 import io.github.neoruaa.glasmio.ui.GlasmioSheetToolbarButton
 import io.github.neoruaa.glasmio.core.IosTypography
@@ -113,124 +117,122 @@ fun SleepTimerSheet(
         },
     ) {
         val colors = LocalGlassColors.current
-        val sheetPadding = LocalGlasmioSheetContentPadding.current
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(scrollState)
-                .padding(horizontal = 16.dp)
-                .padding(
-                    top = sheetPadding.calculateTopPadding() + 8.dp,
-                    bottom = 8.dp,
-                ),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
-        ) {
-            SleepTimerStatus(timer, selectedOption, mediaMetadata?.title)
-            Text(
-                stringResource(if (active) R.string.sleep_timer_adjust else R.string.sleep_timer_duration),
-                style = IosTypography.subheadline,
-                color = colors.secondaryContent,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                listOf(listOf(5, 10, 15), listOf(30, 45, 60)).forEach { options ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        options.forEach { minutes ->
-                            val selected = selectedOption == minutes
-                            GlasmioButton(
-                                onClick = { selectedOption = minutes },
-                                modifier = Modifier.weight(1f).semantics { this.selected = selected },
-                                emphasis = if (selected) GlassEmphasis.Prominent else GlassEmphasis.Regular,
+        MeiloXSheetFooterLayout(
+            footerRows = if (active) 2 else 1,
+            footer = {
+                Column(
+                    Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(SheetFooterButtonSpacing),
+                ) {
+                    GlasmioButton(
+                        onClick = {
+                            timer.start(selectedOption)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                                PackageManager.PERMISSION_GRANTED
                             ) {
-                                Text(
-                                    stringResource(R.string.sleep_timer_minutes, minutes),
-                                    style = IosTypography.subheadline,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                )
+                                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                             }
+                        },
+                        enabled = !active || selectedOption != activeOption,
+                        modifier = Modifier.fillMaxWidth(),
+                        size = GlasmioButtonSize.Large,
+                        emphasis = GlassEmphasis.Prominent,
+                    ) {
+                        Text(
+                            stringResource(when {
+                                !active -> R.string.sleep_timer_start
+                                selectedOption == activeOption -> R.string.sleep_timer_running
+                                else -> R.string.sleep_timer_update
+                            }),
+                        )
+                    }
+                    if (active) {
+                        GlasmioButton(
+                            onClick = timer::clear,
+                            modifier = Modifier.fillMaxWidth(),
+                            size = GlasmioButtonSize.Large,
+                        ) {
+                            Text(stringResource(R.string.sleep_timer_cancel))
                         }
                     }
                 }
-                GlasmioGroupedList {
-                    val selected = selectedOption == SleepTimer.END_OF_TRACK
-                    GlasmioListRow(
-                        title = stringResource(R.string.sleep_timer_end_of_track),
-                        systemName = "music.note",
-                        modifier = Modifier.semantics { this.selected = selected },
-                        showTopSeparator = false,
-                        onClick = { selectedOption = SleepTimer.END_OF_TRACK },
-                        trailing = {
-                            SfIcon(
-                                if (selected) "checkmark.circle.fill" else "circle",
-                                null,
-                                tint = if (selected) colors.accent else colors.tertiaryContent,
-                                size = 22.dp,
-                            )
-                        },
-                    )
-                }
-            }
-            if (active && !notificationsEnabled) {
-                GlasmioGroupedList {
-                    GlasmioListRow(
-                        title = stringResource(R.string.sleep_timer_notification_disabled),
-                        subtitle = stringResource(R.string.sleep_timer_notification_hint),
-                        systemName = "bell.slash",
-                        showTopSeparator = false,
-                        onClick = {
-                            val permissionGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                                ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.POST_NOTIFICATIONS,
-                            ) == PackageManager.PERMISSION_GRANTED
-                            val settings = if (permissionGranted) {
-                                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                                    .putExtra(Settings.EXTRA_CHANNEL_ID, SleepTimerNotification.CHANNEL_ID)
-                            } else {
-                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                            }
-                            context.startActivity(settings.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
-                        },
-                    )
-                }
-            }
-        }
-        Column(
-            Modifier.fillMaxWidth().padding(bottom = sheetPadding.calculateBottomPadding()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            GlasmioButton(
-                onClick = {
-                    timer.start(selectedOption)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-                        PackageManager.PERMISSION_GRANTED
-                    ) {
-                        permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    }
-                },
-                enabled = !active || selectedOption != activeOption,
-                modifier = Modifier.fillMaxWidth(),
-                size = GlasmioButtonSize.Large,
-                emphasis = GlassEmphasis.Prominent,
+            },
+        ) { padding ->
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scrollState)
+                    .padding(padding),
+                verticalArrangement = Arrangement.spacedBy(SheetCardGroupSpacing),
             ) {
-                Text(
-                    stringResource(when {
-                        !active -> R.string.sleep_timer_start
-                        selectedOption == activeOption -> R.string.sleep_timer_running
-                        else -> R.string.sleep_timer_update
-                    }),
-                    style = IosTypography.headline,
-                )
-            }
-            if (active) {
-                GlasmioButton(
-                    onClick = timer::clear,
-                    modifier = Modifier.fillMaxWidth(),
-                    size = GlasmioButtonSize.Large,
-                ) {
-                    Text(stringResource(R.string.sleep_timer_cancel), style = IosTypography.body)
+                SleepTimerStatus(timer, selectedOption, mediaMetadata?.title)
+                Column {
+                    GlasmioSectionTitle(
+                        stringResource(if (active) R.string.sleep_timer_adjust else R.string.sleep_timer_duration),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        listOf(listOf(5, 10, 15), listOf(30, 45, 60)).forEach { options ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                options.forEach { minutes ->
+                                    val selected = selectedOption == minutes
+                                    GlasmioButton(
+                                        onClick = { selectedOption = minutes },
+                                        modifier = Modifier.weight(1f).semantics { this.selected = selected },
+                                        emphasis = if (selected) GlassEmphasis.Prominent else GlassEmphasis.Regular,
+                                    ) {
+                                        Text(
+                                            stringResource(R.string.sleep_timer_minutes, minutes),
+                                            style = IosTypography.subheadline,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        GlasmioGroupedList {
+                            val selected = selectedOption == SleepTimer.END_OF_TRACK
+                            GlasmioListRow(
+                                title = stringResource(R.string.sleep_timer_end_of_track),
+                                systemName = "music.note",
+                                modifier = Modifier.semantics { this.selected = selected },
+                                showTopSeparator = false,
+                                onClick = { selectedOption = SleepTimer.END_OF_TRACK },
+                                trailing = {
+                                    SfIcon(
+                                        if (selected) "checkmark.circle.fill" else "circle",
+                                        null,
+                                        tint = if (selected) colors.accent else colors.tertiaryContent,
+                                        size = 22.dp,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+                if (active && !notificationsEnabled) {
+                    GlasmioGroupedList {
+                        GlasmioListRow(
+                            title = stringResource(R.string.sleep_timer_notification_disabled),
+                            subtitle = stringResource(R.string.sleep_timer_notification_hint),
+                            systemName = "bell.slash",
+                            showTopSeparator = false,
+                            onClick = {
+                                val permissionGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                                    ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.POST_NOTIFICATIONS,
+                                ) == PackageManager.PERMISSION_GRANTED
+                                val settings = if (permissionGranted) {
+                                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                        .putExtra(Settings.EXTRA_CHANNEL_ID, SleepTimerNotification.CHANNEL_ID)
+                                } else {
+                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                }
+                                context.startActivity(settings.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                            },
+                        )
+                    }
                 }
             }
         }

@@ -1,7 +1,11 @@
 package com.ljyh.mei.ui.component.item
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import com.ljyh.mei.R
 import com.ljyh.mei.source.api.TrackRef
 import com.ljyh.mei.ui.component.CopyNamePopover
@@ -23,8 +27,10 @@ internal fun GroupedSongRow(
     trailing: (@Composable () -> Unit)? = null,
     trackRef: TrackRef? = null,
     hasAlternateVersion: Boolean = false,
+    detailAsSubheadline: Boolean = false,
 ) {
     val alternateVersion = trackAlternateVersionAction(trackRef, title, hasAlternateVersion)
+    val rowClick = alternateVersion?.onRowClick ?: onClick
     val hasHost = LocalCopyNamePopoverHost.current != null
     val subtitleContent: (@Composable () -> Unit)? = subtitle?.let { text ->
         @Composable {
@@ -82,10 +88,21 @@ internal fun GroupedSongRow(
                 }
             }
         },
-        detail = detail,
+        detail = detail.takeUnless { detailAsSubheadline },
         leading = leading,
-        onClick = alternateVersion?.onRowClick ?: onClick,
-        trailing = trailing,
+        onClick = rowClick,
+        trailing = if (detailAsSubheadline && detail != null) {
+            {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GlasmioListRowText(detail, secondary = true)
+                    trailing?.invoke()
+                }
+            }
+        } else trailing,
+        showDisclosure = rowClick != null && trailing == null,
         showTopSeparator = showTopSeparator,
     )
 }

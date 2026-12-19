@@ -63,7 +63,6 @@ import androidx.media3.exoplayer.audio.AudioOutputProvider
 import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
-import androidx.media3.exoplayer.audio.ForwardingAudioOutputProvider
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaConstants
@@ -1786,11 +1785,6 @@ class MusicService : MediaLibraryService(),
         findFullyCachedPlaybackKey(cache, mediaId, quality)
             ?.takeUnless { mediaUriProvider.isRejectedCachedSource(mediaId, it) }
 
-    private class ProfileAudioOutputProvider(
-        val mode: AudioOutputMode,
-        delegate: AudioOutputProvider,
-    ) : ForwardingAudioOutputProvider(delegate)
-
     private fun createAudioOutputProvider(mode: AudioOutputMode): AudioOutputProvider =
         ProfileAudioOutputProvider(mode, when (mode) {
             AudioOutputMode.AAudio -> NativeAudioOutputProvider(this, useOpenSles = false)
@@ -2010,9 +2004,25 @@ class MusicService : MediaLibraryService(),
                 player.currentPosition, player.bufferedPosition, stuck.stuckType, stuck.timeoutMs,
             )
         }
+        val origin = player.currentMetadata?.trackRef ?: player.currentMediaItem?.mediaId?.let { TrackRefCodec.decode(it) }
+        if (origin != null) {
+            val message = when (playbackAccountFailure(error.cause, origin)) {
+                SourceErrorCode.AUTH_REQUIRED -> R.string.source_playback_login_required
+                SourceErrorCode.AUTH_EXPIRED -> R.string.source_playback_login_expired
+                SourceErrorCode.VERIFICATION_REQUIRED -> R.string.source_playback_verification_required
+                SourceErrorCode.PERMISSION_DENIED -> R.string.source_playback_restricted
+                else -> null
+            }
+            if (message != null) {
+                val source = sourceRouter.registry.provider(origin.providerId)?.displayName ?: origin.providerId
+                playbackFailures.reset()
+                pauseFailedPlayback(context.getString(message, source))
+                return
+            }
+        }
         val temporaryFailure = isTemporaryPlaybackFailure(error.errorCode, error.cause)
         if (temporaryFailure && scheduleSourceRecovery(preserveCache = true, temporaryFailure = true)) return
-        if (causes.any { it is SourceException && it.code == SourceErrorCode.PERMISSION_DENIED }) {
+        if (origin == null && causes.any { it is SourceException && it.code == SourceErrorCode.PERMISSION_DENIED }) {
             pauseFailedPlayback(context.getString(R.string.source_playback_permission_denied))
             return
         }

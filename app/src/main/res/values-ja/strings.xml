@@ -21,8 +21,8 @@
   <string name="track_action_add_playlist">プレイリストに追加</string>
   <string name="track_action_download">ダウンロード</string>
   <string name="track_action_delete">この曲を削除</string>
-  <string name="track_action_favorite">曲をお気に入りに追加</string>
-  <string name="track_action_unfavorite">曲をお気に入りから削除</string>
+  <string name="track_action_favorite">お気に入り</string>
+  <string name="track_action_unfavorite">お気に入り解除</string>
   <string name="track_action_copy_name">曲名をコピー</string>
   <string name="track_action_copy_id">曲の ID をコピー</string>
   <string name="artist_action_copy_name">アーティスト名をコピー</string>
@@ -237,7 +237,7 @@
   <string name="appearance_colorful_detail_backgrounds">カラフルなページ背景</string>
   <string name="appearance_colorful_detail_backgrounds_description">プレイリスト、アルバム、ポッドキャスト、アーティストのページに適用されます。</string>
   <string name="appearance_accent_color">アクセントカラー</string>
-  <string name="appearance_accent_dynamic">アートワーク</string>
+  <string name="appearance_accent_dynamic">アートワークに合わせる</string>
   <string name="appearance_accent_default">デフォルト</string>
   <string name="appearance_accent_custom">カスタム</string>
   <string name="color_picker_grid">グリッド</string>
@@ -689,7 +689,7 @@
   <string name="content_history">再生履歴</string>
   <string name="content_history_description">ローカルとアカウントの再生履歴</string>
   <string name="content_tab_bar">タブバー</string>
-  <string name="content_tab_order_hint">トップレベルのリキッドガラスタブとして表示する任意のモジュールを選択し、中央のタブを並べ替えます。ホームは常に最初、設定は常に最後で、検索は別のガラスコントロールです。</string>
+  <string name="content_tab_order_hint">スイッチでタブの表示を切り替え、右側のハンドルをドラッグして並べ替えます。ホームは先頭に固定されます。</string>
   <string name="content_tab_order">タブの順序</string>
   <string name="move_up">上に移動</string>
   <string name="move_down">下に移動</string>
@@ -1294,4 +1294,18 @@
     <string name="source_feed_row_more">その他</string>
     <string name="source_shelf_title">すべて</string>
     <string name="source_shelf_empty">この欄にはまだコンテンツがありません</string>
+    <string name="navigation_history_page">ページ %1$d</string>
+    <string name="appearance_theme_color">テーマカラー</string>
+    <string name="appearance_background_follow_playback">再生に合わせる</string>
+    <string name="appearance_background_always_flow">常に動かす</string>
+    <string name="appearance_background_static">静止</string>
+    <string name="content_navigation_bar">ナビゲーションバー</string>
+    <string name="source_playback_login_required">曲全体を再生するには、%1$s にログインしてください。</string>
+    <string name="source_playback_login_expired">%1$s のログイン期限が切れました。もう一度ログインしてください。</string>
+    <string name="source_playback_verification_required">%1$s でアカウントの認証を完了してください。</string>
+    <string name="source_playback_restricted">現在のアカウントでは、%1$s でこの曲を最後まで再生できません。</string>
+    <string name="mini_player_restoring">読み込み中</string>
+    <string name="appearance_merge_navigation_search">検索をナビゲーションバーに統合</string>
+    <string name="source_action_failed">操作に失敗しました</string>
+    <string name="source_save_failed">変更を保存できませんでした。しばらくしてからもう一度お試しください。</string>
 </resources>

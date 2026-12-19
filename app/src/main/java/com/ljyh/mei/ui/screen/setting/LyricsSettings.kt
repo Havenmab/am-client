@@ -1,15 +1,12 @@
 package com.ljyh.mei.ui.screen.setting
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -18,7 +15,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.onClick
@@ -38,8 +34,6 @@ import com.ljyh.mei.constants.LyricDistanceBlurEnabledKey
 import com.ljyh.mei.constants.LyricLightweightModeKey
 import io.github.neoruaa.glasmio.ui.GlasmioSlider
 import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
-import io.github.neoruaa.glasmio.icons.SfIcon
-import io.github.neoruaa.glasmio.icons.SfSymbol
 import com.ljyh.mei.ui.local.LocalNavController
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
@@ -47,6 +41,15 @@ import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.utils.rememberPreference
 import com.ljyh.mei.utils.FlymeSystem
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
+import com.ljyh.mei.constants.AccompanimentLyricTextSizeKey
+import com.ljyh.mei.constants.LyricTextSize
+import com.ljyh.mei.constants.NormalLyricTextSizeKey
+import com.ljyh.mei.constants.NormalLyricTextWeightKey
+import com.ljyh.mei.constants.TranslationLyricTextWeightKey
+import com.ljyh.mei.utils.rememberEnumPreference
+import kotlin.math.roundToInt
 
 @Composable
 fun LyricsSettings() {
@@ -56,6 +59,10 @@ fun LyricsSettings() {
     val (romanization, onRomanization) = rememberPreference(LyricRomanizationEnabledKey, true)
     val (distanceBlur, onDistanceBlur) = rememberPreference(LyricDistanceBlurEnabledKey, true)
     val (lightweightMode, onLightweightMode) = rememberPreference(LyricLightweightModeKey, false)
+    val (primarySize, setPrimarySize) = rememberEnumPreference(NormalLyricTextSizeKey, LyricTextSize.Size28)
+    val (primaryWeight, setPrimaryWeight) = rememberPreference(NormalLyricTextWeightKey, 700)
+    val (secondarySize, setSecondarySize) = rememberEnumPreference(AccompanimentLyricTextSizeKey, LyricTextSize.Size18)
+    val (secondaryWeight, setSecondaryWeight) = rememberPreference(TranslationLyricTextWeightKey, 700)
     val (systemLyrics, onSystemLyrics) = rememberPreference(SystemLyricsEnabledKey, true)
     val (bluetoothLyrics, onBluetoothLyrics) = rememberPreference(BluetoothLyricsEnabledKey, false)
     val (flymeLyrics, onFlymeLyrics) = rememberPreference(FlymeStatusBarLyricsEnabledKey, false)
@@ -75,6 +82,14 @@ fun LyricsSettings() {
             }
         }
         item {
+            SettingsGroup(stringResource(R.string.appearance_lyrics)) {
+                LyricWeight(R.string.appearance_primary_weight, primaryWeight, setPrimaryWeight)
+                LyricSize(R.string.appearance_primary_size, primarySize, 16..48, setPrimarySize)
+                LyricWeight(R.string.appearance_secondary_weight, secondaryWeight, setSecondaryWeight)
+                LyricSize(R.string.appearance_secondary_size, secondarySize, 16..36, setSecondarySize)
+            }
+        }
+        item {
             SettingsGroup(stringResource(R.string.lyrics_presentation)) {
                 LyricsToggleRow(stringResource(R.string.lyrics_distance_blur), distanceBlur, onDistanceBlur)
                 LyricsToggleRow(stringResource(R.string.lyrics_lightweight_mode), lightweightMode, onLightweightMode)
@@ -86,40 +101,32 @@ fun LyricsSettings() {
             }
         }
         item {
-            SettingsGroup(stringResource(R.string.system_lyrics_settings)) {
+            SettingsGroup(
+                title = stringResource(R.string.system_lyrics_settings),
+                footer = stringResource(R.string.system_lyrics_usage),
+            ) {
                 LyricsToggleRow(stringResource(R.string.system_lyrics_enabled), systemLyrics, onSystemLyrics)
                 FlymeStatusBarLyricsSetting(flymeLyrics, onFlymeLyrics)
-                Text(
-                    stringResource(R.string.system_lyrics_usage),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(14.dp),
-                )
             }
         }
         item {
-            SettingsGroup(stringResource(R.string.floating_lyrics_settings)) {
-                SettingsCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
-                        Row(Modifier.fillMaxWidth()) {
-                            Text(stringResource(R.string.floating_lyrics_size), modifier = Modifier.weight(1f))
-                            Text("${(floatingScale * 100).toInt()}%", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        GlasmioSlider(
-                            value = floatingScale,
-                            onValueChange = { floatingScalePreview = it },
-                            valueRange = .75f..1.35f,
-                            onValueChangeFinished = {
-                                onFloatingScale(floatingScalePreview ?: storedFloatingScale)
-                            },
-                        )
-                    }
-                }
-                SettingsCard(Modifier.fillMaxWidth()) {
-                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SfIcon("pip", null, size = 24.dp)
-                        Text(stringResource(R.string.floating_lyrics_usage), modifier = Modifier.padding(start = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+            SettingsGroup(
+                title = stringResource(R.string.floating_lyrics_settings),
+                footer = stringResource(R.string.floating_lyrics_usage),
+            ) {
+                SettingsSliderRow(
+                    title = stringResource(R.string.floating_lyrics_size),
+                    valueLabel = "${(floatingScale * 100).toInt()}%",
+                ) {
+                    GlasmioSlider(
+                        value = floatingScale,
+                        onValueChange = { floatingScalePreview = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        valueRange = .75f..1.35f,
+                        onValueChangeFinished = {
+                            onFloatingScale(floatingScalePreview ?: storedFloatingScale)
+                        },
+                    )
                 }
             }
         }
@@ -177,14 +184,44 @@ private fun LyricsToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     toggleModifier: Modifier = Modifier,
+) = SettingsToggleRow(
+    title = title,
+    symbol = null,
+    checked = checked,
+    onCheckedChange = onCheckedChange,
+    toggleModifier = toggleModifier,
+)
+
+@Composable
+private fun LyricWeight(titleRes: Int, weight: Int, setWeight: (Int) -> Unit) {
+    SettingsChoice(titleRes, "bold", weight, (100..900 step 100).toList(), { it.toString() }, setWeight)
+}
+
+@Composable
+private fun LyricSize(
+    titleRes: Int,
+    savedSize: LyricTextSize,
+    range: IntRange,
+    setSize: (LyricTextSize) -> Unit,
 ) {
-    SettingsCard(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(title, modifier = Modifier.weight(1f))
-            MeiloXSwitch(checked, onCheckedChange, modifier = toggleModifier)
-        }
+    val size = savedSize.text.coerceIn(range)
+    var draftSize by remember { mutableStateOf<Int?>(null) }
+    val displayedSize = draftSize ?: size
+    val title = stringResource(titleRes)
+    val valueLabel = "$displayedSize sp"
+    SettingsSliderRow(title = title, symbol = "textformat.size", valueLabel = valueLabel) {
+        GlasmioSlider(
+            value = displayedSize.toFloat(),
+            onValueChange = { draftSize = it.roundToInt().coerceIn(range) },
+            onValueChangeFinished = {
+                val selectedSize = draftSize ?: size
+                setSize(LyricTextSize.entries.first { it.text == selectedSize })
+            },
+            valueRange = range.first.toFloat()..range.last.toFloat(),
+            modifier = Modifier.fillMaxWidth().semantics {
+                contentDescription = title
+                stateDescription = valueLabel
+            },
+        )
     }
 }

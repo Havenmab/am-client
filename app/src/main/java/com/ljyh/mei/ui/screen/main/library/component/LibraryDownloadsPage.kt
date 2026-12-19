@@ -2,6 +2,9 @@ package com.ljyh.mei.ui.screen.main.library.component
 
 import com.ljyh.mei.ui.component.SystemShareSheet
 import com.ljyh.mei.ui.component.playlist.songListDividerColor
+import io.github.neoruaa.glasmio.glass.GlassEmphasis
+import com.ljyh.mei.ui.component.sheet.MeiloXSheetFooterLayout
+import com.ljyh.mei.ui.component.sheet.SheetCardGroupSpacing
 import com.ljyh.mei.ui.component.sheet.MeiloXBottomSheet
 import io.github.neoruaa.glasmio.ui.GlasmioButtonSize
 import com.ljyh.mei.ui.component.sheet.rememberMeiloXSheetDismissal
@@ -113,7 +116,7 @@ internal fun LibraryDownloadsPage(
     viewModel: LocalLibraryViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
-    val landscape = rememberDeviceInfo().isLandscape
+    val landscape = rememberDeviceInfo().usesWideLayout
     val navController = LocalNavController.current
     val player = LocalPlayerConnection.current
     val colors = LocalGlassColors.current
@@ -159,7 +162,7 @@ internal fun LibraryDownloadsPage(
     val playable = entries.filter { it.canPlay }
     val pageTitle = stringResource(if (isCategoryPage) R.string.app_tab_library_downloads else R.string.app_tab_library)
     val queueTitle = stringResource(R.string.app_tab_library_downloads)
-    fun play(entry: DownloadLibraryEntry) {
+    fun play(entry: DownloadLibraryEntry, randomStart: Boolean = false) {
         val index = playable.indexOfFirst { it.key == entry.key }
         if (index < 0) return
         player?.playQueue(ListQueue(
@@ -167,7 +170,7 @@ internal fun LibraryDownloadsPage(
             title = queueTitle,
             items = playable.mapNotNull { row -> row.song?.toMediaMetadata()?.toMediaItem()?.let { it.mediaId to it } },
             startIndex = index,
-        ))
+        ), randomStart = randomStart)
     }
     fun scanDevice() {
         if (viewModel.hasAudioPermission()) {
@@ -259,7 +262,7 @@ internal fun LibraryDownloadsPage(
                     systemName = "play.fill",
                     detail = stringResource(R.string.local_library_count, entries.size),
                     onClick = if (playable.isNotEmpty() && player != null) {
-                        { playable.firstOrNull()?.let(::play) }
+                        { play(playable.first(), randomStart = true) }
                     } else null,
                 )
             }
@@ -270,9 +273,6 @@ internal fun LibraryDownloadsPage(
                 Text(stringResource(if (search.text.isNotBlank()) R.string.no_search_results else R.string.local_library_empty), style = IosTypography.headline, color = colors.content)
                 if (search.text.isBlank()) Text(stringResource(R.string.local_library_empty_hint), style = IosTypography.subheadline, color = colors.secondaryContent)
             }
-        }
-        if (entries.isNotEmpty()) item("offline-top-divider") {
-            androidx.compose.material3.HorizontalDivider(modifier = Modifier.padding(horizontal = if (landscape) 0.dp else 4.dp), thickness = 0.5.dp, color = songListDividerColor())
         }
         items(entries, key = { it.key }, contentType = { "offline-song" }) { entry ->
             Box(Modifier.padding(horizontal = if (landscape) 0.dp else 4.dp)) {
@@ -295,7 +295,11 @@ internal fun LibraryDownloadsPage(
         collapsedDescription = stringResource(R.string.menu_collapsed),
         onDismiss = { sortOpen = false },
         items = DownloadLibrarySort.entries.map { value ->
-            GlasmioCascadingMenuItem(stringResource(value.labelRes()), systemName = if (value == sort) "checkmark" else null, onClick = { sort = value })
+            GlasmioCascadingMenuItem(
+                title = stringResource(value.labelRes()),
+                checked = value == sort,
+                onClick = { sort = value },
+            )
         },
     )
     allEntries.firstOrNull { it.key == selection?.first }?.let { entry ->
@@ -385,7 +389,7 @@ internal fun DownloadLibraryRow(
     entry: DownloadLibraryEntry,
     onPlay: () -> Unit,
     onMore: (Rect) -> Unit,
-    landscape: Boolean = rememberDeviceInfo().isLandscape,
+    landscape: Boolean = rememberDeviceInfo().usesWideLayout,
     showDivider: Boolean = true,
     menuAnchorState: TrackMenuAnchorState? = null,
 ) {
@@ -466,7 +470,7 @@ private fun LocalFileInfo(song: Song, onDismiss: () -> Unit) {
                 start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 8.dp,
                 bottom = padding.calculateBottomPadding() + 16.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(SheetCardGroupSpacing),
         ) {
             item { Text(song.artist.joinToString(" / "), style = IosTypography.subheadline, color = colors.secondaryContent) }
             item {
@@ -517,43 +521,43 @@ private fun LocalMatchSheet(viewModel: LocalLibraryViewModel) {
         },
     ) {
         val colors = LocalGlassColors.current
-        val padding = LocalGlasmioSheetContentPadding.current
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 8.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            item {
-                Text(stringResource(R.string.local_library_match_hint), style = IosTypography.subheadline, color = colors.secondaryContent)
-            }
-            item {
-                GlasmioSearchBar(query = query, onQueryChange = { query = it }, active = searchActive, onActiveChange = { searchActive = it }, onClose = { searchActive = false; focus.clearFocus() },
-                    placeholder = stringResource(R.string.search_bar_search), closeContentDescription = stringResource(R.string.cancel),
-                    onSearch = { searchActive = false; focus.clearFocus(); viewModel.searchMatches(query.text) }, modifier = Modifier.fillMaxWidth())
-            }
-            if (displayState.isSearching || displayState.isApplying) item {
-                LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp), color = colors.accent, trackColor = colors.separator)
-            }
-            displayState.error?.let { error -> item { Text(error, color = colors.destructive, style = IosTypography.subheadline) } }
-            item {
-                GlasmioGroupedList {
-                    displayState.candidates.forEachIndexed { index, result ->
-                        GlasmioListRow(title = result.title, subtitle = result.artists.joinToString(" / ") { it.name }, detail = formatLocalDuration(result.duration), showTopSeparator = index > 0,
-                            leading = { AsyncImage(result.coverUrl, null, Modifier.size(44.dp).clip(ContinuousRoundedRectangle(10.dp)), contentScale = ContentScale.Crop) },
-                            onClick = if (state.song == null || displayState.isApplying) null else ({ searchActive = false; focus.clearFocus(); candidate = result }))
-                    }
-                    if (!displayState.isSearching && displayState.candidates.isEmpty() && displayState.error == null) {
-                        Text(stringResource(R.string.local_library_no_matches), modifier = Modifier.padding(20.dp), style = IosTypography.subheadline, color = colors.secondaryContent)
-                    }
-                }
-            }
-        }
-        Box(Modifier.fillMaxWidth().padding(bottom = padding.calculateBottomPadding()).padding(16.dp)) {
-            GlasmioButton(onClick = { searchActive = false; focus.clearFocus(); viewModel.searchMatches(query.text) }, enabled = state.song != null && !state.isSearching && !state.isApplying && query.text.isNotBlank(), modifier = Modifier.fillMaxWidth(), size = GlasmioButtonSize.Large) {
+        MeiloXSheetFooterLayout(footer = {
+            GlasmioButton(onClick = { searchActive = false; focus.clearFocus(); viewModel.searchMatches(query.text) }, enabled = state.song != null && !state.isSearching && !state.isApplying && query.text.isNotBlank(), modifier = Modifier.fillMaxWidth(), size = GlasmioButtonSize.Large, emphasis = GlassEmphasis.Prominent) {
                 SfIcon("magnifyingglass", null, size = 17.dp)
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.search_bar_search))
+            }
+        }) { padding ->
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = padding,
+                verticalArrangement = Arrangement.spacedBy(SheetCardGroupSpacing),
+            ) {
+                item {
+                    Text(stringResource(R.string.local_library_match_hint), style = IosTypography.subheadline, color = colors.secondaryContent)
+                }
+                item {
+                    GlasmioSearchBar(query = query, onQueryChange = { query = it }, active = searchActive, onActiveChange = { searchActive = it }, onClose = { searchActive = false; focus.clearFocus() },
+                        placeholder = stringResource(R.string.search_bar_search), closeContentDescription = stringResource(R.string.cancel),
+                        onSearch = { searchActive = false; focus.clearFocus(); viewModel.searchMatches(query.text) }, modifier = Modifier.fillMaxWidth())
+                }
+                if (displayState.isSearching || displayState.isApplying) item {
+                    LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp), color = colors.accent, trackColor = colors.separator)
+                }
+                displayState.error?.let { error -> item { Text(error, color = colors.destructive, style = IosTypography.subheadline) } }
+                item {
+                    GlasmioGroupedList {
+                        displayState.candidates.forEachIndexed { index, result ->
+                            GlasmioListRow(title = result.title, subtitle = result.artists.joinToString(" / ") { it.name }, detail = formatLocalDuration(result.duration), showTopSeparator = index > 0,
+                                leading = { AsyncImage(result.coverUrl, null, Modifier.size(44.dp).clip(ContinuousRoundedRectangle(10.dp)), contentScale = ContentScale.Crop) },
+                                onClick = if (state.song == null || displayState.isApplying) null else ({ searchActive = false; focus.clearFocus(); candidate = result }))
+                        }
+                        if (!displayState.isSearching && displayState.candidates.isEmpty() && displayState.error == null) {
+                            Text(stringResource(R.string.local_library_no_matches), modifier = Modifier.padding(20.dp), style = IosTypography.subheadline, color = colors.secondaryContent)
+                        }
+                    }
+                }
             }
         }
     }

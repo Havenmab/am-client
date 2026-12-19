@@ -39,7 +39,7 @@ val SpatialAudioKey = booleanPreferencesKey("playback.spatialAudio")
 val LegacyMusicQualityKey = stringPreferencesKey("musicQuality")
 
 
-val DynamicThemeKey = booleanPreferencesKey("dynamicTheme")
+val ThemeColorModeKey = stringPreferencesKey("themeColorMode")
 const val DefaultAccentColorArgb = 0xFFFF3B30L
 val AccentColorKey = longPreferencesKey("accentColor")
 const val DefaultInterfaceLetterSpacing = 0.4f
@@ -85,20 +85,21 @@ val ProgressBarStyleKey = stringPreferencesKey("progressBarStyle")
 
 val MeshFlowSpeedKey = floatPreferencesKey("meshFlowSpeed")
 val MeshRenderScaleKey = floatPreferencesKey("meshRenderScale")
-val MeshStaticModeKey = booleanPreferencesKey("meshStaticMode")
-val MeshPlayingKey = booleanPreferencesKey("meshPlaying")
+val MeshAnimationModeKey = stringPreferencesKey("meshAnimationMode")
 val MeshLowFreqVolumeKey = floatPreferencesKey("meshLowFreqVolume")
 val MeshSubdivisionKey = intPreferencesKey("meshSubdivision")
 
 val LibraryStyleKey = stringPreferencesKey("libraryStyle")
 val LibraryDefaultPageKey = stringPreferencesKey("libraryDefaultPage")
+val MergeNavigationSearchKey = booleanPreferencesKey("appearance.mergeNavigationSearch")
 val KeepBottomBarExpandedKey = booleanPreferencesKey("appearance.keepBottomBarExpanded")
 val HorizontalSafeAreaEnabledKey = booleanPreferencesKey("appearance.horizontalSafeAreaEnabled")
 val BottomFloatingContentExtraSpacingKey = intPreferencesKey("appearance.bottomFloatingContentExtraSpacing")
-const val DefaultBottomFloatingContentExtraSpacing = 8
+const val DefaultBottomFloatingContentExtraSpacing = 0
 const val MaxBottomFloatingContentExtraSpacing = 64
 val LiquidGlassEnabledKey = booleanPreferencesKey("appearance.liquidGlassEnabled")
 val LegacyApiCompatibilityNoticeShownKey = booleanPreferencesKey("appearance.legacyApiCompatibilityNoticeShown")
+val GlassDiffusionKey = floatPreferencesKey("appearance.glassDiffusion")
 val GlassHdrEffectsKey = booleanPreferencesKey("appearance.glassHdrEffects")
 val ReduceTransparencyKey = booleanPreferencesKey("appearance.reduceTransparency")
 val ColorfulDetailBackgroundsKey = booleanPreferencesKey("appearance.colorfulDetailBackgrounds")
@@ -119,6 +120,7 @@ const val DefaultImageCacheLimitMb = 250
 const val DefaultMusicCacheLimitMb = 10 * 1024
 val DownloadsEnabledKey = booleanPreferencesKey("content.downloadsEnabled")
 val ListeningHistoryEnabledKey = booleanPreferencesKey("content.listeningHistoryEnabled")
+val RadioTabEnabledKey = booleanPreferencesKey("navigation.radioTabEnabled")
 val FindMusicTabEnabledKey = booleanPreferencesKey("navigation.findMusicTabEnabled")
 val LibraryTabEnabledKey = booleanPreferencesKey("navigation.libraryTabEnabled")
 val DownloadsTabEnabledKey = booleanPreferencesKey("navigation.downloadsTabEnabled")
@@ -134,6 +136,8 @@ enum class LibraryStyle {
 }
 
 enum class AppAppearance { System, Light, Dark }
+enum class ThemeColorMode { Default, Artwork, Custom }
+enum class MeshAnimationMode { FollowPlayback, Always, Static }
 
 enum class AudioOutputMode { AudioTrack, AAudio, OpenSLES, UsbBitPerfect }
 

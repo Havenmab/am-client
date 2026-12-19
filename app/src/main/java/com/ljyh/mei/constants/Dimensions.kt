@@ -40,6 +40,8 @@ val RecommendCardSpacing = 24.dp
 val PlaylistCardSpacing = 20.dp
 
 val PlaylistCardSize = 150.dp
+internal val LibraryPlaylistArtworkSize = 56.dp
+internal val LikedPlaylistStarSize = 32.dp
 
 val LandscapePlaylistCardSize = (RecommendCardWidth * 4 - LandscapeHomeCardSpacing) / 5
 val PortraitPlaylistCardSize = (PortraitRecommendCardWidth * 2 - HomeCardSpacing) / 3

@@ -21,6 +21,7 @@ import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
 import com.ljyh.mei.ui.navigation.MeiloXPinnedPage
 import com.ljyh.mei.ui.navigation.MeiloXPageHeaders
+import com.ljyh.mei.ui.navigation.LocalMeiloXHeaderBottom
 import com.ljyh.mei.ui.navigation.MeiloXPageEntry
 import com.ljyh.mei.ui.navigation.MeiRoute
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationScaffold
@@ -171,30 +172,32 @@ fun LogDetailDialog(
             GlasmioNavigationScaffold(
                 motion = headerMotion,
                 header = { headers.entry(it).spec },
-            ) {
-                MeiloXPageEntry(entryKey, headers) {
-                    MeiloXPinnedPage(
-                        title = fileName,
-                        onNavigateBack = onDismiss,
-                        backgroundColor = logBackgroundColor,
-                        topBarBlurProgress = scrollProgress,
-                        scrollBarState = scrollState,
-                        actions = {
-                            listOf(meiloxHeaderAction(
-                                key = "log-detail.share",
-                                contentDescription = "Share",
-                                onClick = onShare,
-                            ) { SfIcon("square.and.arrow.up", null) })
-                        },
-                    ) { padding ->
-                        Box(
-                            Modifier.fillMaxSize().verticalScroll(scrollState).padding(padding),
-                        ) {
-                            Text(
-                                text = content,
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onBackground,
-                            )
+            ) { headerPadding ->
+                CompositionLocalProvider(LocalMeiloXHeaderBottom provides headerPadding.calculateTopPadding()) {
+                    MeiloXPageEntry(entryKey, headers) {
+                        MeiloXPinnedPage(
+                            title = fileName,
+                            onNavigateBack = onDismiss,
+                            backgroundColor = logBackgroundColor,
+                            topBarBlurProgress = scrollProgress,
+                            scrollBarState = scrollState,
+                            actions = {
+                                listOf(meiloxHeaderAction(
+                                    key = "log-detail.share",
+                                    contentDescription = "Share",
+                                    onClick = onShare,
+                                ) { SfIcon("square.and.arrow.up", null) })
+                            },
+                        ) { padding ->
+                            Box(
+                                Modifier.fillMaxSize().verticalScroll(scrollState).padding(padding),
+                            ) {
+                                Text(
+                                    text = content,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                )
+                            }
                         }
                     }
                 }

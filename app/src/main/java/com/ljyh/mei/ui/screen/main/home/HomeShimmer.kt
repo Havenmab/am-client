@@ -43,9 +43,9 @@ private val cardShape = ContinuousRoundedRectangle(8.dp)
 @Composable
 fun HomeShimmer(contentPadding: PaddingValues) {
     val device = rememberDeviceInfo()
-    val recommendCardWidth = if (device.isLandscape) RecommendCardWidth else PortraitRecommendCardWidth
-    val recommendCardHeight = if (device.isLandscape) RecommendCardHeight else PortraitRecommendCardHeight
-    val cardSpacing = homeCardSpacing(device.isLandscape)
+    val recommendCardWidth = if (device.usesWideLayout) RecommendCardWidth else PortraitRecommendCardWidth
+    val recommendCardHeight = if (device.usesWideLayout) RecommendCardHeight else PortraitRecommendCardHeight
+    val cardSpacing = homeCardSpacing(device.usesWideLayout)
 
     ShimmerHost {
         LazyColumn(
@@ -63,7 +63,7 @@ fun HomeShimmer(contentPadding: PaddingValues) {
             repeat(3) {
                 item {
                     PlaylistBlockShimmer(
-                        isLandscape = device.isLandscape,
+                        isLandscape = device.usesWideLayout,
                     )
                 }
             }

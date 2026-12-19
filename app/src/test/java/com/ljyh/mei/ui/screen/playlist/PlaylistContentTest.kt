@@ -237,7 +237,7 @@ class PlaylistContentTest {
             runCurrent()
             assertEquals(listOf(track), likedTracks)
             assertTrue(addedTracks.isEmpty())
-            assertEquals(1L, router.trackLikeRevision.value)
+            assertEquals(1L, router.trackLikeRevision.value.sequence)
 
             model.addTrackToPlaylist(created.ref, track) { successes++ }
             runCurrent()

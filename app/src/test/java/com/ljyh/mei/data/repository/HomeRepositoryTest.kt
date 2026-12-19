@@ -455,13 +455,12 @@ class HomeRepositoryTest {
         val pending = CompletableDeferred<Unit>()
         fixture.provider.pending = pending
         vm.open(SourceContentRequest.Feed(FeedKind.DISCOVER, categoryId = "next", providerId = "qq"))
-        runCurrent()
-        assertTrue(vm.state.value.loading)
-        assertEquals(categories, vm.state.value.categories)
+        val switching = vm.state.first { it.loading && it.sections.isEmpty() }
+        assertEquals(categories, switching.categories)
         assertTrue(vm.state.value.sections.isEmpty())
         fixture.provider.accountRevision.value = "another-account"
-        runCurrent()
-        assertTrue(vm.state.value.categories.isEmpty())
+        val switched = vm.state.first { it.accountRevision == "another-account" }
+        assertTrue(switched.categories.isEmpty())
         pending.complete(Unit)
         advanceUntilIdle()
     }

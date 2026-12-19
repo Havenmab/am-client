@@ -8,7 +8,6 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.AudioQuality
 import com.ljyh.mei.data.model.MediaMetadata
-import com.ljyh.mei.data.model.mediaId
 import com.ljyh.mei.data.model.toMediaMetadata
 import com.ljyh.mei.source.api.*
 import com.ljyh.mei.ui.component.SystemShareSheet
@@ -36,8 +35,13 @@ internal fun sourceContentSupported(ref: ContentRef, providers: List<MusicProvid
 internal fun SourceTrackActionMessage(viewModel: SourceContentViewModel) {
     val message by viewModel.message.collectAsState()
     GlasmioAlertDialog(visible = message != null, onDismissRequest = viewModel::dismissMessage,
-        title = "操作失败", message = message?.let { sourceErrorMessage(it) }.orEmpty(),
-        buttons = listOf(GlasmioAlertButtonSpec("好", onClick = viewModel::dismissMessage)))
+        title = stringResource(R.string.source_action_failed),
+        message = when (message) {
+            SourceErrorCode.UNAVAILABLE, SourceErrorCode.NOT_FOUND -> stringResource(R.string.source_save_failed)
+            null -> ""
+            else -> sourceErrorMessage(message)
+        },
+        buttons = listOf(GlasmioAlertButtonSpec(stringResource(R.string.source_ok), onClick = viewModel::dismissMessage)))
 }
 
 /** Keep menu and sheet transitions out of the underlying browse page's composition. */
@@ -117,9 +121,8 @@ internal fun SourceTrackActions(
         !metadata.isLocal && !metadata.isPodcast && SourceCapability.LIKE in it.capabilities &&
             it is LikeCapability && it.canReadLikes && it.canWriteLikes
     }
-    val likeGeneration by playerViewModel.songLikeGeneration.collectAsState()
-    val cachedLikes by playerViewModel.songLikes.collectAsState()
-    val likeState by produceState<Pair<String?, Boolean>?>(null, metadata.trackRef, likeProvider, likeGeneration) {
+    val favorites by viewModel.trackFavorites.state.collectAsState()
+    val likeState by produceState<Pair<String?, Boolean>?>(null, metadata.trackRef, likeProvider, favorites.generation) {
         value = null
         if (likeProvider == null) return@produceState
         val revisions = (likeProvider as? AccountRevisionCapability)?.accountRevision ?: flowOf(null)
@@ -136,10 +139,11 @@ internal fun SourceTrackActions(
     }
     val favorite = likeProvider?.let { owner ->
         val state = likeState
-        val liked = state?.second ?: (cachedLikes[metadata.mediaId] == true)
+        val ref = metadata.trackRef
+        val liked = favorites.previews[ref]?.liked ?: state?.second ?: (favorites[ref] == true)
         GlasmioCascadingMenuItem(
             title = stringResource(if (liked) R.string.track_action_unfavorite else R.string.track_action_favorite),
-            systemName = if (liked) "star.fill" else "star",
+            systemName = if (liked) "star.slash.fill" else "star.fill",
             enabled = !busy && state != null,
             onClick = {
                 if (state != null) viewModel.setLiked(metadata.trackRef, !liked, owner, state.first)

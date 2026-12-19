@@ -21,8 +21,8 @@
     <string name="track_action_add_playlist">加入播放清單</string>
     <string name="track_action_download">下載</string>
     <string name="track_action_delete">刪除此歌曲</string>
-    <string name="track_action_favorite">收藏歌曲</string>
-    <string name="track_action_unfavorite">取消收藏歌曲</string>
+    <string name="track_action_favorite">收藏</string>
+    <string name="track_action_unfavorite">取消收藏</string>
     <string name="track_action_copy_name">複製歌曲名稱</string>
     <string name="track_action_copy_id">複製歌曲 ID</string>
     <string name="artist_action_copy_name">複製歌手名稱</string>
@@ -237,7 +237,7 @@
     <string name="appearance_colorful_detail_backgrounds">多彩頁面背景</string>
     <string name="appearance_colorful_detail_backgrounds_description">適用於歌單、專輯、Podcast 和藝人頁面。</string>
     <string name="appearance_accent_color">強調色</string>
-    <string name="appearance_accent_dynamic">封面</string>
+    <string name="appearance_accent_dynamic">跟隨封面</string>
     <string name="appearance_accent_default">預設</string>
     <string name="appearance_accent_custom">自訂</string>
     <string name="color_picker_grid">網格</string>
@@ -694,7 +694,7 @@
     <string name="content_history">最近播放</string>
     <string name="content_history_description">本機及帳號播放記錄</string>
     <string name="content_tab_bar">標籤列</string>
-    <string name="content_tab_order_hint">選擇需要作為頂層液態玻璃標籤顯示的可選模組，並調整中間標籤順序。首頁始終在最前，設定始終在最後；搜尋使用獨立玻璃按鈕。</string>
+    <string name="content_tab_order_hint">開啟開關顯示標籤，拖移右側把手調整順序。首頁固定在最前。</string>
     <string name="content_tab_order">標籤順序</string>
     <string name="move_up">上移</string>
     <string name="move_down">下移</string>
@@ -1306,4 +1306,18 @@
     <string name="karaoke_import_done">模型已匯入</string>
     <string name="karaoke_import_failed">模型匯入失敗</string>
     <string name="karaoke_import_too_small">檔案太小，不像模型檔案</string>
+    <string name="navigation_history_page">第 %1$d 頁</string>
+    <string name="appearance_theme_color">主題色</string>
+    <string name="appearance_background_follow_playback">隨播放流動</string>
+    <string name="appearance_background_always_flow">持續流動</string>
+    <string name="appearance_background_static">靜態</string>
+    <string name="content_navigation_bar">導覽列</string>
+    <string name="source_playback_login_required">請登入%1$s後播放完整歌曲。</string>
+    <string name="source_playback_login_expired">%1$s 登入已過期，請重新登入。</string>
+    <string name="source_playback_verification_required">請先在%1$s完成帳號驗證。</string>
+    <string name="source_playback_restricted">目前的帳號無法在%1$s播放這首歌的完整版本。</string>
+    <string name="mini_player_restoring">正在載入</string>
+    <string name="appearance_merge_navigation_search">合併導覽列搜尋</string>
+    <string name="source_action_failed">操作失敗</string>
+    <string name="source_save_failed">無法儲存變更，請稍後再試。</string>
 </resources>

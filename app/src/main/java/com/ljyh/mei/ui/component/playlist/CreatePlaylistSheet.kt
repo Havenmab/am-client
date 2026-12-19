@@ -1,5 +1,9 @@
 package com.ljyh.mei.ui.component.playlist
 
+import com.ljyh.mei.ui.component.sheet.SheetFooterButtonSpacing
+import androidx.compose.foundation.layout.fillMaxSize
+import com.ljyh.mei.ui.component.sheet.MeiloXSheetFooterLayout
+import com.ljyh.mei.ui.component.sheet.SheetCardGroupSpacing
 import com.ljyh.mei.ui.component.sheet.MeiloXBottomSheet
 import io.github.neoruaa.glasmio.ui.GlasmioButtonSize
 import io.github.neoruaa.glasmio.core.LocalGlassColors
@@ -7,7 +11,6 @@ import com.ljyh.mei.ui.component.sheet.rememberMeiloXSheetScrollEdge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import io.github.neoruaa.glasmio.ui.LocalGlasmioSheetContentPadding
 import io.github.neoruaa.glasmio.ui.GlasmioSheetTopToolbar
 import io.github.neoruaa.glasmio.ui.GlasmioSheetToolbarButton
 import com.ljyh.mei.ui.component.sheet.rememberMeiloXSheetDismissal
@@ -90,13 +93,33 @@ fun CreatePlaylistSheet(
             })
         },
     ) {
-        val padding = LocalGlasmioSheetContentPadding.current
-        Column(
-            modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(scrollState).padding(
-                start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 8.dp, bottom = 16.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
+        MeiloXSheetFooterLayout(footer = {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(SheetFooterButtonSpacing),
+            ) {
+                GlasmioButton(
+                    onClick = { dismissal.requestDismiss() },
+                    modifier = Modifier.weight(1f),
+                    size = GlasmioButtonSize.Large,
+                ) {
+                    Text(stringResource(R.string.cancel))
+                }
+                GlasmioButton(
+                    onClick = submit,
+                    modifier = Modifier.weight(1f),
+                    enabled = text.isNotBlank(),
+                    size = GlasmioButtonSize.Large,
+                    emphasis = GlassEmphasis.Prominent,
+                ) {
+                    Text(stringResource(R.string.done))
+                }
+            }
+        }) { padding ->
+            Column(
+                modifier = Modifier.fillMaxSize().verticalScroll(scrollState).padding(padding),
+                verticalArrangement = Arrangement.spacedBy(SheetCardGroupSpacing),
+            ) {
                 GlasmioGroupedList {
                     GlasmioTextField(
                         value = text,
@@ -130,24 +153,7 @@ fun CreatePlaylistSheet(
                         trailing = { MeiloXSwitch(checked = isPrivate, onCheckedChange = { isPrivate = it }) },
                     )
                 }
-
+            }
         }
-        Row(
-                    Modifier.fillMaxWidth().padding(bottom = padding.calculateBottomPadding())
-                        .padding(horizontal = 16.dp, vertical = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-                ) {
-                    GlasmioButton(onClick = { dismissal.requestDismiss() }, size = GlasmioButtonSize.Large) {
-                        Text(stringResource(R.string.cancel))
-                    }
-                    GlasmioButton(
-                        onClick = submit,
-                        enabled = text.isNotBlank(),
-                        size = GlasmioButtonSize.Large,
-                        emphasis = GlassEmphasis.Prominent,
-                    ) {
-                        Text(stringResource(R.string.done))
-                    }
-                }
     }
 }

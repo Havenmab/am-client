@@ -12,6 +12,8 @@ import com.ljyh.mei.data.model.createPlaceholder
 import com.ljyh.mei.data.model.metadata
 import com.ljyh.mei.data.model.toMediaItem
 import com.ljyh.mei.data.model.toMediaMetadata
+import com.ljyh.mei.source.api.AlbumRef
+import com.ljyh.mei.source.api.PlaylistRef
 import com.ljyh.mei.source.api.TrackRefCodec
 import com.ljyh.mei.source.api.TrackRef
 import com.ljyh.mei.source.api.ProviderInstanceId
@@ -73,9 +75,11 @@ class PlaybackQueueManager(
         (player as? StableDeckPlayer)?.onQueueEdited = { replaced ->
             cancelLocalShuffle()
             queueSelectionJob?.cancel()
+            detachPaging()
             if (replaced) playlistSource = null
         }
         (player as? StableDeckPlayer)?.onQueueItemsAdded = {
+            detachPaging()
             cancelLocalShuffle()
             queueSelectionJob?.cancel()
         }
@@ -137,9 +141,84 @@ class PlaybackQueueManager(
         _isShuffleModeEnabled.value = player.shuffleModeEnabled
     }
 
+    private var pageJob: Job? = null
+
+    private fun detachPaging() {
+        pageJob?.cancel()
+        pageJob = null
+        playlistSource = playlistSource?.copy(continuation = null)
+    }
+
+    private fun startPaging() {
+        val router = sourceRouter ?: return
+        val source = playlistSource ?: return
+        val pending = source.continuation ?: return
+        val providerId = source.providerId ?: return
+        val album = pending.albumId?.let { AlbumRef(providerId, it) }
+        val playlist = source.sourcePlaylistId?.let { PlaylistRef(providerId, it) }
+        if (playlist == null && album == null) return
+        val deck = player as? StableDeckPlayer ?: return
+        val prefix = List(deck.mediaItemCount) { index ->
+            TrackRefCodec.decode(deck.getMediaItemAt(index).mediaId) ?: return
+        }
+        val paging = PlaylistPaging(prefix, pending.filter, pending.nextPage)
+        pageJob = scope.launch(Dispatchers.Main) {
+            val provider = router.registry.playlistOwner(providerId, pending.accountRevision) ?: return@launch
+            suspend fun isCurrent(): Boolean {
+                val revision = (provider as? AccountRevisionCapability)?.accountRevision?.first()
+                currentCoroutineContext().ensureActive()
+                return !released && playlistSource === source && revision == pending.accountRevision &&
+                    router.registry.provider(providerId) === provider
+            }
+            try {
+                while (true) {
+                    val page = paging.fetchNext(::isCurrent) { request ->
+                        withContext(Dispatchers.IO) {
+                            if (album != null) router.albumTracks(album, request)
+                            else router.playlistTracks(checkNotNull(playlist), request)
+                        }
+                    } ?: break
+                    val additions = withContext(Dispatchers.Default) {
+                        paging.accept(page).map { it.toMediaMetadata().toMediaItem() }
+                    }
+                    localShuffleJob?.join()
+                    if (!isCurrent()) return@launch
+                    if (additions.isNotEmpty()) appendPlaylistPage(deck, additions)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Timber.tag(TAG).w("Playlist continuation stopped: %s", (error as? SourceException)?.code)
+            }
+            if (playlistSource === source) playlistSource = source.copy(continuation = null)
+        }
+    }
+
+    private fun appendPlaylistPage(deck: StableDeckPlayer, additions: List<MediaItem>) {
+        val size = deck.mediaItemCount
+        val order = deck.playbackOrderIndices()
+        val resume = deck.playbackState == Player.STATE_ENDED && deck.playWhenReady &&
+            deck.currentMediaItemIndex == order.lastOrNull()
+        val extended = if (deck.shuffleModeEnabled) {
+            extendPlaylistOrder(order, deck.currentMediaItemIndex, additions.size, shuffleRandom)
+        } else null
+        deck.withInternalQueueUpdate {
+            deck.addMediaItems(additions)
+            if (extended != null) deck.setPlaybackOrder(extended)
+            if (resume) {
+                deck.seekToDefaultPosition(extended?.get(size) ?: size)
+                deck.prepare()
+            }
+        }
+        _queueState.value = QueueState.ItemsAdded(additions.size)
+        checkAndLoadMetadata()
+    }
+
     fun restorePlaylistSource(source: PlaylistQueueSource?) {
         cancelLocalShuffle()
+        detachPaging()
         playlistSource = source?.takeIf { it.supportsShuffle }
+        startPaging()
     }
 
 
@@ -335,6 +414,7 @@ class PlaybackQueueManager(
                     cached ?: createPlaceholder(item.first)
                 }
 
+                detachPaging()
                 onQueueReady()
                 // 2. 停止并重置
                 player.stop()
@@ -359,6 +439,7 @@ class PlaybackQueueManager(
                 }
 
                 player.playWhenReady = playWhenReady
+                startPaging()
 
                 _queueState.value = QueueState.Playing(queue.title ?: "播放列表", allIds.size)
 
@@ -702,6 +783,7 @@ class PlaybackQueueManager(
     private fun cancelActiveQueueBuild(clearPlaylistSource: Boolean = true) {
         cancelLocalShuffle()
         queueSelectionJob?.cancel()
+        detachPaging()
         if (clearPlaylistSource) playlistSource = null
         activeQueueBuildJob?.cancel()
         activeQueueBuildJob = null

@@ -11,10 +11,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.kmpalette.loader.rememberNetworkLoader
 import com.kmpalette.rememberDominantColorState
-import com.ljyh.mei.constants.DynamicThemeKey
+import com.ljyh.mei.constants.ThemeColorMode
+import com.ljyh.mei.constants.ThemeColorModeKey
 import com.ljyh.mei.ui.local.LocalDatabase
 import com.ljyh.mei.ui.local.LocalPlayerConnection
-import com.ljyh.mei.utils.rememberPreference
+import com.ljyh.mei.utils.rememberEnumPreference
 import io.ktor.http.Url
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
@@ -31,7 +32,8 @@ fun DynamicThemeHandler(
     val dominantColorState = rememberDominantColorState(loader)
     val isColorLoaded = remember { mutableStateOf(false) } // 记录颜色是否已从数据库加载
     var coverUrl by remember { mutableStateOf("") }
-    val dynamicTheme by rememberPreference(DynamicThemeKey, defaultValue = false)
+    val colorMode by rememberEnumPreference(ThemeColorModeKey, ThemeColorMode.Default)
+    val dynamicTheme = colorMode == ThemeColorMode.Artwork
     // 这两个 LaunchedEffect 专门处理颜色逻辑
     LaunchedEffect(playerConnection, dynamicTheme) {
         if (!dynamicTheme) return@LaunchedEffect

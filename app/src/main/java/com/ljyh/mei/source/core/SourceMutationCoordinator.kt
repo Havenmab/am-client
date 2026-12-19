@@ -22,7 +22,7 @@ class SourceMutationCoordinator internal constructor(
 
     // Deferred failures belong to their awaiting callers, including when the supplied
     // lifecycle uses a reporting supervisor for otherwise uncaught background failures.
-    private val scope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]))
+    internal val scope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]))
 
     private class Key(val provider: MusicProvider, val resource: String) {
         override fun equals(other: Any?) = other is Key && provider === other.provider && resource == other.resource

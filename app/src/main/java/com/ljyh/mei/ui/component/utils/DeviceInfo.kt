@@ -1,37 +1,28 @@
 package com.ljyh.mei.ui.component.utils
 
-
 import android.annotation.SuppressLint
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.platform.LocalConfiguration
-import kotlin.math.min
+
+private const val NearSquareMinAspectRatio = 4f / 5f
 
 @Stable
 data class DeviceInfo(
-    val isTablet: Boolean,
-    val isLandscape: Boolean,
-    val isPortrait: Boolean,
     val screenWidthDp: Int,
     val screenHeightDp: Int,
-    val smallestWidthDp: Int
-)
+) {
+    private val shortSide = minOf(screenWidthDp, screenHeightDp)
+    val isTablet = shortSide >= 600
+    val isNearSquare = shortSide >= maxOf(screenWidthDp, screenHeightDp) * NearSquareMinAspectRatio
+    val usesWideLayout = screenWidthDp > screenHeightDp || (isTablet && isNearSquare)
+    val isLandscape get() = usesWideLayout
+    val usesTabletLayout = isTablet && usesWideLayout
+}
 
 @SuppressLint("ConfigurationScreenWidthHeight")
 @Composable
 fun rememberDeviceInfo(): DeviceInfo {
     val configuration = LocalConfiguration.current
-
-    val screenWidth = configuration.screenWidthDp
-    val screenHeight = configuration.screenHeightDp
-    val smallestWidth = min(screenWidth, screenHeight)
-
-    return DeviceInfo(
-        isTablet = smallestWidth >= 600,
-        isLandscape = screenWidth > screenHeight,
-        isPortrait = screenHeight >= screenWidth,
-        screenWidthDp = screenWidth,
-        screenHeightDp = screenHeight,
-        smallestWidthDp = smallestWidth
-    )
+    return DeviceInfo(configuration.screenWidthDp, configuration.screenHeightDp)
 }

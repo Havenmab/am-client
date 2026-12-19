@@ -63,10 +63,10 @@ index eeab555..dbd52bb 100644
              if (!tooltip && frame != null && size.width > 0f && size.height > 0f) {
                  val pivot = frame.tip - frame.body.topLeft + IntOffset(pointerPx, pointerPx)
 diff --git old/glasmio-ui/src/main/java/io/github/neoruaa/glasmio/ui/IosMenus.kt new/glasmio-ui/src/main/java/io/github/neoruaa/glasmio/ui/IosMenus.kt
-index 6c2523b..8434b03 100644
+index 8cf52c5..cddfc62 100644
 --- old/glasmio-ui/src/main/java/io/github/neoruaa/glasmio/ui/IosMenus.kt
 +++ new/glasmio-ui/src/main/java/io/github/neoruaa/glasmio/ui/IosMenus.kt
-@@ -154,6 +154,9 @@ internal fun rememberMenuBackdropHost(isSettled: () -> Boolean): MenuBackdropHos
+@@ -240,6 +240,9 @@ internal fun rememberMenuBackdropHost(isSettled: () -> Boolean): MenuBackdropHos
      }
  }
 
@@ -76,7 +76,7 @@ index 6c2523b..8434b03 100644
  // AnimationKit MorphAnimationSettings.liquidMorph copies this content spring to
  // width, height, position and transform (UIKitCore/AnimationKit iOS 27).
  // Stiffness is (2 * PI / response)^2 for the native 0.3 s response and unit mass.
-@@ -367,7 +370,9 @@ fun GlasmioContextMenu(
+@@ -461,7 +464,9 @@ fun GlasmioContextMenu(
      val radius = reveal?.cornerRadius ?: 34.dp
      var menuScreenOrigin by remember { mutableStateOf<Offset?>(null) }
      val menuShape = remember(radius) { ContinuousRoundedRectangle(radius) }
@@ -87,7 +87,7 @@ index 6c2523b..8434b03 100644
      val startOrigin = initialTransformOrigin ?: TransformOrigin(1f, if (opensAbove) 1f else 0f)
      val originProgress = transformOriginProgress.coerceIn(0f, 1f)
      val transitionOrigin = TransformOrigin(
-@@ -451,7 +456,7 @@ fun GlasmioContextMenu(
+@@ -545,7 +550,7 @@ fun GlasmioContextMenu(
              // outside the spring-sized menu to avoid exposing a menu-sized rectangle.
              .graphicsLayer {
                  alpha = if (morphMotion != null && (!morphMotion.initialized || !morphSourceAcquired || menuScreenOrigin == null)) 0f else menuAlpha.coerceIn(0f, 1f)
@@ -96,7 +96,7 @@ index 6c2523b..8434b03 100644
                  clip = blurPx > 0.01f
                  renderEffect = if (blurPx > 0.01f) {
                      createAnimatedBlurComposeRenderEffect(blurPx, android.graphics.Shader.TileMode.DECAL)
-@@ -658,7 +663,9 @@ fun GlasmioMenu(
+@@ -761,7 +766,9 @@ fun GlasmioMenu(
      var popupView by remember { mutableStateOf<View?>(null) }
      val density = LocalDensity.current
      val liquidMotion = remember { LiquidMenuMorphMotion() }
@@ -107,7 +107,7 @@ index 6c2523b..8434b03 100644
      var windowScreenOffset by remember { mutableStateOf(Offset.Zero) }
      DisposableEffect(sourceAnchor) { onDispose { sourceAnchor.release() } }
      val morphSourceBounds = remember { arrayOfNulls<Rect>(1) }
-@@ -729,13 +736,13 @@ fun GlasmioMenu(
+@@ -849,13 +856,13 @@ fun GlasmioMenu(
                      shadowAlpha.snapTo(1f)
                      liquidMotion.animateTo(true)
                  } else launch {
@@ -124,7 +124,7 @@ index 6c2523b..8434b03 100644
                      launch { menuAlpha.animateTo(1f, tween(120)) }
                  }
              }
-@@ -753,8 +760,8 @@ fun GlasmioMenu(
+@@ -874,8 +881,8 @@ fun GlasmioMenu(
                      liquidMotion.animateTo(false)
                  }
                  if (morphSourceBounds[0] == null) {
@@ -135,7 +135,7 @@ index 6c2523b..8434b03 100644
                  } else {
                      launch { menuAlpha.animateTo(0f, tween(300)) }
                  }
-@@ -807,8 +814,8 @@ fun GlasmioMenu(
+@@ -923,8 +930,8 @@ fun GlasmioMenu(
      }
 
      val currentAlphaCallback by androidx.compose.runtime.rememberUpdatedState(onMenuAlphaChanged)
@@ -146,7 +146,7 @@ index 6c2523b..8434b03 100644
              .collect { currentAlphaCallback?.invoke(it) }
      }
 
-@@ -830,7 +837,7 @@ fun GlasmioMenu(
+@@ -946,7 +953,7 @@ fun GlasmioMenu(
                      } else if (keepAnchorVisible || usesMorph) {
                          1f
                      } else {
@@ -155,7 +155,7 @@ index 6c2523b..8434b03 100644
                      }
                      when {
                          alpha <= 0f -> Unit
-@@ -900,7 +907,7 @@ fun GlasmioMenu(
+@@ -1022,7 +1029,7 @@ fun GlasmioMenu(
                      centerHorizontally = centerHorizontally,
                      viewportCenterXPx = viewportCenterXPx,
                      alignToAnchorStart = alignToAnchorStart,
@@ -164,7 +164,7 @@ index 6c2523b..8434b03 100644
                      horizontalOvershootMarginPx = with(density) { PopupMenuOvershootMarginStart.roundToPx() },
                      visualHostWidthPx = visualHostWidthPx,
                      visualHostHeightPx = visualHostHeightPx,
-@@ -947,7 +954,7 @@ fun GlasmioMenu(
+@@ -1071,7 +1078,7 @@ fun GlasmioMenu(
                  val scaleSettled = (menuScale as? MenuScaleMotion)?.isSettled?.invoke() != false
                  val transitionSettled = if (usesMorph) liquidMotion.isExpandedSettled
                      else !progress.isRunning && progress.value == 1f
@@ -173,16 +173,16 @@ index 6c2523b..8434b03 100644
                      transitionSettled && scaleSettled
              }
              val currentOnExpandedChange by rememberUpdatedState(onExpandedChange)
-@@ -992,7 +999,7 @@ fun GlasmioMenu(
-                                 sourceAnchor.isAcquired && liquidMotion.initialized &&
-                                     liquidMotion.frame.contentProgress >= MenuDragReadyProgress
-                             } else {
--                                menuAlpha.value >= MenuDragReadyProgress
-+                                visibilityProgress.value >= MenuDragReadyProgress
-                             }
-                         },
-                     ) {
-@@ -1014,7 +1021,7 @@ fun GlasmioMenu(
+@@ -1104,7 +1111,7 @@ fun GlasmioMenu(
+                             sourceAnchor.isAcquired && liquidMotion.initialized &&
+                                 liquidMotion.frame.contentProgress >= MenuDragReadyProgress
+                         } else {
+-                            menuAlpha.value >= MenuDragReadyProgress
++                            visibilityProgress.value >= MenuDragReadyProgress
+                         }
+                     },
+                 ) {
+@@ -1143,7 +1150,7 @@ fun GlasmioMenu(
                                      backdrop = backdrop,
                                      animationProgress = progress.value,
                                      transformOriginProgress = if (usesMorph) 1f else 0f,
@@ -191,7 +191,7 @@ index 6c2523b..8434b03 100644
                                      contentAlpha = contentAlpha,
                                      shadowAlpha = if (usesMorph) shadowAlpha.value else 1f,
                                      opensAbove = opensAbove,
-@@ -1022,8 +1029,14 @@ fun GlasmioMenu(
+@@ -1151,8 +1158,14 @@ fun GlasmioMenu(
                                      heightOverride = menuHeight,
                                      menuScale = menuScale,
                                      exportChildBackdrop = exportChildBackdrop,
@@ -208,7 +208,7 @@ index 6c2523b..8434b03 100644
                                      } else null,
                                      menuWidth = resolvedMenuWidth,
                                      onMenuBoundsChanged = onMenuBoundsChanged,
-@@ -1052,7 +1065,7 @@ fun GlasmioMenu(
+@@ -1181,7 +1194,7 @@ fun GlasmioMenu(
                                      SideEffect { previewComposed = true }
                                  }
                              }

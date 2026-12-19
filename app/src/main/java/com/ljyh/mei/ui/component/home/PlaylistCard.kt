@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -42,7 +43,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
+import coil3.request.ImageRequest
+import coil3.size.Size
 import com.kyant.capsule.ContinuousRoundedRectangle
+import com.ljyh.mei.constants.LikedPlaylistStarSize
 import com.ljyh.mei.constants.PlaylistCardSize
 import com.ljyh.mei.ui.component.item.AlternateVersionSubtitle
 import io.github.neoruaa.glasmio.core.LocalGlassColors
@@ -185,6 +189,32 @@ internal fun Modifier.homeArtworkBorder(shape: Shape): Modifier = border(
     color = Color(0xFF8E8E93).copy(alpha = if (LocalGlassColors.current.isDark) 0.30f else 0.10f),
     shape = shape,
 )
+
+@Composable
+internal fun LikedPlaylistArtwork(
+    artworkUrl: String?,
+    modifier: Modifier = Modifier,
+    iconSize: Dp = LikedPlaylistStarSize,
+    useOriginalSize: Boolean = false,
+) {
+    val url = artworkUrl?.takeIf(String::isNotBlank)
+    val model = if (useOriginalSize && url != null) {
+        val context = LocalContext.current
+        remember(context, url) { ImageRequest.Builder(context).data(url).size(Size.ORIGINAL).build() }
+    } else url
+    Box(
+        modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center,
+    ) {
+        AsyncImage(
+            model = model,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.matchParentSize(),
+        )
+        SfIcon("star.fill", null, tint = Color.White.copy(alpha = 0.8f), size = iconSize)
+    }
+}
 
 /** Keeps the cover's geometry and placeholder stable during loading and failures. */
 @Composable

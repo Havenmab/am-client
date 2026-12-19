@@ -33,6 +33,7 @@ import io.github.neoruaa.glasmio.core.LocalGlassAppearance
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.core.LocalGlassContentColor
 import io.github.neoruaa.glasmio.core.LocalGlassDimensions
+import io.github.neoruaa.glasmio.core.defaultGlassColors
 import io.github.neoruaa.glasmio.core.LocalGroupedListIconColor
 import io.github.neoruaa.glasmio.icons.GlasmioIconProvider
 import io.github.neoruaa.glasmio.scaffold.LocalPageOverscrollFactory
@@ -104,7 +105,7 @@ fun MusicTheme(
                 error = Color(0xFFFF4245),
             )
         } else {
-            val groupedBackground = Color(0xFFF2F2F7)
+            val groupedBackground = defaultGlassColors(isDark = false).groupedBackground
             lightColorScheme(
                 primary = accent,
                 onPrimary = onAccent,
@@ -113,7 +114,7 @@ fun MusicTheme(
                 onBackground = Color.Black,
                 surface = Color.White,
                 onSurface = Color.Black,
-                surfaceVariant = Color(0xFFF2F2F7),
+                surfaceVariant = groupedBackground,
                 onSurfaceVariant = Color(0x993C3C43),
                 outlineVariant = Color(0xFFE6E6E6),
                 error = Color(0xFFFF383C),

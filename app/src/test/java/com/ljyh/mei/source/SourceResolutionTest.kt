@@ -266,13 +266,11 @@ class SourceResolutionTest {
         }
     }
 
-    @Test fun nativeShufflePolicyAndIndexRespectSourceCapabilitiesAndSession() = runTest {
+    @Test fun trackIndexAndBoundFeaturesRespectSourceCapabilitiesAndSession() = runTest {
         val source = EffectProvider()
         val registry = ProviderRegistry(listOf(source))
         val router = SourceRouter(registry)
         val executor = SourceFeatureExecutor(router)
-        val policies = com.ljyh.mei.playback.OfficialShufflePolicies()
-        val ids = (1..32).map(Int::toString)
         fun bind(provider: EffectProvider, scope: String) = BoundSourceFeatures(router, executor, provider,
             provider.accountRevision.value, scope, SourceHostEffectHandler.Unsupported)
         source.respond = { com.google.gson.JsonParser.parseString("""{"parent":null,"child":null}""") }
@@ -286,27 +284,16 @@ class SourceResolutionTest {
         assertNull("Repeated recordings need the original occurrence-preserving pagination", first.completeTrackIds("playlist", null))
         assertEquals(source.indexIds, source.completeTrackIds("playlist", null).ids)
         assertTrue(first.sameSession(second))
-        val prepared = policies.order(first, ids, "1", com.google.gson.JsonArray())
-        assertEquals(ids.toSet(), prepared.first.toSet())
-        assertTrue(prepared.second)
-        policies.order(second, ids, "1", com.google.gson.JsonArray())
-        assertEquals("Opening another queue must reuse the host policy", 1, source.calls.size)
         source.accountRevision.value = "account-B"
         val accountChanged = bind(source, "queue-account-B")
         assertFalse(first.sameSession(accountChanged))
-        policies.order(accountChanged, ids, "1", com.google.gson.JsonArray())
-        assertEquals(2, source.calls.size)
         source.version = "2"
         val versionChanged = bind(source, "queue-version-2")
         assertFalse(accountChanged.sameSession(versionChanged))
-        policies.order(versionChanged, ids, "1", com.google.gson.JsonArray())
-        assertEquals(3, source.calls.size)
         val replacement = EffectProvider().apply { respond = source.respond }
         registry.register(replacement)
         val replaced = bind(replacement, "queue-replacement")
         assertFalse(first.sameSession(replaced))
-        policies.order(replaced, ids, "1", com.google.gson.JsonArray())
-        assertEquals("A replacement instance cannot inherit another runtime's policy", 1, replacement.calls.size)
     }
 
     @Test fun aScreenKeepsItsOwnSuccessfulLoginButRejectsLaterExternalAccountChanges() = runTest {
@@ -749,7 +736,7 @@ class SourceResolutionTest {
             override val capabilities = setOf(SourceCapability.FEED, SourceCapability.LIBRARY, SourceCapability.SEARCH)
         }
         val providers = listOf(feed, library, albums, declarationsOnly)
-        assertEquals(listOf(feed, library, albums), browsableProviders(providers))
+        assertEquals(listOf(feed, library), browsableProviders(providers))
         assertEquals(listOf(library), libraryProviders(providers))
         assertEquals(listOf(albums), searchableProviders(providers))
         feed.feedKinds = emptySet()
@@ -962,6 +949,44 @@ class SourceResolutionTest {
         override suspend fun addTracks(ref: PlaylistRef, tracks: List<TrackRef>) { writes += "add" }
         override suspend fun removeTracks(ref: PlaylistRef, tracks: List<TrackRef>) { writes += "remove" }
         override suspend fun reorderTracks(ref: PlaylistRef, tracks: List<TrackRef>) { writes += "reorder" }
+    }
+
+    @Test fun favoritesSharePendingStateAndForgetThePreviousAccount() = runTest {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val source = object : ContentProvider() {
+            override suspend fun setLiked(ref: TrackRef, liked: Boolean) {
+                entered.complete(Unit)
+                release.await()
+                super.setLiked(ref, liked)
+            }
+        }
+        val registry = ProviderRegistry(listOf(source))
+        val router = SourceRouter(registry, SourceMutationCoordinator(registry, backgroundScope))
+        val favorites = router.trackFavorites
+        val ref = source.track.ref
+        favorites.load(listOf(ref, ref))
+        assertEquals(false, favorites.state.value[ref])
+        val write = async { router.setLiked(ref, true, optimistic = true) }
+        entered.await()
+        assertEquals(true, favorites.state.value[ref])
+        assertEquals(false, favorites.state.value.confirmed[ref])
+        release.complete(Unit)
+        write.await()
+        assertEquals(true, favorites.state.value.confirmed[ref])
+        assertTrue(favorites.state.value.previews.isEmpty())
+        source.rejectWrite = true
+        try {
+            router.setLiked(ref, false, optimistic = true)
+            fail("Rejected write succeeded")
+        } catch (error: SourceException) {
+            assertEquals(SourceErrorCode.AUTH_EXPIRED, error.code)
+        }
+        assertEquals(true, favorites.state.value[ref])
+        source.accountRevision.value = "new account"
+        runCurrent()
+        assertNull(favorites.state.value[ref])
+        assertFalse(ref in favorites.state.value.fresh)
     }
 
     @Test fun favoriteTogglesReadUnknownStateAndQueueOppositeConfirmedTargets() = runTest {
@@ -1308,10 +1333,10 @@ class SourceResolutionTest {
         val ref = provider.playlist.ref
         val tracks = listOf(provider.track.ref)
         router.setLiked(provider.track.ref, true)
-        val trackLikeRevision = router.trackLikeRevision.value
+        val trackLikeRevision = router.trackLikeRevision.value.sequence
         assertEquals(1L, trackLikeRevision)
         router.setSaved(AlbumRef(provider.id, "featured"), true)
-        assertEquals(trackLikeRevision, router.trackLikeRevision.value)
+        assertEquals(trackLikeRevision, router.trackLikeRevision.value.sequence)
         router.createPlaylist(provider.id, "New")
         router.updatePlaylist(ref, "Renamed")
         router.addTracks(ref, tracks)
@@ -1319,7 +1344,7 @@ class SourceResolutionTest {
         router.reorderTracks(ref, tracks)
         router.deletePlaylist(ref)
         assertEquals(8L, router.contentRevision.value)
-        assertEquals(5L, router.trackLikeRevision.value)
+        assertEquals(5L, router.trackLikeRevision.value.sequence)
         provider.canWriteLikes = false
         try { router.setLiked(provider.track.ref, false); fail() } catch (error: SourceException) { assertEquals(SourceErrorCode.UNSUPPORTED, error.code) }
         provider.canWriteLikes = true
@@ -1328,7 +1353,7 @@ class SourceResolutionTest {
         try { router.addTracks(ref, listOf(TrackRef("foreign", "42"))); fail() } catch (error: SourceException) { assertEquals(SourceErrorCode.UNSUPPORTED, error.code) }
         assertEquals(8, provider.writes.size)
         assertEquals(8L, router.contentRevision.value)
-        assertEquals(5L, router.trackLikeRevision.value)
+        assertEquals(5L, router.trackLikeRevision.value.sequence)
     }
 
     @Test fun queuedTrackOrderRejectsAContentChangeBeforeItsSerializedWrite() = runTest {

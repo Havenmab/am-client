@@ -11,7 +11,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -29,11 +28,11 @@ import com.ljyh.mei.playback.PlayerConnection
 import com.ljyh.mei.playback.nextPlaybackMediaItemIndex
 import com.ljyh.mei.sing.KaraokeRuntimeState
 import com.ljyh.mei.ui.component.player.PlayerViewModel
+import com.ljyh.mei.ui.component.player.component.applemusic.AppleMusicPlayerPage
 import com.ljyh.mei.ui.component.utils.LifecycleStartedEffect
 import com.ljyh.mei.utils.rememberPreference
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import timber.log.Timber
 
 private val KARAOKE_RESUME_LEVEL_KEY = floatPreferencesKey("karaoke.resumeLevel")
 private const val DEFAULT_KARAOKE_RESUME_LEVEL = 0.1f
@@ -42,10 +41,29 @@ private const val DEFAULT_KARAOKE_RESUME_LEVEL = 0.1f
 class PlayerStateContainer internal constructor(
     val playerViewModel: PlayerViewModel,
     val playerConnection: PlayerConnection,
-    internal val landscapeDetailVisible: MutableState<Boolean>,
-    internal val landscapeQueueSelected: MutableState<Boolean>,
+    private val detailVisibilityOverride: MutableState<Boolean?>,
+    internal val queueSelected: MutableState<Boolean>,
     private val karaokeResumePreference: MutableState<Float>,
 ) {
+    internal var tabletDetailVisible: Boolean
+        get() = detailVisibilityOverride.value ?: true
+        set(visible) { detailVisibilityOverride.value = visible }
+
+    internal var phonePage: AppleMusicPlayerPage
+        get() = when {
+            detailVisibilityOverride.value != true -> AppleMusicPlayerPage.Artwork
+            queueSelected.value -> AppleMusicPlayerPage.Queue
+            else -> AppleMusicPlayerPage.Lyrics
+        }
+        set(page) {
+            if (page == AppleMusicPlayerPage.Artwork) {
+                detailVisibilityOverride.value = null
+            } else {
+                queueSelected.value = page == AppleMusicPlayerPage.Queue
+                detailVisibilityOverride.value = true
+            }
+        }
+
     var sliderPosition by mutableFloatStateOf(playerConnection.player.currentPosition.coerceAtLeast(0L).toFloat())
         internal set
 
@@ -139,17 +157,11 @@ internal fun playerProgressDuration(playerDuration: Long, metadataDuration: Long
     playerDuration.takeIf { it > 0L } ?: metadataDuration?.takeIf { it > 0L } ?: 0L
 
 @Composable
-internal fun rememberPlayerLikeState(result: Resource<Boolean>): State<Boolean> =
-    produceState(initialValue = result is Resource.Success && result.data, key1 = result) {
-        when (result) {
-            is Resource.Success -> value = result.data
-            Resource.Loading -> Unit
-            is Resource.Error -> {
-                Timber.tag("Player State").d(result.message)
-                value = false
-            }
-        }
-    }
+internal fun rememberPlayerLikeState(result: Resource<Boolean>): State<Boolean> {
+    val liked = remember { mutableStateOf(false) }
+    if (result != Resource.Loading) liked.value = result is Resource.Success && result.data
+    return liked
+}
 
 @Composable
 @UnstableApi
@@ -158,15 +170,15 @@ fun rememberPlayerStateContainer(
     playerConnection: PlayerConnection,
     progressUpdatesEnabled: Boolean = true,
 ): PlayerStateContainer {
-    val landscapeDetailVisible = rememberSaveable { mutableStateOf(true) }
-    val landscapeQueueSelected = rememberSaveable { mutableStateOf(false) }
+    val detailVisibilityOverride = rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val queueSelected = rememberSaveable { mutableStateOf(false) }
     val karaokeResumePreference = rememberPreference(KARAOKE_RESUME_LEVEL_KEY, DEFAULT_KARAOKE_RESUME_LEVEL)
     val container = remember(playerConnection, karaokeResumePreference) {
         PlayerStateContainer(
             playerViewModel = playerViewModel,
             playerConnection = playerConnection,
-            landscapeDetailVisible = landscapeDetailVisible,
-            landscapeQueueSelected = landscapeQueueSelected,
+            detailVisibilityOverride = detailVisibilityOverride,
+            queueSelected = queueSelected,
             karaokeResumePreference = karaokeResumePreference,
         )
     }

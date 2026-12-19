@@ -16,7 +16,7 @@ import org.junit.Test
 
 class VersionUpdateCheckerTest {
     @Test
-    fun startupRequiresAnUpToDateAppBeforeCheckingPlugins() = runBlocking {
+    fun startupOnlyOffersAnUpdateWhenTheComparisonIsKnown() = runBlocking {
         val release = VersionUpdateResult.UpdateAvailable("2.0", "release")
         val cases = listOf(
             release to StartupUpdate.App(release),
@@ -27,7 +27,7 @@ class VersionUpdateCheckerTest {
             assertEquals(expected, checkStartupUpdates({ true }, { beta ->
                 assertTrue(beta)
                 result
-            }, { error("Unexpected plugin check") }))
+            }))
         }
     }
 

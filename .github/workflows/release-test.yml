@@ -16,13 +16,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: Check out Glasmio source (pinned v0.1.6)
-        uses: actions/checkout@v4
+      - name: Check out Glasmio source (pinned 7dcec5a)
+        uses: actions/checkout@v7
         with:
           repository: NEORUAA/Glasmio
-          ref: 611819ef9d62a65ebe7cff01275d234a450bf958
+          ref: 7dcec5a4e0170f0fd78aa5aa8fc0155b735a5c7d
           path: .glasmio-ci
           persist-credentials: false
 
@@ -30,13 +30,13 @@ jobs:
         run: mv "$GITHUB_WORKSPACE/.glasmio-ci" "$GITHUB_WORKSPACE/../Glasmio"
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
         with:
           cmdline-tools-version: 15859902
           packages: platform-tools
@@ -44,11 +44,11 @@ jobs:
       # Not cached on purpose: saving the SDK took 15 minutes on the first run, while installing it
       # from scratch takes about 30 seconds.
       - name: Install Android SDK packages
-        run: sdkmanager "platforms;android-37.1" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1"
+        run: sdkmanager "platforms;android-37.1" "platforms;android-37.2" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1"
 
       # setup-gradle only writes the cache on the default branch; this branch is long lived, so it writes too.
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           cache-read-only: false
 
@@ -91,7 +91,7 @@ jobs:
       # The artifact store has a small account-wide quota, so a rejected upload must not fail the
       # build: the APK is also published to the ci-release-test release below.
       - name: Upload release test APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         continue-on-error: true
         with:
           name: am-client-release-test

@@ -33,6 +33,9 @@ import io.github.neoruaa.glasmio.glass.rememberMorphingNavigationGlass
 import io.github.neoruaa.glasmio.glass.rememberNavigationInnerShadows
 import io.github.neoruaa.glasmio.icons.SfSymbol
 import io.github.neoruaa.glasmio.scaffold.GlasmioPinnedListPage
+import io.github.neoruaa.glasmio.scaffold.GlasmioAdaptiveNavigationScaffold
+import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationLayout
+import io.github.neoruaa.glasmio.scaffold.rememberGlasmioAdaptiveNavigationState
 import io.github.neoruaa.glasmio.ui.GlasmioNavigationBar
 import io.github.neoruaa.glasmio.ui.GlasmioTabItem
 
@@ -68,6 +71,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
@@ -131,6 +135,7 @@ import com.kyant.shapes.Capsule
 import com.ljyh.mei.ui.component.sheet.BottomSheet
 import io.github.neoruaa.glasmio.ui.GlasmioTabBar
 import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
+import com.ljyh.mei.ui.navigation.horizontalBottomBarDimensions
 import com.ljyh.mei.R
 import com.ljyh.mei.ui.component.player.LocalPlayerRoamingModeLabel
 import com.ljyh.mei.ui.component.player.component.applemusic.Title
@@ -193,12 +198,12 @@ class GlassBottomBarInteractionTest {
                 .setInsets(navigation, bottom)
                 .setInsets(ime, keyboard)
                 .build()
-            val output = com.ljyh.mei.applyPageTopInsets(input, landscape = true)
+            val output = com.ljyh.mei.applyPageTopInsets(input, hasTopTabs = true)
             assertEquals(reserved, output.getInsets(status))
             assertEquals(input.isVisible(status), output.isVisible(status))
             assertEquals(bottom, output.getInsets(navigation))
             assertEquals(keyboard, output.getInsets(ime))
-            assertSame(input, com.ljyh.mei.applyPageTopInsets(input, landscape = false))
+            assertSame(input, com.ljyh.mei.applyPageTopInsets(input, hasTopTabs = false))
         }
     }
 
@@ -217,14 +222,14 @@ class GlassBottomBarInteractionTest {
                 .setInsets(status, androidx.core.graphics.Insets.of(0, statusHeight, 0, 0))
                 .setInsets(caption, captionInsets)
                 .build()
-            for (landscape in listOf(false, true)) {
-                val output = com.ljyh.mei.applyPageTopInsets(floating, landscape)
+            for (hasTopTabs in listOf(false, true)) {
+                val output = com.ljyh.mei.applyPageTopInsets(floating, hasTopTabs)
                 assertEquals(captionInsets, output.getInsets(status))
                 assertEquals(captionInsets, output.getInsets(caption))
                 assertEquals(captionInsets, output.getInsets(status or caption))
             }
         }
-        assertSame(fullscreen, com.ljyh.mei.applyPageTopInsets(fullscreen, landscape = false))
+        assertSame(fullscreen, com.ljyh.mei.applyPageTopInsets(fullscreen, hasTopTabs = false))
     }
 
     @Test
@@ -293,27 +298,51 @@ class GlassBottomBarInteractionTest {
     }
 
     @Test
-    fun landscapeHidesPageHeadingsAndPortraitRestoresThem() {
-        val landscape = mutableStateOf(true)
+    fun topTabsHidePageHeadingsAndShortLandscapeSharesBottomBarMargins() {
+        val window = mutableStateOf(1000 to 600)
+        var shortLandscapeMargin = 16.dp
+        val heading = hasText("Page heading") and hasAnyAncestor(hasScrollToNodeAction())
         compose.setContent {
             val configuration = Configuration(LocalConfiguration.current).apply {
-                screenWidthDp = if (landscape.value) 1000 else 600
-                screenHeightDp = if (landscape.value) 600 else 1000
+                screenWidthDp = window.value.first
+                screenHeightDp = window.value.second
             }
             CompositionLocalProvider(
                 LocalConfiguration provides configuration,
+                LocalLayoutDirection provides LayoutDirection.Ltr,
                 LocalGlassAppearance provides glassAppearance.value,
                 LocalGlassColors provides defaultGlassColors(false),
             ) {
-                MeiloXPinnedListPage("Page heading", onNavigateBack = {}) {
-                    item { androidx.compose.material3.Text("Page content") }
+                val horizontalBar = horizontalBottomBarDimensions()
+                val topTabs = com.ljyh.mei.ui.component.utils.rememberDeviceInfo().usesWideLayout && horizontalBar == null
+                SideEffect { shortLandscapeMargin = horizontalBar?.sideMargin ?: 16.dp }
+                GlasmioAdaptiveNavigationScaffold(
+                    state = rememberGlasmioAdaptiveNavigationState(),
+                    sidebar = {},
+                    layout = if (topTabs) GlasmioNavigationLayout.TopTabs else GlasmioNavigationLayout.BottomBar,
+                ) {
+                    MeiloXPinnedListPage("Page heading", onNavigateBack = {}, navigateBackContentDescription = "Page back") {
+                        item { androidx.compose.material3.Text("Page content") }
+                    }
                 }
             }
         }
-        compose.onNodeWithText("Page heading").assertDoesNotExist()
+        val back = compose.onNodeWithContentDescription("Page back")
+        val density = compose.density.density
+        compose.onNode(heading).assertDoesNotExist()
         compose.onNodeWithText("Page content").assertIsDisplayed()
-        compose.runOnIdle { landscape.value = false }
-        compose.onNode(hasText("Page heading") and hasAnyAncestor(hasScrollToNodeAction())).assertIsDisplayed()
+        assertEquals(16f * density, back.fetchSemanticsNode().boundsInRoot.left, density)
+        compose.runOnIdle { window.value = 1000 to 400 }
+        compose.onNode(heading).assertIsDisplayed()
+        val margin = compose.runOnIdle { shortLandscapeMargin }
+        assertEquals(margin.value * density, back.fetchSemanticsNode().boundsInRoot.left, density)
+        compose.runOnIdle { window.value = 600 to 1000 }
+        compose.onNode(heading).assertIsDisplayed()
+        assertEquals(16f * density, back.fetchSemanticsNode().boundsInRoot.left, density)
+        compose.runOnIdle { window.value = 711 to 770 }
+        compose.onNode(heading).assertDoesNotExist()
+        compose.runOnIdle { window.value = 377 to 896 }
+        compose.onNode(heading).assertIsDisplayed()
     }
 
     @Test
@@ -2600,6 +2629,45 @@ class GlassBottomBarInteractionTest {
         }
         compose.waitForIdle()
         compose.runOnIdle { assertTrue("Dragging the glass still expands the player", activeSheet.isExpanded) }
+    }
+
+    @Test
+    fun tabletPlayerHandleKeepsTheDragUntilRelease() {
+        lateinit var sheet: GlasmioBottomSheetState
+        compose.setContent {
+            sheet = rememberGlasmioBottomSheetState(
+                dismissedBound = 0.dp,
+                collapsedBound = 80.dp,
+                expandedBound = 400.dp,
+                initialAnchor = expandedAnchor,
+            )
+            CompositionLocalProvider(
+                com.ljyh.mei.ui.local.LocalPlayerConnection provides null,
+                LocalGlassColors provides defaultGlassColors(true),
+                LocalGlassAppearance provides GlassAppearance(reduceTransparency = true),
+                LocalPlayerSheet provides rememberPlayerSheetLayers(sheet),
+            ) {
+                BottomSheet(
+                    state = sheet,
+                    modifier = Modifier.size(320.dp, 400.dp).testTag("tabletPlayer"),
+                    topDragHeight = 96.dp,
+                    transitionBackdrop = emptyBackdrop(),
+                    collapsedContent = {},
+                ) {}
+            }
+        }
+        val root = compose.onNodeWithTag("tabletPlayer")
+        root.performTouchInput {
+            down(Offset(center.x, height * 0.1f))
+            moveTo(center)
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { assertTrue(sheet.isDragging) }
+        root.performTouchInput {
+            moveTo(Offset(center.x, height * 0.8f))
+            up()
+        }
+        compose.runOnIdle { assertTrue(sheet.isCollapsed) }
     }
 
     @Test

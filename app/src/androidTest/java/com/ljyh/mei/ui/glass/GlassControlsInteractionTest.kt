@@ -1,5 +1,7 @@
 package com.ljyh.mei.ui.glass
 
+import com.ljyh.mei.ui.screen.setting.SettingsGroup
+import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import io.github.neoruaa.glasmio.core.GlassAppearance
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.LocalGlassAppearance
@@ -109,6 +111,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -280,15 +283,15 @@ class GlassControlsInteractionTest {
                     ),
                 ) {
                     Column(Modifier.width(240.dp).background(Color.Black)) {
-                        SettingsGroupedList {
+                        SettingsGroup("Main") {
                             if (showFirst.value) {
-                                SettingsCard(Modifier.fillMaxWidth().height(52.dp).testTag("settingsFirst")) {}
+                                GlasmioListRow("First", modifier = Modifier.testTag("settingsFirst"))
                             }
-                            SettingsCard(Modifier.fillMaxWidth().height(52.dp).testTag("settingsSecond")) {}
+                            GlasmioListRow("Second", modifier = Modifier.testTag("settingsSecond"))
                         }
                         Text("Footer", Modifier.testTag("settingsFooter"))
-                        SettingsGroupedList {
-                            SettingsCard(Modifier.fillMaxWidth().height(52.dp).testTag("nextGroupFirst")) {}
+                        SettingsGroup("Another group") {
+                            GlasmioListRow("Third", subtitle = "Description", modifier = Modifier.testTag("nextGroupFirst"))
                         }
                     }
                 }
@@ -302,6 +305,9 @@ class GlassControlsInteractionTest {
             assertEquals("Only an internal row boundary has a separator: $tag", visible, separatorVisible)
         }
         compose.waitForIdle()
+        compose.onNodeWithTag("settingsFirst").assertHeightIsEqualTo(52.dp)
+        compose.onNodeWithTag("settingsSecond").assertHeightIsEqualTo(52.dp)
+        compose.onNodeWithTag("nextGroupFirst").assertHeightIsAtLeast(68.dp)
         assertTopSeparator("settingsFirst", false)
         assertTopSeparator("settingsSecond", true)
         assertTopSeparator("nextGroupFirst", false)

@@ -24,6 +24,7 @@ import androidx.media3.exoplayer.audio.ForwardingAudioOutput
 import androidx.media3.exoplayer.audio.ForwardingAudioOutputProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.ljyh.mei.constants.AudioOutputMode
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -195,6 +196,24 @@ class PlaybackBeatMeterTest {
                 instrumentation.runOnMainSync { fixed.release() }
             }
         } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun playbackPositionStaysContinuousAfterAudioOutputResumesFromStandby() {
+        val file = makeTone(durationSeconds = 10, sampleRate = 44_100, channels = 2)
+        val deck = createDeck(PlaybackBeatMeter(), file, initialVolume = 0f)
+        try {
+            waitForOutput(deck, "Playback must start before pausing") { it.currentPosition >= 1_200 }
+            onMain { deck.pause() }
+            SystemClock.sleep(3_500)
+            val pausedPosition = onMain { deck.currentPosition.also { deck.play() } }
+            waitForOutput(deck, "Playback must resume after standby") { it.currentPosition >= pausedPosition + 650 }
+            val cadence = samplePositionCadence(deck)
+            assertTrue("Lyrics must not freeze after playback resumes: $cadence", cadence.longestUpdateGapMs <= 200)
+        } finally {
+            onMain { deck.release() }
             file.delete()
         }
     }
@@ -454,7 +473,7 @@ class PlaybackBeatMeterTest {
                     DefaultAudioSink.Builder(context)
                         .setEnableFloatOutput(enableFloatOutput)
                         .setEnableAudioOutputPlaybackParameters(true)
-                        .setAudioOutputProvider(meter.wrap(AudioTrackAudioOutputProvider.Builder(context).build()))
+                        .setAudioOutputProvider(meter.wrap(ProfileAudioOutputProvider(AudioOutputMode.AudioTrack, androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider.Builder(context).build())))
                         .build()
             }).experimentalSetDynamicSchedulingEnabled(dynamicSchedulingEnabled).build()
             deck.addListener(object : Player.Listener {

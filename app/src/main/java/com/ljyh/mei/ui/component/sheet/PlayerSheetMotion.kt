@@ -30,13 +30,16 @@ internal fun playerSheetSpring() = spring<Dp>(
     stiffness = PlayerSheetStiffness,
 )
 
-internal fun GlasmioBottomSheetState.syncPlaybackVisibility(hasCurrentMediaItem: Boolean) {
-    // Restoration can finish before dismissal settles. Reverse its target instead
-    // of waiting for isDismissed, while preserving expansion and user gestures.
+internal fun GlasmioBottomSheetState.syncPlaybackVisibility(hasCurrentMediaItem: Boolean, animate: Boolean = true) {
+    // Check the target so updates can reverse an in-flight dismissal and leave expansion or dragging alone.
     if (hasCurrentMediaItem) {
-        if (targetAnchor == dismissedAnchor) collapseSoft()
+        if (targetAnchor == dismissedAnchor) {
+            collapseSoft()
+            if (!animate) snapTo(collapsedBound)
+        }
     } else if (targetAnchor != dismissedAnchor) {
         dismiss()
+        if (!animate) snapTo(dismissedBound)
     }
 }
 
@@ -155,9 +158,8 @@ internal fun playerContainerRect(source: Rect, target: Rect, progress: Float): R
     )
 }
 
-/** Landscape pages retain their layout size while the shell reveals or crops them. */
-internal fun playerFullContentRect(container: Rect, host: Rect): Rect {
-    val scale = if (host.width > host.height) 1f else container.width / host.width.coerceAtLeast(1f)
+internal fun playerFullContentRect(container: Rect, host: Rect, fixedSize: Boolean): Rect {
+    val scale = if (fixedSize) 1f else container.width / host.width.coerceAtLeast(1f)
     return Rect(container.topLeft, Size(host.width * scale, host.height * scale))
 }
 

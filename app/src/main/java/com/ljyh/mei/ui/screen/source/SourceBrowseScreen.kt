@@ -495,9 +495,7 @@ internal fun SourceFeedSectionContent(
                 val onTrackMore = remember(onMore, track) { { rect: Rect -> onMore(track, rect) } }
                 Box {
                     if (TrackRefCodec.mediaId(track.ref) in favoriteIds) FavoriteTrackStar(
-                        Modifier.align(Alignment.CenterStart).offset(x = (-14).dp).testTag("HomeSongFavorite:${track.ref.trackId}"),
-                        tint = LocalGlassColors.current.secondaryContent,
-                        luminosityBlend = false)
+                        Modifier.align(Alignment.CenterStart).offset(x = (-14).dp).testTag("HomeSongFavorite:${track.ref.trackId}"))
                     HomeSongListRow(
                         coverUrl = track.artworkUrl,
                         title = track.title,

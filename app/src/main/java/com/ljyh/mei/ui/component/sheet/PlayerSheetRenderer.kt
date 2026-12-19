@@ -121,6 +121,7 @@ internal class PlayerSheetLayers(
     val miniTrailingContent: GraphicsLayer,
     val fullContent: GraphicsLayer,
     private val scope: CoroutineScope,
+    val fixedSizeContent: Boolean,
 ) {
     val trackSwipe = com.ljyh.mei.ui.component.player.PlayerTrackSwipeState(scope)
     val hdrArtworkBounds = mutableStateMapOf<Modifier.Node, Rect>()
@@ -187,9 +188,8 @@ internal class PlayerSheetLayers(
         }
     }
     private val motionFrame get() = cachedMotionFrame.value
-    val fixedSizeContent get() = hostBounds.width > hostBounds.height
     val backgroundOffset get() = if (fixedSizeContent) {
-        playerFullContentRect(containerBounds, hostBounds).topLeft - hostBounds.topLeft
+        containerBounds.topLeft - hostBounds.topLeft
     } else motionOffset
     val motionProgress get() = motionFrame.morphProgress
     val containerBounds get() = motionFrame.bounds
@@ -467,8 +467,9 @@ internal fun rememberPlayerSheetLayers(state: GlasmioBottomSheetState): PlayerSh
     val mini = rememberGraphicsLayer()
     val miniTrailing = rememberGraphicsLayer()
     val full = rememberGraphicsLayer()
-    val layers = remember(state, miniHost, mini, miniTrailing, full, scope) {
-        PlayerSheetLayers(state, miniHost, mini, miniTrailing, full, scope)
+    val wide = com.ljyh.mei.ui.component.utils.rememberDeviceInfo().usesWideLayout
+    val layers = remember(state, miniHost, mini, miniTrailing, full, scope, wide) {
+        PlayerSheetLayers(state, miniHost, mini, miniTrailing, full, scope, fixedSizeContent = wide)
     }
     DisposableEffect(layers) { onDispose { layers.dispose() } }
     return layers
@@ -849,7 +850,7 @@ fun BottomSheet(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val layers = checkNotNull(LocalPlayerSheet.current)
-    val landscape = com.ljyh.mei.ui.component.utils.rememberDeviceInfo().isLandscape
+    val usesLandscapeMiniPlayer = layers.fixedSizeContent && LocalMiniPlayerAccessoryLayout.current == null
     val active by remember(layers) { derivedStateOf { layers.isTransitioning } }
     val expanded by remember(layers) { derivedStateOf { state.isExpanded && !layers.isTransitioning } }
     val collapsed by remember(state) { derivedStateOf { state.isCollapsed } }
@@ -962,7 +963,7 @@ fun BottomSheet(
                 )
             }
         }
-        if (expanded && topDragHeight > 0.dp) {
+        if (topDragHeight > 0.dp && (expanded || state.isDragging)) {
             Box(
                 Modifier
                     .align(Alignment.TopCenter)
@@ -975,14 +976,14 @@ fun BottomSheet(
         if (active && transitionGeometryReady) {
             Canvas(
                 Modifier.fillMaxSize().then(
-                    if (landscape || portraitTransition) {
+                    if (layers.fixedSizeContent || portraitTransition) {
                         Modifier.clipPlayerBackground(layers, expandedCornerRadius, translateContent = false)
                     } else Modifier,
                 ),
             ) {
                 if (portraitTransition) layers.updateTransitionFrame()
                 val p = layers.motionProgress
-                val trailingAnchorsRight = if (landscape) layers.trailingAnchorsRight() else false
+                val trailingAnchorsRight = usesLandscapeMiniPlayer && layers.trailingAnchorsRight()
                 val globalBounds = layers.containerBounds
                 val bounds = layers.pageBounds
                 clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
@@ -999,7 +1000,7 @@ fun BottomSheet(
                             scale(layers.miniScaleX, layers.miniScaleY, Offset.Zero)
                         }) { drawLayer(layers.miniContent) }
                     }
-                    if (landscape && miniAlpha > 0f && layers.miniTrailingContent.size.width > 0) {
+                    if (usesLandscapeMiniPlayer && miniAlpha > 0f && layers.miniTrailingContent.size.width > 0) {
                         layers.miniTrailingContent.alpha = miniAlpha
                         val source = layers.sourceMiniTrailing
                         val origin = playerMiniTrailingOrigin(
@@ -1017,7 +1018,7 @@ fun BottomSheet(
                         layers.fullContent.compositingStrategy = CompositingStrategy.ModulateAlpha
                         layers.fullContent.alpha = fullAlpha
                         withTransform({
-                            val contentBounds = playerFullContentRect(bounds, layers.hostBounds)
+                            val contentBounds = playerFullContentRect(bounds, layers.hostBounds, layers.fixedSizeContent)
                             translate(contentBounds.left, contentBounds.top)
                             val contentScale = if (layers.fixedSizeContent) 1f
                                 else contentBounds.width / size.width.coerceAtLeast(1f)

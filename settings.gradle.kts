@@ -48,8 +48,13 @@ if (providers.gradleProperty("glasmio.source").orNull == "true") {
     require(glasmioDirectory.resolve("settings.gradle.kts").isFile) {
         "-Pglasmio.source=true requires Glasmio source at $glasmioDirectory."
     }
-    // Apply the player-specific menu motion without changing the supplied checkout.
-    val patch = file("gradle/patches/glasmio-player-menu-motion.patch")
+    // Apply app-specific adaptations to the generated copy.
+    val patches = listOf(
+        file("gradle/patches/glasmio-player-menu-motion.patch"),
+        file("gradle/patches/glasmio-settings-rows.patch"),
+        file("gradle/patches/glasmio-horizontal-toolbar.patch"),
+        file("gradle/patches/glasmio-horizontal-accessory.patch"),
+    )
     val patchedSource = file(".gradle/glasmio-player-menu/source")
     val sourceStamp = patchedSource.resolveSibling("inputs")
     val excluded = setOf(".git", ".gradle", ".kotlin", ".idea", ".local-research", "build")
@@ -59,7 +64,7 @@ if (providers.gradleProperty("glasmio.source").orNull == "true") {
         .toList()
     val stamp = buildString {
         appendLine(glasmioDirectory.canonicalPath)
-        appendLine(patch.readText())
+        patches.forEach { appendLine(it.readText()) }
         for (original in originals.sortedBy { it.path }) {
             appendLine("${original.relativeTo(glasmioDirectory)}:${original.length()}:${original.lastModified()}")
         }
@@ -74,8 +79,11 @@ if (providers.gradleProperty("glasmio.source").orNull == "true") {
         }
         providers.exec {
             workingDir(rootDir)
-            commandLine("git", "apply", "--whitespace=nowarn",
-                "--directory=${patchedSource.relativeTo(rootDir).invariantSeparatorsPath}", patch.absolutePath)
+            commandLine(
+                listOf("git", "apply", "--whitespace=nowarn",
+                    "--directory=${patchedSource.relativeTo(rootDir).invariantSeparatorsPath}") +
+                    patches.map { it.absolutePath },
+            )
         }.result.get()
         sourceStamp.writeText(stamp)
     }

@@ -6,21 +6,26 @@ import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.util.lerp
 import io.github.neoruaa.glasmio.scaffold.GlasmioBottomSheetState
+import io.github.neoruaa.glasmio.ui.CompactBottomControlSize
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 internal data class MiniPlayerChromeSpring(
     val dampingRatio: Float,
@@ -135,6 +140,36 @@ internal class MiniPlayerChromeMotion(compact: Boolean) {
     }
 }
 
+internal data class MiniPlayerAccessoryLayout(
+    val navigationHeight: Dp,
+    val sideMargin: Dp,
+    val inline: Boolean,
+    val expandedTabWidth: MutableIntState,
+    val navigationProgress: State<Float>,
+    val verticalTravel: Dp = 0.dp,
+) {
+    private val gap = 14.dp
+    val reservedSpace = 144.dp + gap * 2
+
+    fun horizontalInsets(density: Density, availableWidth: Int, compactProgress: Float = 0f): Pair<Int, Int> = with(density) {
+        val margin = sideMargin.roundToPx()
+        if (!inline) {
+            val inset = if (verticalTravel > 0.dp) {
+                sideMargin + ((navigationHeight + CompactBottomControlSize) / 2 + gap) * compactProgress
+            } else sideMargin
+            return@with inset.roundToPx() to inset.roundToPx()
+        }
+        val expandedWidth = expandedTabWidth.intValue
+        if (expandedWidth <= 0) return@with availableWidth to 0
+        val visibleWidth = lerp(
+            expandedWidth.toFloat(), CompactBottomControlSize.toPx(), navigationProgress.value,
+        ).coerceAtLeast(1f).roundToInt()
+        val gapPx = gap.roundToPx()
+        (margin + visibleWidth + gapPx) to (margin + navigationHeight.roundToPx() + gapPx)
+    }
+}
+
+internal val LocalMiniPlayerAccessoryLayout = staticCompositionLocalOf<MiniPlayerAccessoryLayout?> { null }
 internal val LocalMiniPlayerChromeMotion = staticCompositionLocalOf<MiniPlayerChromeMotion?> { null }
 
 internal val LocalMiniPlayerVerticalOffset = staticCompositionLocalOf<() -> Dp> { { 0.dp } }

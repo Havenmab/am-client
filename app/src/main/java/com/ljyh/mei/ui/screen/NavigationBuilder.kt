@@ -33,6 +33,7 @@ import com.ljyh.mei.ui.navigation.LibraryPage
 import com.ljyh.mei.ui.screen.main.library.LibraryScreen
 import com.ljyh.mei.ui.screen.search.SearchResultScreen
 import com.ljyh.mei.ui.screen.setting.AppearanceSettings
+import com.ljyh.mei.ui.screen.setting.LiquidGlassSettings
 import com.ljyh.mei.ui.screen.artist.ArtistInfoScreen
 import com.ljyh.mei.ui.screen.artist.SourceArtistWorksScreen
 import com.ljyh.mei.ui.screen.main.findmusic.FindMusicScreen
@@ -98,11 +99,12 @@ fun NavGraphBuilder.navigationBuilder(
     }
 
     composable(Screen.Setting.route) {
-        SettingScreen(scrollBehavior)
+        SettingScreen()
     }
 
+    composable(Screen.LiquidGlassSettings.route) { LiquidGlassSettings() }
     composable(Screen.AppearanceSettings.route) {
-        AppearanceSettings(scrollBehavior)
+        AppearanceSettings()
     }
 
     composable(Screen.GeneralSettings.route) {
@@ -118,7 +120,7 @@ fun NavGraphBuilder.navigationBuilder(
     }
 
     composable(Screen.ContentSettings.route) {
-        ContentsSetting(scrollBehavior)
+        ContentsSetting()
     }
     composable(Screen.PlaySettings.route){
         PlaySetting(scrollBehavior)
@@ -200,7 +202,7 @@ fun NavGraphBuilder.navigationBuilder(
     }
 
     composable(Screen.DownloadManage.route) {
-        DownloadManageScreen(scrollBehavior)
+        DownloadManageScreen()
     }
 
     composable(Screen.LocalMusic.route) {
@@ -378,12 +380,13 @@ fun navigationEntry(
             val navigator = com.ljyh.mei.ui.local.LocalNavController.current
             SearchLandingScreen(onNavigateBack = if (isNavigationTab) null else ({ navigator.navigateUp() }))
         }
-        path == Screen.Setting.route -> SettingScreen(scrollBehavior)
-        path == Screen.AppearanceSettings.route -> AppearanceSettings(scrollBehavior)
+        path == Screen.Setting.route -> SettingScreen()
+        path == Screen.LiquidGlassSettings.route -> LiquidGlassSettings()
+        path == Screen.AppearanceSettings.route -> AppearanceSettings()
         path == Screen.GeneralSettings.route -> GeneralSettings()
         path == Screen.LocalMcpSettings.route -> LocalMcpSettings()
         path == Screen.LyricsSettings.route -> LyricsSettings()
-        path == Screen.ContentSettings.route -> ContentsSetting(scrollBehavior)
+        path == Screen.ContentSettings.route -> ContentsSetting()
         path == Screen.PlaySettings.route -> PlaySetting(scrollBehavior)
         path == Screen.AudioQualitySettings.route -> AudioQualitySettings()
         path == Screen.EqualizerSettings.route -> EqualizerSettings()
@@ -433,7 +436,6 @@ fun navigationEntry(
             if (ref != null) SourcePlaylistPickerScreen(ref) else MissingSourceContentPage()
         }
         path == Screen.DownloadManage.route -> DownloadManageScreen(
-            scrollBehavior = scrollBehavior,
             isNavigationTab = isNavigationTab,
         )
         path == Screen.LocalMusic.route -> LocalMusicScreen(scrollBehavior)

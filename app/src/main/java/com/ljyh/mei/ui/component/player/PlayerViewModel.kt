@@ -20,6 +20,7 @@ import com.ljyh.mei.playback.MediaUriProvider
 import com.ljyh.mei.source.api.*
 import com.ljyh.mei.source.core.SourceFeatureClient
 import com.ljyh.mei.source.core.SourceRouter
+import com.ljyh.mei.source.core.SourceTrackFavorites
 import com.ljyh.mei.ui.model.MoreAction
 import com.ljyh.mei.ui.model.SortOrder
 import com.ljyh.mei.ui.model.resolveMoreActionOrder
@@ -44,26 +45,7 @@ class PlayerViewModel @Inject constructor(
     val sourceProviders = sourceRouter.registry.providers
     fun isActionAvailable(action: MoreAction, metadata: MediaMetadata?): Boolean =
         action.availableFor(metadata, metadata?.trackRef?.providerId?.let { sourceRouter.registry.provider(it) })
-    private val mutableSongLikes = MutableStateFlow<Map<String, Boolean>>(emptyMap())
-    val songLikes = mutableSongLikes.asStateFlow()
-    private val mutableSongLikeGeneration = MutableStateFlow(0L)
-    val songLikeGeneration = mutableSongLikeGeneration.asStateFlow()
-
-    suspend fun ensureSourceLikes(refs: Set<TrackRef>): Resource<Unit> {
-        val generation = songLikeGeneration.value
-        return try {
-            refs.groupBy { it.providerId }.forEach { (_, group) ->
-                val readable = group.filter { sourceLikeProvider(it) != null && TrackRefCodec.mediaId(it) !in mutableSongLikes.value }
-                readable.chunked(100).forEach { batch ->
-                    val states = sourceRouter.liked(batch)
-                    if (songLikeGeneration.value != generation) throw CancellationException("Favorite owner changed")
-                    mutableSongLikes.update { existing -> existing + states.mapKeys { TrackRefCodec.mediaId(it.key) } }
-                }
-            }
-            Resource.Success(Unit)
-        } catch (cancelled: CancellationException) { throw cancelled
-        } catch (error: Exception) { Resource.Error(sourceLikeError(error)) }
-    }
+    internal val trackFavorites get() = sourceRouter.trackFavorites
 
     private val _like = MutableStateFlow<Resource<Boolean>>(Resource.Loading)
     val like: StateFlow<Resource<Boolean>> = _like
@@ -78,19 +60,23 @@ class PlayerViewModel @Inject constructor(
     private var likeSelectionGeneration = 0L
     private var likeStatusJob: Job? = null
     private var sourceLikeWriteJob: Job? = null
+    private var sourceLikePreview: Pair<TrackRef, SourceTrackFavorites.Preview>? = null
 
     init {
         viewModelScope.launch {
             sourceRouter.registry.revision.collect {
-                invalidateFavoriteCache()
                 selectedLikeRef?.let(::getSourceLike)
             }
         }
+        var seenLikeRevision = sourceRouter.trackLikeRevision.value.sequence
         viewModelScope.launch {
-            sourceRouter.trackLikeRevision.drop(1).collect {
-                if (sourceLikeWriteJob?.isActive != true) {
-                    invalidateFavoriteCache()
-                    selectedLikeRef?.let(::getSourceLike)
+            sourceRouter.trackLikeRevision.collect { revision ->
+                if (revision.sequence == seenLikeRevision) return@collect
+                // A conflated revision can cover writes to more than one track.
+                val changedTrack = revision.track.takeIf { revision.sequence == seenLikeRevision + 1 }
+                seenLikeRevision = revision.sequence
+                selectedLikeRef?.takeIf { changedTrack == null || it == changedTrack }?.let {
+                    if (sourceLikeWriteJob?.isActive != true) getSourceLike(it)
                 }
             }
         }
@@ -101,10 +87,10 @@ class PlayerViewModel @Inject constructor(
                         val account = (provider as? AccountRevisionCapability)?.accountRevision ?: return@forEach
                         launch {
                             account.distinctUntilChanged().drop(1).collect {
-                                invalidateFavoriteCache()
                                 if (playlistChoiceOwner?.id == provider.id) mutableMyPlaylists.value = emptyList()
                                 if (selectedLikeRef?.providerId == provider.id) {
                                     sourceLikeWriteJob?.cancel()
+                                    clearSourceLikePreview()
                                     selectedLikeRef?.let(::getSourceLike)
                                 }
                             }
@@ -113,11 +99,6 @@ class PlayerViewModel @Inject constructor(
                 }
             }
         }
-    }
-
-    private fun invalidateFavoriteCache() {
-        mutableSongLikes.value = emptyMap()
-        mutableSongLikeGeneration.update { it + 1 }
     }
 
     private var playlistChoicesJob: Job? = null
@@ -175,7 +156,10 @@ class PlayerViewModel @Inject constructor(
         val provider = sourceLikeProvider(ref)
         val selectionChanged = selectedLikeRef != ref
         val providerChanged = selectedLikeProvider !== provider || selectedLikeProviderVersion != provider?.version
-        if (selectionChanged || providerChanged) sourceLikeWriteJob?.cancel()
+        if (selectionChanged || providerChanged) {
+            sourceLikeWriteJob?.cancel()
+            clearSourceLikePreview()
+        }
         selectedLikeRef = ref
         selectedLikeProvider = provider
         selectedLikeProviderVersion = provider?.version
@@ -184,7 +168,7 @@ class PlayerViewModel @Inject constructor(
         likeStatusJob?.cancel()
         _canLike.value = provider != null
         if (provider == null) { _like.value = Resource.Success(false); return }
-        _like.value = mutableSongLikes.value[TrackRefCodec.mediaId(ref)]?.let { Resource.Success(it) } ?: Resource.Loading
+        _like.value = trackFavorites.state.value[ref]?.let { Resource.Success(it) } ?: Resource.Loading
         likeStatusJob = viewModelScope.launch {
             try {
                 val revision = (provider as? AccountRevisionCapability)?.accountRevision?.first()
@@ -193,7 +177,6 @@ class PlayerViewModel @Inject constructor(
                 if ((provider as? AccountRevisionCapability)?.accountRevision?.first() != revision) return@launch
                 if (currentSourceLike(ref, generation, provider)) {
                     selectedLikeAccountRevision = revision
-                    mutableSongLikes.update { it + (TrackRefCodec.mediaId(ref) to liked) }
                     _like.value = Resource.Success(liked)
                 }
             } catch (cancelled: CancellationException) { throw cancelled
@@ -219,6 +202,7 @@ class PlayerViewModel @Inject constructor(
         likeSelectionGeneration++
         likeStatusJob?.cancel()
         sourceLikeWriteJob?.cancel()
+        clearSourceLikePreview()
         _canLike.value = false
         _like.value = Resource.Success(false)
     }
@@ -234,9 +218,11 @@ class PlayerViewModel @Inject constructor(
             ?: selectedLikeAccountRevision
         if (!currentSourceLike(ref, generation, provider)) return
         likeStatusJob?.cancel()
-        _like.value = Resource.Success(!(current ?: false))
+        val desired = !(current ?: false)
+        _like.value = Resource.Success(desired)
+        sourceLikePreview = ref to trackFavorites.preview(ref, desired)
         if (sourceLikeWriteJob?.isActive == true) return
-        sourceLikeWriteJob = viewModelScope.launch {
+        sourceLikeWriteJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             var confirmed = current
             try {
                 while (currentSourceLike(ref, generation, provider)) {
@@ -245,7 +231,6 @@ class PlayerViewModel @Inject constructor(
                     sourceRouter.setLiked(ref, attempted, account, provider)
                     if (!currentSourceLike(ref, generation, provider)) return@launch
                     confirmed = attempted
-                    mutableSongLikes.update { it + (TrackRefCodec.mediaId(ref) to attempted) }
                     if ((_like.value as? Resource.Success<Boolean>)?.data == attempted) break
                 }
             } catch (cancelled: CancellationException) { throw cancelled
@@ -256,12 +241,16 @@ class PlayerViewModel @Inject constructor(
                     mutableLikeFailures.tryEmit(Unit)
                     Toast.makeText(AppContext.instance, message, Toast.LENGTH_SHORT).show()
                 }
+            } finally {
+                if (sourceLikeWriteJob === currentCoroutineContext()[Job]) clearSourceLikePreview()
             }
         }
+        sourceLikeWriteJob?.start()
     }
 
-    fun like(id: String) {
-        mediaMetadata?.takeIf { it.trackRef.trackId == id || TrackRefCodec.mediaId(it.trackRef) == id }?.let(::like)
+    private fun clearSourceLikePreview() {
+        sourceLikePreview?.let { (ref, preview) -> trackFavorites.finish(ref, preview) }
+        sourceLikePreview = null
     }
 
     private fun sourceLikeError(error: Exception): String = when ((error as? SourceException)?.code) {

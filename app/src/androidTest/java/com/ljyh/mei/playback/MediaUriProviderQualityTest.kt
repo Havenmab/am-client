@@ -1,33 +1,13 @@
 package com.ljyh.mei.playback
 
 import android.net.Uri
-import androidx.media3.common.Player
-import androidx.media3.common.PlaybackException
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.datasource.ResolvingDataSource
-import androidx.media3.datasource.cache.SimpleCache
-import androidx.media3.datasource.cache.NoOpCacheEvictor
-import androidx.media3.database.StandaloneDatabaseProvider
 import com.ljyh.mei.data.model.toMediaMetadata
-import com.ljyh.mei.data.model.toMediaItem
-import com.ljyh.mei.data.model.metadata
-import java.net.ServerSocket
-import java.net.InetAddress
-import java.io.File
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
-import kotlin.concurrent.thread
 import androidx.core.content.FileProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.Gson
-import com.google.gson.JsonObject
-import com.ljyh.mei.constants.MusicQuality
+import com.ljyh.mei.constants.AudioQuality
 import com.ljyh.mei.data.model.SongUrl
-import com.ljyh.mei.data.model.Tracks
-import com.ljyh.mei.data.model.availableMusicQualities
 import com.ljyh.mei.data.model.room.Song
 import com.ljyh.mei.data.model.room.SourceType
 import com.ljyh.mei.di.dao.SongDao
@@ -37,17 +17,14 @@ import com.ljyh.mei.data.model.room.DownloadTask
 import com.ljyh.mei.di.repository.SongRepository
 import com.ljyh.mei.source.api.*
 import com.ljyh.mei.source.core.*
-import java.io.IOException
 import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
@@ -64,135 +41,62 @@ class MediaUriProviderQualityTest {
     private val gson = Gson()
 
     @Test
-    fun menuIncludesOnlyActualFullSourcesAndUsesShortLivedResults() = runBlocking {
-        val calls = Collections.synchronizedList(mutableListOf<String>())
-        val provider = provider(
-            catalog = """{"l":{"br":128000},"h":{"br":320000},"sq":{"size":12345},"je":{"size":23456},"jm":{"size":34567},"dl":{"size":45678}}""",
-        ) { request ->
+    fun qualityChoicesUseTheCatalogWithoutResolvingOrReplacingPlayback() = runBlocking {
+        val calls = mutableListOf<String>()
+        val provider = provider(listOf("high", "lossless", "lossless", "unknown")) { request ->
             calls += request.level
-            when (request.level) {
-                "standard" -> source("standard", "standard-source")
-                "exhigh" -> source("exhigh", "unavailable", code = 404)
-                "lossless" -> source("lossless", "trial", trial = true)
-                "jyeffect", "jymaster" -> source("jyeffect", "surround-source")
-                else -> error("Unsupported Dolby must not be queried")
-            }
-        }
-
-        assertEquals(
-            listOf(MusicQuality.STANDARD, MusicQuality.JYEFFECT),
-            provider.getAvailableMusicQualities("1", supportDolby = false),
-        )
-        val firstCalls = calls.size
-        assertEquals(
-            listOf(MusicQuality.STANDARD, MusicQuality.JYEFFECT),
-            provider.getAvailableMusicQualities("1", supportDolby = false),
-        )
-        assertEquals(firstCalls, calls.size)
-        assertFalse(calls.contains("dolby"))
-    }
-
-    @Test
-    fun qualityProbeDoesNotReplaceCurrentSourceOrCacheHigherQualityAlias() = runBlocking {
-        val masterCalls = AtomicInteger()
-        val provider = provider(catalog = """{"jm":{"size":34567}}""") { request ->
-            when (request.level) {
-                "jymaster" -> if (masterCalls.incrementAndGet() == 1) {
-                    source("jyeffect", "surround-source")
-                } else {
-                    source("jymaster", "master-source")
-                }
-                else -> source("standard", "standard-source")
-            }
+            source("lossless", "supported-source")
         }
         val observed = mutableListOf<ResolvedMediaSource>()
-        provider.onSourceResolved = { _, source -> observed += source }
-
-        assertEquals(
-            listOf(MusicQuality.JYEFFECT),
-            provider.getAvailableMusicQualities("1", supportDolby = true),
-        )
+        provider.onSourceResolved = { _, resolved -> observed += resolved }
+        val expected = listOf(AudioQuality.HIGH, AudioQuality.LOSSLESS)
+        assertEquals(expected, provider.getAvailableDownloadQualities("1"))
+        assertTrue(calls.isEmpty())
         assertTrue(observed.isEmpty())
-        val resolved = provider.resolveMediaSource("1", "jymaster")
-
-        assertEquals(2, masterCalls.get())
-        assertEquals("jymaster", resolved.actualQuality)
-        assertEquals("master-source", resolved.resolution?.resource?.contentId)
+        val resolved = provider.resolveMediaSource("1", "hires")
+        assertEquals("lossless", resolved.actualQuality)
+        assertEquals(expected, provider.getAvailableDownloadQualities("1"))
+        assertEquals(listOf("hires"), calls)
         assertEquals(resolved, provider.resolvedMediaSource("1"))
         assertEquals(listOf(resolved), observed)
     }
 
     @Test
-    fun unknownReportedLevelsFallBackWithoutPublishingOrCachingThem() = runBlocking {
-        for ((unsupportedLevel, actualFallback) in listOf("vivid" to "jyeffect", "future-surround" to "lossless")) {
+    fun unknownReportedLevelsCannotBecomeAliasesOrReachPlayback() = runBlocking {
+        for (unsupported in listOf("vivid", "future-surround")) {
             val calls = mutableListOf<String>()
-            val provider = provider(catalog = "{}") { request ->
+            val provider = provider { request ->
                 calls += request.level
-                when (request.level) {
-                    "dolby", "sky" -> source(unsupportedLevel, "unsupported-source")
-                    "jyeffect" -> source(actualFallback, "supported-source")
-                    else -> error("The supported fallback must retain the song")
-                }
+                if (calls.size == 1) source(unsupported, "unknown-source")
+                else source("lossless", "supported-source")
             }
             val observed = mutableListOf<ResolvedMediaSource>()
-            provider.onSourceResolved = { _, source -> observed += source }
-
-            val resolved = provider.resolveMediaSource("1", "dolby")
-
-            assertEquals(listOf("dolby", "sky", "jyeffect"), calls)
-            assertEquals(actualFallback, resolved.actualQuality)
+            provider.onSourceResolved = { _, resolved -> observed += resolved }
+            try {
+                provider.resolveMediaSource("1", "hires")
+                fail("Unsupported resource must be rejected")
+            } catch (_: SourceNotFoundException) { }
+            assertTrue(observed.isEmpty())
+            assertEquals(null, provider.resolvedMediaSource("1"))
+            assertTrue(provider.lowerQualityAfterUnavailable("1", "hires"))
+            val lower = provider.requestedQuality("1", "hires")
+            assertEquals("lossless", lower)
+            val resolved = provider.resolveMediaSource("1", lower)
+            assertEquals(listOf("hires", "lossless"), calls)
             assertEquals("supported-source", resolved.resolution?.resource?.contentId)
             assertEquals(resolvedPlaybackCacheKey(resolved.resolution!!), resolved.cacheKey)
             assertEquals(listOf(resolved), observed)
-            assertEquals(resolved, provider.resolveMediaSource("1", "dolby"))
-            assertEquals(listOf("dolby", "sky", "jyeffect"), calls)
-
-            assertEquals(resolved, provider.resolveMediaSource("1", "sky"))
-            assertEquals(listOf("dolby", "sky", "jyeffect", "sky"), calls)
-            assertTrue(observed.all { it.actualQuality == actualFallback })
+            assertEquals(resolved, provider.resolveMediaSource("1", lower))
+            assertEquals(2, calls.size)
         }
-    }
-
-    @Test
-    fun unsupportedFullSourcesCannotBecomeAliasesOrAvailableQualities() = runBlocking {
-        val calls = Collections.synchronizedList(mutableListOf<String>())
-        var supported = false
-        val provider = provider(catalog = """{"sk":{"size":12345},"dl":{"size":23456}}""") { request ->
-            calls += request.level
-            if (supported) source(request.level, "${request.level}-source")
-            else source("vivid", "unsupported-source")
-        }
-        val observed = mutableListOf<ResolvedMediaSource>()
-        provider.onSourceResolved = { _, source -> observed += source }
-
-        try {
-            provider.resolveMediaSource("1", "dolby")
-            fail("An unsupported full source must not end quality fallback")
-        } catch (_: SourceNotFoundException) {
-            // Every attempted quality returned the same unsupported format.
-        }
-        assertEquals(playbackQualityFallbacks("dolby"), calls)
-        assertEquals(null, provider.resolvedMediaSource("1"))
-        assertTrue(observed.isEmpty())
-        assertTrue(provider.getAvailableMusicQualities("1", supportDolby = true).isEmpty())
-        assertTrue(provider.getAvailableDownloadQualities("1").isEmpty())
-
-        supported = true
-        calls.clear()
-        val resolved = provider.resolveMediaSource("1", "dolby")
-
-        assertEquals(listOf("dolby"), calls)
-        assertEquals("dolby", resolved.actualQuality)
-        assertEquals("dolby-source", resolved.resolution?.resource?.contentId)
-        assertEquals(listOf(resolved), observed)
     }
 
     @Test
     fun knownAndMissingReportedLevelsPreserveRequestedPlayback() = runBlocking {
-        for (requestedQuality in listOf("dolby", "jymaster")) {
+        for (requestedQuality in listOf("hires+atmos", "hires")) {
             for (reportedQuality in listOf(requestedQuality.uppercase(), " ")) {
                 val calls = mutableListOf<String>()
-                val provider = provider(catalog = "{}") { request ->
+                val provider = provider { request ->
                     calls += request.level
                     source(reportedQuality, "supported-source")
                 }
@@ -208,7 +112,7 @@ class MediaUriProviderQualityTest {
 
     @Test
     fun unknownOrMislabeledDiskSourcesAreNotRememberedAsPlayable() = runBlocking {
-        val provider = provider(catalog = "{}") { error("No URL request is expected") }
+        val provider = provider { error("No URL request is expected") }
         val observed = mutableListOf<ResolvedMediaSource>()
         provider.onSourceResolved = { _, source -> observed += source }
         val unsupportedKey = playbackCacheKey("1", "vivid", "unsupported-source", 12345)
@@ -221,22 +125,22 @@ class MediaUriProviderQualityTest {
         assertFalse(provider.isRejectedCachedSource("1", mismatchedKey))
         assertEquals(null, provider.resolvedMediaSource("1"))
         assertTrue(observed.isEmpty())
-        assertTrue(provider.getAvailableMusicQualities("1", supportDolby = true).isEmpty())
+        assertTrue(provider.getAvailableDownloadQualities("1").isEmpty())
     }
 
     @Test
     fun failedBytesAreRejectedAcrossFreshQualityAliasesUntilExplicitRetry() = runBlocking {
         val calls = mutableListOf<String>()
-        val provider = provider(catalog = "{}") { request ->
+        val provider = provider { request ->
             calls += request.level
             when (request.level) {
-                "jymaster", "hires" -> source(request.level, "failed-source")
+                "hires" -> source(request.level, "failed-source")
                 "lossless" -> source("lossless", "working-source")
                 else -> error("A working fallback must retain the song")
             }
         }
 
-        val failed = provider.resolveMediaSource("1", "jymaster")
+        val failed = provider.resolveMediaSource("1", "hires")
         assertTrue(provider.rejectCurrentSource("1"))
         assertTrue(provider.isRejectedCachedSource("1", failed.cacheKey!!))
         assertTrue(
@@ -244,72 +148,54 @@ class MediaUriProviderQualityTest {
                 "1", playbackCacheKey("1", "hires", "failed-source", 12345),
             ),
         )
-        val fallback = provider.resolveMediaSource("1", "jymaster")
+        assertTrue(provider.lowerQualityAfterDecodeFailure("1", "hires", "hires"))
+        val fallback = provider.resolveMediaSource("1", provider.requestedQuality("1", "hires"))
 
         assertEquals("lossless", fallback.actualQuality)
         assertEquals("working-source", fallback.resolution?.resource?.contentId)
-        assertEquals(listOf("jymaster", "jymaster", "hires", "lossless"), calls)
-        assertEquals(listOf(MusicQuality.LOSSLESS), provider.getAvailableMusicQualities("1", true))
+        assertEquals(listOf("hires", "lossless"), calls)
+        assertEquals("lossless", provider.requestedQuality("1", "hires"))
 
         provider.resetRejectedSources()
         assertFalse(provider.isRejectedCachedSource("1", failed.cacheKey))
-        assertEquals("jymaster", provider.resolveMediaSource("1", "jymaster").actualQuality)
+        assertEquals("hires", provider.resolveMediaSource("1", "hires").actualQuality)
     }
 
     @Test
     fun fullyCachedSourceCanBeRejectedAndAccountChangesClearAllQualityState() = runBlocking {
         val calls = AtomicInteger()
-        val provider = provider(catalog = "{}") { request ->
+        val provider = provider { request ->
             calls.incrementAndGet()
             source(request.level, "new-source")
         }
-        val resolved = provider.resolveMediaSource("1", "jymaster")
+        val resolved = provider.resolveMediaSource("1", "hires")
         val cachedKey = checkNotNull(resolved.cacheKey)
         provider.clearQualityState()
-        provider.rememberCachedSource("1", "jymaster", cachedKey, resolved.uri)
+        provider.rememberCachedSource("1", "hires", cachedKey, resolved.uri)
 
-        assertEquals(listOf(MusicQuality.JYMASTER), provider.getAvailableMusicQualities("1", true))
+        assertEquals("hires", provider.resolvedMediaSource("1")?.actualQuality)
         assertTrue(provider.rejectCurrentSource("1"))
-        assertTrue(provider.getAvailableMusicQualities("1", true).isEmpty())
+        assertTrue(provider.isRejectedCachedSource("1", cachedKey))
         provider.clearQualityState()
         assertEquals(null, provider.resolvedMediaSource("1"))
         assertFalse(provider.isRejectedCachedSource("1", cachedKey))
-        provider.resolveMediaSource("1", "jymaster")
+        provider.resolveMediaSource("1", "hires")
         assertEquals(2, calls.get())
     }
 
     @Test
-    fun probingIsBoundedAndOneCandidateFailureDoesNotHideOtherQualities() = runBlocking {
-        val active = AtomicInteger()
-        val maximum = AtomicInteger()
-        val provider = provider(
-            catalog = """{"l":{"br":128000},"h":{"br":320000},"sq":{"size":12345},"hr":{"size":23456},"je":{"size":34567},"sk":{"size":45678},"jm":{"size":56789},"dl":{"size":67890}}""",
-        ) { request ->
-            val running = active.incrementAndGet()
-            maximum.updateAndGet { maxOf(it, running) }
-            try {
-                delay(20)
-                if (request.level == "jymaster") throw IOException("Master unavailable")
-                source(request.level, "${request.level}-source")
-            } finally {
-                active.decrementAndGet()
-            }
-        }
-
-        val qualities = provider.getAvailableMusicQualities("1", supportDolby = true)
-
-        assertEquals(MusicQuality.entries.filter { it != MusicQuality.JYMASTER }, qualities)
-        assertEquals(3, maximum.get())
-        assertEquals(0, active.get())
+    fun everyQualityCanBeListedWithoutProbingAudio() = runBlocking {
+        val provider = provider(AudioQuality.entries.map { it.text }) { error("Unexpected URL probe") }
+        assertEquals(AudioQuality.entries, provider.getAvailableDownloadQualities("1"))
     }
 
     @Test
     fun candidateCancellationIsPropagated() = runBlocking {
-        val provider = provider(catalog = """{"jm":{"size":12345}}""") {
+        val provider = provider(catalog = listOf("hires")) {
             throw CancellationException("Probe cancelled")
         }
         supervisorScope {
-            val probe = async { provider.getAvailableMusicQualities("1", supportDolby = true) }
+            val probe = async { provider.resolveMediaSource("1", "hires") }
             try {
                 probe.await()
                 fail("Cancellation must propagate")
@@ -321,11 +207,11 @@ class MediaUriProviderQualityTest {
     }
 
     @Test
-    fun accountChangesDiscardInFlightAvailabilityAndUrlResponses() = runBlocking {
+    fun accountChangesDiscardInFlightPlaybackResponses() = runBlocking {
         val started = CompletableDeferred<Unit>()
         val complete = CompletableDeferred<Unit>()
         val calls = AtomicInteger()
-        val provider = provider(catalog = """{"jm":{"size":12345}}""") { request ->
+        val provider = provider(catalog = listOf("hires")) { request ->
             if (calls.incrementAndGet() == 1) {
                 started.complete(Unit)
                 complete.await()
@@ -334,13 +220,17 @@ class MediaUriProviderQualityTest {
                 source(request.level, "new-account-source")
             }
         }
-        val probe = async { provider.getAvailableMusicQualities("1", supportDolby = true) }
+        val probe = async { provider.resolveMediaSource("1", "hires") }
         started.await()
         provider.clearQualityState()
         complete.complete(Unit)
 
-        assertTrue(probe.await().isEmpty())
-        assertEquals("new-account-source", provider.resolveMediaSource("1", "jymaster").resolution?.resource?.contentId)
+        try {
+            probe.await()
+            fail("An old account must not publish a response")
+        } catch (_: CancellationException) { }
+        assertEquals(null, provider.resolvedMediaSource("1"))
+        assertEquals("new-account-source", provider.resolveMediaSource("1", "hires").resolution?.resource?.contentId)
         assertEquals(2, calls.get())
     }
 
@@ -351,7 +241,7 @@ class MediaUriProviderQualityTest {
             path = "content://example.test/local-copy",
         )
         val provider = provider(
-            catalog = """{"l":{"br":128000},"sq":{"size":12345},"jm":{"size":23456},"dl":{"size":34567}}""",
+            catalog = listOf("high", "lossless", "hires"),
             localSong = localSong,
         ) { request -> source(request.level, "${request.level}-download") }
         val observed = mutableListOf<Pair<String, ResolvedMediaSource>>()
@@ -363,11 +253,7 @@ class MediaUriProviderQualityTest {
         val playing = provider.resolvedMediaSource("2")
 
         assertEquals(
-            listOf(MusicQuality.STANDARD, MusicQuality.LOSSLESS, MusicQuality.JYMASTER),
-            provider.getAvailableMusicQualities("1", supportDolby = false),
-        )
-        assertEquals(
-            listOf(MusicQuality.STANDARD, MusicQuality.LOSSLESS, MusicQuality.JYMASTER, MusicQuality.DOLBY),
+            listOf(AudioQuality.HIGH, AudioQuality.LOSSLESS, AudioQuality.HIRES),
             provider.getAvailableDownloadQualities("1"),
         )
         assertEquals(playing, provider.resolvedMediaSource("2"))
@@ -376,49 +262,28 @@ class MediaUriProviderQualityTest {
     }
 
     @Test
-    fun decoderRejectedSourceRemainsDownloadableWithIndependentAvailabilityCache() = runBlocking {
-        val calls = AtomicInteger()
-        val started = CompletableDeferred<Unit>()
-        val complete = CompletableDeferred<Unit>()
-        val provider = provider(catalog = """{"jm":{"size":12345},"dl":{"size":23456}}""") { request ->
-            calls.incrementAndGet()
-            if (request.level == "dolby" && !complete.isCompleted) {
-                started.complete(Unit)
-                complete.await()
-            }
-            source(request.level, "${request.level}-source")
-        }
-        provider.resolveMediaSource("1", "jymaster")
-        val downloadQuery = async { provider.getAvailableDownloadQualities("1") }
-        started.await()
+    fun decoderRejectedSourceRemainsDownloadable() = runBlocking {
+        val provider = provider(listOf("hires")) { source(it.level, "original") }
+        val played = provider.resolveMediaSource("1", "hires")
         assertTrue(provider.rejectCurrentSource("1"))
-        complete.complete(Unit)
-        assertEquals(
-            listOf(MusicQuality.JYMASTER, MusicQuality.DOLBY),
-            downloadQuery.await(),
-        )
-        val callsBeforeRejection = calls.get()
-
-        assertEquals(
-            listOf(MusicQuality.JYMASTER, MusicQuality.DOLBY),
-            provider.getAvailableDownloadQualities("1"),
-        )
-        assertEquals(callsBeforeRejection, calls.get())
-        assertEquals(listOf(MusicQuality.DOLBY), provider.getAvailableMusicQualities("1", true))
-        assertEquals("jymaster", provider.resolvedMediaSource("1")?.actualQuality)
+        assertEquals(listOf(AudioQuality.HIRES), provider.getAvailableDownloadQualities("1"))
+        val track = Track(checkNotNull(TrackRefCodec.decode("1")), "Track", emptyList())
+        assertEquals("original", provider.resolveDownloadSource(track, "hires").resource.contentId)
+        assertTrue(provider.isRejectedCachedSource("1", checkNotNull(played.cacheKey)))
+        assertEquals(played, provider.resolvedMediaSource("1"))
     }
 
     @Test
     fun playbackQualityChangesDoNotCancelAnInFlightDownloadResolution() = runBlocking {
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        val resolver = provider("{}") { request ->
+        val resolver = provider { request ->
             started.complete(Unit)
             release.await()
             source(request.level, "download-source")
         }
         val download = async { resolver.resolveDownloadSource(
-            Track(TrackRef(ProviderIds.NETEASE, "1"), "Track", emptyList()), "lossless") }
+            Track(checkNotNull(TrackRefCodec.decode("1")), "Track", emptyList()), "lossless") }
         started.await()
         resolver.resetRejectedSources()
         resolver.preferOnlineSource("1")
@@ -427,32 +292,25 @@ class MediaUriProviderQualityTest {
     }
 
     @Test
-    fun downloadMenuUsesReportedFullLevelsAndExcludesTrialsAndUnavailableSources() = runBlocking {
-        val provider = provider(
-            catalog = """{"l":{"br":128000},"h":{"br":320000},"sq":{"size":12345},"jm":{"size":23456},"dl":{"size":34567}}""",
-        ) { request ->
-            when (request.level) {
-                "standard" -> source("standard", "standard-source")
-                "exhigh" -> source("exhigh", "unavailable", code = 404)
-                "lossless" -> source("lossless", "trial", trial = true)
-                "jymaster" -> source("jyeffect", "actual-surround-source")
-                "dolby" -> source("dolby", "dolby-source")
-                else -> error("Unexpected candidate")
+    fun downloadsExcludeTrialsAndUnavailableSources() = runBlocking {
+        val track = Track(checkNotNull(TrackRefCodec.decode("1")), "Track", emptyList())
+        for (trial in listOf(true, false)) {
+            val provider = provider { source(it.level, "missing", if (trial) 200 else 404, trial) }
+            try {
+                provider.resolveDownloadSource(track, "high")
+                fail("A trial or missing source cannot be downloaded")
+            } catch (error: PlaybackResolutionException) {
+                assertEquals(SourceErrorCode.UNAVAILABLE, error.code)
             }
+            assertEquals(null, provider.resolvedMediaSource("1"))
         }
-
-        assertEquals(
-            listOf(MusicQuality.STANDARD, MusicQuality.JYEFFECT, MusicQuality.DOLBY),
-            provider.getAvailableDownloadQualities("1"),
-        )
-        assertEquals(null, provider.resolvedMediaSource("1"))
     }
 
     @Test
     fun cachedPlaybackWithoutOriginalRecordingProvenanceDoesNotAddMenuOptions() = runBlocking {
-        val provider = provider(catalog = "{}") { error("No catalog candidate should be queried") }
+        val provider = provider { error("No catalog candidate should be queried") }
         val origin = TrackRef(ProviderIds.NETEASE, "1")
-        val resource = AudioResource("https://example.test/saved-source", "jymaster", contentId = "saved-source")
+        val resource = AudioResource("https://example.test/saved-source", "hires", contentId = "saved-source")
         val keys = listOf(
             playbackCacheKey("1", resource.quality, resource.contentId, resource.contentLength),
             resolvedPlaybackCacheKey(PlaybackResolution(origin, TrackRef("fixture", "1"), "fixture",
@@ -464,17 +322,17 @@ class MediaUriProviderQualityTest {
             provider.clearQualityState()
             provider.rememberCachedSource("1", resource.quality, key, Uri.parse(resource.uri))
             assertEquals(resource.quality, provider.resolvedMediaSource("1")?.actualQuality)
-            assertTrue(provider.getAvailableMusicQualities("1", true).isEmpty())
+            assertFalse(provider.resolvedMediaSource("1")?.resolution.suppliesOriginalTrack(origin))
             assertTrue(provider.getAvailableDownloadQualities("1").isEmpty())
         }
     }
 
     @Test
-    fun accountChangesDiscardInFlightDownloadAvailabilityAndUrls() = runBlocking {
+    fun accountChangesDiscardInFlightDownloadResponses() = runBlocking {
         val started = CompletableDeferred<Unit>()
         val complete = CompletableDeferred<Unit>()
         val calls = AtomicInteger()
-        val provider = provider(catalog = """{"jm":{"size":12345}}""") { request ->
+        val provider = provider(catalog = listOf("hires")) { request ->
             if (calls.incrementAndGet() == 1) {
                 started.complete(Unit)
                 complete.await()
@@ -483,14 +341,20 @@ class MediaUriProviderQualityTest {
                 source(request.level, "new-account-source")
             }
         }
-        val query = async { provider.getAvailableDownloadQualities("1") }
+        val query = async {
+            provider.resolveDownloadSource(Track(checkNotNull(TrackRefCodec.decode("1")), "Track", emptyList()), "hires")
+        }
         started.await()
         provider.clearQualityState()
         complete.complete(Unit)
 
-        assertTrue(query.await().isEmpty())
-        assertEquals(listOf(MusicQuality.JYMASTER), provider.getAvailableDownloadQualities("1"))
-        assertEquals("new-account-source", provider.resolveMediaSource("1", "jymaster").resolution?.resource?.contentId)
+        try {
+            query.await()
+            fail("An old account must not publish a response")
+        } catch (_: CancellationException) { }
+        assertEquals(null, provider.resolvedMediaSource("1"))
+        assertEquals(listOf(AudioQuality.HIRES), provider.getAvailableDownloadQualities("1"))
+        assertEquals("new-account-source", provider.resolveMediaSource("1", "hires").resolution?.resource?.contentId)
         assertEquals(2, calls.get())
     }
 
@@ -502,12 +366,12 @@ class MediaUriProviderQualityTest {
                 path = uri.toString(), sourceType = SourceType.DOWNLOAD,
             )
             val provider = provider(
-                catalog = """{"l":{"br":128000},"jm":{"size":12345}}""", localSong = song,
+                catalog = listOf("high", "hires"), localSong = song,
             ) { request -> source(request.level, "${request.level}-online") }
             val observed = mutableListOf<ResolvedMediaSource>()
             provider.onSourceResolved = { _, resolved -> observed += resolved }
 
-            val local = provider.resolveMediaSource("1", "jymaster")
+            val local = provider.resolveMediaSource("1", "hires")
             assertEquals(uri, local.uri)
             assertEquals(null, local.cacheKey)
             assertTrue("A local file must not inherit the requested online level", local.actualQuality.isBlank())
@@ -517,21 +381,21 @@ class MediaUriProviderQualityTest {
             assertEquals(local, provider.resolvedMediaSource("1"))
             assertEquals(listOf(local), observed)
 
-            assertEquals(listOf(MusicQuality.STANDARD, MusicQuality.JYMASTER), provider.getAvailableMusicQualities("1", true))
+            assertEquals(listOf(AudioQuality.HIGH, AudioQuality.HIRES), provider.getAvailableDownloadQualities("1"))
             assertEquals("Probing online choices must retain the local playing source", listOf(local), observed)
             provider.preferOnlineSource("1")
-            val online = provider.resolveMediaSource("1", "jymaster")
+            val online = provider.resolveMediaSource("1", "hires")
             assertEquals("https", online.uri.scheme)
-            assertEquals("jymaster", online.actualQuality)
+            assertEquals("hires", online.actualQuality)
             assertNotNull(online.cacheKey)
             assertEquals(null, online.localPlaybackInfo)
             assertEquals(local.localPlaybackInfo, provider.getLocalPlaybackInfo("1"))
 
             provider.preferLocalSource("1")
-            assertEquals(local, provider.resolveMediaSource("1", "jymaster"))
+            assertEquals(local, provider.resolveMediaSource("1", "hires"))
             provider.preferOnlineSource("1")
             provider.clearQualityState()
-            assertEquals("Account reset must return to the intact local copy", local, provider.resolveMediaSource("1", "jymaster"))
+            assertEquals("Account reset must return to the intact local copy", local, provider.resolveMediaSource("1", "hires"))
         }
     }
 
@@ -542,7 +406,7 @@ class MediaUriProviderQualityTest {
             withLocalWave(useContentUri) { uri ->
                 val song = Song("1", "Removed download", emptyList(), "", "", 100,
                     sourceType = SourceType.DOWNLOAD, path = uri.toString())
-                resolver = provider("{}", localSong = song) { request -> source(request.level, "replacement") }
+                resolver = provider(localSong = song) { request -> source(request.level, "replacement") }
                 assertEquals(uri, resolver.resolveMediaUri("1", "standard"))
             }
             // The fixture deleted the file without updating its download record.
@@ -560,7 +424,7 @@ class MediaUriProviderQualityTest {
             val local = Song("local_99", "Local recording", emptyList(), "", "", 100,
                 sourceType = SourceType.LOCAL, path = uri.toString())
             val calls = AtomicInteger()
-            val resolver = provider("{}", localSong = local) {
+            val resolver = provider(localSong = local) {
                 calls.incrementAndGet()
                 source(it.level, "unavailable", code = 404)
             }
@@ -584,7 +448,7 @@ class MediaUriProviderQualityTest {
             val legacy = Song("-77", "Legacy local recording", emptyList(), "", "", 100,
                 sourceType = SourceType.LOCAL, path = uri.toString())
             val alias = legacy.copy(id = "local_77", path = "content://example.test/different-copy")
-            val resolver = provider("{}", localSong = legacy, extraSongs = listOf(alias)) {
+            val resolver = provider(localSong = legacy, extraSongs = listOf(alias)) {
                 error("A migrated local file must not resolve online")
             }
             resolver.rememberTrack(legacy.toMediaMetadata(), "-77")
@@ -608,7 +472,7 @@ class MediaUriProviderQualityTest {
             val task = DownloadTask("1", originTrackRef = TrackRefCodec.encode(origin),
                 resolvedTrackRef = TrackRefCodec.encode(actual), actualAudioProviderId = actual.providerId,
                 actualProviderInstanceId = "fixture:account", actualQuality = "standard")
-            val resolver = provider("{}", localSong = song, downloadTasks = listOf(task)) {
+            val resolver = provider(localSong = song, downloadTasks = listOf(task)) {
                 error("A downloaded file must not resolve online")
             }
             val source = resolver.resolveMediaSource("1", "lossless")
@@ -628,7 +492,7 @@ class MediaUriProviderQualityTest {
                 path = uri.toString(), sourceType = SourceType.LOCAL,
             )
             val provider = provider(
-                catalog = """{"jm":{"size":12345}}""", localSong = song,
+                catalog = listOf("hires"), localSong = song,
                 extraSongs = if (hasOnlineRecord) listOf(song.copy(id = "1", path = null, sourceType = SourceType.STREAM)) else emptyList(),
                 onDetailRequested = { onlineCalls.incrementAndGet() },
             ) {
@@ -636,10 +500,10 @@ class MediaUriProviderQualityTest {
                 error("Imported audio must never request an online source")
             }
             provider.preferOnlineSource("-1")
-            val local = provider.resolveMediaSource("-1", "jymaster")
+            val local = provider.resolveMediaSource("-1", "hires")
             assertEquals(uri, local.uri)
             assertNotNull(local.localPlaybackInfo)
-            assertTrue(provider.getAvailableMusicQualities("-1", true).isEmpty())
+            assertTrue(provider.getAvailableDownloadQualities("-1").isEmpty())
             assertEquals(null, local.cacheKey)
             assertEquals(0, onlineCalls.get())
             assertEquals("A catalog ID must never resolve its unrelated device-library row", null, provider.resolveLocalSource("1"))
@@ -668,7 +532,7 @@ class MediaUriProviderQualityTest {
     }
 
     private fun provider(
-        catalog: String,
+        catalog: List<String> = emptyList(),
         localSong: Song? = null,
         extraSongs: List<Song> = emptyList(),
         additionalProviders: List<MusicProvider> = emptyList(),
@@ -677,11 +541,6 @@ class MediaUriProviderQualityTest {
         onDetailRequested: () -> Unit = {},
         response: suspend (FixtureUrlRequest) -> SongUrl,
     ): MediaUriProvider {
-        val track = gson.fromJson(catalog, JsonObject::class.java).apply { addProperty("id", 1) }
-        val detail = gson.fromJson(
-            """{"code":200,"songs":[$track],"privileges":[]}""",
-            Tracks::class.java,
-        )
         val songDao = Proxy.newProxyInstance(
             SongDao::class.java.classLoader,
             arrayOf(SongDao::class.java),
@@ -706,7 +565,7 @@ class MediaUriProviderQualityTest {
             }
             override suspend fun availableQualities(ref: TrackRef): List<String> {
                 onDetailRequested()
-                return detail.songs.first().availableMusicQualities(detail.privileges.firstOrNull()).map { it.text }
+                return catalog
             }
         }
         val registry = ProviderRegistry(listOf(native) + additionalProviders)

@@ -254,7 +254,10 @@ class SourceContentViewModel @Inject constructor(
                         }
                         if (token == generation) {
                             mutableState.value = state.value.copy(refreshing = false)
+                            // Only a complete index can hydrate rows without a second traversal of the cursors.
                             if (requested is SourceContentRequest.Detail && requested.ref is PlaylistRef &&
+                                provider is CatalogIndexCapability && provider is BatchCatalogCapability &&
+                                provider.supportsBatchTrackRequests && SourceCapability.TRACK in provider.capabilities &&
                                 state.value.error == null && !state.value.cachedSnapshot) {
                                 warmPlaylist(requested.ref, token)
                             }
@@ -468,9 +471,9 @@ class SourceContentViewModel @Inject constructor(
                 }
                 is SourceContentRequest.Detail -> when (val ref = requested.ref) {
                     is PlaylistRef -> coroutineScope {
-                        // The header and the first page of tracks are independent reads, so they go out
-                        // together instead of one after the other.
+                        // A refresh updates the collection revision used by the header. First visits can read both concurrently.
                         val pendingTracks = async { router.playlistTracks(ref, page) }
+                        if (page.refresh) pendingTracks.await()
                         val info = if (append) (previous.detail as? SourceItem.PlaylistItem)?.playlist ?: router.playlist(ref) else router.playlist(ref)
                         currentCoroutineContext().ensureActive()
                         if (token != generation || !sameOwner(boundProvider, previous)) {
@@ -488,9 +491,9 @@ class SourceContentViewModel @Inject constructor(
                             hasMore = tracks.hasMore, nextCursor = tracks.nextCursor)
                     }
                     is AlbumRef -> coroutineScope {
-                        // The header and the first page of tracks are independent reads, so they go out
-                        // together instead of one after the other.
+                        // A refresh updates the collection revision used by the header. First visits can read both concurrently.
                         val pendingTracks = async { router.albumTracks(ref, page) }
+                        if (page.refresh) pendingTracks.await()
                         val info = if (append) (previous.detail as? SourceItem.AlbumItem)?.album ?: router.album(ref) else router.album(ref)
                         currentCoroutineContext().ensureActive()
                         if (token != generation || !sameOwner(boundProvider, previous)) {
@@ -617,7 +620,7 @@ class SourceContentViewModel @Inject constructor(
                     return
                 }
                 if (!append && code.isSnapshotTransportFailure()) {
-                    val retainedError = code.takeUnless { requested is SourceContentRequest.Feed }
+                    val retainedError = code.takeUnless { requested is SourceContentRequest.Feed || previous.cachedSnapshot && !refresh }
                     if (retainSnapshotContent(previous.copy(account = state.value.account), retainedError) ||
                         restoreCachedPage(requested, owner, token)) return
                 }
@@ -1033,7 +1036,7 @@ class SourceContentViewModel @Inject constructor(
                 onProgress(it)
                 return@withLock it
             }
-            val reloadDetail = reload || displayed.error != null
+            val reloadDetail = reload || displayed.error != null || displayed.cachedSnapshot
             val snapshot = detailSnapshot(ref, displayed)
             val refreshedPage = if (reload && ref is PlaylistRef)
                 router.playlistTracks(ref, PageRequest(limit = pageSize.coerceIn(1, MAX_PAGE_SIZE), refresh = true)) else null
@@ -1179,9 +1182,11 @@ class SourceContentViewModel @Inject constructor(
         return true
     }
 
+    internal val trackFavorites get() = router.trackFavorites
+
     fun setLiked(track: TrackRef, liked: Boolean, expectedProvider: MusicProvider? = null, expectedAccountRevision: String? = null) =
         mutate(track.providerId, expectedProvider = expectedProvider, expectedAccountRevision = expectedAccountRevision, refreshPage = false) { owner, revision ->
-            router.setLiked(track, liked, revision, owner)
+            router.setLiked(track, liked, revision, owner, optimistic = true)
         }
     fun setSaved(ref: ContentRef, saved: Boolean) = mutate(ref.providerId, refreshPage = false) { owner, revision -> router.setSaved(ref, saved, revision, owner) }
     suspend fun liked(

@@ -3,8 +3,16 @@ package com.ljyh.mei.playback.queue
 import androidx.media3.common.MediaItem
 import com.google.gson.annotations.SerializedName
 import com.ljyh.mei.source.api.LibraryCollection
+import com.ljyh.mei.source.api.PageRequest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+
+data class PlaylistContinuation(
+    @field:SerializedName("account") val accountRevision: String?,
+    @field:SerializedName("filter") val filter: String,
+    @Transient val nextPage: PageRequest? = null,
+    @field:SerializedName("albumId") val albumId: String? = null,
+)
 
 data class PlaylistQueueSource(
     @field:SerializedName(value = "playlistId", alternate = ["a"]) val playlistId: Long,
@@ -12,12 +20,13 @@ data class PlaylistQueueSource(
     @field:SerializedName("providerId") val providerId: String? = null,
     @field:SerializedName("sourcePlaylistId") val sourcePlaylistId: String? = null,
     @field:SerializedName("libraryCollection") val libraryCollection: LibraryCollection? = null,
+    @field:SerializedName("continuation") val continuation: PlaylistContinuation? = null,
 ) {
     val playlistIdentity: String?
         get() = sourcePlaylistId?.takeIf { it.isNotBlank() } ?: playlistId.takeIf { it > 0 }?.toString()
 
     val supportsShuffle: Boolean
-        get() = playlistIdentity != null || libraryCollection == LibraryCollection.LIKED_TRACKS
+        get() = playlistIdentity != null || continuation?.albumId != null || libraryCollection == LibraryCollection.LIKED_TRACKS
 }
 
 /**

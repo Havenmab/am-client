@@ -2,12 +2,13 @@ package com.ljyh.mei.playback
 
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.StuckPlayerException
-import com.ljyh.mei.constants.MusicQuality
+import com.ljyh.mei.constants.AudioQuality
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.SourceException
 import com.ljyh.mei.source.api.SourceRuntimeUnavailableException
 import com.ljyh.mei.source.api.ProviderInstanceId
 import com.ljyh.mei.source.api.ResolutionAttempt
+import com.ljyh.mei.source.api.TrackRef
 import com.ljyh.mei.source.core.PlaybackResolutionException
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -50,6 +51,27 @@ class PlaybackQualityRecoveryTest {
             PlaybackException.ERROR_CODE_TIMEOUT,
             StuckPlayerException(StuckPlayerException.STUCK_PLAYING_NO_PROGRESS, 10_000),
         ))
+    }
+
+    @Test
+    fun onlyAnAccountFailureOnTheOriginalRecordingPausesTheQueue() {
+        val origin = TrackRef("applemusic", "recording")
+        val other = TrackRef("other", "recording")
+        fun failure(first: SourceErrorCode, last: SourceErrorCode): Throwable {
+            val attempts = listOf(
+                ResolutionAttempt(ProviderInstanceId("applemusic"), origin, first),
+                ResolutionAttempt(ProviderInstanceId("other"), other, last),
+            )
+            return SourceNotFoundException("No playable source", PlaybackResolutionException(attempts, SourceException(last)))
+        }
+        for (code in listOf(SourceErrorCode.AUTH_REQUIRED, SourceErrorCode.AUTH_EXPIRED,
+            SourceErrorCode.VERIFICATION_REQUIRED, SourceErrorCode.PERMISSION_DENIED)) {
+            val blocked = failure(code, SourceErrorCode.UNAVAILABLE)
+            assertEquals(code, playbackAccountFailure(blocked, origin))
+            assertEquals(null, playbackAccountFailure(blocked, origin.copy(trackId = "different")))
+            assertEquals(null, playbackAccountFailure(failure(SourceErrorCode.NOT_FOUND, code), origin))
+        }
+        assertEquals(null, playbackAccountFailure(failure(SourceErrorCode.UNAVAILABLE, SourceErrorCode.UNAVAILABLE), origin))
     }
 
     @Test
@@ -189,13 +211,14 @@ class PlaybackQualityRecoveryTest {
 
     @Test
     fun fallbackAttemptsAreBoundedAndCannotRepeatTheRequestedLevel() {
-        MusicQuality.entries.forEach { quality ->
-            val fallbacks = playbackQualityFallbacks(" ${quality.text.uppercase()} ")
+        AudioQuality.entries.forEach { quality ->
+            val fallbacks = generateSequence(normalizePlaybackQuality(" ${quality.text.uppercase()} "),
+                ::nextLowerPlaybackQualityRequest).take(AudioQuality.entries.size + 1).toList()
 
             assertEquals("The user selection must be attempted first", quality.text, fallbacks.first())
             assertEquals("Every attempt must be unique", fallbacks.toSet().size, fallbacks.size)
-            assertTrue("Recovery must stop after the finite quality catalog", fallbacks.size <= MusicQuality.entries.size)
-            assertEquals("The final full-source fallback must be standard", MusicQuality.STANDARD.text, fallbacks.last())
+            assertTrue("Recovery must stop after the finite quality catalog", fallbacks.size <= AudioQuality.entries.size)
+            assertEquals("The last fallback uses the efficient stream", AudioQuality.EFFICIENT.text, fallbacks.last())
         }
     }
 }

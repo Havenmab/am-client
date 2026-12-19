@@ -1,38 +1,29 @@
 package com.ljyh.mei.ui.screen.setting
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.ljyh.mei.ui.component.MeiloXSwitch
+import io.github.neoruaa.glasmio.ui.GlasmioGroupedTableFooter
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.DownloadsEnabledKey
 import com.ljyh.mei.constants.DownloadsTabEnabledKey
 import com.ljyh.mei.constants.FindMusicTabEnabledKey
+import com.ljyh.mei.constants.RadioTabEnabledKey
 import com.ljyh.mei.constants.LibraryTabEnabledKey
 import com.ljyh.mei.constants.ListeningHistoryEnabledKey
 import com.ljyh.mei.constants.ListeningHistoryTabEnabledKey
 import com.ljyh.mei.constants.NavigationTabOrderKey
-import com.ljyh.mei.ui.component.MeiloXSwitch
 import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
 import io.github.neoruaa.glasmio.ui.GlasmioReorderableGroup
-import io.github.neoruaa.glasmio.core.IosTypography
-import io.github.neoruaa.glasmio.core.LocalGlassColors
-import io.github.neoruaa.glasmio.icons.SfIcon
-import io.github.neoruaa.glasmio.icons.SfSymbol
+import io.github.neoruaa.glasmio.ui.GlasmioListRowText
+import io.github.neoruaa.glasmio.ui.GlasmioSectionTitle
 import com.ljyh.mei.ui.local.LocalNavController
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.navigation.ContentFeature
@@ -51,19 +42,19 @@ private val contentFeatureSettings = listOf(
     ContentFeatureSetting(ContentFeature.ListeningHistory, R.string.content_history, R.string.content_history_description, "clock"),
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ContentsSetting(
-    @Suppress("UNUSED_PARAMETER") scrollBehavior: TopAppBarScrollBehavior,
-) {
+fun ContentsSetting() {
     val navController = LocalNavController.current
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
     val (downloads, setDownloads) = rememberPreference(DownloadsEnabledKey, true)
     val (history, setHistory) = rememberPreference(ListeningHistoryEnabledKey, true)
-    val (findMusicTab, setFindMusicTab) = rememberPreference(FindMusicTabEnabledKey, true)
-    val (libraryTab, setLibraryTab) = rememberPreference(LibraryTabEnabledKey, true)
-    val (downloadsTab, setDownloadsTab) = rememberPreference(DownloadsTabEnabledKey, false)
-    val (historyTab, setHistoryTab) = rememberPreference(ListeningHistoryTabEnabledKey, false)
+    val tabVisibility = mapOf(
+        Index.FindMusic to rememberPreference(FindMusicTabEnabledKey, true),
+        Index.Radio to rememberPreference(RadioTabEnabledKey, true),
+        Index.Library to rememberPreference(LibraryTabEnabledKey, true),
+        Index.Downloads to rememberPreference(DownloadsTabEnabledKey, false),
+        Index.History to rememberPreference(ListeningHistoryTabEnabledKey, false),
+    )
     val (order, setOrder) = rememberPreference(
         NavigationTabOrderKey,
         Index.DefaultOrder.joinToString(",", transform = Index::name),
@@ -78,18 +69,6 @@ fun ContentsSetting(
             ContentFeature.ListeningHistory -> setHistory(value)
         }
     }
-    val tabEnabled: (ContentFeature) -> Boolean = {
-        when (it) {
-            ContentFeature.Downloads -> downloadsTab
-            ContentFeature.ListeningHistory -> historyTab
-        }
-    }
-    val setTabEnabled: (ContentFeature, Boolean) -> Unit = { feature, value ->
-        when (feature) {
-            ContentFeature.Downloads -> setDownloadsTab(value)
-            ContentFeature.ListeningHistory -> setHistoryTab(value)
-        }
-    }
 
     MeiloXPinnedListPage(
         title = stringResource(R.string.content_settings),
@@ -100,56 +79,14 @@ fun ContentsSetting(
             SettingsGroup(stringResource(R.string.content_modules)) {
                 contentFeatureSettings.forEach { setting ->
                     val enabled = enabledByFeature.getValue(setting.feature)
-                    SettingsCard(Modifier.fillMaxWidth(), onClick = { setFeature(setting.feature, !enabled) }) {
-                        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            SfIcon(setting.symbol, null)
-                            Column(Modifier.weight(1f)) {
-                                Text(stringResource(setting.titleRes))
-                                Text(stringResource(setting.descriptionRes), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            MeiloXSwitch(enabled, onCheckedChange = { setFeature(setting.feature, it) })
-                        }
-                    }
+                    SettingsToggleRow(
+                        title = stringResource(setting.titleRes),
+                        symbol = setting.symbol,
+                        description = stringResource(setting.descriptionRes),
+                        checked = enabled,
+                        onCheckedChange = { setFeature(setting.feature, it) },
+                    )
                 }
-            }
-        }
-        item {
-            SettingsGroup(stringResource(R.string.content_tab_bar)) {
-                listOf(
-                    Triple(Index.FindMusic, findMusicTab, setFindMusicTab),
-                    Triple(Index.Library, libraryTab, setLibraryTab),
-                ).forEach { (item, enabled, setEnabled) ->
-                    SettingsCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = { setEnabled(!enabled) },
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            SfIcon(item.symbol, null)
-                            Text(stringResource(item.labelRes), modifier = Modifier.weight(1f))
-                            MeiloXSwitch(checked = enabled, onCheckedChange = setEnabled)
-                        }
-                    }
-                }
-                contentFeatureSettings.forEach { setting ->
-                    val moduleEnabled = enabledByFeature.getValue(setting.feature)
-                    val enabled = tabEnabled(setting.feature)
-                    val navigationItem = when (setting.feature) {
-                        ContentFeature.Downloads -> Index.Downloads
-                        ContentFeature.ListeningHistory -> Index.History
-                    }
-                    SettingsCard(modifier = Modifier.fillMaxWidth(), onClick = if (moduleEnabled) ({ setTabEnabled(setting.feature, !enabled) }) else null) {
-                        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            SfIcon(navigationItem.symbol, null)
-                            Text(stringResource(setting.titleRes), modifier = Modifier.weight(1f))
-                            MeiloXSwitch(checked = enabled && moduleEnabled, onCheckedChange = { setTabEnabled(setting.feature, it) }, enabled = moduleEnabled)
-                        }
-                    }
-                }
-                Text(stringResource(R.string.content_tab_order_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(14.dp))
             }
         }
         val currentOrder = order.split(',')
@@ -157,33 +94,41 @@ fun ContentsSetting(
             .distinct()
             .toMutableList()
             .apply { Index.entries.forEach { if (it !in this) add(it) } }
-        val reorderable = currentOrder.filter {
-            it != Index.Home && it != Index.Search
-        }
+        val reorderable = currentOrder.filter { it in tabVisibility }
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SettingsSectionTitle(stringResource(R.string.content_tab_order))
-                GlasmioReorderableGroup(
-                    items = reorderable,
-                    onReorder = { reordered ->
-                        val reorderedIterator = reordered.iterator()
-                        val updatedOrder = currentOrder.map { item ->
-                            if (item in reorderable) reorderedIterator.next() else item
-                        }
-                        setOrder(updatedOrder.joinToString(",", transform = Index::name))
-                    },
-                    dragHandleContentDescription = stringResource(R.string.reorder_drag_handle),
-                    moveUpLabel = stringResource(R.string.move_up),
-                    moveDownLabel = stringResource(R.string.move_down),
-                ) { item ->
-                    SfIcon(item.symbol, null)
-                    Text(
-                        text = stringResource(item.labelRes),
-                        style = IosTypography.body,
-                        color = LocalGlassColors.current.content,
-                        modifier = Modifier.weight(1f).padding(start = 12.dp),
-                    )
+            Column {
+                GlasmioSectionTitle(stringResource(R.string.content_navigation_bar))
+                SettingsReorderableRows {
+                    GlasmioReorderableGroup(
+                        items = reorderable,
+                        onReorder = { reordered ->
+                            val reorderedIterator = reordered.iterator()
+                            val updatedOrder = currentOrder.map { item ->
+                                if (item in reorderable) reorderedIterator.next() else item
+                            }
+                            setOrder(updatedOrder.joinToString(",", transform = Index::name))
+                        },
+                        dragHandleContentDescription = stringResource(R.string.reorder_drag_handle),
+                        moveUpLabel = stringResource(R.string.move_up),
+                        moveDownLabel = stringResource(R.string.move_down),
+                    ) { item ->
+                        val title = stringResource(item.labelRes)
+                        val visible = tabVisibility.getValue(item)
+                        val enabled = item.requiredFeature?.let(enabledByFeature::getValue) ?: true
+                        SettingsOptionIcon(item.symbol.systemName)
+                        GlasmioListRowText(
+                            text = title,
+                            modifier = Modifier.weight(1f).padding(start = SettingsOptionIconGap, end = 12.dp),
+                        )
+                        MeiloXSwitch(
+                            checked = enabled && visible.value,
+                            onCheckedChange = { visible.value = it },
+                            enabled = enabled,
+                            modifier = Modifier.semantics { contentDescription = title },
+                        )
+                    }
                 }
+                GlasmioGroupedTableFooter(stringResource(R.string.content_tab_order_hint))
             }
         }
     }

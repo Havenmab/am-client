@@ -39,8 +39,8 @@
     <string name="track_action_add_playlist">Add to playlist</string>
     <string name="track_action_download">Download</string>
     <string name="track_action_delete">Remove this song</string>
-    <string name="track_action_favorite">Favorite song</string>
-    <string name="track_action_unfavorite">Unfavorite song</string>
+    <string name="track_action_favorite">Favorite</string>
+    <string name="track_action_unfavorite">Unfavorite</string>
     <string name="track_action_copy_name">Copy song name</string>
     <string name="track_action_copy_id">Copy song ID</string>
     <string name="artist_action_copy_name">Copy artist name</string>
@@ -255,7 +255,7 @@
     <string name="appearance_colorful_detail_backgrounds">Colorful page backgrounds</string>
     <string name="appearance_colorful_detail_backgrounds_description">Applies to playlist, album, podcast, and artist pages.</string>
     <string name="appearance_accent_color">Accent color</string>
-    <string name="appearance_accent_dynamic">Artwork</string>
+    <string name="appearance_accent_dynamic">Follow Artwork</string>
     <string name="appearance_accent_default">Default</string>
     <string name="appearance_accent_custom">Custom</string>
     <string name="color_picker_grid">Grid</string>
@@ -714,7 +714,7 @@
     <string name="content_history">Listening History</string>
     <string name="content_history_description">Local and account playback records</string>
     <string name="content_tab_bar">Tab Bar</string>
-    <string name="content_tab_order_hint">Choose optional modules to show as top-level liquid-glass tabs and reorder the middle tabs. Home stays first and Settings stays last; Search is a separate glass control.</string>
+    <string name="content_tab_order_hint">Use the switches to show or hide tabs and drag the handles to reorder them. Home stays first.</string>
     <string name="content_tab_order">Tab order</string>
     <string name="move_up">Move up</string>
     <string name="move_down">Move down</string>
@@ -1354,4 +1354,18 @@
     <string name="karaoke_import_done">Model imported</string>
     <string name="karaoke_import_failed">Could not import the model</string>
     <string name="karaoke_import_too_small">That file is too small to be a model</string>
+    <string name="navigation_history_page">Page %1$d</string>
+    <string name="appearance_theme_color">Theme Color</string>
+    <string name="appearance_background_follow_playback">Follow Playback</string>
+    <string name="appearance_background_always_flow">Always Flow</string>
+    <string name="appearance_background_static">Static</string>
+    <string name="content_navigation_bar">Navigation Bar</string>
+    <string name="source_playback_login_required">Sign in to %1$s to play the full track.</string>
+    <string name="source_playback_login_expired">Your %1$s session expired. Sign in again.</string>
+    <string name="source_playback_verification_required">Verify your account on %1$s to continue.</string>
+    <string name="source_playback_restricted">Your account doesn’t have access to the full track on %1$s.</string>
+    <string name="mini_player_restoring">Loading</string>
+    <string name="appearance_merge_navigation_search">Merge search into navigation bar</string>
+    <string name="source_action_failed">Action failed</string>
+    <string name="source_save_failed">Couldn’t save your changes. Try again later.</string>
 </resources>

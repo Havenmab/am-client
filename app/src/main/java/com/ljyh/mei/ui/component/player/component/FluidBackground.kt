@@ -37,9 +37,9 @@ import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import com.ljyh.mei.constants.MeshFlowSpeedKey
 import com.ljyh.mei.constants.MeshLowFreqVolumeKey
-import com.ljyh.mei.constants.MeshPlayingKey
+import com.ljyh.mei.constants.MeshAnimationMode
+import com.ljyh.mei.constants.MeshAnimationModeKey
 import com.ljyh.mei.constants.MeshRenderScaleKey
-import com.ljyh.mei.constants.MeshStaticModeKey
 import com.ljyh.mei.constants.MeshSubdivisionKey
 import com.ljyh.mei.playback.PlaybackBeatMeter
 import com.ljyh.mei.playback.PlaybackSpectrum
@@ -59,6 +59,7 @@ import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
 import com.ljyh.mei.ui.component.sheet.playerBackgroundAlpha
 import com.ljyh.mei.ui.component.utils.LifecycleStartedEffect
 import io.github.neoruaa.glasmio.glass.trackBackdropPosition
+import com.ljyh.mei.utils.rememberEnumPreference
 import com.ljyh.mei.utils.rememberPreference
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -128,8 +129,7 @@ private fun MeshBackground(
     val latestAutoMix by rememberUpdatedState(autoMix)
     val (flowSpeed) = rememberPreference(MeshFlowSpeedKey, defaultValue = DefaultMeshFlowSpeed)
     val (renderScale) = rememberPreference(MeshRenderScaleKey, defaultValue = 0.75f)
-    val (staticMode) = rememberPreference(MeshStaticModeKey, defaultValue = false)
-    val (meshPlaying) = rememberPreference(MeshPlayingKey, defaultValue = true)
+    val (animationMode) = rememberEnumPreference(MeshAnimationModeKey, MeshAnimationMode.FollowPlayback)
     val (sensitivity) = rememberPreference(MeshLowFreqVolumeKey, defaultValue = 0.1f)
     val (subdivision) = rememberPreference(MeshSubdivisionKey, defaultValue = 50)
     val clampedSubdivision = subdivision.coerceIn(4, 50)
@@ -148,7 +148,12 @@ private fun MeshBackground(
     val frameVersion = remember { mutableIntStateOf(0) }
     val hardwareAccelerated = LocalView.current.isHardwareAccelerated
     val reuseMeshCapture = sheet != null && hardwareAccelerated
-    val shouldAnimate = !meshPlaying || isPlaying
+    val staticMode = animationMode == MeshAnimationMode.Static
+    val shouldAnimate = when (animationMode) {
+        MeshAnimationMode.FollowPlayback -> isPlaying
+        MeshAnimationMode.Always -> true
+        MeshAnimationMode.Static -> false
+    }
     val audioReactive = backgroundActive && expanded && isPlaying && !staticMode && sensitivity > 0f
     // Regular cover view clamps zoom intensity to 0.2 (<0.6% scale), so only lyrics view needs 60 Hz.
     val fastAudioFrames = audioReactive && behindLyrics

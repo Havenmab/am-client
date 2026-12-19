@@ -1,26 +1,35 @@
 package com.ljyh.mei.data.repository
 
+import com.google.gson.JsonParser
+import com.ljyh.mei.source.api.PlaylistRef
+import com.ljyh.mei.source.api.ProviderIds
+import com.ljyh.mei.source.api.SourceItem
+import com.ljyh.mei.source.apple.web.AppleMusicMapper
+import com.ljyh.mei.ui.screen.search.decodeSearchHistory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SearchRepositoryTest {
-    @Test
-    fun sharedSearchDiscoveryPreservesOpaqueOwnershipAndProviderCategories() {
-        val discovery = com.ljyh.mei.ui.screen.search.parseSearchDiscovery("catalog.plugin", com.google.gson.JsonParser.parseString("""
-            {"recommendations":[{"id":"playlist/opaque/9223372036854775806","name":"Recommended","artworkUrl":null}],
-             "categories":[{"id":"genre/official","title":"Official","kind":"playlist"}],"hotSearches":["Live"," Live ","Song"]}
-        """.trimIndent()).asJsonObject)
-        assertEquals(com.ljyh.mei.source.api.PlaylistRef("catalog.plugin", "playlist/opaque/9223372036854775806"), discovery.recommendations.single().ref)
-        assertEquals("genre/official", discovery.categories.single().id)
-        assertEquals("Official", discovery.categories.single().title)
-        assertEquals(listOf("Live", "Song"), discovery.hotSearches)
+    private val mapper = AppleMusicMapper()
+
+    @Test fun searchResultsPreserveOpaquePlaylistOwnershipAndCategory() {
+        val id = "pl.9223372036854775806"
+        val resource = JsonParser.parseString("""
+            {"type":"playlists","id":"$id","attributes":{"name":"Recommended"}}
+        """).asJsonObject
+        val result = mapper.item(resource) as SourceItem.PlaylistItem
+        assertEquals(PlaylistRef(ProviderIds.APPLE_MUSIC, id), result.playlist.ref)
+        assertEquals("Recommended", result.playlist.title)
+        assertEquals(listOf("Live", "Song"), decodeSearchHistory("""["Live"," Live ","Song"]"""))
     }
 
-    @Test(expected = com.ljyh.mei.source.api.SourceException::class)
-    fun sharedSearchDiscoveryRejectsLossyNumericIdentities() {
-        com.ljyh.mei.ui.screen.search.parseSearchDiscovery("catalog.plugin", com.google.gson.JsonParser.parseString("""
-            {"recommendations":[{"id":9223372036854775806,"name":"Unsafe identity"}],"categories":[]}
-        """).asJsonObject)
+    @Test fun numericIdentitiesRetainAllDigitsAndMalformedIdentitiesAreRejected() {
+        val resource = JsonParser.parseString("""
+            {"type":"playlists","id":9223372036854775806,"attributes":{"name":"Playlist"}}
+        """).asJsonObject
+        assertEquals("9223372036854775806", mapper.playlist(resource)?.ref?.playlistId)
+        resource.addProperty("id", "bad/id")
+        assertNull(mapper.item(resource))
     }
-
 }

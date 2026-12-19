@@ -74,7 +74,7 @@ internal val ThreeRowSongListHeight: Dp
 internal fun HomeSongColumn(
     itemCount: Int,
     modifier: Modifier = Modifier,
-    coverSize: Dp = songListCoverSize(rememberDeviceInfo().isLandscape),
+    coverSize: Dp = songListCoverSize(rememberDeviceInfo().usesWideLayout),
     itemContent: @Composable (Int) -> Unit,
 ) {
     Column(modifier) {
@@ -102,7 +102,7 @@ internal fun ThreeRowSongList(
     columnSpacing: Dp,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
-    coverSize: Dp = songListCoverSize(rememberDeviceInfo().isLandscape),
+    coverSize: Dp = songListCoverSize(rememberDeviceInfo().usesWideLayout),
     itemContent: @Composable (Int) -> Unit,
 ) {
     val pagerState = rememberPagerState(pageCount = { (itemCount + 2) / 3 })
@@ -128,13 +128,13 @@ internal fun HomeSongListRow(
     onClick: () -> Unit,
     onMore: (Rect) -> Unit,
     moreModifier: Modifier = Modifier,
-    coverSize: Dp = songListCoverSize(rememberDeviceInfo().isLandscape),
+    coverSize: Dp = songListCoverSize(rememberDeviceInfo().usesWideLayout),
     isPlaying: Boolean = false,
     menuAnchorState: TrackMenuAnchorState? = null,
     trackRef: TrackRef? = null,
     hasAlternateVersion: Boolean = false,
 ) {
-    val landscape = rememberDeviceInfo().isLandscape
+    val landscape = rememberDeviceInfo().usesWideLayout
     val shape = remember(landscape) { ContinuousRoundedRectangle(songListCoverCornerRadius(landscape)) }
     val moreLabel = stringResource(R.string.more_actions_title)
     val alternateVersion = trackAlternateVersionAction(trackRef, title, hasAlternateVersion)

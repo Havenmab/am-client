@@ -121,8 +121,9 @@ class AppleMusicProviderTest {
         assertEquals(1, backend.prepareCalls)
         assertEquals(0.5f, progress)
         assertEquals(prepared.uri, provider.resolve(ref, "lossless").uri)
-        assertEquals("Any prepared quality may serve the start path", prepared.uri,
-            provider.resolve(ref, "standard").uri)
+        assertEquals("file:///fake/3001/standard.mp3", provider.resolve(ref, "standard").uri)
+        assertEquals(2, backend.prepareCalls)
+        assertEquals(prepared.uri, provider.resolve(ref, "lossless").uri)
         assertTrue(provider.acceptsResource(prepared))
         assertFalse(provider.acceptsResource(prepared.copy(uri = "file:///elsewhere/3001.mp3")))
     }
@@ -138,7 +139,7 @@ class AppleMusicProviderTest {
 
         assertEquals(SourceStatus.NEEDS_CONFIGURATION, provider.status)
         assertFalse(provider.acceptsResource(prepared))
-        assertCodeOf(SourceErrorCode.UNAVAILABLE) { provider.resolve(ref, "lossless") }
+        assertCodeOf(SourceErrorCode.AUTH_REQUIRED) { provider.resolve(ref, "lossless") }
     }
 
     @Test fun seamIoFailuresBecomeNetworkErrors() = runTest {

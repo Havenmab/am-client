@@ -22,6 +22,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -143,6 +144,42 @@ class SearchNavigationInstrumentedTest {
         } finally {
             compose.onNodeWithContentDescription(text(R.string.cancel)).performClick()
             assertHome()
+        }
+    }
+
+    @Test
+    fun searchToolbarSharesTheBottomBarOrTopPageEdges() {
+        val bottomBar = compose.onAllNodesWithTag("MeiloXBottomNavigationBounds", useUnmergedTree = true)
+            .fetchSemanticsNodes().singleOrNull()?.boundsInRoot
+        openSearch()
+        compose.runOnUiThread {
+            val window = compose.activity.window
+            WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.ime())
+        }
+        compose.waitUntil(10_000) {
+            ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
+                ?.isVisible(WindowInsetsCompat.Type.ime()) == false
+        }
+
+        fun bounds(tag: String): Rect = compose.onNodeWithTag(tag, useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+
+        val reference = if (bottomBar != null) bottomBar else {
+            val contentTag = "MeiloXSearchLandingContent"
+            val landingList = hasScrollToNodeAction() and
+                SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(landingList).fetchSemanticsNodes().size == 1
+            }
+            compose.onNode(landingList).performScrollToNode(hasTestTag(contentTag))
+            bounds(contentTag)
+        }
+        val field = bounds("GlasmioSearchFieldSurface")
+        val cancel = bounds("GlasmioSearchCancelSurface")
+        assertEquals(reference.left, minOf(field.left, cancel.left), 1f)
+        assertEquals(reference.right, maxOf(field.right, cancel.right), 1f)
+        if (bottomBar != null) {
+            assertEquals(bottomBar.bottom, maxOf(field.bottom, cancel.bottom), 1f)
         }
     }
 

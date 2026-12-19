@@ -96,7 +96,7 @@ fun SearchResultScreen(
     Box(Modifier.fillMaxSize()) {
         MeiloXPinnedListPage(
             title = stringResource(R.string.search_details_title), bottomPadding = bottom, listState = listState,
-            topContentPaddingAdjustment = if (com.ljyh.mei.ui.component.utils.rememberDeviceInfo().isLandscape)
+            topContentPaddingAdjustment = if (com.ljyh.mei.ui.component.utils.rememberDeviceInfo().usesWideLayout)
                 com.ljyh.mei.constants.LandscapeSearchTopAdjustment else 0.dp,
             verticalArrangement = Arrangement.spacedBy(0.dp), onNavigateBack = navController::navigateUp,
 

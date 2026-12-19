@@ -5,6 +5,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.HasDefaultViewModelProviderFactory
 import androidx.lifecycle.SavedStateHandle
@@ -80,7 +81,7 @@ class MeiNavigator(
             Screen.Search.route -> searchReturnTabState.value
             else -> Screen.Home.route
         }
-    private val selectedStack: List<MeiRoute>
+    internal val selectedStack: List<MeiRoute>
         get() = backStack.filterIsInstance<MeiRoute>().filter { it.tab == selectedTab }
 
     val currentEntry: MeiRoute?
@@ -144,6 +145,17 @@ class MeiNavigator(
     }
 
     fun navigateUp(): Boolean = popBackStack()
+
+    internal fun popTo(entry: MeiRoute): Boolean {
+        val stack = selectedStack
+        val index = stack.indexOf(entry)
+        if (index !in 0 until stack.lastIndex) return false
+        Snapshot.withMutableSnapshot {
+            usesTabTransition = false
+            stack.drop(index + 1).forEach(::remove)
+        }
+        return true
+    }
 
     private fun addDetail(route: String, level: Int) {
         backStack.add(MeiRoute(route, selectedTab, nextOccurrence++, level))

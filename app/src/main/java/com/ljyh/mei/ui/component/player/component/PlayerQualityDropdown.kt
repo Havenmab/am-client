@@ -253,6 +253,7 @@ fun PlayerQualityDropdown(
             detailTitle?.let {
                 GlasmioMenuItem(
                     title = it,
+                    checked = !isPlayingLocalSource,
                     onClick = {},
                     enabled = false,
                     backdrop = childBackdrop,
@@ -265,7 +266,7 @@ fun PlayerQualityDropdown(
                         onLocalSourceSelected()
                         close()
                     },
-                    systemName = if (isPlayingLocalSource) "checkmark" else null,
+                    checked = isPlayingLocalSource,
                     backdrop = childBackdrop,
                 )
             }

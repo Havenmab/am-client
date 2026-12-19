@@ -3,8 +3,9 @@ am-client
 
 am-client as a whole is distributed under the GNU Affero General Public License,
 version 3 only (see LICENSE). It is based on MeiloX
-(https://github.com/MeiloX/MeiloX, commit e4ce5dafcb5d7f18fcdc855cc0151e8295f66269);
-the MeiloX-derived code remains available under the GNU General Public License,
+(https://github.com/MeiloX/MeiloX, commit e4ce5dafcb5d7f18fcdc855cc0151e8295f66269)
+with selected changes from 2.0.1 (52d49b11b3f8d139a172563e5324d8c9a518ad63).
+The MeiloX-derived code remains available under the GNU General Public License,
 version 3 (see licenses/GPL-3.0.txt). The notices below are MeiloX's and remain
 in effect for the imported code.
 

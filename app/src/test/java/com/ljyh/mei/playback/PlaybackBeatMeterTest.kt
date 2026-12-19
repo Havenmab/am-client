@@ -16,12 +16,55 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @UnstableApi
 class PlaybackBeatMeterTest {
+    @Test
+    fun bluetoothResumeFollowsPresentedFramesWhileThePlayerClockCatchesUp() {
+        val sync = BluetoothPositionSync()
+        sync.sample(0, 13_200_000, 13_240_000, 13_200_000, 0)
+        sync.sample(1_000_000, 14_100_000, 13_600_000, 13_200_000, 1_000_000)
+        assertEquals(13_200_000L, sync.positionUs(1_040_000, 14_140_000))
+        sync.sample(1_050_000, 14_150_000, 13_680_000, 13_240_000, 1_040_000)
+        assertEquals(13_300_000L, sync.positionUs(1_100_000, 14_150_000))
+        sync.sample(2_050_000, 14_330_000, 14_720_000, -1, 0)
+        assertEquals(14_250_000L, sync.positionUs(2_050_000, 14_330_000))
+        assertFalse(sync.finished)
+        repeat(4) { index ->
+            val nowUs = 2_100_000L + index * 200_000
+            val positionUs = nowUs + 12_200_000
+            sync.sample(nowUs, positionUs - 5_000, positionUs + 460_000, positionUs - 10_000, nowUs - 10_000)
+        }
+        assertTrue(sync.finished)
+    }
+
+    @Test
+    fun bluetoothWarmupRejectsStaleTimestampsAndFallsBackWhenUnavailable() {
+        val sync = BluetoothPositionSync()
+        sync.sample(0, 0, 40_000, -1, 0)
+        sync.sample(800_000, 590_000, 40_000, -1, 0)
+        assertEquals(40_000L, sync.positionUs(810_000, 600_000))
+        sync.sample(1_000_000, 700_000, 80_000, 80_000, 600_000)
+        sync.sample(1_050_000, 750_000, 130_000, 130_000, 650_000)
+        assertEquals(130_000L, sync.positionUs(1_050_000, 750_000))
+        sync.sample(1_700_000, 850_000, 1_100_000, 130_000, 650_000)
+        assertEquals(850_000L, sync.positionUs(1_700_000, 850_000))
+        sync.sample(2_000_000, 950_000, 1_200_000, -1, 0)
+        assertTrue(sync.finished)
+    }
+
+    @Test
+    fun bluetoothRouteChangeUsesTheNewFramesIncludingFuturePresentationTimes() {
+        val sync = BluetoothPositionSync()
+        sync.sample(10_000_000, 11_000_000, 15_000_000, 14_600_000, 10_060_000)
+        sync.sample(10_050_000, 11_050_000, 15_050_000, 14_650_000, 10_110_000)
+        assertEquals(14_600_000L, sync.positionUs(10_060_000, 11_060_000))
+    }
+
     @Test
     fun usbPcmSeekDoesNotReapplyConsumedEncoderDelay() {
         val first = UsbPcmFrameQueue(frameSize = 4, delayFrames = 2, paddingFrames = 0)

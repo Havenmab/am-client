@@ -73,12 +73,8 @@ internal fun NarrowLandscapePlayer(
     val showDetail = page != AppleMusicPlayerPage.Artwork
     val showLyrics = page == AppleMusicPlayerPage.Lyrics
     val showQueue = page == AppleMusicPlayerPage.Queue
-    var lastDetailPage by remember { mutableStateOf(AppleMusicPlayerPage.Lyrics) }
-    LaunchedEffect(page) {
-        state.controlsVisible = true
-        if (showDetail) lastDetailPage = page
-    }
-    val selectedDetail = if (showDetail) page else lastDetailPage
+    LaunchedEffect(page) { state.controlsVisible = true }
+    val queueSelected by state.queueSelected
     val entry = animateFloatAsState(
         targetValue = if (showDetail) 1f else 0f,
         animationSpec = if (expanded) appleMusicLyricSpring() else snap(),
@@ -87,9 +83,9 @@ internal fun NarrowLandscapePlayer(
     val detailAtRest by remember { derivedStateOf { entry.value >= 1f } }
     val detailStarted by remember { derivedStateOf { entry.value > 0f } }
     val detailProgress = { if (expanded) entry.value.coerceIn(0f, 1f) else if (showDetail) 1f else 0f }
-    val queueHeaderFraction = remember { Animatable(0f) }
-    LaunchedEffect(selectedDetail) {
-        val target = if (selectedDetail == AppleMusicPlayerPage.Queue) 1f else 0f
+    val queueHeaderFraction = remember { Animatable(if (queueSelected) 1f else 0f) }
+    LaunchedEffect(queueSelected) {
+        val target = if (queueSelected) 1f else 0f
         if (entry.value == 0f) queueHeaderFraction.snapTo(target)
         else queueHeaderFraction.animateTo(target, appleMusicLyricSpring())
     }
@@ -121,7 +117,7 @@ internal fun NarrowLandscapePlayer(
                 subTitle = track.artists.joinToString { it.name },
                 isLiked = liked,
                 showLikeButton = canLike,
-                onLikeClick = { state.playerViewModel.like(track.id.toString()) },
+                onLikeClick = { state.playerViewModel.like(track) },
                 onMoreClick = overlay::showMoreAction,
                 onTitleClick = {
                     overlay.showAlbumArtist(track.album, track.artists, track.coverUrl,
@@ -243,7 +239,7 @@ internal fun NarrowLandscapePlayer(
                     }
                 }.clipToBounds()) {
                 AppleMusicDetailPages(
-                    queueSelected = selectedDetail == AppleMusicPlayerPage.Queue,
+                    queueSelected = queueSelected,
                     active = active && showDetail,
                     animate = expanded && showDetail && detailAtRest,
                     preloadQueue = active,

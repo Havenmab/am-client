@@ -18,8 +18,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import com.ljyh.mei.constants.NavigationBarBottomMargin
+import io.github.neoruaa.glasmio.ui.CompactBottomControlSize
 import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.PI
 import kotlin.math.floor
@@ -32,10 +35,11 @@ internal interface BottomNavigationViewport {
     val atStart: Boolean
     val atEnd: Boolean
     val isScrolling: Boolean
+    fun reanchorAtEnd(paddingDeltaPx: Int)
 }
 
 /**
- * App viewport adapter for Glasmio 1845d21's UIKit scroll-away driver, with interior reveal.
+ * App viewport adapter for Glasmio's UIKit scroll-away driver, with interior reveal.
  *
  * UIKit's scroll-away driver and its two independent presentation clocks. The driver supplies a
  * five-percent hint while scrolling; only its endpoints change the capsule/circle target.
@@ -49,6 +53,11 @@ internal interface BottomNavigationViewport {
 internal class MeiloXNavigationScrollState internal constructor(initialCompact: Boolean) {
     var compactTarget by mutableStateOf(initialCompact)
         private set
+    var reservationCompact by mutableStateOf(initialCompact)
+        private set
+    internal var reservationTravelPx = 0
+    private var endPullViewport: BottomNavigationViewport? = null
+    private var viewportProvider: () -> BottomNavigationViewport? = { null }
 
     /** Physical target spring, including its small overshoot. Clamp only opacity or hit geometry. */
     internal var compactAnimation: State<Float> = mutableFloatStateOf(if (initialCompact) 1f else 0f)
@@ -84,7 +93,16 @@ internal class MeiloXNavigationScrollState internal constructor(initialCompact: 
     val nestedScrollConnection: NestedScrollConnection = object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
             if (!enabled || available.y == 0f) return Offset.Zero
-            if (source == NestedScrollSource.UserInput && !isTracking) beginDrag()
+            if (source == NestedScrollSource.UserInput && !isTracking) {
+                beginDrag()
+                if (available.y < 0f && atEnd() && (!atStart() || compactTarget)) {
+                    // Detect a fresh pull before the viewport consumes it as overscroll.
+                    endPullViewport = viewportProvider()
+                    setEndpoint(compact = !compactTarget)
+                    phase = Inactive
+                    return Offset.Zero
+                }
+            }
             if (!accepts(source)) return Offset.Zero
             // This exact offset is available while item zero is visible. Record a strict crossing
             // before a page's bounce effect can consume the unconsumed edge distance.
@@ -117,13 +135,13 @@ internal class MeiloXNavigationScrollState internal constructor(initialCompact: 
             if (userSession) {
                 isTracking = false
                 decelerating = available.y != 0f
-                if (!decelerating) finishGesture()
+                if (!decelerating) onViewportIdle()
             }
             return Velocity.Zero
         }
 
         override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-            finishGesture()
+            if (!isTracking) finishGesture(reboundAtEnd = true)
             return Velocity.Zero
         }
     }
@@ -147,6 +165,7 @@ internal class MeiloXNavigationScrollState internal constructor(initialCompact: 
         activeDistancePx: Float,
         viewportProvider: () -> BottomNavigationViewport?,
     ) {
+        this.viewportProvider = viewportProvider
         this.enabled = enabled && viewportProvider() != null
         this.activeDistancePx = activeDistancePx
         minimumRangePx = activeDistancePx * 1.5f
@@ -175,7 +194,12 @@ internal class MeiloXNavigationScrollState internal constructor(initialCompact: 
         reverseDistancePx = 0f
     }
 
-    internal fun finishGesture() {
+    internal fun onViewportIdle() {
+        // A drag's scroll mutation can stop before its nested fling and overscroll are dispatched.
+        if (endPullViewport == null) finishGesture()
+    }
+
+    internal fun finishGesture(reboundAtEnd: Boolean = false) {
         if (!userSession) return
         userSession = false
         isTracking = false
@@ -183,11 +207,20 @@ internal class MeiloXNavigationScrollState internal constructor(initialCompact: 
         phase = Inactive
         crossesStart = false
         setEndpoint(floor(progress) == 1f)
+        val viewport = endPullViewport
+        endPullViewport = null
+        if (reboundAtEnd && reservationCompact != compactTarget && reservationTravelPx > 0 &&
+            viewport != null && viewport === viewportProvider() && viewport.atEnd
+        ) {
+            viewport.reanchorAtEnd(if (compactTarget) -reservationTravelPx else reservationTravelPx)
+        }
+        reservationCompact = compactTarget
     }
 
     private fun setEndpoint(compact: Boolean) {
         progress = if (compact) 1f else 0f
         compactTarget = compact
+        if (endPullViewport == null) reservationCompact = compact
         reverseDistancePx = 0f
     }
 
@@ -223,7 +256,7 @@ internal class MeiloXNavigationScrollState internal constructor(initialCompact: 
         } else if (progress != 1f) {
             progress = (progress + signedDelta / activeDistancePx).coerceIn(.01f, 1f)
             if (progress == 1f) {
-                compactTarget = true
+                setEndpoint(compact = true)
                 phase = Inactive
             }
         }
@@ -257,7 +290,7 @@ internal fun rememberMeiloXNavigationScrollState(
             state.finishGesture()
             if (viewport != null) {
                 snapshotFlow { viewport.isScrolling }.collect { scrolling ->
-                    if (!scrolling) state.finishGesture()
+                    if (!scrolling) state.onViewportIdle()
                 }
             }
         }
@@ -278,8 +311,27 @@ internal fun rememberMeiloXNavigationScrollState(
     return state
 }
 
-private fun nativeNavigationSpring(response: Float) = spring<Float>(
+internal fun nativeNavigationSpring(response: Float) = spring<Float>(
     dampingRatio = .8f,
     stiffness = ((2.0 * PI / response) * (2.0 * PI / response)).toFloat(),
     visibilityThreshold = .0001f,
 )
+
+/** One of the two resting heights above the floating controls' bottom margin. */
+internal fun bottomChromeReservation(
+    navigationHeight: Dp,
+    miniPlayerHeight: Dp,
+    compact: Boolean,
+    inline: Boolean,
+    miniPlayerTravel: Dp,
+): Dp {
+    val navigationTop = if (compact && navigationHeight > CompactBottomControlSize) {
+        (navigationHeight + CompactBottomControlSize) / 2
+    } else navigationHeight
+    if (miniPlayerHeight == 0.dp) return navigationTop
+    val miniPlayerTop = if (navigationHeight > 0.dp && !inline) {
+        navigationHeight + NavigationBarBottomMargin + miniPlayerHeight -
+            if (compact) miniPlayerTravel else 0.dp
+    } else miniPlayerHeight
+    return maxOf(navigationTop, miniPlayerTop)
+}

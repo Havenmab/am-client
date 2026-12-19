@@ -81,14 +81,10 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
     override val id = ProviderIds.APPLE_MUSIC
     override val displayName = DISPLAY_NAME
     override val isBuiltIn = false
-    /**
-     * Likes and saved collections stay out until the web endpoints for them are verified: advertising
-     * them would put controls in the UI that can only answer UNSUPPORTED (M5 owns those writes).
-     */
     override val capabilities = setOf(
         SourceCapability.SEARCH, SourceCapability.TRACK, SourceCapability.ALBUM, SourceCapability.ARTIST,
         SourceCapability.PLAYLIST, SourceCapability.FEED, SourceCapability.LIBRARY, SourceCapability.ACCOUNT,
-        SourceCapability.PLAYBACK,
+        SourceCapability.PLAYBACK, SourceCapability.LIKE,
     )
 
     /** The registry resolves by status, so a signed-out source must advertise a configuration gap. */
@@ -110,9 +106,6 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
 
     /** No verified saved-state read yet, so claiming one would make the UI guess. */
     override val canReadCollections = false
-
-    /** Same reason as [canReadCollections]: a like is never reported as known before M5. */
-    override val canReadLikes = false
 
     override val accountRevision: Flow<String?> = backend.session.state.map { state ->
         (state as? AppleMusicSessionState.SignedIn)?.revision

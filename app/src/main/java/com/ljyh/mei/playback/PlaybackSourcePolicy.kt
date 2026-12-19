@@ -242,6 +242,19 @@ internal fun isTemporaryPlaybackFailure(errorCode: Int, cause: Throwable?): Bool
     }
 }
 
+internal fun playbackAccountFailure(cause: Throwable?, origin: TrackRef): SourceErrorCode? {
+    val causes = generateSequence(cause) { it.cause }.take(16)
+    val resolution = causes.filterIsInstance<PlaybackResolutionException>().firstOrNull()
+    val error = if (resolution == null || resolution.attempts.isEmpty()) {
+        causes.filterIsInstance<SourceException>().firstOrNull { it !is SourceNotFoundException }?.code
+    } else resolution.attempts.firstOrNull { it.trackRef == origin }?.error
+    return when (val code = error) {
+        SourceErrorCode.AUTH_REQUIRED, SourceErrorCode.AUTH_EXPIRED,
+        SourceErrorCode.VERIFICATION_REQUIRED, SourceErrorCode.PERMISSION_DENIED -> code
+        else -> null
+    }
+}
+
 /** Recovers only Media3's confirmed loading or playback stalls, not generic runtime failures. */
 internal fun shouldRecoverStalledPlayback(errorCode: Int, cause: Throwable?): Boolean {
     if (errorCode != PlaybackException.ERROR_CODE_TIMEOUT &&

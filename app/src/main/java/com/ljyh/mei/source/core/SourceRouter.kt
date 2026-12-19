@@ -52,8 +52,11 @@ class SourceRouter @Inject constructor(
     }
     private val mutableContentRevision = MutableStateFlow(0L)
     val contentRevision = mutableContentRevision.asStateFlow()
-    private val mutableTrackLikeRevision = MutableStateFlow(0L)
+    internal data class TrackLikeRevision(val sequence: Long, val track: TrackRef? = null)
+
+    private val mutableTrackLikeRevision = MutableStateFlow(TrackLikeRevision(0L))
     internal val trackLikeRevision = mutableTrackLikeRevision.asStateFlow()
+    internal val trackFavorites by lazy { SourceTrackFavorites(this, mutations.scope) }
     private val accountReads = mutableMapOf<String, AccountRead>()
     private val artistNameHints = linkedMapOf<ArtistRef, String>()
 
@@ -235,14 +238,20 @@ class SourceRouter @Inject constructor(
         return result
     }
     suspend fun setLiked(ref: TrackRef, liked: Boolean, expectedAccountRevision: String? = null,
-        expectedProvider: MusicProvider? = null) {
+        expectedProvider: MusicProvider? = null, optimistic: Boolean = false) {
         val owner = mutations.capture(ref.providerId, expectedProvider, expectedAccountRevision)
         val provider = ownedCapability<LikeCapability>(owner, SourceCapability.LIKE)
         if (!provider.canWriteLikes) unsupported()
-        write(owner, likeKey(ref), "liked:$liked", affectsTrackLikes = true) {
-            applyLiked(owner, provider, ref, liked)
-            mutations.ensureCurrent(owner)
-            mutations.confirm(owner, likeKey(ref), liked)
+        write(owner, likeKey(ref), "liked:$liked", changedTrack = ref, confirmsTrackLike = true) {
+            val preview = if (optimistic) trackFavorites.preview(ref, liked) else null
+            try {
+                applyLiked(owner, provider, ref, liked)
+                mutations.ensureCurrent(owner)
+                mutations.confirm(owner, likeKey(ref), liked)
+                trackFavorites.confirm(ref, liked)
+            } finally {
+                if (preview != null) trackFavorites.finish(ref, preview)
+            }
         }
     }
     suspend fun toggleLike(ref: TrackRef, expectedAccountRevision: String? = null,
@@ -251,13 +260,14 @@ class SourceRouter @Inject constructor(
         val provider = ownedCapability<LikeCapability>(owner, SourceCapability.LIKE)
         if (!provider.canReadLikes || !provider.canWriteLikes) unsupported()
         var writeStarted = false
-        return write(owner, likeKey(ref), canReconcile = { writeStarted }, affectsTrackLikes = true) {
+        return write(owner, likeKey(ref), canReconcile = { writeStarted }, changedTrack = ref, confirmsTrackLike = true) {
             val liked = mutations.confirmed(owner, likeKey(ref)) ?: provider.liked(ref)
             mutations.ensureCurrent(owner)
             writeStarted = true
             applyLiked(owner, provider, ref, !liked)
             mutations.ensureCurrent(owner)
             mutations.confirm(owner, likeKey(ref), !liked)
+            trackFavorites.confirm(ref, !liked)
             !liked
         }
     }
@@ -276,7 +286,7 @@ class SourceRouter @Inject constructor(
         val owner = mutations.capture(ref.providerId, expectedProvider, expectedAccountRevision)
         val provider = ownedCapability<CollectionCapability>(owner, SourceCapability.COLLECTIONS)
         if (!provider.canWriteCollections || ref.type !in provider.collectionTypes) unsupported()
-        write(owner, mutationKey(ref), "saved:$saved", affectsTrackLikes = ref is TrackRef) {
+        write(owner, mutationKey(ref), "saved:$saved", changedTrack = ref as? TrackRef) {
             provider.setSaved(ref, saved)
             mutations.ensureCurrent(owner)
             mutations.confirm(owner, mutationKey(ref), saved)
@@ -338,9 +348,15 @@ class SourceRouter @Inject constructor(
     }
     private suspend fun <T> write(owner: SourceMutationOwner, key: String, signature: String? = null,
         uncertain: (String) -> Boolean = { it == key }, canReconcile: () -> Boolean = { true },
-        affectsTrackLikes: Boolean = false, action: suspend () -> T): T =
+        changedTrack: TrackRef? = null, affectsTrackLikes: Boolean = changedTrack != null,
+        confirmsTrackLike: Boolean = false, action: suspend () -> T): T =
         mutations.mutate(owner, key, signature) {
-            try { action().also { mutations.ensureCurrent(owner); contentChanged(affectsTrackLikes) } }
+            try {
+                action().also {
+                    mutations.ensureCurrent(owner)
+                    contentChanged(affectsTrackLikes, changedTrack, recheckLikes = !confirmsTrackLike)
+                }
+            }
             catch (cancelled: CancellationException) {
                 if (currentCoroutineContext()[SourceMutationAuthorization] != null && canReconcile()) {
                     withContext(NonCancellable) {
@@ -349,7 +365,7 @@ class SourceRouter @Inject constructor(
                         try {
                             mutations.ensureCurrent(owner)
                             mutations.invalidate(owner, uncertain)
-                            contentChanged(affectsTrackLikes)
+                            contentChanged(affectsTrackLikes, changedTrack)
                         } catch (_: CancellationException) {
                             // Account replacement already invalidates the previous confirmation.
                         }
@@ -364,7 +380,7 @@ class SourceRouter @Inject constructor(
                 if (ambiguous && canReconcile()) {
                     mutations.ensureCurrent(owner)
                     mutations.invalidate(owner, uncertain)
-                    contentChanged(affectsTrackLikes)
+                    contentChanged(affectsTrackLikes, changedTrack)
                 }
                 throw error
             }
@@ -431,8 +447,11 @@ class SourceRouter @Inject constructor(
     }
     private fun unsupported(): Nothing = throw SourceException(SourceErrorCode.UNSUPPORTED)
     private fun invalid(): Nothing = throw SourceException(SourceErrorCode.INVALID_RESPONSE)
-    private fun contentChanged(affectsTrackLikes: Boolean) {
+    private fun contentChanged(affectsTrackLikes: Boolean, changedTrack: TrackRef?, recheckLikes: Boolean = true) {
         mutableContentRevision.update { it + 1 }
-        if (affectsTrackLikes) mutableTrackLikeRevision.update { it + 1 }
+        if (affectsTrackLikes) {
+            if (recheckLikes) trackFavorites.invalidate(changedTrack)
+            mutableTrackLikeRevision.update { TrackLikeRevision(it.sequence + 1, changedTrack) }
+        }
     }
 }

@@ -1,7 +1,9 @@
 package com.ljyh.mei.ui.component.player.component.sheet
 
+import com.ljyh.mei.ui.component.sheet.SheetCardGroupSpacing
 import com.ljyh.mei.ui.component.sheet.MeiloXBottomSheet
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
@@ -79,49 +81,53 @@ fun AlbumArtistBottomSheet(
                 end = 16.dp,
                 bottom = padding.calculateBottomPadding() + 16.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(SheetCardGroupSpacing),
         ) {
-            item { GlasmioSectionTitle("专辑") }
-            item {
-                GlasmioGroupedList {
-                    GlasmioListRow(
-                        title = albumInfo.title,
-                        subtitle = "查看专辑",
-                        showTopSeparator = false,
-                        enabled = !dismissal.isDismissing,
-                        leading = {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(coverUrl.smallImage())
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = "Album Cover",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(56.dp).clip(ContinuousRoundedRectangle(12.dp)),
-                            )
-                        },
-                        onClick = { dismissal.requestDismiss {
-                            val ref = albumInfo.ref?.takeIf(canOpenSourceContent)
-                            if (ref != null && onSourceContentClick != null) onSourceContentClick(ref) else onAlbumClick(albumInfo.id)
-                        } },
-                    )
+            item("album") {
+                Column {
+                    GlasmioSectionTitle("专辑")
+                    GlasmioGroupedList {
+                        GlasmioListRow(
+                            title = albumInfo.title,
+                            subtitle = "查看专辑",
+                            showTopSeparator = false,
+                            enabled = !dismissal.isDismissing,
+                            leading = {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(coverUrl.smallImage())
+                                        .crossfade(true)
+                                        .build(),
+                                    contentDescription = "Album Cover",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(56.dp).clip(ContinuousRoundedRectangle(12.dp)),
+                                )
+                            },
+                            onClick = { dismissal.requestDismiss {
+                                val ref = albumInfo.ref?.takeIf(canOpenSourceContent)
+                                if (ref != null && onSourceContentClick != null) onSourceContentClick(ref) else onAlbumClick(albumInfo.id)
+                            } },
+                        )
+                    }
                 }
             }
             if (navigableArtists.isNotEmpty()) {
-                item { GlasmioSectionTitle("歌手") }
-                item {
-                    GlasmioGroupedList {
-                        navigableArtists.forEachIndexed { index, artist ->
-                            GlasmioListRow(
-                                title = artist.name,
-                                systemName = "person.fill",
-                                showTopSeparator = index > 0,
-                                enabled = !dismissal.isDismissing,
-                                onClick = { dismissal.requestDismiss {
-                                    val ref = artist.ref?.takeIf(canOpenSourceContent)
-                                    if (ref != null && onSourceContentClick != null) onSourceContentClick(ref) else onArtistClick(artist.id)
-                                } },
-                            )
+                item("artists") {
+                    Column {
+                        GlasmioSectionTitle("歌手")
+                        GlasmioGroupedList {
+                            navigableArtists.forEachIndexed { index, artist ->
+                                GlasmioListRow(
+                                    title = artist.name,
+                                    systemName = "person.fill",
+                                    showTopSeparator = index > 0,
+                                    enabled = !dismissal.isDismissing,
+                                    onClick = { dismissal.requestDismiss {
+                                        val ref = artist.ref?.takeIf(canOpenSourceContent)
+                                        if (ref != null && onSourceContentClick != null) onSourceContentClick(ref) else onArtistClick(artist.id)
+                                    } },
+                                )
+                            }
                         }
                     }
                 }

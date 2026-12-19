@@ -84,7 +84,7 @@ internal fun DetailTrackRow(
     menuAnchorState: TrackMenuAnchorState? = null,
 ) {
     val colors = LocalGlassColors.current
-    val compactRows = rememberDeviceInfo().isLandscape
+    val compactRows = rememberDeviceInfo().usesWideLayout
     val artworkSize = songListCoverSize(compactRows)
     val highlightTitle = showArtwork && isCurrentTrack && track.supportsNeteaseSongActions
     val artist = if (showArtwork) track.artists.joinToString(" / ") { it.name } else ""
@@ -132,7 +132,6 @@ internal fun DetailTrackRow(
         if (isFavorite) {
             FavoriteTrackStar(
                 modifier = Modifier.align(Alignment.CenterStart).offset(x = favoriteOffset),
-                tint = colors.secondaryContent,
             )
         }
         Row(
@@ -280,16 +279,17 @@ internal fun DetailTrackDivider(
     showArtwork: Boolean = true,
     selectionMode: Boolean = false,
     fullWidth: Boolean = false,
+    artworkSize: Dp? = null,
+    reserveSpace: Boolean = true,
 ) {
     val dividerColor = songListDividerColor()
-    val compactRows = rememberDeviceInfo().isLandscape
-    val artworkSize = songListCoverSize(compactRows)
+    val compactRows = rememberDeviceInfo().usesWideLayout
     val leadingInset = if (fullWidth) 0.dp else {
-        (if (showArtwork) artworkSize else maxOf(albumTrackNumberWidth(), DetailTrackIndicatorWidth)) +
+        (if (showArtwork) artworkSize ?: songListCoverSize(compactRows) else maxOf(albumTrackNumberWidth(), DetailTrackIndicatorWidth)) +
             12.dp +
             (if (selectionMode) 36.dp else 0.dp)
     }
-    if (!compactRows && !fullWidth) {
+    if (!reserveSpace || (!compactRows && !fullWidth)) {
         Box(Modifier.fillMaxWidth().padding(start = leadingInset).height(0.dp).drawBehind {
             drawLine(dividerColor, Offset.Zero, Offset(size.width, 0f), strokeWidth = 0.5.dp.toPx())
         })

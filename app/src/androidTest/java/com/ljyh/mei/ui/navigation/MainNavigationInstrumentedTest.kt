@@ -1,5 +1,7 @@
 package com.ljyh.mei.ui.navigation
 
+import com.ljyh.mei.constants.KeepBottomBarExpandedKey
+import android.os.Build
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -42,6 +44,7 @@ import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -50,6 +53,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollToNode
@@ -66,6 +70,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.ljyh.mei.MainActivity
+import com.ljyh.mei.PlayerPageHost
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.AllowConcurrentPlaybackKey
 import com.ljyh.mei.constants.DownloadsEnabledKey
@@ -84,6 +89,7 @@ import com.ljyh.mei.ui.screen.about.StartupUpdate
 import com.ljyh.mei.ui.screen.about.StartupUpdateViewModel
 import com.ljyh.mei.utils.dataStore
 import io.github.neoruaa.glasmio.core.swipeBackExcluded
+import io.github.neoruaa.glasmio.scaffold.GlasmioOverscrollHost
 import io.github.neoruaa.glasmio.scaffold.navigation.GlasmioNavDisplay
 import io.github.neoruaa.glasmio.scaffold.navigation.GlasmioNavHeaderMotion
 import kotlinx.coroutines.Dispatchers
@@ -144,6 +150,29 @@ class MainNavigationInstrumentedTest {
         assertProgressAt(20, 0f)
         compose.runOnIdle { showsLargeTitle.value = false }
         compose.runOnIdle { assertEquals(1f, titleProgress.value, .001f) }
+    }
+
+    @Test
+    fun backHistoryKeepsTapBehaviorAndPopsDirectlyToAnAncestor() = withNavigationPreferences {
+        assumeTrue(SupportsNavigationBackHistory)
+        openTab(Index.Home)
+        openSettings()
+        clickListItem(Screen.Setting.route, R.string.general_settings)
+        clickListItem(Screen.GeneralSettings.route, R.string.mcp_title)
+        val back = compose.onNodeWithContentDescription(text(R.string.navigation_back))
+        back.performClick()
+        compose.onNode(page(Screen.GeneralSettings.route), useUnmergedTree = true).assertIsDisplayed()
+
+        clickListItem(Screen.GeneralSettings.route, R.string.mcp_title)
+        back.performTouchInput { longClick() }
+        val parent = hasText(text(R.string.general_settings)) and hasClickAction()
+        val root = hasText(text(R.string.settings)) and hasClickAction()
+        compose.waitUntil(5_000) { exists(parent) && exists(root) }
+        compose.onNode(root).performClick()
+
+        assertDestinationChrome(Screen.Setting.route, topLevel = false)
+        compose.onNode(page(Screen.GeneralSettings.route), useUnmergedTree = true).assertDoesNotExist()
+        compose.onNode(page(Screen.LocalMcpSettings.route), useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test
@@ -252,8 +281,48 @@ class MainNavigationInstrumentedTest {
     }
 
     @Test
-    fun scrollingKeepsThePrimaryTabsVisible() = withNavigationPreferences {
+    fun coveringThePageMidDragReleasesTheListWithoutResettingIt() {
+        val visible = mutableStateOf(true)
+        val transitioning = mutableStateOf(true)
+        val list = LazyListState()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                PlayerPageHost(visible, transitioning) {
+                    GlasmioOverscrollHost {
+                        LazyColumn(Modifier.fillMaxSize(), state = list) {
+                            items(100) { Box(Modifier.fillMaxWidth().height(56.dp)) }
+                        }
+                    }
+                }
+            }
+        }
+        val page = compose.onRoot()
+        page.performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -height * .25f))
+        }
+        val position = compose.runOnIdle {
+            assertTrue(list.isScrollInProgress && list.canScrollBackward && list.canScrollForward)
+            visible.value = false
+            transitioning.value = false
+            list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
+        }
+        compose.waitForIdle()
+        page.performTouchInput { up() }
+        compose.runOnIdle {
+            assertTrue("The hidden page must release the active drag", !list.isScrollInProgress)
+            visible.value = true
+        }
+        compose.runOnIdle { assertEquals(position, list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset) }
+        page.performTouchInput { swipeUp(durationMillis = 600) }
+        compose.runOnIdle { assertTrue(list.firstVisibleItemIndex > position.first) }
+    }
+
+    @Test
+    fun reverseScrollingRevealsNavigationBeforeThePageReachesItsTop() = withNavigationPreferences {
+        openTab(Index.Home)
         openSettings()
+        setPreference(KeepBottomBarExpandedKey, false)
         compose.waitForIdle()
         // The tabs live in the top row now, so scrolling never hides and re-reveals them.
         val pageTag = "MeiloXPage:${Screen.Setting.route}"

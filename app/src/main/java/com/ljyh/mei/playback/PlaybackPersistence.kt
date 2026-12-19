@@ -12,6 +12,9 @@ import androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import com.google.gson.Gson
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
+import java.io.StringReader
 import com.google.gson.annotations.SerializedName
 import com.ljyh.mei.constants.PlaybackSnapshotKey
 import com.ljyh.mei.constants.RestorePlaybackPositionKey
@@ -38,6 +41,25 @@ import timber.log.Timber
 
 private val Context.playbackProgressStore by preferencesDataStore(name = "playback_progress")
 private val ProgressKey = stringPreferencesKey("checkpoint")
+
+internal fun Preferences.hasSavedPlaybackQueue(): Boolean {
+    val encoded = this[PlaybackSnapshotKey] ?: return false
+    // Peek at the first queue item without decoding the rest of the snapshot on startup.
+    return runCatching {
+        JsonReader(StringReader(encoded)).use { reader ->
+            reader.beginObject()
+            while (reader.hasNext()) {
+                if (reader.nextName() == "items") {
+                    if (reader.peek() != JsonToken.BEGIN_ARRAY) return@use false
+                    reader.beginArray()
+                    return@use reader.peek() == JsonToken.BEGIN_OBJECT
+                }
+                reader.skipValue()
+            }
+            false
+        }
+    }.getOrDefault(false)
+}
 
 /** Stable disk keys; alternates match the verified pre-fix R8 checkpoint mapping. */
 internal data class PlaybackCheckpoint(

@@ -34,8 +34,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  * and library data, and playback is served from unencrypted preview assets until the owner's DRM path
  * exists. The seam above stays unchanged, so swapping this in replaced nothing but a DI binding.
  *
- * Reads are implemented; account writes (likes, saved albums) are still M5 work and report
- * [SourceErrorCode.UNSUPPORTED] instead of pretending to succeed.
+ * Song ratings use the signed-in account. Saved collections remain unsupported.
  */
 @Singleton
 class WebAppleMusicBackend @Inject constructor(
@@ -87,12 +86,9 @@ class WebAppleMusicBackend @Inject constructor(
 
     override suspend fun account(): SourceAccount? = librarySource.account()
 
-    /** No ratings endpoint is verified yet, so a like is never reported as known (M5 owns writes). */
-    override suspend fun liked(refs: List<TrackRef>): Map<TrackRef, Boolean> = refs.associateWith { false }
+    override suspend fun liked(refs: List<TrackRef>): Map<TrackRef, Boolean> = catalog.liked(refs)
 
-    override suspend fun setLiked(ref: TrackRef, liked: Boolean) {
-        throw SourceException(SourceErrorCode.UNSUPPORTED, "Apple Music likes are not wired yet")
-    }
+    override suspend fun setLiked(ref: TrackRef, liked: Boolean) = catalog.setLiked(ref, liked)
 
     override suspend fun setSaved(ref: ContentRef, saved: Boolean) {
         throw SourceException(SourceErrorCode.UNSUPPORTED, "Apple Music saving is not wired yet")

@@ -98,6 +98,7 @@ fun TrackActionMenu(
             onClick = it,
         )
     }
+    favoriteAction?.let(headerActions::add)
     onShare?.let {
         headerActions += GlasmioCascadingMenuItem(
             title = stringResource(R.string.track_action_share),
@@ -162,7 +163,6 @@ fun TrackActionMenu(
             onClick = artistActions.first().second,
         )
     }
-    favoriteAction?.let(items::add)
     GlasmioCascadingMenu(
         anchorBounds = anchorBounds,
         menuAnchorState = menuAnchorState,

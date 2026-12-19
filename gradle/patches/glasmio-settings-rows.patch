@@ -1,0 +1,167 @@
+diff --git a/glasmio-preference/src/main/java/io/github/neoruaa/glasmio/preference/Preference.kt b/glasmio-preference/src/main/java/io/github/neoruaa/glasmio/preference/Preference.kt
+--- a/glasmio-preference/src/main/java/io/github/neoruaa/glasmio/preference/Preference.kt
++++ b/glasmio-preference/src/main/java/io/github/neoruaa/glasmio/preference/Preference.kt
+@@ -23,10 +23,13 @@ import io.github.neoruaa.glasmio.core.IosTypography
+ import io.github.neoruaa.glasmio.core.LocalGlassColors
+ import io.github.neoruaa.glasmio.icons.SfIcon
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.platform.LocalDensity
+ import androidx.compose.ui.text.TextRange
+ import androidx.compose.ui.text.input.TextFieldValue
+ import androidx.compose.ui.unit.dp
+ import kotlin.enums.enumEntries
++import kotlin.math.ceil
+
+ @Composable
+ fun GlasmioPreferenceEntry(
+@@ -41,7 +44,17 @@ fun GlasmioPreferenceEntry(
+     showTopSeparator: Boolean = true,
+ ) {
+     val colors = LocalGlassColors.current
+-    val minimumHeight = if (description != null || content != null) 68.dp else 52.dp
++    val hasSupportingContent = description != null || content != null
++    val minimumHeight = if (hasSupportingContent) 68.dp else 52.dp
++    val lineHeight = IosTypography.body.lineHeight
++    val compactLabelPadding = when {
++        hasSupportingContent -> 0.dp
++        !lineHeight.isSp -> 12.dp
++        else -> with(LocalDensity.current) {
++            val freePixels = minimumHeight.roundToPx() - ceil(lineHeight.toPx()).toInt()
++            (freePixels / 2).coerceIn(0, 12.dp.roundToPx()).toDp()
++        }
++    }
+     GlasmioOptionRow(
+         modifier = modifier
+             .fillMaxWidth()
+@@ -50,7 +63,9 @@ fun GlasmioPreferenceEntry(
+         contentAlpha = if (isEnabled) 1f else 0.5f,
+         showTopSeparator = showTopSeparator,
+         icon = icon,
+-        bodyVerticalPadding = 12.dp,
++        // Give wrapped titles room without adding rounded padding to a compact accessory.
++        bodyVerticalPadding = if (hasSupportingContent) 12.dp else 0.dp,
++        labelVerticalPadding = compactLabelPadding,
+         labels = {
+             ProvideTextStyle(IosTypography.body) {
+                 title()
+@@ -188,6 +203,8 @@ fun GlasmioSwitchPreference(
+     showTopSeparator: Boolean = true,
+     rowClickable: Boolean = false,
+     switchContentDescription: String? = null,
++    switchModifier: Modifier = Modifier,
++    switchOnTintColor: Color = Color.Unspecified,
+ ) {
+     GlasmioPreferenceEntry(
+         modifier = modifier,
+@@ -199,8 +216,9 @@ fun GlasmioSwitchPreference(
+                 checked = checked,
+                 onCheckedChange = onCheckedChange,
+                 enabled = isEnabled,
+-                modifier = if (switchContentDescription == null) Modifier
+-                else Modifier.semantics { contentDescription = switchContentDescription },
++                modifier = if (switchContentDescription == null) switchModifier
++                else switchModifier.semantics { contentDescription = switchContentDescription },
++                onTintColor = switchOnTintColor,
+             )
+         },
+         onClick = if (rowClickable) ({ onCheckedChange(!checked) }) else null,
+diff --git a/glasmio-ui/src/main/java/io/github/neoruaa/glasmio/ui/GlassControls.kt b/glasmio-ui/src/main/java/io/github/neoruaa/glasmio/ui/GlassControls.kt
+--- a/glasmio-ui/src/main/java/io/github/neoruaa/glasmio/ui/GlassControls.kt
++++ b/glasmio-ui/src/main/java/io/github/neoruaa/glasmio/ui/GlassControls.kt
+@@ -53,6 +53,7 @@ import androidx.compose.ui.geometry.CornerRadius
+ import androidx.compose.ui.geometry.Size
+ import androidx.compose.ui.geometry.Offset
+ import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.LayerOutsets
+ import androidx.compose.ui.graphics.compositeOver
+ import androidx.compose.ui.graphics.graphicsLayer
+ import androidx.compose.ui.graphics.lerp as colorLerp
+@@ -458,7 +459,11 @@ fun GlasmioSlider(
+                         // Place the lens before it records the backdrop for this position.
+                         IntOffset(((trackWidth - thumbWidthPx) * progress()).fastRoundToInt(), 0)
+                     }
+-                    .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
++                    .graphicsLayer {
++                        alpha = if (enabled) 1f else 0.45f
++                        // Group opacity allocates a layer; keep the lens shadow outside the thumb bounds.
++                        outsets = if (enabled) LayerOutsets.Zero else LayerOutsets(16.dp, 16.dp, 16.dp, 16.dp)
++                    }
+                     .size(width = 37.dp, height = 24.dp)
+                     .nativeControlLensGeometry(
+                         NativeControlLensStyle.SliderThumb,
+diff --git a/glasmio-ui/src/main/java/io/github/neoruaa/glasmio/ui/IosReorderableGroup.kt b/glasmio-ui/src/main/java/io/github/neoruaa/glasmio/ui/IosReorderableGroup.kt
+--- a/glasmio-ui/src/main/java/io/github/neoruaa/glasmio/ui/IosReorderableGroup.kt
++++ b/glasmio-ui/src/main/java/io/github/neoruaa/glasmio/ui/IosReorderableGroup.kt
+@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
+ import androidx.compose.runtime.setValue
++import androidx.compose.runtime.staticCompositionLocalOf
+ import androidx.compose.runtime.withFrameNanos
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+@@ -36,11 +37,14 @@ import androidx.compose.ui.semantics.contentDescription
+ import androidx.compose.ui.semantics.customActions
+ import androidx.compose.ui.semantics.role
+ import androidx.compose.ui.semantics.semantics
++import androidx.compose.ui.unit.LayoutDirection
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
+ import sh.calvin.reorderable.ReorderableColumn
+ import kotlin.math.abs
+
++val LocalGlasmioReorderableSeparatorStartOffsetPx = staticCompositionLocalOf { 0 }
++
+ /**
+  * Figma 5707:47196 grouped rows with a trailing iOS grabber.
+  *
+@@ -60,6 +64,7 @@ fun <T> GlasmioReorderableGroup(
+     if (items.isEmpty()) return
+
+     val colors = LocalGlassColors.current
++    val separatorStartOffset = LocalGlasmioReorderableSeparatorStartOffsetPx.current
+     val hapticFeedback = LocalHapticFeedback.current
+     val rowHeightPx = with(LocalDensity.current) { 52.dp.roundToPx() }
+     var liftedIndex by remember { mutableStateOf<Int?>(null) }
+@@ -119,9 +124,13 @@ fun <T> GlasmioReorderableGroup(
++                val startInset = inset + separatorStartOffset
++                val leftInset = if (layoutDirection == LayoutDirection.Ltr) startInset else inset
++                val rightInset = if (layoutDirection == LayoutDirection.Ltr) inset else startInset
++                if (size.width <= leftInset + rightInset) return@drawBehind
+                 for (index in 1 until items.size) {
+                     val y = (rowHeight * index).toFloat()
+                     drawLine(
+                         color = colors.separator,
+-                        start = Offset(inset, y),
+-                        end = Offset(size.width - inset, y),
++                        start = Offset(leftInset, y),
++                        end = Offset(size.width - rightInset, y),
+                         strokeWidth = 1.dp.toPx(),
+                     )
+                 }
+diff --git a/glasmio-ui/src/main/java/io/github/neoruaa/glasmio/ui/IosLists.kt b/glasmio-ui/src/main/java/io/github/neoruaa/glasmio/ui/IosLists.kt
+--- a/glasmio-ui/src/main/java/io/github/neoruaa/glasmio/ui/IosLists.kt
++++ b/glasmio-ui/src/main/java/io/github/neoruaa/glasmio/ui/IosLists.kt
+@@ -382,6 +382,7 @@
+     systemName: String? = null,
+     enabled: Boolean = true,
+     showTopSeparator: Boolean = true,
++    detail: String? = null,
+ ) {
+     val colors = LocalGlassColors.current
+     Box(modifier.fillMaxWidth()) {
+@@ -401,7 +402,12 @@
+                             role = IosSheetTextRole.Secondary)
+                     }
+                 },
+-                trailing = {},
++                trailing = {
++                    detail?.let {
++                        IosSheetText(it, modifier = Modifier.padding(start = 12.dp), style = IosTypography.subheadline,
++                            color = colors.secondaryContent, role = IosSheetTextRole.Secondary, maxLines = 1)
++                    }
++                },
+             )
+             Box(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 12.dp)) {
+                 adjustment()

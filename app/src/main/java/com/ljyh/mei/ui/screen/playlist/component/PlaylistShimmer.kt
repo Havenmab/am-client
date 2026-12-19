@@ -36,7 +36,7 @@ fun PlaylistShimmer(flatDetailStyle: Boolean = false) {
         Box(modifier = Modifier.fillMaxSize()) {
 
 
-            if (!flatDetailStyle && device.isTablet && device.isLandscape) {
+            if (!flatDetailStyle && device.usesTabletLayout) {
                 TabletShimmerContent()
             } else {
                 MobileShimmerContent(flatDetailStyle = flatDetailStyle)
@@ -175,7 +175,7 @@ private fun TabletShimmerContent() {
  */
 @Composable
 internal fun TrackItemShimmer(isTablet: Boolean, flatDetailStyle: Boolean = false, showArtwork: Boolean = true, showDuration: Boolean = false) {
-    val compactRows = flatDetailStyle && rememberDeviceInfo().isLandscape
+    val compactRows = flatDetailStyle && rememberDeviceInfo().usesWideLayout
     Row(
         modifier = Modifier
             .fillMaxWidth()

@@ -78,6 +78,7 @@ import com.ljyh.mei.ui.component.player.component.PlayerLyricTools
 import com.ljyh.mei.ui.component.player.overlay.PlayerOverlayHandler
 import com.ljyh.mei.ui.component.player.state.PlayerStateContainer
 import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
+import com.ljyh.mei.ui.component.utils.rememberDeviceInfo
 import com.ljyh.mei.utils.rememberPreference
 import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
 import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
@@ -98,8 +99,8 @@ fun AppleMusicTabletLayout(
     val isLiked by stateContainer.isLiked
     val canLike by stateContainer.canLike
 
-    var isShowingPlaylist by stateContainer.landscapeQueueSelected
-    var showDetail by stateContainer.landscapeDetailVisible
+    var isShowingPlaylist by stateContainer.queueSelected
+    var showDetail by stateContainer::tabletDetailVisible
     val lyricsAvailable = rememberLyricsAvailable(stateContainer.playerConnection)
     var footerHeightPx by remember { mutableIntStateOf(0) }
     var albumActionsHeightPx by remember { mutableIntStateOf(0) }
@@ -137,9 +138,15 @@ fun AppleMusicTabletLayout(
         ).coerceAtMost(lyricStart / 2)
         val tabletHandleTopInset = AppleMusicDimensions.handleTopInset
         val tabletQueueTopInset = tabletHandleTopInset + 24.dp
-        val paneWidth = (lyricStart - tabletMargin * 2).coerceAtLeast(0.dp)
-        // 宽屏按歌词栏宽度取字号，避免超宽屏上行长过长。
+        val nearSquare = rememberDeviceInfo().isNearSquare
+        val minPaneWidth = if (nearSquare) {
+            val halfContentWidth = (maxWidth - tabletMargin * 3) / 2
+            val controlsWidth = 48.dp * 2 + 64.dp * 3
+            minOf(halfContentWidth, controlsWidth)
+        } else 0.dp
+        val paneWidth = (lyricStart - tabletMargin * 2).coerceAtLeast(minPaneWidth)
         val tabletMainTextSize = ((maxWidth - tabletMargin - paneWidth).value / 15f).coerceIn(28f, 40f)
+        val paneTop = if (nearSquare) maxOf(tabletMargin, (maxHeight - paneWidth - footerHeight) / 2) else tabletMargin
         val paneMotion = tween<androidx.compose.ui.unit.Dp>(300, easing = FastOutSlowInEasing)
         val paneOffsetTarget = if (!showDetail) {
             (maxWidth - paneWidth) / 2 - tabletMargin
@@ -172,7 +179,7 @@ fun AppleMusicTabletLayout(
                         IntOffset(offset.roundToPx(), 0)
                     }
                     .onGloballyPositioned { controlPaneBounds = it.boundsInWindow() }
-                    .padding(top = tabletMargin),
+                    .padding(top = paneTop),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Top
             ) {

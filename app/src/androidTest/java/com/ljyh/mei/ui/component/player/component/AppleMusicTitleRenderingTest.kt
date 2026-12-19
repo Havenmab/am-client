@@ -60,6 +60,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -154,8 +155,10 @@ class AppleMusicTitleRenderingTest {
         var moreClicks = 0
         var textRight = 0f
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val favorite = compose.onNodeWithContentDescription(
-            context.getString(R.string.app_tab_library_songs), useUnmergedTree = true,
+        val favorite = compose.onNode(
+            hasContentDescription(context.getString(R.string.widget_add_favorite)) or
+                hasContentDescription(context.getString(R.string.widget_remove_favorite)),
+            useUnmergedTree = true,
         )
         val more = compose.onNodeWithContentDescription(
             context.getString(R.string.more_actions_title), useUnmergedTree = true,
@@ -200,6 +203,7 @@ class AppleMusicTitleRenderingTest {
         compose.mainClock.advanceTimeByFrame()
         compose.waitForIdle()
         compose.runOnIdle { assertTrue(renderedLiked) }
+        compose.onNodeWithContentDescription(context.getString(R.string.widget_remove_favorite)).assertExists()
         compose.runOnIdle {
             trackId.value = 2
             liked.value = Resource.Loading
@@ -218,6 +222,7 @@ class AppleMusicTitleRenderingTest {
         compose.mainClock.advanceTimeByFrame()
         compose.waitForIdle()
         compose.runOnIdle { assertFalse("A confirmed unlike must still update the star", renderedLiked) }
+        compose.onNodeWithContentDescription(context.getString(R.string.widget_add_favorite)).assertExists()
 
         for (isPodcast in listOf(false, true)) {
             val previousCenter = favorite.fetchSemanticsNode().boundsInRoot.center -
@@ -2052,11 +2057,11 @@ class AppleMusicTitleRenderingTest {
         var list: LazyListState? = null
         var measuredTextHeight = 0
         val favoriteDescription = InstrumentationRegistry.getInstrumentation().targetContext
-            .getString(R.string.app_tab_library_songs)
+            .getString(R.string.widget_add_favorite)
         val moreDescription = InstrumentationRegistry.getInstrumentation().targetContext
             .getString(R.string.more_actions_title)
         compose.setContent {
-            MaterialTheme {
+            CompositionLocalProvider(LocalPlayerConnection provides null) {
                 val density = LocalDensity.current
                 val state = rememberLazyListState()
                 list = state

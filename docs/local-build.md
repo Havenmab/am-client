@@ -9,7 +9,7 @@
 | 磁盘 | 至少 10 GB 空闲（依赖缓存约 2 GB + 构建产物 1–2 GB + 引擎 76 MB） |
 | 内存 | 8 GB 起步，16 GB 更稳（R8 压缩 release 很吃内存） |
 | JDK | **21**（CI 用的 temurin 21；Gradle 9.6.0 也支持 17） |
-| Android SDK | platforms;android-37.1、build-tools;37.0.0、ndk;27.1.12297006、cmake;3.22.1 |
+| Android SDK | platforms;android-37.1、platforms;android-37.2、build-tools;37.0.0、ndk;27.1.12297006、cmake;3.22.1 |
 
 用 Android Studio 的话：Settings → SDK Manager 勾上上面四个包即可；命令行则用 sdkmanager。
 
@@ -40,7 +40,7 @@ gradle.properties 里默认 glasmio.source=true，构建脚本会检查仓库**�
 
     cd ..
     git clone https://github.com/NEORUAA/Glasmio.git
-    cd Glasmio && git checkout 611819ef9d62a65ebe7cff01275d234a450bf958 && cd ..
+    cd Glasmio && git checkout 7dcec5a4e0170f0fd78aa5aa8fc0155b735a5c7d && cd ..
 
 （CI 就是检出这个 pinned commit 再放到 ../Glasmio。也可以放到任意位置，用
  -Pglasmio.sourceDir=/绝对路径/Glasmio 指定。）

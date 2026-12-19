@@ -3,6 +3,9 @@ package com.ljyh.mei.ui.navigation
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
+import com.ljyh.mei.constants.MiniPlayerInlineVerticalTravel
+import com.ljyh.mei.ui.component.utils.DeviceInfo
 import com.ljyh.mei.ui.screen.Screen
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -11,6 +14,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MeloXNavigationTest {
+    @Test
+    fun largeNearSquareWindowsUseTabletLayoutInBothOrientations() {
+        for ((width, height) in listOf(711 to 770, 770 to 711, 600 to 600, 600 to 750, 1280 to 800)) {
+            val window = DeviceInfo(width, height)
+            assertTrue(window.toString(), window.usesTabletLayout)
+            assertTrue(window.toString(), window.usesWideLayout)
+        }
+        for ((width, height) in listOf(377 to 896, 372 to 428, 599 to 600, 600 to 751, 768 to 1024)) {
+            val window = DeviceInfo(width, height)
+            assertFalse(window.toString(), window.usesTabletLayout)
+            assertFalse(window.toString(), window.usesWideLayout)
+        }
+        val phoneLandscape = DeviceInfo(896, 377)
+        assertTrue(phoneLandscape.usesWideLayout)
+        assertFalse(phoneLandscape.usesTabletLayout)
+    }
+
     @Test
     fun ordinaryDetailsKeepBottomNavigationAndDedicatedBottomChromeTakesPriority() {
         assertTrue(allowsBottomNavigation(Screen.AppearanceSettings.route))
@@ -125,12 +145,14 @@ class MeloXNavigationTest {
         distanceToStart: () -> Float = { Float.POSITIVE_INFINITY },
         isAtStart: () -> Boolean = { false },
         isAtEnd: () -> Boolean = { false },
+        onReanchor: (Int) -> Unit = {},
     ) = object : BottomNavigationViewport {
         override val rangePx: Float get() = range
         override val distanceToStartPx: Float get() = distanceToStart()
         override val atStart: Boolean get() = isAtStart()
         override val atEnd: Boolean get() = isAtEnd()
         override val isScrolling: Boolean get() = false
+        override fun reanchorAtEnd(paddingDeltaPx: Int) = onReanchor(paddingDeltaPx)
     }
 
     private fun newState(
@@ -261,14 +283,73 @@ class MeloXNavigationTest {
         assertFalse("Actual unconsumed top motion must work when the initial offset was not measurable", state.compactTarget)
     }
 
-    @Test fun aFurtherAwayEdgeGestureResetsCompactWithoutConsumingTheBounce() {
+    @Test fun freshEndPullsToggleOnceWithoutConsumingTheBounce() = runBlocking {
         for (range in listOf(300f, 20f)) {
-            val state = newState(range = range, compact = true, atEnd = { true })
+            val shifts = mutableListOf<Int>()
+            val state = MeiloXNavigationScrollState(initialCompact = true).apply {
+                reservationTravelPx = 59
+                bind(true, 64f, navigationViewport(range, isAtEnd = { true }, onReanchor = { shifts.add(it) }))
+            }
             val connection = state.nestedScrollConnection
-            assertEquals(Offset.Zero, connection.onPreScroll(Offset(0f, -12f), NestedScrollSource.UserInput))
-            assertEquals(Offset.Zero, connection.onPostScroll(
-                Offset.Zero, Offset(0f, -12f), NestedScrollSource.UserInput))
-            assertFalse("An edge reset precedes new-interaction eligibility", state.compactTarget)
+            val pull = Offset(0f, -12f)
+            for ((index, compact) in listOf(false, true, false).withIndex()) {
+                repeat(3) {
+                    assertEquals(Offset.Zero, connection.onPreScroll(pull, NestedScrollSource.UserInput))
+                    assertEquals(Offset.Zero, connection.onPostScroll(Offset.Zero, pull, NestedScrollSource.UserInput))
+                    assertEquals(compact, state.compactTarget)
+                    assertEquals(!compact, state.reservationCompact)
+                }
+                state.onViewportIdle()
+                val velocity = if (compact) Velocity.Zero else Velocity(0f, -500f)
+                connection.onPreFling(velocity)
+                connection.onPostScroll(Offset.Zero, pull, NestedScrollSource.SideEffect)
+                assertEquals(compact, state.compactTarget)
+                assertEquals(!compact, state.reservationCompact)
+                assertEquals(index, shifts.size)
+                connection.onPostFling(Velocity.Zero, velocity)
+                assertEquals(compact, state.reservationCompact)
+                assertEquals(index + 1, shifts.size)
+                assertEquals(if (compact) -59 else 59, shifts.last())
+            }
+        }
+    }
+
+    @Test fun bottomChromeReservationUsesTheHighestRestingSurface() {
+        fun heights(navigation: Int, player: Int, inline: Boolean = false) = listOf(false, true).map { compact ->
+            bottomChromeReservation(navigation.dp, player.dp, compact, inline, MiniPlayerInlineVerticalTravel)
+        }
+        assertEquals(listOf(110.dp, 51.dp), heights(navigation = 58, player = 44))
+        assertEquals(listOf(58.dp, 51.dp), heights(navigation = 58, player = 0))
+        assertEquals(listOf(44.dp, 44.dp), heights(navigation = 44, player = 44, inline = true))
+        assertEquals(listOf(64.dp, 64.dp), heights(navigation = 0, player = 64))
+        assertEquals(listOf(0.dp, 0.dp), heights(navigation = 0, player = 0))
+    }
+
+    @Test fun reachingTheEndDuringADragWaitsForTheNextPull() {
+        var atEnd = false
+        val state = newState(atEnd = { atEnd })
+        val connection = state.nestedScrollConnection
+        drag(state, 64f)
+        assertTrue(state.compactTarget)
+        atEnd = true
+        val pull = Offset(0f, -12f)
+        connection.onPreScroll(pull, NestedScrollSource.UserInput)
+        connection.onPostScroll(Offset.Zero, pull, NestedScrollSource.UserInput)
+        assertTrue(state.compactTarget)
+        state.finishGesture()
+        connection.onPreScroll(pull, NestedScrollSource.UserInput)
+        assertFalse(state.compactTarget)
+    }
+
+    @Test fun anUnscrollablePageCanRevealCompactControlsButCannotCompactThem() {
+        val state = newState(range = 0f, compact = true, atStart = { true }, atEnd = { true })
+        val connection = state.nestedScrollConnection
+        val pull = Offset(0f, -12f)
+        repeat(2) {
+            connection.onPreScroll(pull, NestedScrollSource.UserInput)
+            connection.onPostScroll(Offset.Zero, pull, NestedScrollSource.UserInput)
+            assertFalse(state.compactTarget)
+            state.finishGesture()
         }
     }
 

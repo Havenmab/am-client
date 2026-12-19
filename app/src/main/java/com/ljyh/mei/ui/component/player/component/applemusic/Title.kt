@@ -199,7 +199,7 @@ fun Title(
                         }
                         SfIcon(
                             symbol = if (isLiked) SfSymbol.StarFilled else SfSymbol.Star,
-                            contentDescription = stringResource(R.string.app_tab_library_songs),
+                            contentDescription = stringResource(if (isLiked) R.string.widget_remove_favorite else R.string.widget_add_favorite),
                             tint = iconColor.copy(alpha = 0.8f),
                             size = 24.dp,
                             weight = FontWeight.Bold

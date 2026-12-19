@@ -7,7 +7,10 @@ import io.github.neoruaa.glasmio.scaffold.expandedAnchor
 import io.github.neoruaa.glasmio.ui.CompactBottomControlSize
 
 import androidx.compose.runtime.BroadcastFrameClock
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.ljyh.mei.constants.MiniPlayerHeight
 import com.ljyh.mei.constants.MiniPlayerInlineHeight
@@ -41,6 +44,33 @@ class PlayerSheetMotionTest {
         assertEquals(sideTop, inlineTop)
     }
 
+    @Test fun horizontalAccessoryKeepsItsGapsAsTheMainBarShrinks() {
+        val tabWidth = mutableIntStateOf(320)
+        val progress = mutableFloatStateOf(0f)
+        val layout = MiniPlayerAccessoryLayout(44.dp, 36.dp, true, tabWidth, progress)
+        val density = Density(1f)
+        val viewportWidth = 760
+        val stacked = layout.copy(inline = false, verticalTravel = 52.dp)
+        assertEquals(36 to 36, stacked.horizontalInsets(density, viewportWidth, 0f))
+        assertEquals(94 to 94, stacked.horizontalInsets(density, viewportWidth, 1f))
+        val trailingEdge = viewportWidth - 36 - 44
+
+        val frameWidths = listOf(0f to 320, .5f to 182, 1f to 44)
+        for ((fraction, visibleTabWidth) in frameWidths + frameWidths.reversed()) {
+            progress.floatValue = fraction
+            val (start, end) = layout.horizontalInsets(density, viewportWidth)
+            assertEquals(14, start - 36 - visibleTabWidth)
+            assertEquals(14, trailingEdge - (viewportWidth - end))
+        }
+        progress.floatValue = 1f
+        val (start, end) = layout.horizontalInsets(density, viewportWidth)
+        assertEquals(572, viewportWidth - start - end)
+
+        tabWidth.intValue = 0
+        assertEquals(viewportWidth to 0, layout.horizontalInsets(density, viewportWidth))
+        assertEquals(36 to 36, layout.copy(inline = false).horizontalInsets(density, viewportWidth))
+    }
+
     @Test fun coverSwipeMustStartInsideAnEnabledVisibleArtworkViewport() {
         val artwork = Rect(40f, 60f, 240f, 260f)
         val clip = Rect(0f, 100f, 300f, 300f)
@@ -54,13 +84,12 @@ class PlayerSheetMotionTest {
         assertFalse(playerCoverSwipeStartsInside(true, androidx.compose.ui.geometry.Offset(100f, 350f), artwork, clip, 1f))
     }
 
-    @Test fun landscapeContentKeepsItsFullSizeAndFollowsTheShellTopLeftThroughoutMotion() {
-        val host = Rect(20f, 30f, 820f, 430f)
+    @Test fun wideContentKeepsItsFullSizeAndFollowsTheShellTopLeftThroughoutMotion() {
         val source = Rect(40f, 350f, 800f, 414f)
-        for (closing in listOf(false, true)) {
+        for (host in listOf(Rect(20f, 30f, 820f, 430f), Rect(0f, 0f, 2312f, 2504f))) {
             for (step in 0..100) {
                 val container = playerContainerRect(source, host, step / 100f)
-                val content = playerFullContentRect(container, host)
+                val content = playerFullContentRect(container, host, fixedSize = true)
                 assertEquals(host.width, content.width, 0.001f)
                 assertEquals(host.height, content.height, 0.001f)
                 assertEquals(container.topLeft, content.topLeft)
@@ -72,7 +101,7 @@ class PlayerSheetMotionTest {
     @Test fun portraitContentRetainsItsExistingUniformScaling() {
         for (step in 0..100) {
             val container = playerContainerRect(mini, page, step / 100f)
-            val content = playerFullContentRect(container, page)
+            val content = playerFullContentRect(container, page, fixedSize = false)
             assertEquals(container.topLeft, content.topLeft)
             assertEquals(container.width, content.width, 0.001f)
             assertEquals(page.height * container.width / page.width, content.height, 0.001f)
@@ -214,8 +243,14 @@ class PlayerSheetMotionTest {
             val classFile = bytecode.toString(Charsets.ISO_8859_1)
             assertFalse("$name must not contain an unresolved compiler type",
                 classFile.contains("error/NonExistentClass"))
+            // Kotlin 2.5 emits this helper for an unmatched branch of an exhaustive when.
+            val materialBytecode = if (classFile.contains("kotlin/internal/ThrowNoWhenBranchMatchedExceptionKt") &&
+                classFile.contains("throwNoWhenBranchMatchedException")
+            ) {
+                classFile.replace("(Ljava/lang/Object;)Ljava/lang/Void;", "")
+            } else classFile
             assertFalse("$name must not erase material/filter objects to Void",
-                classFile.contains("java/lang/Void"))
+                materialBytecode.contains("java/lang/Void"))
         }
     }
 
@@ -664,6 +699,23 @@ class PlayerSheetMotionTest {
             assertTrue(state.isCollapsed)
             assertFalse(state.isTransitioning)
             assertFalse(state.isDismissed)
+        } finally { state.dispose() }
+    }
+
+    @Test fun initialPlaybackVisibilitySettlesAtItsAnchorWithoutAFrame() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + BroadcastFrameClock())
+        val anchors = mutableListOf<Int>()
+        val state = GlasmioBottomSheetState(scope, 1f, { anchors += it }, 0.dp, 100.dp,
+            800.dp, 0.dp, dismissedAnchor)
+        try {
+            state.syncPlaybackVisibility(true, animate = false)
+            assertTrue(state.isCollapsed)
+            assertEquals(100.dp, state.value)
+
+            state.syncPlaybackVisibility(false, animate = false)
+            assertTrue(state.isDismissed)
+            assertEquals(0.dp, state.value)
+            assertEquals(listOf(collapsedAnchor, dismissedAnchor), anchors)
         } finally { state.dispose() }
     }
 

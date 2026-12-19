@@ -84,6 +84,10 @@ import com.ljyh.mei.constants.DownloadQualityKey
 import com.ljyh.mei.constants.AudioQuality
 import com.ljyh.mei.data.model.toMediaItem
 import com.ljyh.mei.data.model.toMediaMetadata
+import com.ljyh.mei.playback.matchesPlaylistQuery
+import com.ljyh.mei.playback.playlistTerms
+import com.ljyh.mei.playback.queue.PlaylistContinuation
+import com.ljyh.mei.playback.queue.PlaylistQueueSource
 import com.ljyh.mei.playback.queue.ListQueue
 import com.ljyh.mei.playback.SongDownloadInfo
 import com.ljyh.mei.source.api.*
@@ -142,15 +146,16 @@ internal fun rememberSourceQueuePlayer(
     shuffle: Boolean? = null,
     preserveRepeatMode: Boolean = true,
     randomStart: Boolean = false,
+    playlistSource: PlaylistQueueSource? = null,
 ): (List<Track>, Int) -> Unit {
     val player = LocalPlayerConnection.current
-    return remember(player, id, title, shuffle, preserveRepeatMode, randomStart) {
+    return remember(player, id, title, shuffle, preserveRepeatMode, randomStart, playlistSource) {
         { tracks, index ->
             if (tracks.isNotEmpty() && index in tracks.indices && player != null) {
                 val queue = ListQueue(
                     id = id, title = title,
                     items = tracks.map { track -> track.toMediaMetadata().toMediaItem().let { it.mediaId to it } },
-                    startIndex = index, position = 0,
+                    startIndex = index, position = 0, playlistSource = playlistSource,
                 )
                 if (preserveRepeatMode) player.playQueue(queue, shuffle = shuffle,
                     repeatMode = player.player.repeatMode, randomStart = randomStart)
@@ -243,7 +248,7 @@ internal fun sourceOptionsHeaderAction(
         menuAnchorState = anchor, externalAnchorBounds = anchor.liveBounds,
         onClosed = { val next = pending; pending = null; next?.let(onSelect) }, anchor = {}) { backdrop, close ->
         options.forEach { (id, title) ->
-            GlasmioMenuItem(title, systemName = if (id == selected) "checkmark" else null, backdrop = backdrop,
+            GlasmioMenuItem(title, checked = id == selected, backdrop = backdrop,
                 onClick = { pending = id.takeUnless { it == selected }; close() })
         }
         if (options.isEmpty()) GlasmioMenuItem("暂无内容", enabled = false, backdrop = backdrop, onClick = {})
@@ -270,11 +275,8 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
     var savedAttempt by remember(ref) { mutableIntStateOf(0) }
     var query by rememberSaveable(ref) { mutableStateOf("") }
     var searchActive by rememberSaveable(ref) { mutableStateOf(false) }
-    val play = rememberSourceQueuePlayer("source-${ref.providerId}-${ref.type.wireName}-${ref.contentId}", state.title)
-    val playAll = rememberSourceQueuePlayer("source-${ref.providerId}-${ref.type.wireName}-${ref.contentId}", state.title,
-        preserveRepeatMode = false)
-    val shuffle = rememberSourceQueuePlayer("source-${ref.providerId}-${ref.type.wireName}-${ref.contentId}", state.title,
-        shuffle = true, preserveRepeatMode = false, randomStart = true)
+    val queueId = "source-${ref.providerId}-${ref.type.wireName}-${ref.contentId}"
+    val play = rememberSourceQueuePlayer(queueId, state.title)
     LaunchedEffect(ref) {
         viewModel.open(SourceContentRequest.Detail(ref), artistLogo = ref is ArtistRef,
             artistShelves = ref is ArtistRef)
@@ -344,9 +346,6 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
         var searching by remember(ownerKey, contentRevision) { mutableStateOf(false) }
         var searchAttempt by remember(ownerKey) { mutableIntStateOf(0) }
         val detailPageMode = rememberArtistPageMode()
-        val playSearch = rememberSourceQueuePlayer("source-${ref.providerId}-${ref.type.wireName}-${ref.contentId}", state.title)
-        val shuffleSearch = rememberSourceQueuePlayer("source-search-${ref.providerId}-${ref.type.wireName}-${ref.contentId}",
-            state.title, shuffle = true, preserveRepeatMode = false, randomStart = true)
         LaunchedEffect(ownerKey, query, contentRevision, state.detail?.ref, state.loading, state.refreshing, searchAttempt) {
             searchError = null
             searching = false
@@ -443,6 +442,21 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
             searchSnapshot?.tracks?.takeIf { it.size > tracks.size } ?: tracks
         }
         val displayed = remember(matchingTracks, query) { sourceDetailMatches(matchingTracks, query) }
+        val paging = if ((ref is PlaylistRef || ref is AlbumRef) && state.detail?.ref == ref &&
+            (state.cachedSnapshot || state.hasMore || state.error != null) &&
+            (query.isBlank() || searchSnapshot?.isComplete != true)
+        ) {
+            val livePage = if (!state.cachedSnapshot && matchingTracks === tracks && state.hasMore) {
+                state.nextCursor?.let { PageRequest(state.nextOffset, 100, it) }
+            } else null
+            PlaylistQueueSource(0L, providerId = ref.providerId, sourcePlaylistId = (ref as? PlaylistRef)?.playlistId,
+                continuation = PlaylistContinuation(state.accountRevision, query, livePage, (ref as? AlbumRef)?.albumId))
+        } else null
+        val playSelection = rememberSourceQueuePlayer(queueId, state.title, playlistSource = paging)
+        val playAll = rememberSourceQueuePlayer(queueId, state.title, preserveRepeatMode = false, playlistSource = paging)
+        val shuffle = rememberSourceQueuePlayer(queueId, state.title, shuffle = true, preserveRepeatMode = false,
+            randomStart = true, playlistSource = paging)
+        val queueTracks = remember(displayed) { displayed.map { it.value } }
         val displayedMetadata = remember(displayed) { displayed.map { it.value.toMediaMetadata() } }
         val favoriteIds = rememberFavoriteTrackIds(displayedMetadata)
         val listState = rememberLazyListState()
@@ -459,8 +473,8 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
         // Unknown metadata belongs to the collection, not to the filtered result count.
         val pendingTrackCount = when {
             state.detail?.ref != ref || state.error != null -> 0
-            query.isBlank() && ref is PlaylistRef && (state.loading || state.hasMore) ->
-                (count - tracks.size).coerceAtLeast(0)
+            query.isBlank() && ref is PlaylistRef && state.loading ->
+                (count - tracks.size).coerceIn(0, 30)
             query.isBlank() && state.loading ->
                 (count - tracks.size).coerceIn(0, 30)
             query.isNotBlank() && (state.loading || state.hasMore) &&
@@ -519,32 +533,8 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
                 tracks = displayedMetadata, isSubscribed = saved == true, playCount = playlist?.playCount,
                 motion = state.detail?.let(::sourceItemMotion)),
             isLoading = state.loading && state.detail == null,
-            onPlayAll = {
-                val selectedQuery = query
-                if (selectedQuery.isBlank()) {
-                    if (tracks.isNotEmpty()) playAll(tracks, 0)
-                } else scope.launch {
-                    try {
-                        val snapshot = viewModel.detailTracks(ref, pageSize = 100)
-                        val matches = sourceDetailMatches(snapshot.tracks, selectedQuery).map { it.value }
-                        if (matches.isNotEmpty()) playSearch(matches, 0)
-                    } catch (cancelled: CancellationException) { throw cancelled
-                    } catch (_: Exception) { Toast.makeText(context, R.string.load_failed, Toast.LENGTH_SHORT).show() }
-                }
-            },
-            onShufflePlay = {
-                val selectedQuery = query
-                if (selectedQuery.isNotBlank()) {
-                    scope.launch {
-                        try {
-                            val snapshot = viewModel.detailTracks(ref, pageSize = 100)
-                            val matches = sourceDetailMatches(snapshot.tracks, selectedQuery).map { it.value }
-                            if (matches.isNotEmpty()) shuffleSearch(matches, 0)
-                        } catch (cancelled: CancellationException) { throw cancelled
-                        } catch (_: Exception) { Toast.makeText(context, R.string.load_failed, Toast.LENGTH_SHORT).show() }
-                    }
-                } else if (tracks.isNotEmpty()) shuffle(tracks, 0)
-            },
+            onPlayAll = { playAll(queueTracks, 0) },
+            onShufflePlay = { shuffle(queueTracks, 0) },
             onHeaderAction = toggleCollection,
             headerActionIcon = if (saved == true) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
             headerActionLabel = if (savedError != null) "重试" else if (saved == true) "取消收藏" else "收藏",
@@ -552,19 +542,7 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
             headerActionPending = busy || savedLoading, isSubscribed = saved == true,
             onTrackClick = { metadata, index ->
                 if (selection.active) selection.toggle(metadata.mediaId)
-                else displayed.getOrNull(index)?.let { selected ->
-                    val selectedQuery = query
-                    if (selectedQuery.isBlank()) play(tracks, selected.index)
-                    else scope.launch {
-                        try {
-                            val complete = viewModel.detailTracks(ref, pageSize = 100)
-                            val matches = sourceDetailMatches(complete.tracks, selectedQuery).map { it.value }
-                            val queueIndex = matches.indexOfFirst { it.ref == selected.value.ref }
-                            if (queueIndex >= 0) playSearch(matches, queueIndex)
-                        } catch (cancelled: CancellationException) { throw cancelled
-                        } catch (_: Exception) { Toast.makeText(context, R.string.load_failed, Toast.LENGTH_SHORT).show() }
-                    }
-                }
+                else playSelection(queueTracks, index)
             },
             onTrackMore = { metadata, anchor ->
                 matchingTracks.firstOrNull { it.ref == metadata.trackRef }?.let { menu = it to anchor }
@@ -744,14 +722,8 @@ fun SourceContentScreen(ref: ContentRef, viewModel: SourceContentViewModel = hil
 }
 
 internal fun sourceDetailMatches(tracks: List<Track>, query: String): List<IndexedValue<Track>> {
-    val terms = query.trim().split(Regex("\\s+")).filter(String::isNotEmpty)
-    return tracks.withIndex().filter { (_, track) ->
-        terms.all { term ->
-            track.title.contains(term, ignoreCase = true) ||
-                track.artists.any { it.name.contains(term, ignoreCase = true) } ||
-                track.album.title.contains(term, ignoreCase = true)
-        }
-    }
+    val terms = playlistTerms(query)
+    return tracks.withIndex().filter { it.value.matchesPlaylistQuery(terms) }
 }
 
 internal fun LazyListScope.sourceDetailPagingStatus(

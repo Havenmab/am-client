@@ -126,7 +126,7 @@ class SystemLyricTimelineTest {
     }
 
     @Test
-    fun superLyricUsesPlaybackDurationAndKeepsBackingVocalsIndependentOfTranslation() {
+    fun superLyricUsesPlaybackDurationAndReservesPhoneticsForPronunciation() {
         val song = Song(id = "48", name = "Example", duration = 180_000L, lyrics = listOf(
             RichLyricLine(text = "Lead", begin = 0L, end = 1_000L, translation = "Translation", secondary = "Backing"),
             RichLyricLine(text = "Lead", begin = 1_000L, end = 2_000L, secondary = "Backing", roma = "Roma"),
@@ -135,12 +135,12 @@ class SystemLyricTimelineTest {
         val full = requireNotNull(song.toSuperLyric(null, translation = true, roma = true, playbackDuration = 183_000L))
         assertEquals(183_000L, full.duration)
         assertEquals("Translation", full.lines.first().translation)
-        assertEquals(listOf("Backing", "Roma"), full.lines.map { it.phonetic })
+        assertEquals(listOf(null, "Roma"), full.lines.map { it.phonetic })
 
         val plain = requireNotNull(song.toSuperLyric(null, translation = false, roma = false, playbackDuration = C.TIME_UNSET))
         assertEquals(0L, plain.duration)
         assertEquals(listOf(null, null), plain.lines.map { it.translation })
-        assertEquals(listOf("Backing", "Backing"), plain.lines.map { it.phonetic })
+        assertEquals(listOf(null, null), plain.lines.map { it.phonetic })
     }
 
     @Test
@@ -161,7 +161,7 @@ class SystemLyricTimelineTest {
         assertEquals(1, second.currentLyricIndex)
         assertEquals(1_250L, second.position)
         assertEquals("Second", lyric.legacyLineAt(3_200)?.lyric?.text)
-        assertEquals("Backing", lyric.legacyLineAt(150)?.secondary?.text)
+        assertNull(lyric.legacyLineAt(150)?.secondary)
     }
 
     @Test

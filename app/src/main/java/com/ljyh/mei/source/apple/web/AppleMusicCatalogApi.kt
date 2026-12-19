@@ -324,6 +324,28 @@ class AppleMusicCatalogApi @Inject constructor(
         return mapper.playlist(single(body)) ?: throw unmappable("playlist")
     }
 
+    suspend fun liked(refs: List<TrackRef>): Map<TrackRef, Boolean> = buildMap {
+        for ((kind, tracks) in refs.distinct().groupBy { ratingKind(resourceId(it)) }) {
+            for (batch in tracks.chunked(25)) {
+                val response = http.get("/v1/me/ratings/$kind", mapOf("ids" to batch.joinToString(",") { it.trackId }))
+                putAll(songRatings(batch, response))
+            }
+        }
+    }
+
+    suspend fun setLiked(ref: TrackRef, liked: Boolean) {
+        val id = resourceId(ref)
+        val path = "/v1/me/ratings/${ratingKind(id)}/$id"
+        if (liked) {
+            http.put(path, JsonObject().apply {
+                addProperty("type", "rating")
+                add("attributes", JsonObject().apply { addProperty("value", 1) })
+            })
+        } else {
+            http.delete(path)
+        }
+    }
+
     suspend fun playlistTracks(ref: PlaylistRef, page: PageRequest): SourcePage<Track> {
         val id = resourceId(ref)
         val body = if (isAppleLibraryKey(id)) {
@@ -518,4 +540,18 @@ class AppleMusicCatalogApi @Inject constructor(
         const val MAX_TERM_CHARS = 200
         val LIBRARY_INCLUDE = mapOf("include" to "catalog")
     }
+}
+
+internal fun ratingKind(id: String) = if (isAppleLibraryKey(id)) "library-songs" else "songs"
+
+internal fun songRatings(refs: List<TrackRef>, response: JsonObject): Map<TrackRef, Boolean> {
+    val rows = response.get("data").arrayOrNull() ?: throw SourceException(SourceErrorCode.INVALID_RESPONSE)
+    val ratings = rows.associate { row ->
+        val rating = row.objectOrNull()
+        val id = rating.text("id") ?: throw SourceException(SourceErrorCode.INVALID_RESPONSE)
+        val value = rating.child("attributes").doubleNumber("value")
+        if (value != 1.0 && value != -1.0) throw SourceException(SourceErrorCode.INVALID_RESPONSE)
+        id to (value == 1.0)
+    }
+    return refs.associateWith { ratings[it.trackId] == true }
 }

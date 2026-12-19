@@ -10,11 +10,9 @@ import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
@@ -25,7 +23,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -52,7 +49,7 @@ import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
 import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
 import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
-import io.github.neoruaa.glasmio.ui.GlasmioPopUpButton
+import io.github.neoruaa.glasmio.ui.GlasmioCard
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.icons.SfSymbol
@@ -253,7 +250,7 @@ fun StorageManagementScreen(viewModel: StorageManagementViewModel = hiltViewMode
         },
     ) {
         item {
-            SettingsCard(Modifier.fillMaxWidth()) {
+            GlasmioCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     SfIcon("internaldrive.fill", null, size = 30.dp)
                     Text(stringResource(R.string.storage_managed_content), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -362,36 +359,27 @@ private fun StorageCacheLimitRow(
     enabled: Boolean,
     onSelected: (Int) -> Unit,
 ) {
-    SettingsCard(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SfIcon(systemName, null)
-            Text(stringResource(titleRes), modifier = Modifier.weight(1f).padding(horizontal = 13.dp, vertical = 14.dp))
-            GlasmioPopUpButton(
-                selected = selected,
-                items = values,
-                onSelected = onSelected,
-                enabled = enabled,
-                label = { limit ->
-                    if (limit >= 1024) stringResource(R.string.storage_cache_limit_gb, limit / 1024)
-                    else stringResource(R.string.storage_cache_limit_mb, limit)
-                },
-            )
-        }
-    }
+    SettingsChoice(
+        titleRes = titleRes,
+        systemName = systemName,
+        selected = selected,
+        values = values,
+        onSelected = onSelected,
+        enabled = enabled,
+        valueLabel = { limit ->
+            if (limit >= 1024) stringResource(R.string.storage_cache_limit_gb, limit / 1024)
+            else stringResource(R.string.storage_cache_limit_mb, limit)
+        },
+    )
 }
 
 @Composable
 private fun StorageUsageRow(systemName: String, titleRes: Int, bytes: Long, context: Context) {
-    SettingsCard(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            SfIcon(systemName, null)
-            Text(stringResource(titleRes), modifier = Modifier.weight(1f).padding(horizontal = 13.dp))
-            Text(Formatter.formatFileSize(context, bytes), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
+    GlasmioListRow(
+        title = stringResource(titleRes),
+        systemName = systemName,
+        detail = Formatter.formatFileSize(context, bytes),
+    )
 }
 
 @Composable

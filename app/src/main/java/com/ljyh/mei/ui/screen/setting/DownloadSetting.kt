@@ -88,16 +88,13 @@ fun DownloadSetting(
         }
         item {
             SettingsGroup(stringResource(R.string.automatic_cache)) {
-                SettingsCard(Modifier.fillMaxWidth(), onClick = { onAutomaticCacheChange(!automaticCache) }) {
-                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        SfIcon("arrow.down.circle", null)
-                        Column(Modifier.weight(1f)) {
-                            Text(stringResource(R.string.automatic_cache_by_play_count))
-                            Text(stringResource(R.string.automatic_cache_description), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        MeiloXSwitch(automaticCache, onAutomaticCacheChange)
-                    }
-                }
+                SettingsToggleRow(
+                    title = stringResource(R.string.automatic_cache_by_play_count),
+                    symbol = "arrow.down.circle",
+                    description = stringResource(R.string.automatic_cache_description),
+                    checked = automaticCache,
+                    onCheckedChange = onAutomaticCacheChange,
+                )
             }
         }
         if (automaticCache) {

@@ -144,38 +144,30 @@ fun PlaySetting(
                     systemName = "music.mic",
                     onClick = { Screen.KaraokeSettings.navigate(navController) },
                 )
-                ToggleRow(stringResource(R.string.loop_playback), "arrow.trianglehead.2.clockwise.rotate.90", loopPlayback, onLoopPlaybackChange)
-                ToggleRow(
+                SettingsToggleRow(stringResource(R.string.loop_playback), "arrow.trianglehead.2.clockwise.rotate.90", loopPlayback, onLoopPlaybackChange)
+                SettingsToggleRow(
                     stringResource(R.string.allow_concurrent_playback), "waveform",
                     allowConcurrentPlayback, onAllowConcurrentPlaybackChange,
                 )
-                ToggleRow(stringResource(R.string.skip_unavailable), "waveform.slash", noAudioSource, onNoAudioSourceChange)
-                ToggleRow(stringResource(R.string.previous_behavior), "backward.fill", previousPlayback, onPreviousPlaybackChange)
-                ToggleRow(
+                SettingsToggleRow(stringResource(R.string.skip_unavailable), "waveform.slash", noAudioSource, onNoAudioSourceChange)
+                SettingsToggleRow(stringResource(R.string.previous_behavior), "backward.fill", previousPlayback, onPreviousPlaybackChange)
+                SettingsToggleRow(
                     stringResource(R.string.restore_playback_position), "arrow.counterclockwise",
                     restorePlaybackPosition, onRestorePlaybackPositionChange,
                     description = stringResource(R.string.restore_playback_position_description),
                 )
-                ToggleRow(
+                SettingsToggleRow(
                     stringResource(R.string.restore_playback_state), "play.fill",
                     restorePlaybackState, onRestorePlaybackStateChange,
                     description = stringResource(R.string.restore_playback_state_description),
                 )
-                SettingsCard(Modifier.fillMaxWidth(), onClick = { Screen.AudioQualitySettings.navigate(navController) }) {
-                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SfIcon("waveform", contentDescription = null)
-                        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                            Text(stringResource(R.string.audio_quality))
-                            Text(
-                                stringResource(audioQuality.labelRes) +
-                                    if (spatialAudio) " · " + stringResource(R.string.spatial_audio) else "",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        SfIcon("chevron.right", contentDescription = null)
-                    }
-                }
+                GlasmioListRow(
+                    title = stringResource(R.string.audio_quality),
+                    systemName = "waveform",
+                    subtitle = stringResource(audioQuality.labelRes) +
+                        if (spatialAudio) " · " + stringResource(R.string.spatial_audio) else "",
+                    onClick = { Screen.AudioQualitySettings.navigate(navController) },
+                )
                 ValueRow(
                     title = stringResource(R.string.audio_output),
                     symbol = "speaker.wave.2.fill",
@@ -245,7 +237,7 @@ fun PlaySetting(
         }
         item {
             SettingsGroup(stringResource(R.string.automix)) {
-                ToggleRow(
+                SettingsToggleRow(
                     stringResource(R.string.automix_enabled), "waveform.path", autoMixEnabled, onAutoMixEnabledChange,
                     enabled = !usbBitPerfect,
                 )
@@ -290,66 +282,8 @@ fun PlaySetting(
 }
 
 @Composable
-private fun SettingsHeading(title: String) {
-    Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp, start = 4.dp))
-}
-
-@Composable
-private fun ToggleRow(
-    title: String,
-    symbol: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    description: String? = null,
-    enabled: Boolean = true,
-) {
-    SettingsCard(
-        Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.38f),
-        onClick = if (enabled) { { onCheckedChange(!checked) } } else null,
-    ) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            SfIcon(symbol, contentDescription = null)
-            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                Text(title)
-                if (description != null) {
-                    Text(
-                        description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            MeiloXSwitch(checked, onCheckedChange, enabled = enabled)
-        }
-    }
-}
-
-@Composable
 private fun ValueRow(title: String, symbol: String, description: String? = null, value: @Composable () -> Unit) {
-    SettingsCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = if (description == null) 0.dp else 14.dp)) {
-            Row(
-                Modifier.heightIn(min = if (description == null) 52.dp else 0.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SfIcon(symbol, contentDescription = null)
-                Text(
-                    title,
-                    modifier = Modifier.weight(1f)
-                        .padding(horizontal = 14.dp, vertical = if (description == null) 14.dp else 0.dp),
-                )
-                value()
-            }
-            if (description != null) {
-                Text(
-                    description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            }
-        }
-    }
+    GlasmioListRow(title = title, systemName = symbol, subtitle = description, trailing = { value() })
 }
 
 private fun AudioOutputMode.labelResource(): Int = when (this) {
@@ -376,16 +310,10 @@ private fun SliderRow(
     range: ClosedFloatingPointRange<Float>,
     onValueChangeFinished: () -> Unit,
 ) {
-    SettingsCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp)) {
-            Text(title)
-            GlasmioSlider(
-                value,
-                onValueChange,
-                modifier = Modifier.fillMaxWidth(),
-                valueRange = range,
-                onValueChangeFinished = onValueChangeFinished,
-            )
-        }
+    SettingsSliderRow(title = title) {
+        GlasmioSlider(
+            value, onValueChange, modifier = Modifier.fillMaxWidth(),
+            valueRange = range, onValueChangeFinished = onValueChangeFinished,
+        )
     }
 }

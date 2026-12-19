@@ -15,7 +15,6 @@ import android.net.Uri
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -30,6 +29,7 @@ import com.ljyh.mei.ui.screen.source.sourceErrorMessage
 import io.github.neoruaa.glasmio.ui.GlasmioButton
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
+import io.github.neoruaa.glasmio.ui.GlasmioSectionTitle
 import com.ljyh.mei.ui.navigation.MeiloXPinnedListPage
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
@@ -220,17 +220,8 @@ fun ArtistInfoScreen(
 
 @Composable
 private fun ArtistInfoSection(title: String, content: @Composable () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = title,
-            style = IosTypography.headline,
-            fontWeight = FontWeight.SemiBold,
-            color = LocalGlassColors.current.content,
-            modifier = Modifier.padding(horizontal = 4.dp),
-        )
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+        GlasmioSectionTitle(title)
         GlasmioGroupedList { content() }
     }
 }

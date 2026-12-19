@@ -338,6 +338,37 @@ class PlayerRestorationInstrumentedTest {
     }
 
     @Test
+    fun restoredFirstTrackShowsArtworkWithoutSkipping() {
+        val cover = File.createTempFile("restored-artwork-", ".png", context.cacheDir)
+        try {
+            val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(android.graphics.Color.BLUE)
+            cover.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            bitmap.recycle()
+
+            val persistence = PlaybackPersistence(context)
+            val snapshot = onMain { persistence.capture(service.player, service.queueTitle) }
+            val savedTrack = snapshot.items.single().copy(artworkUri = Uri.fromFile(cover).toString())
+            val restoredTrack = persistence.restoreItems(snapshot.copy(items = listOf(savedTrack))).single()
+            onMain { service.player.clearMediaItems() }
+            compose.activityRule.scenario.recreate()
+            onMain {
+                service.player.setMediaItem(restoredTrack, snapshot.positionMs)
+                service.player.prepare()
+            }
+
+            val artwork = hasTestTag("MeiloXMiniPlayerArtwork") or hasTestTag("LandscapeMiniArtwork")
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(artwork, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNode(artwork, useUnmergedTree = true).assertIsDisplayed()
+            assertEquals(restoredTrack.mediaId, onMain { service.player.currentMediaItem?.mediaId })
+        } finally {
+            cover.delete()
+        }
+    }
+
+    @Test
     fun pausedPlaybackSurvivesBackgroundReturnAndActivityRecreation() {
         val originalPosition = onMain { service.player.currentPosition }
         compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)

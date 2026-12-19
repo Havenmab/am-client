@@ -165,6 +165,7 @@ internal class PlayerSheetGlassMorphRenderer(
     private val pressLight = PressHighlightRenderer()
     private val innerShadowsDelegate = lazy(LazyThreadSafetyMode.NONE) { NavigationInnerShadowRenderer(renderScale = renderScale) }
     private val innerShadows by innerShadowsDelegate
+    private val glassDiffusion = appearance.resolvedGlassDiffusion
     private var nativeRecipe: NavigationMaterialRecipe? = null
     internal var presentationDarkFraction: Float = if (materialDark) 1f else 0f
     private var nativeRecipeDarkFraction = Float.NaN
@@ -243,8 +244,9 @@ internal class PlayerSheetGlassMorphRenderer(
     internal fun paintMaterial(scope: DrawScope, isDark: Boolean, material: NavigationGlassMaterial?, alpha: Float) {
         val index = (material?.ordinal ?: 4) * 2 + if (isDark) 1 else 0
         val recipe: NavigationMaterialRecipe = if (presentationDarkFraction > 0f && presentationDarkFraction < 1f)
-            NavigationMaterialRecipe.resolve(presentationDarkFraction, material)
-        else untintedRecipes[index] ?: NavigationMaterialRecipe.resolve(isDark, material).also { untintedRecipes[index] = it }
+            NavigationMaterialRecipe.resolve(presentationDarkFraction, material, glassDiffusion = glassDiffusion)
+        else untintedRecipes[index] ?: NavigationMaterialRecipe.resolve(isDark, material, glassDiffusion = glassDiffusion)
+            .also { untintedRecipes[index] = it }
         if (!innerShadows.paintMaterial(scope, recipe, alpha)) {
             scope.drawNavigationGlassMaterial(Color.Transparent, isDark, material = material, alpha = alpha)
         }
@@ -252,7 +254,10 @@ internal class PlayerSheetGlassMorphRenderer(
 
     private fun resolveRecipe(isDark: Boolean, tint: Color?, multiplier: Float): NavigationMaterialRecipe {
         if (nativeRecipe == null || nativeRecipeDark != isDark || nativeRecipeDarkFraction != presentationDarkFraction || nativeRecipeTint != tint || nativeRecipeMultiplier != multiplier) {
-            nativeRecipe = NavigationMaterialRecipe.resolve(presentationDarkFraction, materialPreset, materialTint = tint, alphaMultiplier = multiplier)
+            nativeRecipe = NavigationMaterialRecipe.resolve(
+                presentationDarkFraction, materialPreset, materialTint = tint, alphaMultiplier = multiplier,
+                glassDiffusion = glassDiffusion,
+            )
             nativeRecipeDarkFraction = presentationDarkFraction
             nativeRecipeDark = isDark
             nativeRecipeTint = tint
@@ -517,6 +522,7 @@ internal class PlayerSheetGlassMorphRenderer(
                     outerOpacityMultiplier = if (sourceFilterProgress != null && sourceFilterMaterial == NavigationGlassMaterial.Clear)
                         sourceFilterProgress else 1f,
                     completion = directCompletion,
+                    glassDiffusion = glassDiffusion,
                 )
             }
             nativeFilterScope.renderEffect?.asAndroidRenderEffect()
