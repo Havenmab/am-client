@@ -1,7 +1,6 @@
 # 艺人页与动态头像（实现备忘）
 
-这份文档记录 2026-12-08 这一轮艺人页改造的成果、回退掉的部分，以及**下次要重做动态头像 / uber header 时需要
-直接照抄的 API 与逆向参数**。代码在 `fix/artist-page` → `main`，历史提交里保留了被回退的实验分支。
+本文记录艺人页当前实现、接口字段和早期实验。动态头图于 2026-12-19 接入。
 
 ## 1. 现在的状态
 
@@ -30,7 +29,19 @@
 - `source/apple/web/AppleMusicCatalogApi.kt`：`artistShelves` / `artistWorks` / `albumVersions` / 分页 limit 夹取。
 - `source/apple/web/AppleMusicMapper.kt`：艺人 hero/配色/motion 与专辑字段映射。
 
-### 1.2 被回退的部分（2026-12-08 晚）
+### 1.2 动态头图（2026-12-19）
+
+- 艺人详情一次请求获取两种比例的素材。窗口切换时，`SourceArtistDetail` 按当前布局选择
+  `SourceArtistInfo.squareMotion` 或 `wideMotion`。对应视频缺失时，手机沿用静态通栏图，宽屏沿用圆形头像。
+- `ArtistMotionCover.kt` 在列表下方绘制预览帧与静音循环视频。手机显示正方形，宽屏将 16∶9 素材居中裁切到
+  约 2∶1 的区域。视频首帧在 400 ms 内淡入。预览图加载失败时使用艺人头像。
+- 头图底部用同一帧的缩小副本做渐进模糊，再渐隐至页面底色。上滑时，头图以列表位移的 40% 上移，
+  超过 100 dp 后增加模糊。完全淡出后暂停播放，回到可见区域时续播。下拉时固定顶边并放大。
+- 关闭彩色详情背景只影响配色，视频依然可用。启用时优先使用预览帧底色，缺失时依次读取同形编辑图和
+  `hero`，都没有时沿用图片取色。
+- 回归用例在 `AppleMusicMapperTest` 和 `ArtistMotionCoverTest`。
+
+### 1.3 早期回退记录（2026-12-08 晚）
 
 用户判定「铺满视频头图 + 镜像反射 + 两段底色 + 动态头像」这一系列视觉效果不理想，要求回退。
 `git checkout 84b90dd -- .` 把工作树恢复到实验之前，只保留上面的 1200 px 清晰度。
@@ -114,12 +125,12 @@ GET /v1/catalog/{sf}/albums/{id}?views=other-versions&limit[view.other-versions]
 `/v1/catalog/{sf}/artists/{id}/songs` 的 limit 上限 **20**，宿主默认 30 会吃到 `400 40005`，
 UI 会显示成「没有可用的音频资源」。分页要在 API 层夹到 20。
 
-## 3. 动态头像（motionArtist）——重做时照抄这里
+## 3. 动态头图（motionArtist）
 
 ### 3.1 请求
 
 ```
-GET /v1/catalog/{sf}/artists/{id}?extend=hero,editorialVideo
+GET /v1/catalog/{sf}/artists/{id}?extend=editorialArtwork,editorialVideo,hero
 ```
 
 - `extend=hero` 给打印尺寸的头图（`attributes.hero[0].content[0].artwork`）。
@@ -146,7 +157,7 @@ include[concerts]=artists,venues
 
 | 键 | 用途 | 尺寸 |
 | --- | --- | --- |
-| `motionArtistSquare1x1` | 手机竖屏 / 圆头像 | previewFrame 3840×3840 |
+| `motionArtistSquare1x1` | 手机竖屏头图 | previewFrame 3840×3840 |
 | `motionArtistWide16x9` | **平板头图** | 3840×2160 |
 | `motionArtistFullscreen16x9` | 全屏 | 3840×2160（与 wide 同源） |
 
@@ -215,15 +226,12 @@ include[concerts]=artists,venues
   → 底部 legibility 渐变；圆形徽章是独立层，不参与缩放模糊。
 - 用户口径（2026-12-08）：**圆形头像只在「平板 + 艺人没有视频头图」时出现**；手机与「平板 + 有视频」都不放圆。
 
-## 4. 重做时的建议顺序
+## 4. 手动回归
 
-1. 只把背景换成官方配色（bgColor 两段 + 渐变），不动布局；
-2. 平板头图铺满（静帧 → 再加 `MotionArtwork(wideUrl)`），不加圆、不加反射；
-3. 手机通栏封面播 `squareUrl`；
-4. 圆头像按「平板 + 无视频」规则；
-5. 最后才做底部渐隐 / 镜像（镜像可跳过，直接渐变到页面色，用户已认可）。
-
-每一步单独提交、单独出包给用户看，避免多层叠加后难以定位。
+1. 打开带两种视频的艺人页。切换浮窗和全屏，检查画面比例、顶部导航背景和播放按钮位置。
+2. 向上滚动至头图完全消失，再滚回顶部。检查视频续播、底部渐隐和下拉拉伸。
+3. 切换到无视频的艺人，检查旧视频已消失，静态布局和收藏、播放操作可用。
+4. 检查资料库入口、彩色背景开关和切换前后台时的播放状态。
 
 ## 5. 踩过的坑
 

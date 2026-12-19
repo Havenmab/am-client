@@ -3,6 +3,7 @@ package com.ljyh.mei.source.apple.web
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import com.ljyh.mei.source.api.SourceArtistMotion
 import com.ljyh.mei.source.api.SourceMotionArtwork
 
 /**
@@ -123,6 +124,24 @@ internal fun JsonObject?.motionArtwork(): SourceMotionArtwork? {
     ).takeUnless(SourceMotionArtwork::isEmpty)
 }
 
+internal fun JsonObject?.artistMotion(wide: Boolean): SourceArtistMotion? {
+    val clip = child("editorialVideo").child(if (wide) "motionArtistWide16x9" else "motionArtistSquare1x1")
+    val videoUrl = AppleMusicFeedCards.httpsUrl(clip.text("video")) ?: return null
+    val preview = clip.child("previewFrame")
+    val editorial = child("editorialArtwork").child(if (wide) "centeredFullscreenBackground" else "vipSquare")
+    val hero = child("hero") ?: children("hero").firstNotNullOfOrNull { entry ->
+        entry.children("content").firstNotNullOfOrNull { it.child("artwork") }
+    }
+    val pictures = listOf(preview, editorial, hero)
+    return SourceArtistMotion(
+        videoUrl = videoUrl,
+        previewUrl = pictures.firstNotNullOfOrNull {
+            AppleMusicFeedCards.httpsUrl(AppleMusicFeedCards.templateUrl(it, 1600, if (wide) 900 else 1600))
+        },
+        backgroundRgb = pictures.firstNotNullOfOrNull { it.backgroundHex()?.toInt(16) },
+    )
+}
+
 private fun JsonObject?.motionClip(): String? = this?.text("video")?.takeIf { it.startsWith("https://") }
 
 /** The clip's still frame at the size a full-screen cover is shown at. */
@@ -131,8 +150,10 @@ private fun JsonObject?.motionPreview(): String? = this?.child("previewFrame")?.
     ?.let { artworkTemplate(it, 1600) }
 
 /** The colour a page tints its background from; Apple publishes it beside the clip's preview frame. */
-private fun JsonObject?.motionBackground(): String? = this?.child("previewFrame")?.text("bgColor")
-    ?.takeIf { it.matches(Regex("[0-9a-fA-F]{6}")) }
+private fun JsonObject?.motionBackground(): String? = child("previewFrame").backgroundHex()
+
+private val BACKGROUND_HEX = Regex("[0-9a-fA-F]{6}")
+private fun JsonObject?.backgroundHex(): String? = text("bgColor")?.removePrefix("#")?.takeIf(BACKGROUND_HEX::matches)
 
 /** Callers pass a resource's `attributes` object, which carries `artwork` directly. */
 internal fun JsonObject?.artworkUrl(edgePx: Int = DEFAULT_ARTWORK_EDGE): String =

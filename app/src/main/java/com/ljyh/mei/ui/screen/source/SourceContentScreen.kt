@@ -828,6 +828,7 @@ private fun SourceArtistDetail(
         .filter { it.isNotEmpty() && !it.equals(state.title, true) }.distinct().joinToString(" · ") }
     val mode = rememberArtistPageMode()
     val wide = mode.wide
+    val motion = artist?.takeIf { it.ref == ref }?.let { if (wide) it.wideMotion else it.squareMotion }
     val shelves = remember(state.artistShelves) { state.artistShelves.associateBy { it.kind } }
     val scroll = rememberLazyListState()
     val canFollow = provider is CollectionCapability && SourceCapability.COLLECTIONS in provider.capabilities &&
@@ -838,7 +839,11 @@ private fun SourceArtistDetail(
     val onAllAlbums = { navigateSourceArtistWorks(nav, ref, ArtistShelfKind.ALBUMS) }
     val route = Screen.SourceContent.route + "/" + Uri.encode(ref.providerId) + "/artist/" +
         Uri.encode(ref.artistId)
-    ArtistDetailTheme(route = route, coverUrl = state.artworkUrl) { background ->
+    ArtistDetailTheme(
+        route = route,
+        coverUrl = motion?.previewUrl ?: state.artworkUrl,
+        motionColor = motion?.backgroundRgb?.let { Color(it or 0xFF000000.toInt()) },
+    ) { background ->
         val accent = remember(background) { ColorExtractionUtils.detailAccentColor(
             background.seedColor ?: Color.Gray, background.color, background.endColor) }
         // The shelf the source published is the newest release by definition; the catalogue page is the
@@ -892,8 +897,8 @@ private fun SourceArtistDetail(
         val showHeaderShimmer = state.detail == null && state.loading
         ArtistDetailPageLayout(title = state.title, background = background, scrollState = scroll,
             coverUrl = state.artworkUrl.takeUnless { showHeaderShimmer }.orEmpty(),
-            mode = mode, onBack = nav::navigateUp,
-            header = { titleModifier ->
+            mode = mode, motion = motion, onBack = nav::navigateUp,
+            header = { titleModifier, motionHeight ->
                 if (showHeaderShimmer) ArtistHeaderShimmer(wide, titleModifier) else ArtistDetailHeader(
                     name = state.title, subtitle = subtitle, cover = state.artworkUrl, accent = accent,
                     canPlayHotSongs = tracks.isNotEmpty() && player != null,
@@ -902,6 +907,7 @@ private fun SourceArtistDetail(
                     onPlayHotSongs = { if (tracks.isNotEmpty()) onPlay(tracks, 0) },
                     onFollowClick = onFollow,
                     landscape = wide, canFollow = canFollow,
+                    motionHeight = motionHeight,
                     artistLogo = state.artistLogo.takeIf { artist?.ref == ref },
                     titleModifier = titleModifier)
             },

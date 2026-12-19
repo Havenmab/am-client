@@ -26,6 +26,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import kotlin.math.max
@@ -57,6 +58,7 @@ fun MotionArtwork(
      */
     playerCache: MotionPlayerCache? = null,
     play: Boolean = true,
+    fadeMillis: Int = MOTION_FADE_MILLIS,
 ) {
     if (url.isNullOrBlank()) return
     val context = LocalContext.current
@@ -72,7 +74,7 @@ fun MotionArtwork(
     // frame fades out while the clip fades in, ~300ms).
     val fadeAlpha by animateFloatAsState(
         targetValue = if (rendered) 1f else 0f,
-        animationSpec = tween(durationMillis = MOTION_FADE_MILLIS),
+        animationSpec = tween(durationMillis = fadeMillis),
         label = "motionArtworkFade",
     )
     // A later player snaps in on its first frame instead: the still artwork still holds the space until
@@ -84,6 +86,10 @@ fun MotionArtwork(
                 rendered = true
                 playerCache?.markRendered(url)
                 currentOnRevealed()
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                rendered = false
             }
 
             override fun onVideoSizeChanged(size: VideoSize) {

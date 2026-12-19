@@ -4,6 +4,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -55,6 +56,69 @@ class AppleMusicMapperTest {
         assertFalse(isAppleLibraryKey("1440857781"))
         assertFalse(isAppleLibraryKey("pl.f4d106fedfbd2e3b"))
     }
+
+    @Test fun artistMotionKeepsBothPreviewsAndTheirOwnColors() {
+        val artist = artistWith("""
+            "editorialVideo": {
+                "motionArtistSquare1x1": {
+                    "video":"https://example.com/square.m3u8",
+                    "previewFrame":{"url":"https://example.com/{w}x{h}bb.{f}","bgColor":"0f6b88"}
+                },
+                "motionArtistWide16x9": {
+                    "video":"https://example.com/wide.m3u8",
+                    "previewFrame":{"url":"https://example.com/{w}x{h}bb.jpg","bgColor":"2D8095"}
+                }
+            },
+            "editorialArtwork":{"vipSquare":{"bgColor":"221133"}}
+        """)
+        assertEquals("https://example.com/square.m3u8", artist.squareMotion?.videoUrl)
+        assertEquals("https://example.com/1600x1600bb.jpg", artist.squareMotion?.previewUrl)
+        assertEquals(0x0f6b88, artist.squareMotion?.backgroundRgb)
+        assertEquals("https://example.com/wide.m3u8", artist.wideMotion?.videoUrl)
+        assertEquals("https://example.com/1600x900bb.jpg", artist.wideMotion?.previewUrl)
+        assertEquals(0x2d8095, artist.wideMotion?.backgroundRgb)
+    }
+
+    @Test fun artistMotionFallsBackByShapeAndReadsNestedHeroArtwork() {
+        val artist = artistWith("""
+            "editorialVideo": {
+                "motionArtistSquare1x1":{"video":"https://example.com/a.m3u8","previewFrame":{"bgColor":"broken"}},
+                "motionArtistWide16x9":{"video":"https://example.com/b.m3u8"}
+            },
+            "editorialArtwork":{"vipSquare":{"bgColor":"#abcdef","url":"https://example.com/cover.jpg"}},
+            "hero":[{"content":[{},{"artwork":{"bgColor":"070706","url":"https://example.com/hero.jpg"}}]}]
+        """)
+        assertEquals(0xabcdef, artist.squareMotion?.backgroundRgb)
+        assertEquals("https://example.com/cover.jpg", artist.squareMotion?.previewUrl)
+        assertEquals(0x070706, artist.wideMotion?.backgroundRgb)
+        assertEquals("https://example.com/hero.jpg", artist.wideMotion?.previewUrl)
+    }
+
+    @Test fun artistMotionDoesNotRequirePreviewOrSubstituteOtherVideoShapes() {
+        val artist = artistWith("""
+            "editorialVideo": {
+                "motionArtistSquare1x1":{"video":"https://example.com/square.m3u8"},
+                "motionArtistWide16x9":{"video":"http://example.com/insecure.m3u8"},
+                "motionArtistFullscreen16x9":{"video":"https://example.com/other.m3u8"}
+            }
+        """)
+        assertEquals("https://example.com/square.m3u8", artist.squareMotion?.videoUrl)
+        assertNull(artist.squareMotion?.previewUrl)
+        assertNull(artist.squareMotion?.backgroundRgb)
+        assertNull(artist.wideMotion)
+    }
+
+    @Test fun staticArtistRetainsItsPortrait() {
+        val artist = artistWith(""""artwork":{"url":"https://example.com/image.jpg"}""")
+        assertEquals("https://example.com/image.jpg", artist.artworkUrl)
+        assertNull(artist.squareMotion)
+        assertNull(artist.wideMotion)
+    }
+
+    private fun artistWith(fields: String) = requireNotNull(mapper.artist(gson.fromJson(
+        """{"id":"123","type":"artists","attributes":{"name":"Artist",$fields}}""",
+        JsonObject::class.java,
+    )))
 
     private companion object {
         const val TRACK = """{"id":"1440857781","type":"songs","attributes":{"name":"Song","artistName":"Artist","durationInMillis":1000,"hasLyrics":true,"artwork":{"url":"https://is1-ssl.mzstatic.com/image/thumb/Music/{w}x{h}bb.{f}"}}}"""
