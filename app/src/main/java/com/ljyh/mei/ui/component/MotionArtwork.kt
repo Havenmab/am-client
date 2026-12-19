@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -26,6 +27,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import kotlin.math.max
@@ -56,28 +58,32 @@ fun MotionArtwork(
      * moment it comes back instead of showing the still artwork again.
      */
     playerCache: MotionPlayerCache? = null,
+    play: Boolean = true,
+    fadeMillis: Int = MOTION_FADE_MILLIS,
+    preferHighestQuality: Boolean = false,
 ) {
     if (url.isNullOrBlank()) return
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val player = remember(url) {
-        playerCache?.playerFor(url, context) ?: motionPlayer(context, url)
+    val player = remember(url, playerCache, preferHighestQuality) {
+        playerCache?.playerFor(url, context, preferHighestQuality)
+            ?: motionPlayer(context, url, preferHighestQuality)
     }
     // A reused player has already produced the frame this clip starts on, so the cover can open opaque.
-    var rendered by remember(url) { mutableStateOf(playerCache?.isRendered(url) == true) }
-    val videoSize = remember(url) { mutableStateOf(IntSize.Zero) }
+    var rendered by remember(player) { mutableStateOf(playerCache?.isRendered(url) == true) }
+    val videoSize = remember(player) { mutableStateOf(IntSize.Zero) }
     val currentOnRevealed by rememberUpdatedState(onRevealed)
     // The clip fades in over the still artwork once its first frame is ready (official: the preview
     // frame fades out while the clip fades in, ~300ms).
     val fadeAlpha by animateFloatAsState(
         targetValue = if (rendered) 1f else 0f,
-        animationSpec = tween(durationMillis = MOTION_FADE_MILLIS),
+        animationSpec = tween(durationMillis = fadeMillis),
         label = "motionArtworkFade",
     )
     // A later player snaps in on its first frame instead: the still artwork still holds the space until
     // then, so the cover never flashes, but there is no second static-to-moving transition.
     val clipAlpha = if (revealed) (if (rendered) 1f else 0f) else fadeAlpha
-    DisposableEffect(player, lifecycleOwner) {
+    DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() {
                 rendered = true
@@ -85,41 +91,51 @@ fun MotionArtwork(
                 currentOnRevealed()
             }
 
+            override fun onPlayerError(error: PlaybackException) {
+                rendered = false
+            }
+
             override fun onVideoSizeChanged(size: VideoSize) {
                 videoSize.value = IntSize(size.width, size.height)
             }
         }
         player.addListener(listener)
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE -> player.pause()
-                Lifecycle.Event.ON_RESUME -> player.play()
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
             player.removeListener(listener)
             // The page owns a reused player; only one this composable built itself dies here.
             if (playerCache?.owns(player) != true) player.release()
         }
     }
-    AndroidView(
-        factory = { viewContext ->
-            TextureView(viewContext).also { view ->
-                player.setVideoTextureView(view)
-                view.addOnLayoutChangeListener { changed, _, _, _, _, _, _, _, _ ->
-                    centerCrop(changed as TextureView, videoSize.value, alignTop)
-                }
+    DisposableEffect(player, lifecycleOwner, play) {
+        val lifecycle = lifecycleOwner.lifecycle
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> player.pause()
+                Lifecycle.Event.ON_RESUME -> if (play) player.play()
+                else -> Unit
             }
-        },
-        update = { view -> centerCrop(view, videoSize.value, alignTop) },
-        onRelease = { player.clearVideoTextureView(it) },
-        // The clip is a picture, not a control: its view is left out of pointer hit testing so a drag
-        // that starts on it still reaches the page's own scrolling and gestures.
-        modifier = modifier.graphicsLayer { shape = NotHit }.alpha(clipAlpha),
-    )
+        }
+        player.playWhenReady = play && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    key(player) {
+        AndroidView(
+            factory = { viewContext ->
+                TextureView(viewContext).also { view ->
+                    player.setVideoTextureView(view)
+                    view.addOnLayoutChangeListener { changed, _, _, _, _, _, _, _, _ ->
+                        centerCrop(changed as TextureView, videoSize.value, alignTop)
+                    }
+                }
+            },
+            update = { view -> centerCrop(view, videoSize.value, alignTop) },
+            onRelease = { player.clearVideoTextureView(it) },
+            // The clip is a picture, not a control: its view is left out of pointer hit testing so a drag
+            // that starts on it still reaches the page's own scrolling and gestures.
+            modifier = modifier.graphicsLayer { shape = NotHit }.alpha(clipAlpha),
+        )
+    }
 }
 
 /** Cross-fade length from the still artwork to the first frame of the clip. */

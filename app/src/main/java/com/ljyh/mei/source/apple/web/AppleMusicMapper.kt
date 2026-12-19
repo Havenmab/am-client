@@ -87,6 +87,8 @@ class AppleMusicMapper @Inject constructor() {
             artworkUrl = attributes.artworkUrl(ARTIST_ARTWORK_EDGE),
             description = attributes.child("editorialNotes").text("standard"),
             albumCount = resource.relationshipTotal("albums"),
+            squareMotion = attributes.artistMotion(wide = false),
+            wideMotion = attributes.artistMotion(wide = true),
         )
     }
 

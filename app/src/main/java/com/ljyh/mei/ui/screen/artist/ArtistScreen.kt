@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -66,6 +67,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.nativePaint
@@ -100,6 +102,7 @@ import com.kyant.shapes.Capsule
 import com.ljyh.mei.AppContext
 import com.ljyh.mei.R
 import com.ljyh.mei.constants.DetailPageHorizontalPadding
+import com.ljyh.mei.source.api.SourceArtistMotion
 import com.ljyh.mei.source.core.AppleArtistLogo
 import com.ljyh.mei.source.core.displayUrl
 import com.ljyh.mei.ui.component.CopyNamePopover
@@ -146,7 +149,8 @@ internal fun ArtistDetailPageLayout(
     scrollState: androidx.compose.foundation.lazy.LazyListState,
     mode: ArtistPageMode,
     onBack: () -> Unit,
-    header: @Composable (Modifier) -> Unit,
+    motion: SourceArtistMotion?,
+    header: @Composable (Modifier, Dp?) -> Unit,
     body: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
     isArtistUnavailable: Boolean = false,
     footer: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {},
@@ -163,8 +167,8 @@ internal fun ArtistDetailPageLayout(
             if (scrollState.firstVisibleItemIndex > 0) 1f else
                 (scrollState.firstVisibleItemScrollOffset / blurDistancePx).coerceIn(0f, 1f)
         } }
-        // Only the phone sheet keeps a cover behind the title; the regular page starts with its header.
-        val showPortraitCover = !wide && coverUrl.isNotBlank() && !isArtistUnavailable
+        val motionHeight = motion?.let { artistMotionHeight(maxWidth, maxHeight, wide) }
+        val showCover = motion != null || (!wide && coverUrl.isNotBlank())
         var viewportTop by remember { mutableIntStateOf(0) }
         var headerTop by remember { mutableIntStateOf(0) }
         MeiloXPinnedPage(
@@ -193,20 +197,30 @@ internal fun ArtistDetailPageLayout(
                     // Give the header buttons the same gradient to blend against there.
                     Box(Modifier.matchParentSize().background(background.brush))
                 }
-                // Keep the portrait artwork full bleed, including behind the window caption.
+                // Full-width artwork extends behind the window caption.
                 val listPadding = PaddingValues(
-                    top = if (wide) contentPadding.calculateTopPadding() else 0.dp,
+                    top = if (wide && motion == null) contentPadding.calculateTopPadding() else 0.dp,
                     bottom = contentPadding.calculateBottomPadding(),
                 )
-                if (showPortraitCover) {
+                if (showCover) {
                     // The list's overscroll layer clips at its translated edges.
                     Box(
-                        Modifier.matchParentSize().clipToBounds()
+                        Modifier.matchParentSize()
+                            .then(if (wide) Modifier.glasmioHorizontalEdgeToEdge() else Modifier)
+                            .clipToBounds()
                             .onLayoutRectChanged(throttleMillis = 0, debounceMillis = 0) {
                                 viewportTop = it.positionInRoot.y
                             },
                     ) {
-                        ArtistPortraitCover(
+                        if (motion != null && motionHeight != null) {
+                            ArtistMotionCover(
+                                motion = motion,
+                                fallback = coverUrl,
+                                height = motionHeight,
+                                scrollState = scrollState,
+                                pullOffset = { (headerTop - viewportTop).toFloat() },
+                            )
+                        } else ArtistPortraitCover(
                             cover = coverUrl,
                             modifier = Modifier.graphicsLayer {
                                 val offset = (headerTop - viewportTop).toFloat()
@@ -229,14 +243,14 @@ internal fun ArtistDetailPageLayout(
                 ) {
                     // --- Hero ---
                     item(key = "artist-header") {
-                        if (showPortraitCover) {
+                        if (showCover) {
                             Box(
                                 Modifier.onLayoutRectChanged(throttleMillis = 0, debounceMillis = 0) {
                                     headerTop = it.positionInRoot.y
                                 },
-                            ) { header(titlePosition.titleModifier) }
+                            ) { header(titlePosition.titleModifier, motionHeight) }
                         } else {
-                            header(titlePosition.titleModifier)
+                            header(titlePosition.titleModifier, motionHeight)
                         }
                     }
                     body()
@@ -251,6 +265,7 @@ internal fun ArtistDetailPageLayout(
 internal fun ArtistDetailTheme(
     route: String,
     coverUrl: String,
+    motionColor: Color?,
     artwork: com.ljyh.mei.ui.screen.playlist.DetailArtworkViewModel = hiltViewModel(),
     content: @Composable (CoverBackground) -> Unit,
 ) {
@@ -258,8 +273,9 @@ internal fun ArtistDetailTheme(
     var coverIsDark by remember(artwork, coverUrl) {
         mutableStateOf(artwork.getCachedCoverIsDark(coverUrl))
     }
-    LaunchedEffect(artwork, coverUrl, colorfulBackgrounds) {
-        if (!colorfulBackgrounds || coverUrl.isBlank()) return@LaunchedEffect
+    val baseColor = motionColor.takeIf { colorfulBackgrounds }
+    LaunchedEffect(artwork, coverUrl, colorfulBackgrounds, baseColor) {
+        if (!colorfulBackgrounds || baseColor != null || coverUrl.isBlank()) return@LaunchedEffect
         try {
             artwork.getCoverIsDarkOrExtract(coverUrl)?.let { coverIsDark = it }
         } catch (error: CancellationException) {
@@ -269,7 +285,11 @@ internal fun ArtistDetailTheme(
         }
     }
 
-    val isDark = (if (colorfulBackgrounds) coverIsDark else null) ?: LocalGlassColors.current.isDark
+    val isDark = when {
+        baseColor != null -> artistPageColor(baseColor).luminance() < 0.18f
+        colorfulBackgrounds -> coverIsDark ?: LocalGlassColors.current.isDark
+        else -> LocalGlassColors.current.isDark
+    }
     val setPageAppearance = LocalPageAppearance.current
     val appearanceOwner = remember(artwork, route) { Any() }
     DisposableEffect(route, appearanceOwner, isDark, setPageAppearance) {
@@ -281,7 +301,9 @@ internal fun ArtistDetailTheme(
     MusicTheme(seedColor = accentSeed, isDark = isDark) {
         val colors = defaultGlassColors(isDark, MaterialTheme.colorScheme.primary)
         CompositionLocalProvider(LocalGlassColors provides colors) {
-            val background = rememberCoverBackground(
+            val background = if (baseColor != null) {
+                rememberArtistMotionBackground(baseColor)
+            } else rememberCoverBackground(
                 coverUrl = coverUrl,
                 getCachedColor = artwork::getCachedColor,
                 getOrExtractColor = artwork::getOrExtractColor,
@@ -384,6 +406,7 @@ internal fun ArtistDetailHeader(
     landscape: Boolean = false,
     canFollow: Boolean = true,
     artistLogo: AppleArtistLogo? = null,
+    motionHeight: Dp? = null,
     titleModifier: Modifier = Modifier,
 ) {
     val colors = LocalGlassColors.current
@@ -391,6 +414,7 @@ internal fun ArtistDetailHeader(
 
     ArtistHeroLayout(
         landscape = landscape,
+        motionHeight = motionHeight,
         image = { imageModifier ->
             if (landscape) {
                 AsyncImage(
@@ -726,13 +750,22 @@ fun ArtistHeaderShimmer(landscape: Boolean = false, titleModifier: Modifier = Mo
 @Composable
 private fun ArtistHeroLayout(
     landscape: Boolean,
+    motionHeight: Dp? = null,
     image: @Composable (Modifier) -> Unit,
     information: @Composable (Dp) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val heroWidth = maxWidth
         val avatarSize = minOf(heroWidth * 0.20f, 200.dp)
-        if (landscape) {
+        if (motionHeight != null) {
+            // Anchor the controls while the name is replaced by a logo of a different height.
+            Box(
+                Modifier.fillMaxWidth()
+                    .heightIn(min = if (landscape) motionHeight else motionHeight + 84.dp)
+                    .padding(top = 72.dp, bottom = if (landscape) 28.dp else 0.dp),
+                contentAlignment = Alignment.BottomCenter,
+            ) { information(heroWidth) }
+        } else if (landscape) {
             Column(
                 Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,

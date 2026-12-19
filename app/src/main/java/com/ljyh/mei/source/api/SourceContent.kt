@@ -80,6 +80,14 @@ data class SourceArtistInfo(
     val expertise: List<SourceArtistExpertise> = emptyList(),
     val translatedNames: List<String> = emptyList(),
     val aliases: List<String> = emptyList(),
+    val squareMotion: SourceArtistMotion? = null,
+    val wideMotion: SourceArtistMotion? = null,
+)
+
+data class SourceArtistMotion(
+    val videoUrl: String,
+    val previewUrl: String?,
+    val backgroundRgb: Int?,
 )
 
 data class SourceArtistExpertise(val name: String, val count: Int? = null)

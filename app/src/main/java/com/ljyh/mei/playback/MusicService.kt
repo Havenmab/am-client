@@ -1694,13 +1694,14 @@ class MusicService : MediaLibraryService(),
 
     /** The cover's moving clips come from the album, which a song usually names only by title. */
     private fun resolveMotionArtwork(metadata: MediaMetadata?) {
-        val song = metadata?.trackRef?.takeIf { it.providerId == ProviderIds.APPLE_MUSIC } ?: return
-        // A timeline change reports the same song again; the clips already looked up stay on screen.
-        if (song.trackId == motionArtworkSongId) return
-        motionArtworkSongId = song.trackId
+        val songId = metadata?.trackRef?.takeIf { it.providerId == ProviderIds.APPLE_MUSIC }?.trackId
+        if (songId == motionArtworkSongId) return
+        motionArtworkSongId = songId
         currentMotionArtwork.value = null
+        if (songId == null) return
         scope.launch {
-            currentMotionArtwork.value = motionArtworkResolver.resolveSong(song.trackId)
+            val artwork = motionArtworkResolver.resolveSong(songId)
+            if (motionArtworkSongId == songId) currentMotionArtwork.value = artwork
         }
     }
 

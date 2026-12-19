@@ -59,6 +59,29 @@ internal fun playerCoverSwipeStartsInside(
 ): Boolean = enabled && opacity > 0f && !artwork.isEmpty && artwork.contains(position) &&
     (clip == null || clip.contains(position))
 
+/** Let the page follow the finger at full width before shrinking toward the bar. */
+internal fun playerPortraitMotionFrame(source: Rect, host: Rect, progress: Float): PlayerSheetMotionFrame {
+    val p = progress.coerceIn(0f, 1f)
+    val morph = (p / 0.8f).coerceAtMost(1f)
+    val bounds = playerContainerRect(source, host, morph)
+    return PlayerSheetMotionFrame(bounds.translate(Offset(0f, mix(source.top, host.top, p) - bounds.top)), morph)
+}
+
+internal fun playerPortraitReveal(progress: Float): Float {
+    val t = ((progress - 0.02f) / 0.16f).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+internal fun playerPortraitCardTarget(portrait: Rect, card: Rect, opacity: Float, progress: Float): Rect {
+    val square = Rect(portrait.topLeft, Size(portrait.width, portrait.width))
+    return if (opacity <= 0f) square else playerContainerRect(square, card, playerPortraitReveal(progress))
+}
+
+internal fun playerPortraitCornerRadius(mini: Float, expanded: Float, progress: Float, distance: Float): Float {
+    val radius = mix(mini, expanded, progress.coerceIn(0f, 1f))
+    return minOf(radius, distance.coerceAtLeast(0f))
+}
+
 /** Keep the page rigid until the user releases the drag. */
 internal fun playerClosingDragFrame(host: Rect, progress: Float, travel: Float) = PlayerSheetMotionFrame(
     host.translate(Offset(0f, (1f - progress.coerceIn(0f, 1f)) * travel)), 1f,
@@ -258,6 +281,7 @@ internal data class PlayerArtworkGeometry(
     val layoutSize: IntSize,
     val opacity: Float = 1f,
     val clipBounds: Rect? = null,
+    val portraitBounds: Rect? = null,
 )
 
 /** The mini-player stays opaque while an offscreen expanded endpoint can disappear. */
@@ -278,6 +302,7 @@ internal fun playerArtworkTargetGeometry(
     it.copy(
         bounds = it.bounds.translate(host.topLeft),
         clipBounds = it.clipBounds?.translate(host.topLeft),
+        portraitBounds = it.portraitBounds?.translate(host.topLeft),
     )
 } ?: measuredGeometry().let { measured ->
     if (playbackScale == null || !measured.bounds.isUsable() ||

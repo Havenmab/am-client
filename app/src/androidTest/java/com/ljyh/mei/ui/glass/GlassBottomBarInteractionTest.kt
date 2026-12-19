@@ -152,6 +152,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
@@ -2302,6 +2303,67 @@ class GlassBottomBarInteractionTest {
                 layers.updateFrozenBounds()
                 assertEquals(compact, layers.sourceContainer)
             }
+        }
+    }
+
+    @Test
+    fun portraitCoverAndLiveGlassReboundAfterTheSheetReachesItsAnchor() {
+        lateinit var sheet: GlasmioBottomSheetState
+        lateinit var layers: PlayerSheetLayers
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            sheet = rememberGlasmioBottomSheetState(
+                dismissedBound = 0.dp,
+                collapsedBound = 64.dp,
+                expandedBound = 800.dp,
+                initialAnchor = expandedAnchor,
+            )
+            layers = rememberPlayerSheetLayers(sheet)
+        }
+        val host = Rect(25f, 30f, 425f, 830f)
+        val bar = Rect(90f, 750f, 360f, 798f)
+        val cover = Rect(104f, 760f, 132f, 788f)
+        compose.runOnIdle {
+            layers.updateHost(host)
+            layers.miniBounds = bar
+            layers.miniArtworkBounds = cover
+            layers.fullArtworkGeometry = {
+                PlayerArtworkGeometry(Rect(40f, 100f, 360f, 420f), IntSize(320, 320),
+                    opacity = 0f, portraitBounds = host.translate(-host.topLeft))
+            }
+            layers.updateFrozenBounds()
+            layers.prepareTransition()
+            layers.beginClosingDrag()
+            sheet.beginDrag()
+            sheet.dispatchRawDelta(with(compose.density) { 368.dp.toPx() })
+            layers.updateFrozenBounds()
+            val page = layers.pageBounds.translate(host.topLeft)
+            assertTrue(page.bottom < layers.containerBounds.bottom)
+            assertEquals(layers.movingArtwork(host).translate(layers.motionOffset), layers.pageBounds)
+            assertTrue(layers.containerCornerRadius(16f) > 0f)
+
+            sheet.dispatchRawDelta(with(compose.density) { 400.dp.toPx() })
+            sheet.performFling(-2400f, null)
+            layers.endDrag(2400f)
+            assertEquals(cover, layers.pageBounds.translate(host.topLeft))
+        }
+        compose.mainClock.advanceTimeBy(80)
+        compose.runOnIdle {
+            assertTrue(sheet.isCollapsed)
+            assertTrue(layers.isTransitioning)
+            val dy = layers.portraitBarTranslationY
+            assertTrue(dy > 0f)
+            assertEquals(bar.top + dy, layers.containerBounds.top, 0.001f)
+            assertEquals(cover.top + dy, layers.pageBounds.top + host.top, 0.001f)
+            assertEquals(layers.pageBounds, layers.movingCard().translate(layers.motionOffset))
+        }
+        compose.mainClock.advanceTimeBy(1500)
+        compose.runOnIdle {
+            assertFalse(layers.isTransitioning)
+            layers.updateFrozenBounds()
+            assertEquals(0f, layers.portraitBarTranslationY, 0f)
+            assertEquals(bar, layers.containerBounds)
+            assertEquals(cover, layers.sourceArtwork)
         }
     }
 
