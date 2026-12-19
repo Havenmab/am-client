@@ -51,7 +51,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
-import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.RectangleShape
@@ -368,11 +368,7 @@ internal class PlayerSheetGlassMorphRenderer(
         val recordedLayoutDirection = layoutDirection
         val path = outlinePath ?: reusableOutlinePath.apply {
             rewind()
-            when (val outline = shape.createOutline(bounds.size, layoutDirection, this@with)) {
-                is Outline.Rectangle -> addRect(outline.rect)
-                is Outline.Rounded -> addRoundRect(outline.roundRect)
-                is Outline.Generic -> addPath(outline.path)
-            }
+            addOutline(shape.createOutline(bounds.size, layoutDirection, this@with))
             translate(bounds.topLeft)
         }
         val sourceOffset = origin - viewport.topLeft

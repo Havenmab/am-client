@@ -272,7 +272,7 @@ private fun MiniPlayerContent(
                 .then(
                     if (sheet != null) {
                         Modifier.recordPlayerContent(sheet, sheet.miniContent, warmWhileVisible = true) {
-                            !sheet.isTransitioning
+                            !sheet.isTransitioning || sheet.portraitTransition
                         }
                     } else Modifier,
                 ),

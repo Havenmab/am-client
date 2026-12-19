@@ -136,9 +136,6 @@ import kotlinx.coroutines.launch
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** How far the sheet has to be open before the clip counts as on screen (dragging included). */
-private const val WALLPAPER_OPEN_PROGRESS = 0.02f
-
 internal enum class AppleMusicPlayerPage { Artwork, Lyrics, Queue }
 
 @OptIn(UnstableApi::class)
@@ -229,17 +226,7 @@ fun AppleMusicPlayer(
     val sheetContentVisible by remember(state, sheetLayers) {
         derivedStateOf { state.isContentVisible || sheetLayers?.isTransitioning == true }
     }
-    val wallpaperShown by remember(state, portraitUrl) {
-        derivedStateOf {
-            portraitUrl != null && (state.isExpanded || state.isDragging || state.isTransitioning ||
-                state.progress > WALLPAPER_OPEN_PROGRESS)
-        }
-    }
-    // A very short fade so the first visible frame is not a hard cut.
-    val wallpaperAlpha = remember { Animatable(0f) }
-    LaunchedEffect(wallpaperShown) {
-        if (wallpaperShown) wallpaperAlpha.animateTo(1f, tween(120)) else wallpaperAlpha.snapTo(0f)
-    }
+    val wallpaperShown = portraitUrl != null
 
     // --- Apple Music 特定的 LaunchedEffect ---
     BackHandler(enabled = sheetExpanded && showDetail) {
@@ -501,7 +488,7 @@ fun AppleMusicPlayer(
                         backdrop = playerBackgroundBackdrop,
                         behindLyrics = showLyrics,
                     )
-                    if (wallpaperShown && portraitUrl != null) {
+                    if (portraitUrl != null && sheetContentVisible) {
                         PortraitArtwork(
                             url = portraitUrl,
                             preview = playerMotion?.tallPreviewUrl ?: coverUrl?.appleArtworkEdge(1600),
@@ -509,7 +496,6 @@ fun AppleMusicPlayer(
                             progress = lyricProgress,
                             visible = showWallpaperLayer,
                             artworkFrame = artworkFrame,
-                            opacity = { wallpaperAlpha.value },
                         )
                     }
                 }
@@ -937,12 +923,16 @@ fun AppleMusicPlayer(
                         .playerArtworkMotion(artworkFrame)
                         .size(with(density) { artworkLayoutSize.toDp() })
                         .playerArtwork(
-                            shared = !showWallpaperLayer,
                             geometry = {
                                 PlayerArtworkGeometry(
                                     artworkFrame().bounds,
                                     IntSize(artworkLayoutSize, artworkLayoutSize),
                                     opacity = artworkOpacity(),
+                                    portraitBounds = if (showWallpaperLayer) {
+                                        portraitArtworkBounds(
+                                            Size(maxWidthPx, maxHeightPx), artworkFrame().bounds, lyricProgress.value,
+                                        )
+                                    } else null,
                                     clipBounds = if (queueHeaderFraction.value > 0f) {
                                         val clipProgress = lyricAnimFraction.value * queueHeaderFraction.value
                                         Rect(

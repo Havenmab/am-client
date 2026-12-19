@@ -31,6 +31,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.ljyh.mei.ui.component.MotionArtwork
+import com.ljyh.mei.ui.component.player.LocalPlayerArtwork
+import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
+import com.ljyh.mei.ui.component.sheet.isUsable
+import com.ljyh.mei.ui.component.sheet.playerPortraitReveal
 import io.github.neoruaa.glasmio.glass.createProgressiveBackdropBlurRenderEffect
 import kotlin.math.roundToInt
 
@@ -63,12 +67,13 @@ internal fun PortraitArtwork(
     progress: State<Float>,
     visible: Boolean,
     artworkFrame: () -> AppleMusicArtworkFrame,
-    opacity: () -> Float,
 ) {
     // Keep a decoded frame for the return gesture. A track change offscreen can wait.
     val hasFrame = remember(url) { mutableStateOf(false) }
     if (!visible && !hasFrame.value) return
 
+    val sheet = checkNotNull(LocalPlayerSheet.current)
+    val still = LocalPlayerArtwork.current?.second
     val source = rememberGraphicsLayer()
     val blurred = rememberGraphicsLayer()
     val band = rememberGraphicsLayer()
@@ -76,16 +81,32 @@ internal fun PortraitArtwork(
         Modifier.fillMaxSize()
             .graphicsLayer {
                 val p = progress.value.coerceIn(0f, 1f)
-                val bounds = portraitArtworkBounds(size, artworkFrame().bounds, p)
+                val target = if (sheet.isTransitioning) sheet.targetPortrait else null
+                val moving = target != null && sheet.sourceArtwork.isUsable()
+                // The parent already applies the vertical displacement of the sheet.
+                val bounds = if (moving) sheet.movingArtwork(target)
+                    else portraitArtworkBounds(size, artworkFrame().bounds, p)
                 val scale = bounds.width / size.width.coerceAtLeast(1f)
                 transformOrigin = TransformOrigin(0f, 0f)
                 translationX = bounds.left
                 translationY = bounds.top
                 scaleX = scale
                 scaleY = scale
-                alpha = opacity() * (1f - portraitCardAlpha(p))
-                clip = p > 0f
-                shape = RoundedCornerShape(36.dp.toPx() * (p * 8f).coerceAtMost(1f) / scale.coerceAtLeast(0.01f))
+                val reveal = when {
+                    !sheet.isTransitioning -> 1f
+                    target == null -> 0f
+                    else -> playerPortraitReveal(sheet.motionProgress)
+                }
+                alpha = reveal * (1f - portraitCardAlpha(p))
+                val lyricRadius = 36.dp.toPx() * (p * 8f).coerceAtMost(1f)
+                val radius = if (moving) {
+                    val mini = sheet.miniArtworkCornerRadius.toPx()
+                    val distance = sheet.containerBounds.top - sheet.hostBounds.top
+                    val edge = minOf(16.dp.toPx(), distance.coerceAtLeast(0f))
+                    mini + (maxOf(edge, lyricRadius) - mini) * sheet.motionProgress
+                } else lyricRadius
+                clip = radius > 0f
+                shape = RoundedCornerShape(radius / scale.coerceAtLeast(0.01f))
             }
             .drawWithCache {
                 if (size.isEmpty()) return@drawWithCache onDrawWithContent { }
@@ -148,6 +169,8 @@ internal fun PortraitArtwork(
         Box(Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true).aspectRatio(PORTRAIT_RATIO)) {
             AsyncImage(
                 model = preview,
+                placeholder = still,
+                error = still,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

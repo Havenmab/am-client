@@ -148,7 +148,7 @@ internal class PlayerSheetLayers(
     }
 
     fun beginClosingDrag() {
-        if (state.isExpanded) {
+        if (state.isExpanded && targetPortrait == null) {
             closingDrag = true
             trailingAnchor.anchorsRight(1f)
             motionPath.reset(true, state.progress)
@@ -177,7 +177,9 @@ internal class PlayerSheetLayers(
     private var motionGeometryVersion by mutableIntStateOf(0)
     private val cachedMotionFrame = derivedStateOf(structuralEqualityPolicy()) {
         motionGeometryVersion
-        if (closingDrag) {
+        if (portraitTransition && sourceContainer.isUsable()) {
+            playerPortraitMotionFrame(sourceContainer, hostBounds, state.progress)
+        } else if (closingDrag) {
             playerClosingDragFrame(hostBounds, state.progress,
                 (state.expandedBound.value - state.collapsedBound.value) * hostDensity)
         } else release.frame ?: motionPath.frame(state.progress, ::baseMotionFrame)
@@ -194,7 +196,12 @@ internal class PlayerSheetLayers(
         val linear = playerContainerRect(sourceContainer, hostBounds, frame.morphProgress)
         return Offset(0f, frame.bounds.top - linear.top)
     }
-    fun containerCornerRadius(screenRadius: Float): Float = if (motionPath.closing && isTransitioning) {
+    fun containerCornerRadius(screenRadius: Float): Float = if (portraitTransition) {
+        playerPortraitCornerRadius(
+            sourceContainer.height / 2f, maxOf(screenRadius, 16f * hostDensity),
+            motionProgress, containerBounds.top - hostBounds.top,
+        )
+    } else if (motionPath.closing && isTransitioning) {
         playerClosingCornerRadius(sourceContainer.height / 2f, screenRadius, motionProgress)
     } else playerContainerCornerRadius(sourceContainer.height / 2f, screenRadius, motionProgress)
 
@@ -284,7 +291,20 @@ internal class PlayerSheetLayers(
     ) {
         PlayerArtworkGeometry(fullArtworkCoordinates.visualBounds() ?: fullArtworkBounds, fullArtworkLayoutSize)
     }
+    val targetPortrait get() = targetArtworkGeometry.portraitBounds
+    val portraitTransition get() = isTransitioning && targetPortrait != null
     val targetArtwork get() = targetArtworkGeometry.bounds
+
+    // Both images use the same top edge and width through the handoff.
+    fun movingArtwork(target: Rect): Rect = playerContainerAnchoredArtworkRect(
+        sourceArtwork, target, sourceContainer, hostBounds, motionProgress,
+    ).translate(-hostBounds.topLeft)
+
+    fun movingCard(): Rect {
+        val portrait = targetPortrait ?: return movingArtwork(targetArtwork)
+        return movingArtwork(playerPortraitCardTarget(portrait, targetArtwork, targetArtworkOpacity, motionProgress))
+    }
+
     val targetArtworkLayoutSize get() = targetArtworkGeometry.layoutSize
     val targetArtworkOpacity get() = targetArtworkGeometry.opacity
     val targetArtworkClipBounds get() = targetArtworkGeometry.clipBounds
@@ -407,7 +427,8 @@ internal class PlayerSheetLayers(
 
     fun shouldCapture(layer: GraphicsLayer): Boolean =
         // Lyrics keep updating in the full foreground; mini snapshots retain ownership.
-        isTransitioning && recordedTransitionLayers.shouldCapture(layer, sharesArtwork, live = layer === fullContent)
+        isTransitioning && !(layer === miniHost && portraitTransition) &&
+            recordedTransitionLayers.shouldCapture(layer, sharesArtwork, live = layer === fullContent)
 
     fun updateTransitionFrame() {
         pressRelease.update(state.progress)
@@ -714,12 +735,17 @@ private fun Modifier.sheetGestures(
 private fun Modifier.clipPlayerRecordingHost(
     layers: PlayerSheetLayers,
     expandedCornerRadius: Float,
+    mini: Boolean = false,
 ): Modifier {
     val origin = remember { mutableStateOf(Offset.Zero) }
     return onGloballyPositioned { origin.value = it.positionInRoot() }
         .graphicsLayer {
-            clip = layers.isTransitioning
-            if (clip) {
+            val keepBar = mini && layers.portraitTransition
+            alpha = if (keepBar) 1f - playerPortraitReveal(layers.motionProgress) else 1f
+            clip = layers.isTransitioning && (!keepBar || alpha == 0f)
+            if (keepBar && clip) {
+                shape = PlayerHitShape(Rect.Zero, 0f)
+            } else if (clip) {
                 val bounds = layers.containerBounds
                     .translate(-origin.value)
                 val radius = layers.containerCornerRadius(expandedCornerRadius)
@@ -819,9 +845,12 @@ fun BottomSheet(
         derivedStateOf { layers.hostBounds.isUsable() && layers.sourceContainer.isUsable() }
     }
     val materialDark = LocalMiniPlayerAppearance.current ?: LocalGlassColors.current.isDark
+    val portraitTransition by remember(layers) {
+        derivedStateOf { layers.portraitTransition }
+    }
     val transitionGlassRenderer = rememberPlayerTransitionGlassRenderer(
         backdrop = transitionBackdrop,
-        active = active && transitionGeometryReady,
+        active = active && transitionGeometryReady && !portraitTransition,
         isDark = materialDark,
     )
     val expandedCornerRadius = rememberPlayerScreenCornerRadius(layers.hostBounds)
@@ -862,18 +891,17 @@ fun BottomSheet(
                     .offset {
                         IntOffset(0, (state.expandedBound - miniAnchor + collapsedDragOffset()).roundToPx())
                     }
-                    .clipPlayerRecordingHost(layers, expandedCornerRadius)
+                    .clipPlayerRecordingHost(layers, expandedCornerRadius, mini = true)
                     .then(if (active || expanded) Modifier.clearAndSetSemantics { } else Modifier)
-                    .recordPlayerContent(layers, layers.miniHost) { !active && !expanded },
+                    .recordPlayerContent(layers, layers.miniHost) { portraitTransition || !active && !expanded },
             ) {
                 // Bind input to the glass itself so its empty margins stay transparent
                 // to navigation hits without clipping press deformation or shadows.
                 collapsedContent(Modifier.sheetGestures(state, layers, onHorizontalSwipe))
             }
         }
-        // Draw transition glass below the mesh background. The background's alpha reveals
-        // this glass during motion without tinting the fully expanded player background.
-        if ((active || collapsed) && transitionGeometryReady) {
+        // A detached cover leaves the live glass bar in place until it fades out.
+        if (!portraitTransition && (active || collapsed) && transitionGeometryReady) {
             PlayerTransitionGlass(
                 layers = layers,
                 renderer = transitionGlassRenderer,
@@ -927,18 +955,19 @@ fun BottomSheet(
         if (active && transitionGeometryReady) {
             Canvas(
                 Modifier.fillMaxSize().then(
-                    if (landscape) Modifier.clipPlayerBackground(layers, expandedCornerRadius, translateContent = false)
-                    else Modifier,
+                    if (landscape || portraitTransition) {
+                        Modifier.clipPlayerBackground(layers, expandedCornerRadius, translateContent = false)
+                    } else Modifier,
                 ),
             ) {
+                if (portraitTransition) layers.updateTransitionFrame()
                 val p = layers.motionProgress
                 val trailingAnchorsRight = if (landscape) layers.trailingAnchorsRight() else false
                 val globalBounds = layers.containerBounds
                 val bounds = globalBounds.translate(-layers.hostBounds.topLeft)
-                // This snapshot contains inset controls, not the visible shell. The shell
-                // and mesh background retain their continuous corner clip separately.
                 clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
-                    val miniAlpha = playerMiniContentAlpha(p)
+                    val portrait = layers.targetPortrait
+                    val miniAlpha = if (portrait != null) 0f else playerMiniContentAlpha(p)
                     if (miniAlpha > 0f && layers.miniContent.size.width > 0) {
                         layers.miniContent.alpha = miniAlpha
                         val offset = playerMiniContentOrigin(
@@ -968,8 +997,12 @@ fun BottomSheet(
                         layers.fullContent.compositingStrategy = CompositingStrategy.ModulateAlpha
                         layers.fullContent.alpha = fullAlpha
                         withTransform({
-                            translate(bounds.left, bounds.top)
-                            val contentBounds = playerFullContentRect(globalBounds, layers.hostBounds)
+                            val contentBounds = if (portrait == layers.hostBounds && layers.sourceArtwork.isUsable()) {
+                                layers.movingArtwork(portrait).translate(layers.motionOffset)
+                            } else {
+                                playerFullContentRect(globalBounds, layers.hostBounds).translate(-layers.hostBounds.topLeft)
+                            }
+                            translate(contentBounds.left, contentBounds.top)
                             val contentScale = if (layers.fixedSizeContent) 1f
                                 else contentBounds.width / size.width.coerceAtLeast(1f)
                             scale(contentScale, contentScale, Offset.Zero)
@@ -1046,17 +1079,14 @@ internal fun PlayerSheetArtworkOverlay(layers: PlayerSheetLayers) {
                         return@graphicsLayer
                     }
                     val progress = layers.motionProgress
-                    // A fully transparent endpoint (the player's motion wallpaper replaces the cover card)
-                    // must not leave a partially faded image or placeholder square at the card's rect
-                    // while the sheet settles; every other state keeps the shared artwork.
-                    alpha = if (layers.targetArtworkOpacity <= 0.001f) 0f
+                    val portrait = layers.targetPortrait
+                    alpha = if (portrait != null) {
+                        playerArtworkOpacity(layers.targetArtworkOpacity, playerPortraitReveal(progress))
+                    } else if (layers.targetArtworkOpacity <= 0.001f) 0f
                     else playerArtworkOpacity(layers.targetArtworkOpacity, progress)
                     val target = layers.targetArtwork
-                    val artworkBounds = playerContainerAnchoredArtworkRect(
-                        layers.sourceArtwork, target,
-                        layers.sourceContainer, layers.hostBounds, progress,
-                    )
-                    val bounds = artworkBounds.translate(-layers.hostBounds.topLeft + layers.motionOffset)
+                    val artworkBounds = layers.movingCard()
+                    val bounds = artworkBounds.translate(layers.motionOffset)
                     val imageWidthPx = size.width.coerceAtLeast(1f)
                     val logicalTargetWidth = layers.targetArtworkLayoutSize.width.coerceAtLeast(1)
                     val visualScaleX = bounds.width / imageWidthPx
@@ -1080,7 +1110,8 @@ internal fun PlayerSheetArtworkOverlay(layers: PlayerSheetLayers) {
                         shape = RoundedCornerShape(radius.toDp())
                         clip = false
                     }
-                    shadowElevation = layers.artworkShadowElevation().toPx() * progress *
+                    shadowElevation = if (portrait != null && layers.targetArtworkOpacity == 0f) 0f
+                    else layers.artworkShadowElevation().toPx() * progress *
                         imageWidthPx / logicalTargetWidth
                 }
                 .drawWithContent {
@@ -1092,10 +1123,7 @@ internal fun PlayerSheetArtworkOverlay(layers: PlayerSheetLayers) {
                     }
                     val progress = layers.motionProgress
                     val target = layers.targetArtwork
-                    val artworkBounds = playerContainerAnchoredArtworkRect(
-                        layers.sourceArtwork, target,
-                        layers.sourceContainer, layers.hostBounds, progress,
-                    )
+                    val artworkBounds = layers.movingCard()
                     val imageWidthPx = size.width.coerceAtLeast(1f)
                     val logicalTargetWidth = layers.targetArtworkLayoutSize.width.coerceAtLeast(1)
                     val visualScaleX = artworkBounds.width / imageWidthPx
