@@ -26,7 +26,9 @@ internal object AppleArtworkSizeMapper : Mapper<String, String> {
         val height = match.groupValues[2].toIntOrNull() ?: return null
         val longest = maxOf(width, height)
         if (longest <= 0) return null
-        val edge = (requested * OVERSAMPLE).roundToInt().coerceIn(MIN_EDGE, MAX_EDGE)
+        // Preserve the extra detail of large previews while keeping ordinary covers capped.
+        val limit = longest.coerceIn(MAX_EDGE, MAX_PREVIEW_EDGE)
+        val edge = (requested * OVERSAMPLE).roundToInt().coerceIn(MIN_EDGE, limit)
         return data.appleArtworkEdge(edge)
     }
 
@@ -34,4 +36,5 @@ internal object AppleArtworkSizeMapper : Mapper<String, String> {
     private const val OVERSAMPLE = 1.25f
     private const val MIN_EDGE = 64
     private const val MAX_EDGE = 3000
+    private const val MAX_PREVIEW_EDGE = 3840
 }

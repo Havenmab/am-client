@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -59,16 +60,18 @@ fun MotionArtwork(
     playerCache: MotionPlayerCache? = null,
     play: Boolean = true,
     fadeMillis: Int = MOTION_FADE_MILLIS,
+    preferHighestQuality: Boolean = false,
 ) {
     if (url.isNullOrBlank()) return
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val player = remember(url) {
-        playerCache?.playerFor(url, context) ?: motionPlayer(context, url)
+    val player = remember(url, playerCache, preferHighestQuality) {
+        playerCache?.playerFor(url, context, preferHighestQuality)
+            ?: motionPlayer(context, url, preferHighestQuality)
     }
     // A reused player has already produced the frame this clip starts on, so the cover can open opaque.
-    var rendered by remember(url) { mutableStateOf(playerCache?.isRendered(url) == true) }
-    val videoSize = remember(url) { mutableStateOf(IntSize.Zero) }
+    var rendered by remember(player) { mutableStateOf(playerCache?.isRendered(url) == true) }
+    val videoSize = remember(player) { mutableStateOf(IntSize.Zero) }
     val currentOnRevealed by rememberUpdatedState(onRevealed)
     // The clip fades in over the still artwork once its first frame is ready (official: the preview
     // frame fades out while the clip fades in, ~300ms).
@@ -116,21 +119,23 @@ fun MotionArtwork(
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    AndroidView(
-        factory = { viewContext ->
-            TextureView(viewContext).also { view ->
-                player.setVideoTextureView(view)
-                view.addOnLayoutChangeListener { changed, _, _, _, _, _, _, _, _ ->
-                    centerCrop(changed as TextureView, videoSize.value, alignTop)
+    key(player) {
+        AndroidView(
+            factory = { viewContext ->
+                TextureView(viewContext).also { view ->
+                    player.setVideoTextureView(view)
+                    view.addOnLayoutChangeListener { changed, _, _, _, _, _, _, _, _ ->
+                        centerCrop(changed as TextureView, videoSize.value, alignTop)
+                    }
                 }
-            }
-        },
-        update = { view -> centerCrop(view, videoSize.value, alignTop) },
-        onRelease = { player.clearVideoTextureView(it) },
-        // The clip is a picture, not a control: its view is left out of pointer hit testing so a drag
-        // that starts on it still reaches the page's own scrolling and gestures.
-        modifier = modifier.graphicsLayer { shape = NotHit }.alpha(clipAlpha),
-    )
+            },
+            update = { view -> centerCrop(view, videoSize.value, alignTop) },
+            onRelease = { player.clearVideoTextureView(it) },
+            // The clip is a picture, not a control: its view is left out of pointer hit testing so a drag
+            // that starts on it still reaches the page's own scrolling and gestures.
+            modifier = modifier.graphicsLayer { shape = NotHit }.alpha(clipAlpha),
+        )
+    }
 }
 
 /** Cross-fade length from the still artwork to the first frame of the clip. */

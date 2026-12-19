@@ -136,7 +136,8 @@ internal fun JsonObject?.artistMotion(wide: Boolean): SourceArtistMotion? {
     return SourceArtistMotion(
         videoUrl = videoUrl,
         previewUrl = pictures.firstNotNullOfOrNull {
-            AppleMusicFeedCards.httpsUrl(AppleMusicFeedCards.templateUrl(it, 1600, if (wide) 900 else 1600))
+            val url = AppleMusicFeedCards.templateUrl(it, 3840, if (wide) 2160 else 3840)
+            AppleMusicFeedCards.httpsUrl(url.replace("{c}", "bb"))
         },
         backgroundRgb = pictures.firstNotNullOfOrNull { it.backgroundHex()?.toInt(16) },
     )

@@ -62,7 +62,7 @@ class AppleMusicMapperTest {
             "editorialVideo": {
                 "motionArtistSquare1x1": {
                     "video":"https://example.com/square.m3u8",
-                    "previewFrame":{"url":"https://example.com/{w}x{h}bb.{f}","bgColor":"0f6b88"}
+                    "previewFrame":{"url":"https://example.com/{w}x{h}{c}.{f}","bgColor":"0f6b88"}
                 },
                 "motionArtistWide16x9": {
                     "video":"https://example.com/wide.m3u8",
@@ -72,10 +72,10 @@ class AppleMusicMapperTest {
             "editorialArtwork":{"vipSquare":{"bgColor":"221133"}}
         """)
         assertEquals("https://example.com/square.m3u8", artist.squareMotion?.videoUrl)
-        assertEquals("https://example.com/1600x1600bb.jpg", artist.squareMotion?.previewUrl)
+        assertEquals("https://example.com/3840x3840bb.jpg", artist.squareMotion?.previewUrl)
         assertEquals(0x0f6b88, artist.squareMotion?.backgroundRgb)
         assertEquals("https://example.com/wide.m3u8", artist.wideMotion?.videoUrl)
-        assertEquals("https://example.com/1600x900bb.jpg", artist.wideMotion?.previewUrl)
+        assertEquals("https://example.com/3840x2160bb.jpg", artist.wideMotion?.previewUrl)
         assertEquals(0x2d8095, artist.wideMotion?.backgroundRgb)
     }
 

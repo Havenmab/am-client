@@ -5,7 +5,9 @@ import androidx.compose.runtime.Stable
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 
@@ -13,11 +15,23 @@ import androidx.media3.exoplayer.ExoPlayer
 private const val MOTION_MIN_BUFFER_MS = 1_500
 private const val MOTION_MAX_BUFFER_MS = 4_000
 
+internal fun TrackSelectionParameters.forMotionArtwork(preferHighestQuality: Boolean): TrackSelectionParameters =
+    buildUpon()
+        .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+        .apply {
+            if (preferHighestQuality) {
+                // Short loops can end before adaptive selection upgrades the initial rendition.
+                clearViewportSizeConstraints()
+                setForceHighestSupportedBitrate(true)
+            }
+        }
+        .build()
+
 /**
  * Builds a muted, looping player for one decorative clip: a few seconds of buffer is all it needs, its
  * audio track is switched off, so it costs next to nothing in memory.
  */
-internal fun motionPlayer(context: Context, url: String): ExoPlayer =
+internal fun motionPlayer(context: Context, url: String, preferHighestQuality: Boolean): ExoPlayer =
     ExoPlayer.Builder(context)
         .setLoadControl(
             DefaultLoadControl.Builder()
@@ -27,9 +41,18 @@ internal fun motionPlayer(context: Context, url: String): ExoPlayer =
         .build().apply {
             setMediaItem(MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).build())
             repeatMode = Player.REPEAT_MODE_ALL
-            trackSelectionParameters = trackSelectionParameters.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
-                .build()
+            val defaults = trackSelectionParameters
+            trackSelectionParameters = defaults.forMotionArtwork(preferHighestQuality)
+            if (preferHighestQuality) {
+                addListener(object : Player.Listener {
+                    override fun onPlayerError(error: PlaybackException) {
+                        // Retry once with normal bandwidth and display limits.
+                        removeListener(this)
+                        trackSelectionParameters = defaults.forMotionArtwork(preferHighestQuality = false)
+                        prepare()
+                    }
+                })
+            }
             playWhenReady = true
             prepare()
         }
@@ -47,6 +70,7 @@ class MotionPlayerCache {
     private var url: String? = null
     private var player: ExoPlayer? = null
     private var rendered = false
+    private var highestQuality = false
 
     /** The page has already shown this clip's first frame. */
     fun isRendered(url: String?): Boolean = url != null && url == this.url && rendered
@@ -57,13 +81,14 @@ class MotionPlayerCache {
     }
 
     /** The player for [url]: the one already running, or a fresh one that replaces it. */
-    internal fun playerFor(url: String, context: Context): ExoPlayer {
+    internal fun playerFor(url: String, context: Context, preferHighestQuality: Boolean): ExoPlayer {
         val existing = player
-        if (existing != null && this.url == url) return existing
+        if (existing != null && this.url == url && highestQuality == preferHighestQuality) return existing
         existing?.release()
         rendered = false
         this.url = url
-        return motionPlayer(context, url).also { player = it }
+        highestQuality = preferHighestQuality
+        return motionPlayer(context, url, preferHighestQuality).also { player = it }
     }
 
     /** Whether this player belongs to the page rather than to one cover composable. */

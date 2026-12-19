@@ -180,6 +180,7 @@ internal fun ArtistMotionCover(
                 modifier = Modifier.fillMaxSize(),
                 play = visible,
                 fadeMillis = 400,
+                preferHighestQuality = true,
                 onRevealed = { hasFrame = true },
             )
         }
