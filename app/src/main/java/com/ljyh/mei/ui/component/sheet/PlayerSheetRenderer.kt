@@ -148,7 +148,7 @@ internal class PlayerSheetLayers(
     }
 
     fun beginClosingDrag() {
-        if (state.isExpanded && targetPortrait == null) {
+        if (state.isExpanded) {
             closingDrag = true
             trailingAnchor.anchorsRight(1f)
             motionPath.reset(true, state.progress)
@@ -177,12 +177,14 @@ internal class PlayerSheetLayers(
     private var motionGeometryVersion by mutableIntStateOf(0)
     private val cachedMotionFrame = derivedStateOf(structuralEqualityPolicy()) {
         motionGeometryVersion
-        if (portraitTransition && sourceContainer.isUsable()) {
-            playerPortraitMotionFrame(sourceContainer, hostBounds, state.progress)
-        } else if (closingDrag) {
-            playerClosingDragFrame(hostBounds, state.progress,
+        // The sheet state clamps at its anchors. Keep the released top free to pass them.
+        release.frame ?: when {
+            portraitTransition && sourceContainer.isUsable() ->
+                playerPortraitMotionFrame(sourceContainer, hostBounds, state.progress)
+            closingDrag -> playerClosingDragFrame(hostBounds, state.progress,
                 (state.expandedBound.value - state.collapsedBound.value) * hostDensity)
-        } else release.frame ?: motionPath.frame(state.progress, ::baseMotionFrame)
+            else -> motionPath.frame(state.progress, ::baseMotionFrame)
+        }
     }
     private val motionFrame get() = cachedMotionFrame.value
     val fixedSizeContent get() = hostBounds.width > hostBounds.height
@@ -198,14 +200,19 @@ internal class PlayerSheetLayers(
     }
     fun containerCornerRadius(screenRadius: Float): Float = if (portraitTransition) {
         playerPortraitCornerRadius(
-            sourceContainer.height / 2f, maxOf(screenRadius, 16f * hostDensity),
+            if (portraitFillsPage) miniArtworkCornerRadius.value * hostDensity else sourceContainer.height / 2f,
+            maxOf(screenRadius, 16f * hostDensity),
             motionProgress, containerBounds.top - hostBounds.top,
         )
     } else if (motionPath.closing && isTransitioning) {
         playerClosingCornerRadius(sourceContainer.height / 2f, screenRadius, motionProgress)
     } else playerContainerCornerRadius(sourceContainer.height / 2f, screenRadius, motionProgress)
 
-    private val transitioning = derivedStateOf { state.isTransitioning || release.isRunning }
+    val portraitBarTranslationY: Float get() =
+        if ((closingDrag || release.isRunning) && portraitTransition) containerBounds.top - sourceContainer.top
+        else 0f
+
+    private val transitioning = derivedStateOf { closingDrag || state.isTransitioning || release.isRunning }
     val isTransitioning get() = transitioning.value
     var hostBounds by mutableStateOf(Rect.Zero)
         private set
@@ -299,6 +306,14 @@ internal class PlayerSheetLayers(
     fun movingArtwork(target: Rect): Rect = playerContainerAnchoredArtworkRect(
         sourceArtwork, target, sourceContainer, hostBounds, motionProgress,
     ).translate(-hostBounds.topLeft)
+
+    // The video scales uniformly. Its visible height shrinks to the square cover independently
+    // of the glass bar, so the background and controls must both clip at the cover's bottom.
+    val portraitFillsPage get() = isTransitioning && targetPortrait == hostBounds && sourceArtwork.isUsable()
+    val pageBounds by derivedStateOf(structuralEqualityPolicy()) {
+        if (portraitFillsPage) movingArtwork(hostBounds).translate(motionOffset)
+        else containerBounds.translate(-hostBounds.topLeft)
+    }
 
     fun movingCard(): Rect {
         val portrait = targetPortrait ?: return movingArtwork(targetArtwork)
@@ -738,7 +753,15 @@ private fun Modifier.clipPlayerRecordingHost(
     mini: Boolean = false,
 ): Modifier {
     val origin = remember { mutableStateOf(Offset.Zero) }
+    // Translate the rendered bar outside its alpha layer. Its measured anchor must stay fixed.
+    val barMotion = if (mini) Modifier.drawWithContent {
+        val dy = layers.portraitBarTranslationY
+        if (dy == 0f) drawContent() else withTransform({ translate(0f, dy) }) {
+            this@drawWithContent.drawContent()
+        }
+    } else Modifier
     return onGloballyPositioned { origin.value = it.positionInRoot() }
+        .then(barMotion)
         .graphicsLayer {
             val keepBar = mini && layers.portraitTransition
             alpha = if (keepBar) 1f - playerPortraitReveal(layers.motionProgress) else 1f
@@ -746,8 +769,7 @@ private fun Modifier.clipPlayerRecordingHost(
             if (keepBar && clip) {
                 shape = PlayerHitShape(Rect.Zero, 0f)
             } else if (clip) {
-                val bounds = layers.containerBounds
-                    .translate(-origin.value)
+                val bounds = layers.pageBounds.translate(layers.hostBounds.topLeft - origin.value)
                 val radius = layers.containerCornerRadius(expandedCornerRadius)
                 // The visible shell keeps its continuous corners in its draw clip.
                 // A native rounded outline avoids a full-screen path mask while keeping
@@ -789,8 +811,7 @@ private fun Modifier.clipPlayerBackground(
     translationY = offset.y
     clip = layers.isTransitioning
     if (clip) {
-        val bounds = layers.containerBounds
-            .translate(-layers.hostBounds.topLeft - offset)
+        val bounds = layers.pageBounds.translate(-offset)
         shape = object : Shape {
             override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density) =
                 Outline.Rectangle(bounds)
@@ -801,8 +822,7 @@ private fun Modifier.clipPlayerBackground(
         onDrawWithContent { drawContent() }
     } else {
         val offset = if (translateContent) layers.backgroundOffset else Offset.Zero
-        val bounds = layers.containerBounds
-            .translate(-layers.hostBounds.topLeft - offset)
+        val bounds = layers.pageBounds.translate(-offset)
         val radius = layers.containerCornerRadius(expandedCornerRadius)
         val outline = PlayerHitShape(bounds, radius).createOutline(size, layoutDirection, this)
         val path = (outline as? Outline.Generic)?.path
@@ -900,7 +920,7 @@ fun BottomSheet(
                 collapsedContent(Modifier.sheetGestures(state, layers, onHorizontalSwipe))
             }
         }
-        // A detached cover leaves the live glass bar in place until it fades out.
+        // Keep the live glass through the portrait handoff, including the release spring.
         if (!portraitTransition && (active || collapsed) && transitionGeometryReady) {
             PlayerTransitionGlass(
                 layers = layers,
@@ -964,7 +984,7 @@ fun BottomSheet(
                 val p = layers.motionProgress
                 val trailingAnchorsRight = if (landscape) layers.trailingAnchorsRight() else false
                 val globalBounds = layers.containerBounds
-                val bounds = globalBounds.translate(-layers.hostBounds.topLeft)
+                val bounds = layers.pageBounds
                 clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
                     val portrait = layers.targetPortrait
                     val miniAlpha = if (portrait != null) 0f else playerMiniContentAlpha(p)
@@ -997,11 +1017,7 @@ fun BottomSheet(
                         layers.fullContent.compositingStrategy = CompositingStrategy.ModulateAlpha
                         layers.fullContent.alpha = fullAlpha
                         withTransform({
-                            val contentBounds = if (portrait == layers.hostBounds && layers.sourceArtwork.isUsable()) {
-                                layers.movingArtwork(portrait).translate(layers.motionOffset)
-                            } else {
-                                playerFullContentRect(globalBounds, layers.hostBounds).translate(-layers.hostBounds.topLeft)
-                            }
+                            val contentBounds = playerFullContentRect(bounds, layers.hostBounds)
                             translate(contentBounds.left, contentBounds.top)
                             val contentScale = if (layers.fixedSizeContent) 1f
                                 else contentBounds.width / size.width.coerceAtLeast(1f)
@@ -1017,7 +1033,7 @@ fun BottomSheet(
             Box(Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val bounds = layers.containerBounds.translate(-layers.hostBounds.topLeft)
+                    val bounds = layers.pageBounds
                     val radius = layers.containerCornerRadius(expandedCornerRadius)
                     clip = true
                     shape = object : Shape {

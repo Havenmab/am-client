@@ -1,9 +1,15 @@
 package com.ljyh.mei.ui.component.sheet
 
+import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntSize
 import com.ljyh.mei.ui.component.player.component.applemusic.portraitArtworkBounds
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -37,6 +43,56 @@ class PlayerPortraitMotionTest {
             assertTrue(current.width <= last.width + 0.001f)
             last = current
         }
+    }
+
+    @Test fun fastReleaseCarriesBothCoversPastTheBarThenSettlesAtTheMeasuredInset() = runBlocking {
+        val start = playerPortraitMotionFrame(bar, host, 0.10f)
+        val peaks = listOf(1200f, 3600f).map { velocity ->
+            val clock = BroadcastFrameClock()
+            val release = PlayerSheetRelease()
+            val job = launch(clock, start = CoroutineStart.UNDISPATCHED) {
+                release.settle(start, bar, false, velocity)
+            }
+            try {
+                assertEquals(start, release.frame)
+                var peak = 0f
+                repeat(120) { step ->
+                    yield()
+                    clock.sendFrame(step * 16_666_667L)
+                    yield()
+                    val frame = checkNotNull(release.frame)
+                    val p = frame.morphProgress
+                    val video = artwork(frame, host)
+                    val still = artwork(frame, playerPortraitCardTarget(host, card, 0f, p))
+                    assertEquals(video.topLeft, still.topLeft)
+                    assertEquals(video.width, still.width, 0.001f)
+                    assertEquals(frame.bounds.top + (mini.top - bar.top) * (1f - p), video.top, 0.001f)
+                    assertEquals(frame.bounds.bottom - (bar.bottom - mini.bottom) * (1f - p), video.bottom, 0.001f)
+                    if (playerPortraitReveal(p) < 1f) peak = maxOf(peak, video.top - mini.top)
+                }
+                assertTrue(job.isCompleted)
+                assertEquals(mini, artwork(checkNotNull(release.frame), host))
+                peak
+            } finally { job.cancelAndJoin() }
+        }
+        assertTrue(peaks.last() > peaks.first() && peaks.last() > 0f)
+    }
+
+    @Test fun reversingAPartialShrinkRestoresTheWholePortraitWithoutASizeJump() {
+        val start = playerPortraitMotionFrame(bar, host, 0.4f)
+        val first = playerReleaseFrame(start, host, true, 1f, start.bounds.top)
+        assertEquals(artwork(start, host), artwork(first, host))
+        var previous = artwork(first, host)
+        for (step in 1..100) {
+            val remaining = 1f - step / 100f
+            val top = mix(host.top, start.bounds.top, remaining)
+            val frame = playerReleaseFrame(start, host, true, remaining, top)
+            val current = artwork(frame, host)
+            assertTrue(current.width >= previous.width && current.height >= previous.height)
+            assertTrue(current.top <= previous.top)
+            previous = current
+        }
+        assertEquals(host, previous)
     }
 
     @Test fun staticCoverAndVideoShareAnOriginAndWidthThroughoutTheFade() {

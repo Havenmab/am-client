@@ -105,8 +105,9 @@ internal fun PortraitArtwork(
                     val edge = minOf(16.dp.toPx(), distance.coerceAtLeast(0f))
                     mini + (maxOf(edge, lyricRadius) - mini) * sheet.motionProgress
                 } else lyricRadius
-                clip = radius > 0f
-                shape = RoundedCornerShape(radius / scale.coerceAtLeast(0.01f))
+                // The moving page already clips all four corners at the visible cover height.
+                clip = radius > 0f && !sheet.portraitFillsPage
+                if (clip) shape = RoundedCornerShape(radius / scale.coerceAtLeast(0.01f))
             }
             .drawWithCache {
                 if (size.isEmpty()) return@drawWithCache onDrawWithContent { }
