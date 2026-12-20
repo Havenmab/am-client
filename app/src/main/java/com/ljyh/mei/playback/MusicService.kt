@@ -1977,35 +1977,26 @@ class MusicService : MediaLibraryService(),
         failureProgressJob?.cancel()
         failureProgressJob = null
         playbackFailures.resetProgress()
-        if (player.currentMetadata?.stationStream != null) {
-            val causes = generateSequence(error as Throwable?) { it.cause }.take(8).joinToString(" -> ") { cause ->
-                val message = cause.message?.replace(Regex("https?://\\S+"), "<url>")?.take(180)
-                cause.javaClass.simpleName + if (message.isNullOrBlank()) "" else ":$message"
-            }
+        val stream = player.currentMetadata?.stationStream
+        if (stream != null) {
             Timber.tag("MusicService").w(
-                "Station playback failed (%s), causes=%s", error.errorCodeName, causes,
+                "Station playback failed (%s), causes=%s", error.errorCodeName, stationFailureSummary(error),
             )
-            val retryable = error.errorCode in setOf(
+            val retryable = stream.live && error.errorCode in setOf(
                 PlaybackException.ERROR_CODE_TIMEOUT,
                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-                PlaybackException.ERROR_CODE_DRM_PROVISIONING_FAILED,
+                PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW,
             )
-            val mediaId = player.currentMediaItem?.mediaId
-            if (stationRecovery.shouldRetry(mediaId, retryable)) {
-                scope.launch {
-                    kotlinx.coroutines.delay(750)
-                    if (player.currentMediaItem?.mediaId == mediaId &&
-                        player.currentMetadata?.stationStream != null
-                    ) {
-                        Timber.tag("MusicService").i("Retrying live stream after %s", error.errorCodeName)
-                        player.seekToDefaultPosition()
-                        player.prepare()
-                        player.play()
-                    }
-                }
+            if (player.playWhenReady && stationRecovery.shouldRetry(player.currentMediaItem?.mediaId, retryable)) {
+                retryLiveStream(stream)
             } else {
-                pauseFailedPlayback(getString(R.string.source_station_unavailable))
+                val message = when (error.errorCode) {
+                    PlaybackException.ERROR_CODE_DRM_PROVISIONING_FAILED -> R.string.station_provision_failed
+                    PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED -> R.string.station_license_failed
+                    else -> R.string.source_station_unavailable
+                }
+                pauseFailedPlayback(getString(message))
             }
             return
         }
@@ -2167,6 +2158,39 @@ class MusicService : MediaLibraryService(),
             }
         } else {
             Toast.makeText(context, "播放出错: ${error.errorCodeName}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun retryLiveStream(stream: StationPlayback.Stream) {
+        val entry = player.currentMediaItem?.queueEntryId
+        fun stillWaiting() = player.playWhenReady && player.playbackState == Player.STATE_IDLE &&
+            player.currentMediaItem?.queueEntryId == entry && player.currentMetadata?.stationStream === stream
+        scope.launch {
+            kotlinx.coroutines.delay(750)
+            if (!stillWaiting()) return@launch
+            val refreshed = try {
+                withTimeoutOrNull(12_000) { stream.refresh?.invoke() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Timber.tag("Station").w("Refresh failed (%s)", stationFailureSummary(error))
+                null
+            }
+            if (!stillWaiting()) return@launch
+            if (refreshed == null) {
+                pauseFailedPlayback(getString(R.string.source_station_unavailable))
+                return@launch
+            }
+            val item = player.currentMediaItem ?: return@launch
+            val metadata = item.metadata ?: return@launch
+            stationNowPlaying.reset()
+            Timber.tag("Station").i("Retrying live stream with refreshed asset")
+            player.withInternalQueueUpdate {
+                player.replaceMediaItem(player.currentMediaItemIndex, item.buildUpon()
+                    .setUri(refreshed.url).setTag(metadata.copy(stationStream = refreshed)).build())
+                player.seekToDefaultPosition()
+                player.prepare()
+            }
         }
     }
 

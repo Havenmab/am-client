@@ -121,6 +121,12 @@ class AppleMusicStations internal constructor(
         val server = asset.text("keyServerUrl")
         return StationPlayback.Stream(
             url, live, attributes.text("name").orEmpty(), attributes.artworkUrl(1000),
+            refresh = if (!live) null else suspend {
+                if (session.current != owner) null else {
+                    val updated = openStation(SourceFeedTarget.Station(id, true)) as? StationPlayback.Stream
+                    updated?.takeIf { it.live && session.current == owner }
+                }
+            },
             license = if (server == null) null else { uri, challenge ->
                 val body = JsonObject().apply {
                     addProperty("challenge", Base64.getEncoder().encodeToString(challenge))

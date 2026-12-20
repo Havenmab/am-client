@@ -1285,6 +1285,8 @@
     <string name="source_empty_home">暫無推薦內容</string>
     <string name="source_empty_discover">暫無探索內容</string>
     <string name="source_empty_radio">暫無廣播內容</string>
+    <string name="station_provision_failed">Widevine 裝置設定失敗，請檢查網路後重試</string>
+    <string name="station_license_failed">無法取得此電台的播放授權</string>
     <string name="source_station_unavailable">此電台暫時無法播放</string>
     <string name="player_radio_live">即時</string>
     <string name="player_radio_stop">停止</string>

@@ -1311,6 +1311,8 @@
     <string name="source_empty_home">No recommendations yet</string>
     <string name="source_empty_discover">Nothing to discover yet</string>
     <string name="source_empty_radio">No radio stations yet</string>
+    <string name="station_provision_failed">Widevine device provisioning failed. Check your network and try again.</string>
+    <string name="station_license_failed">Could not obtain a playback license for this station.</string>
     <string name="source_station_unavailable">This station could not be played</string>
     <string name="player_radio_live">LIVE</string>
     <string name="player_radio_stop">Stop</string>

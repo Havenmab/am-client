@@ -14,6 +14,7 @@ sealed interface StationPlayback {
         val live: Boolean,
         val title: String,
         val artworkUrl: String,
+        val refresh: (suspend () -> Stream?)? = null,
         val license: (suspend (uri: String, challenge: ByteArray) -> ByteArray)? = null,
     ) : StationPlayback
 }

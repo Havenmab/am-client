@@ -96,6 +96,19 @@ class AppleMusicStationsTest {
         assertEquals(listOf("catalog:ra.5", "assets:ra.5"), http.calls)
     }
 
+    @Test fun liveRetryRequestsNewAssetsAndStopsAfterSignOut() = runTest {
+        val http = Transport()
+        http.catalog = json("""{"name":"Live station","isLive":true}""")
+        val session = FakeAppleMusicSession()
+        val stations = AppleMusicStations(http, AppleMusicMapper(), session)
+        val stream = stations.openStation(SourceFeedTarget.Station("ra.5")) as StationPlayback.Stream
+        val refresh = checkNotNull(stream.refresh)
+        assertEquals(true, refresh()?.live)
+        session.signOut()
+        assertNull(refresh())
+        assertEquals(listOf("catalog:ra.5", "assets:ra.5", "catalog:ra.5", "assets:ra.5"), http.calls)
+    }
+
     @Test fun episodeDoesNotGetLiveTransportControls() = runTest {
         val http = Transport()
         http.catalog = json("""{"isLive":false,"streamingRadioSubType":"Episode",
@@ -103,6 +116,7 @@ class AppleMusicStationsTest {
         val stations = AppleMusicStations(http, AppleMusicMapper(), FakeAppleMusicSession())
         val stream = stations.openStation(SourceFeedTarget.Station("ra.6", true)) as StationPlayback.Stream
         assertEquals(false, stream.live)
+        assertNull(stream.refresh)
         assertEquals(listOf("catalog:ra.6"), http.calls)
     }
 }

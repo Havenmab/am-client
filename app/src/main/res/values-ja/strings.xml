@@ -1288,6 +1288,8 @@
     <string name="source_empty_home">おすすめはまだありません</string>
     <string name="source_empty_discover">表示できるコンテンツはまだありません</string>
     <string name="source_empty_radio">ラジオ局はまだありません</string>
+    <string name="station_provision_failed">Widevine のデバイス設定に失敗しました。ネットワークを確認して再試行してください。</string>
+    <string name="station_license_failed">このステーションの再生ライセンスを取得できませんでした。</string>
     <string name="source_station_unavailable">このステーションを再生できません</string>
     <string name="player_radio_live">ライブ</string>
     <string name="player_radio_stop">停止</string>
