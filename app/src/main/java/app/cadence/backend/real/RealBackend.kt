@@ -8,6 +8,11 @@ import app.cadence.backend.api.RecommendationService
 import app.cadence.backend.api.SearchService
 import app.cadence.backend.engine.AmpConfig
 import app.cadence.backend.engine.AmpEngine
+import app.cadence.backend.engine.CadenceLog
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 
@@ -28,6 +33,11 @@ class RealBackend(context: Context, config: AmpConfig) : BackendServices {
     }
 
     private val store = SessionStore(context)
+    private val backgroundScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
+            CadenceLog.e("backend", "background task failed", error)
+        },
+    )
 
     /** A signed-in account wins over the provisioned token: token + storefront come from it. */
     private val effective: AmpConfig = run {
@@ -84,7 +94,7 @@ class RealBackend(context: Context, config: AmpConfig) : BackendServices {
         app.cadence.backend.engine.stream.StreamPlayback.knownMasterUrl = { id -> catalogImpl.track(id)?.track?.audio }
         // Paint Home instantly from the last on-disk cache (the fingerprint check above already
         // dropped it if the account/storefront changed).
-        kotlinx.coroutines.GlobalScope.launch {
+        backgroundScope.launch {
             runCatching { catalogImpl.loadCache() }
                 .onFailure { app.cadence.backend.engine.CadenceLog.e("browse", "cache restore failed", it) }
         }
@@ -94,7 +104,7 @@ class RealBackend(context: Context, config: AmpConfig) : BackendServices {
         // personalised with no generic flash. If the mint ever fails the token is blank and the pages
         // fall back to the dev-token catalogue (generic, but never empty), then upgrade when a token
         // arrives. A blank storefront re-resolves it from the account.
-        kotlinx.coroutines.GlobalScope.launch {
+        backgroundScope.launch {
             var loadedFor: String? = null
             // A session restored at launch that still has no account token (the request after sign-in can
             // fail) gets one more attempt in the background; a sign-in made in this run does not, so a
