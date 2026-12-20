@@ -16,6 +16,7 @@ import androidx.media3.exoplayer.drm.HttpMediaDrmCallback
 import androidx.media3.exoplayer.drm.KeyRequestInfo
 import androidx.media3.exoplayer.drm.MediaDrmCallback
 import androidx.media3.exoplayer.drm.MediaDrmCallbackException
+import androidx.media3.exoplayer.hls.HlsDataSourceFactory
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.hls.playlist.DefaultHlsPlaylistParserFactory
 import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
@@ -47,10 +48,18 @@ internal class StationMediaSourceFactory(
 ) : MediaSource.Factory by songs {
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
         val stream = mediaItem.metadata?.stationStream ?: return songs.createMediaSource(mediaItem)
-        val data = OkHttpDataSource.Factory(stationMediaClient)
-            .setDefaultRequestProperties(stationMediaHeaders())
-        val hls = HlsMediaSource.Factory(data)
-            .setMetadataType(HlsMediaSource.METADATA_TYPE_ID3)
+        val headers = stationMediaHeaders()
+        val hls = if (stream.live) {
+            val clients = StationLiveClients()
+            val playlists = OkHttpDataSource.Factory(clients.manifest).setDefaultRequestProperties(headers)
+            val segments = OkHttpDataSource.Factory(clients.media).setDefaultRequestProperties(headers)
+            HlsMediaSource.Factory(HlsDataSourceFactory { type ->
+                (if (type == C.DATA_TYPE_MANIFEST) playlists else segments).createDataSource()
+            }).setLoadErrorHandlingPolicy(StationLiveRetryPolicy())
+        } else {
+            HlsMediaSource.Factory(OkHttpDataSource.Factory(stationMediaClient).setDefaultRequestProperties(headers))
+        }
+        hls.setMetadataType(HlsMediaSource.METADATA_TYPE_ID3)
             .setUseSessionKeys(true)
         stream.license?.let { acquire ->
             val callback = StationLicense(provision, acquire)
@@ -83,6 +92,15 @@ internal class StationMediaSourceFactory(
 }
 
 @UnstableApi
+internal class StationLiveRetryPolicy : DefaultLoadErrorHandlingPolicy(1) {
+    override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        // Return control to the stream refresh logic after one retry of the same URL.
+        if (loadErrorInfo.errorCount > 1) return C.TIME_UNSET
+        return super.getRetryDelayMsFor(loadErrorInfo)
+    }
+}
+
+@UnstableApi
 private class StationDrmRetryPolicy : DefaultLoadErrorHandlingPolicy(1) {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val error = loadErrorInfo.exception
@@ -96,6 +114,16 @@ private class StationDrmRetryPolicy : DefaultLoadErrorHandlingPolicy(1) {
 @UnstableApi
 private class StationEvents : MediaSourceEventListener, DrmSessionEventListener {
     private val seen = mutableSetOf<Int>()
+    private var manifestStarts = 0
+
+    override fun onLoadStarted(
+        windowIndex: Int, mediaPeriodId: MediaSource.MediaPeriodId?, loadEventInfo: LoadEventInfo,
+        mediaLoadData: MediaLoadData, retryCount: Int,
+    ) {
+        if (mediaLoadData.dataType == C.DATA_TYPE_MANIFEST && retryCount == 0 && manifestStarts < 2) {
+            Timber.tag("Station").i("HLS manifest load started #%d", ++manifestStarts)
+        }
+    }
 
     override fun onLoadCompleted(
         windowIndex: Int, mediaPeriodId: MediaSource.MediaPeriodId?, loadEventInfo: LoadEventInfo,

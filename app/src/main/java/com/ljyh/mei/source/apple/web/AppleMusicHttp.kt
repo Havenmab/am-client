@@ -418,7 +418,7 @@ internal fun stationLicenseUrl(server: String): HttpUrl? {
 }
 
 internal fun Request.withStationHeaders(user: String): Request = newBuilder()
-    .header("X-Apple-Music-User-Token", user)
+    .header(if (method == METHOD_GET) "Media-User-Token" else "X-Apple-Music-User-Token", user)
     .header("Content-Type", "application/json")
     .build()
 

@@ -9,6 +9,7 @@ import kotlinx.coroutines.test.runTest
 import com.ljyh.mei.source.api.SourceException
 import com.ljyh.mei.source.api.SourceFeedTarget
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -74,11 +75,15 @@ class AppleMusicStationsTest {
             "file:///local", "invalid").forEach { assertNull(stationLicenseUrl(it)) }
     }
 
-    @Test fun stationRequestsUseTheMusicUserHeader() {
-        val request = Request.Builder().url("https://api.music.apple.com/v1/play/assets").build()
+    @Test fun stationAssetAndLicenseRequestsUseTheirOwnUserHeaders() {
+        val asset = Request.Builder().url("https://api.music.apple.com/v1/play/assets").build()
             .withStationHeaders("fixture")
-        assertEquals("fixture", request.header("X-Apple-Music-User-Token"))
-        assertNull(request.header("Media-User-Token"))
+        assertEquals("fixture", asset.header("Media-User-Token"))
+        assertNull(asset.header("X-Apple-Music-User-Token"))
+        val license = Request.Builder().url("https://play.itunes.apple.com/license")
+            .post("{}".toRequestBody()).build().withStationHeaders("fixture")
+        assertEquals("fixture", license.header("X-Apple-Music-User-Token"))
+        assertNull(license.header("Media-User-Token"))
     }
 
     @Test fun licenseResponsesAcceptDirectAndWrappedResultsAndRespectDenials() {
