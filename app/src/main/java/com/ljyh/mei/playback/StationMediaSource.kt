@@ -28,8 +28,10 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MediaSourceEventListener
 import androidx.media3.exoplayer.source.WrappingMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.ParsingLoadable
 import com.ljyh.mei.data.model.metadata
+import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.SourceException
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -58,7 +60,7 @@ internal class StationMediaSourceFactory(
                     .setUuidAndExoMediaDrmProvider(C.WIDEVINE_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
                     .setMultiSession(true)
                     // One retry within the player's 30 s buffering watchdog.
-                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(1))
+                    .setLoadErrorHandlingPolicy(StationDrmRetryPolicy())
                     .build(callback)
             }
         }
@@ -77,6 +79,17 @@ internal class StationMediaSourceFactory(
 
     private companion object {
         val provision by lazy { HttpMediaDrmCallback(null, OkHttpDataSource.Factory(stationProvisionClient())) }
+    }
+}
+
+@UnstableApi
+private class StationDrmRetryPolicy : DefaultLoadErrorHandlingPolicy(1) {
+    override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        val error = loadErrorInfo.exception
+        if (error is SourceException && error.code !in setOf(SourceErrorCode.NETWORK, SourceErrorCode.TIMEOUT)) {
+            return C.TIME_UNSET
+        }
+        return super.getRetryDelayMsFor(loadErrorInfo)
     }
 }
 

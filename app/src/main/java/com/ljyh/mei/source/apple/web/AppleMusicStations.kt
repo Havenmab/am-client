@@ -51,6 +51,21 @@ internal fun stationMediaUrl(raw: String?): String? = raw?.toHttpUrlOrNull()
     ?.takeIf { it.isHttps && it.port == 443 && it.username.isEmpty() && it.password.isEmpty() }
     ?.toString()
 
+internal fun stationLicenseBytes(response: JsonObject): ByteArray {
+    val result = response.child("streaming-response").children("streaming-keys").firstOrNull()
+        ?: response.children("license-responses").firstOrNull()
+        ?: response
+    if (listOf(response, result).any { it.text("status")?.let { status -> status != "0" } == true }) {
+        throw SourceException(SourceErrorCode.PERMISSION_DENIED)
+    }
+    val license = result.text("license") ?: throw SourceException(SourceErrorCode.INVALID_RESPONSE)
+    return try {
+        Base64.getDecoder().decode(license)
+    } catch (_: IllegalArgumentException) {
+        throw SourceException(SourceErrorCode.INVALID_RESPONSE)
+    }
+}
+
 internal interface StationTransport {
     suspend fun stationAttributes(id: String): JsonObject?
     suspend fun stationBatch(id: String): JsonObject
@@ -134,9 +149,7 @@ class AppleMusicStations internal constructor(
                     addProperty("key-system", "com.widevine.alpha")
                     if (live) addProperty("event", "beats1") else addProperty("adamId", id)
                 }
-                val response = http.stationLicense(server, body, owner.revision)
-                val license = response.text("license") ?: throw SourceException(SourceErrorCode.PERMISSION_DENIED)
-                Base64.getDecoder().decode(license)
+                stationLicenseBytes(http.stationLicense(server, body, owner.revision))
             },
         )
     }

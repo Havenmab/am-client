@@ -166,10 +166,13 @@ class AppleMusicHttp @Inject constructor(
     }
 
     override suspend fun stationLicense(server: String, body: JsonObject, revision: String): JsonObject {
-        val url = server.toHttpUrlOrNull()?.takeIf {
-            it.isHttps && it.port == HTTPS_PORT && it.host in LICENSE_HOSTS &&
-                it.username.isEmpty() && it.password.isEmpty()
-        } ?: throw SourceException(SourceErrorCode.PERMISSION_DENIED)
+        val url = stationLicenseUrl(server)
+        if (url == null) {
+            Timber.tag("Station").w("License endpoint rejected locally")
+            throw SourceException(SourceErrorCode.PERMISSION_DENIED)
+        }
+        Timber.tag("Station").i("License destination=%s source=%s", url.host,
+            if (url === WEB_LICENSE_URL) "fixed" else "asset")
         return stationRequest(url, body, revision)
     }
 
@@ -179,16 +182,17 @@ class AppleMusicHttp @Inject constructor(
         val method = if (body == null) METHOD_GET else METHOD_POST
         val started = System.nanoTime()
         suspend fun request(token: String): RawResponse {
-            val request = buildRequest(url, method, body, token, null).newBuilder()
-                .header("Media-User-Token", user)
-                .header("Content-Type", "application/json")
-                .build()
+            val request = buildRequest(url, method, body, token, null).withStationHeaders(user)
             return exchange(request, stationClient)
         }
         val first = request(developerToken.token())
         val raw = if (first.code == HTTP_UNAUTHORIZED) request(developerToken.refresh()) else first
+        // Asset URLs can contain signed parameters. Log only the operation and HTTP status.
+        val operation = if (body == null) "assets" else "license"
+        Timber.tag("Station").i("%s HTTP %d in %dms", operation, raw.code,
+            (System.nanoTime() - started) / NANOS_PER_MILLI)
         if (raw.code == HTTP_FORBIDDEN) throw SourceException(SourceErrorCode.PERMISSION_DENIED)
-        return interpret(url.newBuilder().query(null).build(), method, raw, started)
+        return interpretResponse(method, raw)
     }
 
     private suspend fun send(
@@ -315,6 +319,10 @@ class AppleMusicHttp @Inject constructor(
         // endpoint nor a slow one leaves a trace in the diagnostic log.
         val elapsedMs = (System.nanoTime() - startedAt) / NANOS_PER_MILLI
         Timber.tag(TAG).d("%s %s?%s -> %d in %dms", method, url.encodedPath, url.encodedQuery, raw.code, elapsedMs)
+        return interpretResponse(method, raw)
+    }
+
+    private fun interpretResponse(method: String, raw: RawResponse): JsonObject {
         return when {
             raw.code == 204 && method != METHOD_GET -> JsonObject()
             raw.code in 200..299 -> parse(raw.text)
@@ -390,7 +398,30 @@ private const val ACCOUNT_PATH = "/v1/me/account"
 private const val PROFILE_PATH = "/v1/me"
 private const val DEFAULT_LANGUAGE = "en-US"
 internal const val FALLBACK_STOREFRONT = "us"
-private val LICENSE_HOSTS = setOf("play.itunes.apple.com", "play.music.apple.com", "play-edge.itunes.apple.com")
+private val LICENSE_HOSTS = setOf(
+    "play.itunes.apple.com", "play.music.apple.com", "play-edge.itunes.apple.com", "linear.tv.apple.com",
+)
+private val WEB_LICENSE_URL =
+    "https://play.itunes.apple.com/WebObjects/MZPlay.woa/wa/acquireWebPlaybackLicense".toHttpUrl()
+
+internal fun stationLicenseUrl(server: String): HttpUrl? {
+    val url = server.toHttpUrlOrNull() ?: return null
+    if (!url.isHttps || url.port != HTTPS_PORT || url.username.isNotEmpty() || url.password.isNotEmpty()) return null
+    return when {
+        url.host in LICENSE_HOSTS -> url
+        url.host == "api.music.apple.com" && url.encodedPath.startsWith("/v1/play/") -> url
+        // Discard unrecognized Apple aliases entirely. Never send account headers to an alias
+        // or copy its path or query into the fixed web playback endpoint.
+        url.host.endsWith(".apple.com") -> WEB_LICENSE_URL
+        else -> null
+    }
+}
+
+internal fun Request.withStationHeaders(user: String): Request = newBuilder()
+    .header("X-Apple-Music-User-Token", user)
+    .header("Content-Type", "application/json")
+    .build()
+
 private val ALLOWED_HOSTS = setOf(API_HOST, APPLE_MUSIC_HOST)
 private val STOREFRONT_SHAPE = Regex("[a-z]{2}")
 private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

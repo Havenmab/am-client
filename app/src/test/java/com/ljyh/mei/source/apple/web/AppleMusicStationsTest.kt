@@ -2,11 +2,14 @@ package com.ljyh.mei.source.apple.web
 
 import com.google.gson.JsonParser
 import com.google.gson.JsonObject
+import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.StationPlayback
 import com.ljyh.mei.source.apple.FakeAppleMusicSession
 import kotlinx.coroutines.test.runTest
 import com.ljyh.mei.source.api.SourceException
 import com.ljyh.mei.source.api.SourceFeedTarget
+import okhttp3.Request
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -58,9 +61,47 @@ class AppleMusicStationsTest {
             .forEach { assertNull(stationMediaUrl(it)) }
     }
 
+    @Test fun stationLicenseDestinationsStayOnTrustedHosts() {
+        for (host in listOf("linear.tv.apple.com", "play-edge.itunes.apple.com", "play.itunes.apple.com",
+            "play.music.apple.com", "api.music.apple.com")) {
+            val server = "https://$host/v1/play/license?x=1"
+            assertEquals(server, stationLicenseUrl(server)?.toString())
+        }
+        assertEquals("https://play.itunes.apple.com/WebObjects/MZPlay.woa/wa/acquireWebPlaybackLicense",
+            stationLicenseUrl("https://alias.itunes.apple.com/other?private=1")?.toString())
+        listOf("http://linear.tv.apple.com/a", "https://linear.tv.apple.com:444/a", "https://a@play.itunes.apple.com/",
+            "https://linear.tv.apple.com.example.org/a", "https://notapple.com/", "https://user:pass@alias.apple.com",
+            "file:///local", "invalid").forEach { assertNull(stationLicenseUrl(it)) }
+    }
+
+    @Test fun stationRequestsUseTheMusicUserHeader() {
+        val request = Request.Builder().url("https://api.music.apple.com/v1/play/assets").build()
+            .withStationHeaders("fixture")
+        assertEquals("fixture", request.header("X-Apple-Music-User-Token"))
+        assertNull(request.header("Media-User-Token"))
+    }
+
+    @Test fun licenseResponsesAcceptDirectAndWrappedResultsAndRespectDenials() {
+        for (body in listOf("""{"license":"AQID","status":0}""",
+            """{"streaming-response":{"streaming-keys":[{"license":"AQID","status":0}]}}""",
+            """{"license-responses":[{"license":"AQID","status":0}]}""")) {
+            assertArrayEquals(byteArrayOf(1, 2, 3), stationLicenseBytes(json(body)))
+        }
+        assertEquals(SourceErrorCode.PERMISSION_DENIED, assertThrows(SourceException::class.java) {
+            stationLicenseBytes(json("""{"license-responses":[{"status":1,"license":"AQID"}]}"""))
+        }.code)
+        for (invalid in listOf("{}", """{"license":"!"}""")) {
+            assertEquals(SourceErrorCode.INVALID_RESPONSE, assertThrows(SourceException::class.java) {
+                stationLicenseBytes(json(invalid))
+            }.code)
+        }
+    }
+
     private inner class Transport : StationTransport {
         val calls = mutableListOf<String>()
         var catalog: JsonObject? = null
+        var server: String? = null
+        var licenseBody: JsonObject? = null
         override suspend fun stationAttributes(id: String): JsonObject? {
             calls += "catalog:$id"
             return catalog
@@ -71,10 +112,31 @@ class AppleMusicStationsTest {
         }
         override suspend fun stationAssets(params: Map<String, String>, revision: String): JsonObject {
             calls += "assets:${params["id"]}"
-            return json("""{"results":{"assets":[{"url":"https://cdn.example/live.m3u8"}]}}""")
+            val result = json("""{"results":{"assets":[{"url":"https://cdn.example/live.m3u8"}]}}""")
+            server?.let { result.child("results").children("assets").first().addProperty("keyServerUrl", it) }
+            return result
         }
-        override suspend fun stationLicense(server: String, body: JsonObject, revision: String): JsonObject =
-            error("No license required by the fixture")
+        override suspend fun stationLicense(server: String, body: JsonObject, revision: String): JsonObject {
+            assertEquals(this.server, server)
+            calls += "license"
+            licenseBody = body
+            return json("""{"license-responses":[{"status":0,"license":"AQID"}]}""")
+        }
+    }
+
+    @Test fun liveLicenseUsesTheSelectedAssetAndThePlatformChallenge() = runTest {
+        val http = Transport().apply {
+            catalog = json("""{"isLive":true}""")
+            server = "https://linear.tv.apple.com/license"
+        }
+        val stations = AppleMusicStations(http, AppleMusicMapper(), FakeAppleMusicSession())
+        val stream = stations.openStation(SourceFeedTarget.Station("ra.1", true)) as StationPlayback.Stream
+        val result = checkNotNull(stream.license).invoke("fixture", byteArrayOf(4, 5, 6))
+        assertArrayEquals(byteArrayOf(1, 2, 3), result)
+        assertEquals("beats1", http.licenseBody.text("event"))
+        assertEquals("BAUG", http.licenseBody.text("challenge"))
+        assertEquals("fixture", http.licenseBody.text("uri"))
+        assertEquals(listOf("catalog:ra.1", "assets:ra.1", "license"), http.calls)
     }
 
     @Test fun personalStationAndItsContinuationDoNotRequireCatalogAccess() = runTest {
