@@ -1285,7 +1285,9 @@
     <string name="source_empty_home">暫無推薦內容</string>
     <string name="source_empty_discover">暫無探索內容</string>
     <string name="source_empty_radio">暫無廣播內容</string>
-    <string name="source_station_unavailable">暫不支援播放電台</string>
+    <string name="source_station_unavailable">此電台暫時無法播放</string>
+    <string name="player_radio_live">即時</string>
+    <string name="player_radio_stop">停止</string>
     <string name="source_station_kind">廣播電台</string>
     <string name="source_feed_more_like">更多相似作品</string>
     <string name="source_feed_row_more">更多</string>

@@ -233,6 +233,7 @@ class MusicService : MediaLibraryService(),
     private val serviceJob = SupervisorJob()
     var scope = CoroutineScope(Dispatchers.Main + serviceJob)
     private val automaticCachePlayback = AutomaticCachePlaybackTracker(scope)
+    private val stationNowPlaying by lazy { StationNowPlaying(player, sourceRouter, scope) }
     private var historySessionMediaId: String? = null
     private var historySessionStartedAtMs: Long? = null
     private var playbackSnapshotJob: Job? = null
@@ -365,8 +366,8 @@ class MusicService : MediaLibraryService(),
             .setStuckBufferingDetectionTimeoutMs(STUCK_BUFFERING_TIMEOUT_MS)
             // Keep next-period loading on the deck that will consume those bytes.
             .setMediaSourceFactory(
-                DefaultMediaSourceFactory(createDataSourceFactory())
-                    .setLoadErrorHandlingPolicy(MusicLoadErrorHandlingPolicy()),
+                StationMediaSourceFactory(DefaultMediaSourceFactory(createDataSourceFactory())
+                    .setLoadErrorHandlingPolicy(MusicLoadErrorHandlingPolicy())),
             )
             //渲染器工厂
             .setRenderersFactory(createRenderersFactory(deckSlot = 0))
@@ -385,8 +386,8 @@ class MusicService : MediaLibraryService(),
             .experimentalSetDynamicSchedulingEnabled(false)
             .setStuckBufferingDetectionTimeoutMs(STUCK_BUFFERING_TIMEOUT_MS)
             .setMediaSourceFactory(
-                DefaultMediaSourceFactory(createDataSourceFactory())
-                    .setLoadErrorHandlingPolicy(MusicLoadErrorHandlingPolicy()),
+                StationMediaSourceFactory(DefaultMediaSourceFactory(createDataSourceFactory())
+                    .setLoadErrorHandlingPolicy(MusicLoadErrorHandlingPolicy())),
             )
             .setRenderersFactory(createRenderersFactory(deckSlot = 1))
             .setHandleAudioBecomingNoisy(false)
@@ -578,6 +579,10 @@ class MusicService : MediaLibraryService(),
                         return@collect
                     }
                     val mediaId = player.currentMediaItem?.mediaId
+                    if (player.currentMetadata?.stationStream != null) {
+                        player.pause()
+                        player.clearMediaItems()
+                    }
                     val hasOpenedSource = player.playbackState == Player.STATE_READY
                     val playingQuality = currentStreamQuality.value
                     val playingLocal = isPlayingLocalSource.value
@@ -1116,7 +1121,7 @@ class MusicService : MediaLibraryService(),
             )
         ) {
             val mediaItem = player.currentMediaItem
-            automaticCachePlayback.update(player.isPlaying && mediaItem != null) {
+            automaticCachePlayback.update(player.isPlaying && mediaItem != null && mediaItem.metadata?.stationStream == null) {
                 try {
                     automaticCacheController.recordPlayback(checkNotNull(mediaItem))
                 } catch (error: CancellationException) {
@@ -1125,7 +1130,7 @@ class MusicService : MediaLibraryService(),
                     Timber.tag("MusicService").e(error, "record automatic cache playback error")
                 }
             }
-            if (player.isPlaying && mediaItem != null) {
+            if (player.isPlaying && mediaItem != null && mediaItem.metadata?.stationStream == null) {
                 if (historySessionMediaId != mediaItem.mediaId) {
                     historySessionMediaId = mediaItem.mediaId
                     historySessionStartedAtMs = null
@@ -1191,7 +1196,7 @@ class MusicService : MediaLibraryService(),
     }
 
     private fun MediaMetadata.artistLogoTarget(): ContentRef? {
-        if (isLocal || isPodcast || trackRef.providerId == ProviderIds.LOCAL) return null
+        if (isLocal || isPodcast || stationStream != null || trackRef.providerId == ProviderIds.LOCAL) return null
         return artists.firstNotNullOfOrNull {
             it.ref?.takeIf { ref -> ref.providerId == trackRef.providerId }
         } ?: trackRef
@@ -1281,7 +1286,7 @@ class MusicService : MediaLibraryService(),
 
     private fun notificationLikeTrack(): TrackRef? {
         val metadata = player.currentMetadata ?: return null
-        if (metadata.isLocal || metadata.isPodcast) return null
+        if (metadata.isLocal || metadata.isPodcast || metadata.stationStream != null) return null
         val owner = sourceRouter.registry.provider(metadata.trackRef.providerId) ?: return null
         val likes = owner as? LikeCapability ?: return null
         return metadata.trackRef.takeIf { SourceCapability.LIKE in owner.capabilities && likes.canReadLikes && likes.canWriteLikes }
@@ -1683,17 +1688,17 @@ class MusicService : MediaLibraryService(),
      */
     private fun startFullTrackPreparation(mediaItem: MediaItem?) {
         val mediaId = mediaItem?.mediaId ?: return
-        prepareFullTrack(mediaId)
+        if (mediaItem.metadata?.stationStream == null) prepareFullTrack(mediaId)
         val next = player.currentMediaItemIndex + 1
         if (next in 0 until player.mediaItemCount) {
-            player.getMediaItemAt(next)?.mediaId?.let(::prepareFullTrack)
+            player.getMediaItemAt(next).takeIf { it.metadata?.stationStream == null }?.mediaId?.let(::prepareFullTrack)
         }
         prepareAppleStreamWindow()
     }
 
     /** The cover's moving clips come from the album, which a song usually names only by title. */
     private fun resolveMotionArtwork(metadata: MediaMetadata?) {
-        val songId = metadata?.trackRef?.takeIf { it.providerId == ProviderIds.APPLE_MUSIC }?.trackId
+        val songId = metadata?.takeIf { it.stationStream == null }?.trackRef?.takeIf { it.providerId == ProviderIds.APPLE_MUSIC }?.trackId
         if (songId == motionArtworkSongId) return
         motionArtworkSongId = songId
         currentMotionArtwork.value = null
@@ -1965,6 +1970,11 @@ class MusicService : MediaLibraryService(),
         failureProgressJob?.cancel()
         failureProgressJob = null
         playbackFailures.resetProgress()
+        if (player.currentMetadata?.stationStream != null) {
+            Timber.tag("MusicService").w("Station playback failed (%s)", error.errorCodeName)
+            pauseFailedPlayback(getString(R.string.source_station_unavailable))
+            return
+        }
         val causes = generateSequence(error.cause) { it.cause }.take(16).toList()
         val causeTypes = causes.joinToString(" -> ") { cause ->
             val message = cause.message
@@ -2225,14 +2235,19 @@ class MusicService : MediaLibraryService(),
         return true
     }
 
+    override fun onMetadata(metadata: androidx.media3.common.Metadata) {
+        if (player.currentMetadata?.isLiveRadio == true) stationNowPlaying.update(metadata)
+    }
+
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        stationNowPlaying.reset()
         if (isRefreshingPlaybackSource) return
         // Which item the player moved to, and why: a skip with no preceding error is otherwise invisible.
         Timber.tag("MusicService").d(
             "media item %s (reason=%s, state=%s, duration=%s, position=%s)",
             mediaItem?.mediaId, reason, player.playbackState, player.duration, player.currentPosition,
         )
-        mediaItem?.metadata?.let { mediaUriProvider.rememberTrack(it, mediaItem.mediaId) }
+        mediaItem?.metadata?.takeIf { it.stationStream == null }?.let { mediaUriProvider.rememberTrack(it, mediaItem.mediaId) }
         // A different item may refresh once more; the same one must not.
         if (mediaItem?.mediaId != preparedRefreshMediaId) preparedRefreshMediaId = null
         resolveMotionArtwork(mediaItem?.metadata)

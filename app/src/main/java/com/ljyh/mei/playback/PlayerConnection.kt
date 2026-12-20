@@ -151,7 +151,11 @@ class PlayerConnection(
         )
     }
 
+    internal var queueRequestId = 0L
+        private set
+
     fun playQueue(queue: Queue, shuffle: Boolean? = null, repeatMode: Int = REPEAT_MODE_ALL, randomStart: Boolean = false) {
+        queueRequestId++
         // 判断当前 UI 上的模式是否是随机模式
         val startInShuffle = shuffle ?: (this.repeatMode.value == PlayMode.SHUFFLE_MODE_ALL.mode)
         service.queueTitle = queue.title
@@ -266,6 +270,7 @@ class PlayerConnection(
     }
 
     override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+        if (player.currentMetadata?.isLiveRadio == true) mediaMetadata.value = player.currentMetadata
         queueWindows.value = player.getQueueWindows()
         queueTitle.value = service.queueTitle
         currentMediaItemIndex.value = player.currentMediaItemIndex
@@ -288,7 +293,7 @@ class PlayerConnection(
     }
 
     override fun onPlayerErrorChanged(playbackError: PlaybackException?) {
-        if (playbackError != null) {
+        if (playbackError != null && player.currentMetadata?.stationStream == null) {
             reportException(playbackError)
         }
         error.value = playbackError
@@ -320,7 +325,7 @@ class PlayerConnection(
         }
     }
     private fun updateCanSkipPreviousAndNext() {
-        if (!player.currentTimeline.isEmpty) {
+        if (!player.currentTimeline.isEmpty && player.currentMetadata?.isLiveRadio != true) {
             canSkipPrevious.value = player.isCommandAvailable(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
                     || player.isCommandAvailable(COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
             canSkipNext.value = player.isCommandAvailable(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)

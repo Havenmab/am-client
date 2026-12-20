@@ -24,6 +24,7 @@ import com.ljyh.mei.source.api.SourceStatus
 import com.ljyh.mei.source.api.SourceException
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.core.SourceRouter
+import com.ljyh.mei.playback.queue.ListQueue
 import com.ljyh.mei.playback.queue.Queue
 import com.ljyh.mei.playback.queue.PlaylistQueueSource
 import kotlinx.coroutines.CancellationException
@@ -143,10 +144,45 @@ class PlaybackQueueManager(
 
     private var pageJob: Job? = null
 
+    private var station: StationSource? = null
+
     private fun detachPaging() {
+        station = null
         pageJob?.cancel()
         pageJob = null
         playlistSource = playlistSource?.copy(continuation = null)
+    }
+
+    private fun refillStation() {
+        val source = station ?: return
+        val registry = sourceRouter?.registry ?: return
+        val deck = player as? StableDeckPlayer ?: return
+        if (pageJob?.isActive == true || deck.mediaItemCount - deck.currentMediaItemIndex > 2) return
+        pageJob = scope.launch(Dispatchers.Main) {
+            // Only a bounded refill near the tail. Empty or repeated batches must not spin.
+            for (attempt in 0..2) {
+                try {
+                    if (attempt > 0) kotlinx.coroutines.delay(1000L * attempt)
+                    if (station !== source || !source.current(registry)) return@launch
+                    val batch = source.next()
+                    if (!source.current(registry) || station !== source) return@launch
+                    currentCoroutineContext().ensureActive()
+                    val recent = (maxOf(0, deck.mediaItemCount - 8) until deck.mediaItemCount)
+                        .mapNotNull { deck.getMediaItemAt(it).metadata?.trackRef }.toSet()
+                    val additions = freshStationTracks(batch, recent).map { it.toMediaMetadata().toMediaItem() }
+                    if (additions.isNotEmpty()) {
+                        appendPlaylistPage(deck, additions)
+                        return@launch
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    val code = (error as? SourceException)?.code
+                    Timber.tag(TAG).w("Station refill failed (%s)", code)
+                    if (code != SourceErrorCode.NETWORK && code != SourceErrorCode.TIMEOUT) return@launch
+                }
+            }
+        }
     }
 
     private fun startPaging() {
@@ -414,6 +450,13 @@ class PlaybackQueueManager(
                     cached ?: createPlaceholder(item.first)
                 }
 
+                val stationSource = (queue as? ListQueue)?.stationSource
+                if (stationSource != null && (sourceRouter == null || !stationSource.current(sourceRouter.registry))) {
+                    _queueState.value = previousState
+                    return@launch
+                }
+                currentCoroutineContext().ensureActive()
+                if (generation != queueBuildGeneration) return@launch
                 detachPaging()
                 onQueueReady()
                 // 2. 停止并重置
@@ -425,7 +468,9 @@ class PlaybackQueueManager(
                 _isShuffleModeEnabled.value = false
 
                 // 设置列表并直接跳转 此时 shuffle 是 false，所以 status.mediaItemIndex 绝对对应 list 里的第 N 个
-                player.setMediaItems(mediaItems, startIndex, status.position.toLong())
+                val startPosition = if (selectedItem.metadata?.isLiveRadio == true) C.TIME_UNSET else status.position.toLong()
+                player.setMediaItems(mediaItems, startIndex, startPosition)
+                station = stationSource?.takeIf { selectedItem.metadata?.stationStream == null }
                 playlistSource = queue.playlistSource
 
                 player.repeatMode = repeatMode
@@ -440,6 +485,7 @@ class PlaybackQueueManager(
 
                 player.playWhenReady = playWhenReady
                 startPaging()
+                refillStation()
 
                 _queueState.value = QueueState.Playing(queue.title ?: "播放列表", allIds.size)
 
@@ -468,6 +514,7 @@ class PlaybackQueueManager(
     }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
+        if (playbackState == Player.STATE_ENDED && player.playWhenReady) refillStation()
         if (playbackState == Player.STATE_IDLE && player.playerError != null) {
             _queueState.value = QueueState.Error(player.playerError?.message ?: "播放错误")
         }
@@ -476,6 +523,7 @@ class PlaybackQueueManager(
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         if (mediaItem == null) return
+        refillStation()
         // 基础元数据加载逻辑
         checkAndLoadMetadata()
     }
@@ -682,7 +730,7 @@ class PlaybackQueueManager(
 
     private suspend fun artworkRepairKey(item: MediaItem): QueueArtworkRepairKey? {
         val metadata = item.metadata ?: return null
-        if (metadata.isLocal || metadata.isPodcast || metadata.trackRef.providerId == ProviderIds.LOCAL) return null
+        if (metadata.isLocal || metadata.isPodcast || metadata.stationStream != null || metadata.trackRef.providerId == ProviderIds.LOCAL) return null
         val registry = sourceRouter?.registry ?: return null
         registry.awaitInitialized()
         val provider = registry.provider(metadata.trackRef.providerId) ?: return null

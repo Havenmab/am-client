@@ -3,7 +3,6 @@ package com.ljyh.mei.ui.screen.source
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -346,7 +345,7 @@ private fun SourceFeedHeroCaption(card: SourceFeedCard, compact: Boolean) {
 
 /**
  * Every feed card ends in one of six targets. The feed page and its shelf page share this so a card
- * behaves the same wherever it is opened; only the queue action stays with the page that owns it.
+ * behaves the same wherever it is opened; playback is handled before navigation.
  */
 internal fun openSourceFeedTarget(
     target: SourceFeedTarget,
@@ -365,12 +364,6 @@ internal fun openSourceFeedTarget(
         )
         // Personal and similar radio are gone with the source playback features.
         is SourceFeedTarget.Radio -> Unit
-        // Station playback needs the owner's DRM path, so the tap is acknowledged instead of failing silently.
-        is SourceFeedTarget.Station -> Toast.makeText(
-            context,
-            R.string.source_station_unavailable,
-            Toast.LENGTH_SHORT,
-        ).show()
         is SourceFeedTarget.ExternalUrl -> {
             val uri = Uri.parse(target.url)
             if (uri.scheme == "https") {
@@ -381,9 +374,8 @@ internal fun openSourceFeedTarget(
             }
         }
         is SourceFeedTarget.Shelf -> openShelf(target.sectionId)
-        // Playing a queue needs the feed page's player and view model, so that page handles it before
-        // it gets here; the branch only keeps this when exhaustive.
-        is SourceFeedTarget.Queue -> Unit
+        // Both actions are handled by rememberFeedCardActions.
+        is SourceFeedTarget.Queue, is SourceFeedTarget.Station -> Unit
     }
 }
 

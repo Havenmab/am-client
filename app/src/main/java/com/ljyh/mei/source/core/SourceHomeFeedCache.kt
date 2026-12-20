@@ -290,7 +290,7 @@ class SourceHomeFeedCache internal constructor(
                 budget.text(parameters)
                 obj("kind" to "queue", "feature" to value.feature, "action" to value.action, "parameters" to value.parameters.deepCopy())
             }
-            is SourceFeedTarget.Station -> obj("kind" to "station", "stationId" to value.stationId)
+            is SourceFeedTarget.Station -> obj("kind" to "station", "stationId" to value.stationId, "stream" to value.stream)
             is SourceFeedTarget.ExternalUrl -> obj("kind" to "externalUrl", "url" to value.url)
             is SourceFeedTarget.Shelf -> obj("kind" to "shelf", "sectionId" to value.sectionId)
         }

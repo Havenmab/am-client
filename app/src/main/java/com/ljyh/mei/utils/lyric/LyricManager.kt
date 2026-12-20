@@ -64,6 +64,10 @@ class LyricManager @Inject constructor(
         }
         // 来源在曲目元数据里就带着有没有歌词，切歌的同一刻就能决定歌词页展开还是收起。
         expected = metadata.hasLyrics
+        if (metadata.stationStream != null) {
+            publish(loading = false)
+            return
+        }
         publish(loading = true)
         loadJob = scope.launch {
             val offset = readOffset(key)
@@ -78,6 +82,7 @@ class LyricManager @Inject constructor(
     }
 
     fun preloadLyrics(metadata: MediaMetadata) {
+        if (metadata.stationStream != null) return
         val key = metadata.lyricStorageKey()
         if (key == currentKey || preloaded.containsKey(key)) return
         if (preloadJob?.isActive == true && preloadingKey == key) return

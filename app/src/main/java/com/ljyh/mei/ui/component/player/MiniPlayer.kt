@@ -236,10 +236,11 @@ private fun MiniPlayerContent(
     val playbackState = playerConnection?.playbackState?.collectAsState()?.value ?: Player.STATE_IDLE
     val error = playerConnection?.error?.collectAsState()?.value
     val mediaMetadata = playerConnection?.mediaMetadata?.collectAsState()?.value
+    val live = mediaMetadata?.isLiveRadio == true
     val hasTrack = mediaMetadata != null && !restoring
     val canSkipNext = hasTrack && playerConnection?.canSkipNext?.collectAsState()?.value == true
     var nextClickCount by remember { mutableIntStateOf(0) }
-    val playPauseDescription = stringResource(if (isPlaying) R.string.player_pause else R.string.player_play)
+    val playPauseDescription = stringResource(if (live && isPlaying) R.string.player_radio_stop else if (isPlaying) R.string.player_pause else R.string.player_play)
     val nextDescription = stringResource(R.string.player_next)
     val inlineNavigationProgress = accessoryLayout?.takeIf { it.inline }?.navigationProgress
     val nextButtonVisibility = remember(compactProgress, inlineNavigationProgress) {
@@ -325,7 +326,7 @@ private fun MiniPlayerContent(
                         onClick = {
                             playerConnection?.player?.let { player ->
                                 if (playbackState == Player.STATE_ENDED) {
-                                    player.seekTo(0, 0)
+                                    if (live) player.seekToDefaultPosition() else player.seekTo(0, 0)
                                     player.playWhenReady = true
                                 } else {
                                     player.togglePlayPause()
@@ -334,7 +335,7 @@ private fun MiniPlayerContent(
                         },
                     ) {
                         AppleMusicPlayPauseMotionContent(
-                            systemName = playbackControlSymbol(playbackState, isPlaying, endedSymbol = "arrow.clockwise"),
+                            systemName = playbackControlSymbol(playbackState, isPlaying, live = live, endedSymbol = "arrow.clockwise"),
                             size = 22.dp,
                             tint = MaterialTheme.colorScheme.onSurface,
                         ) { icon ->
@@ -353,7 +354,7 @@ private fun MiniPlayerContent(
                         }
                     }
 
-                    if (showNextButton) {
+                    if (showNextButton && !live) {
                         Box(
                             modifier = Modifier
                                 .nextButtonWidth(nextButtonVisibility)

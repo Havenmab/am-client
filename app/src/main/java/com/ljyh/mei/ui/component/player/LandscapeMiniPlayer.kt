@@ -64,6 +64,7 @@ internal fun LandscapeMiniPlayer(
     SideEffect { sheet?.miniArtworkCornerRadius = 6.dp }
     val colors = LocalGlassColors.current
     val metadata = connection?.mediaMetadata?.collectAsState()?.value
+    val live = metadata?.isLiveRadio == true
     val hasTrack = metadata != null && !restoring
     val showArtworkPlaceholder = !firstArtworkReady || metadata == null
     val playing = connection?.isPlaying?.collectAsState()?.value == true
@@ -88,15 +89,15 @@ internal fun LandscapeMiniPlayer(
     }
     val stringPrevious = stringResource(R.string.pip_previous)
     val stringNext = stringResource(R.string.player_next)
-    val playPauseDescription = stringResource(if (playing) R.string.player_pause else R.string.player_play)
+    val playPauseDescription = stringResource(if (live && playing) R.string.player_radio_stop else if (playing) R.string.player_pause else R.string.player_play)
     val transitioning by remember(sheet) { derivedStateOf { sheet?.isTransitioning == true } }
     BoxWithConstraints(
         modifier.widthIn(max = 768.dp).fillMaxWidth()
             .padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center,
     ) {
-        val showAllActions = maxWidth >= 544.dp
-        val showSkipButtons = maxWidth >= 368.dp
+        val showAllActions = !live && maxWidth >= 544.dp
+        val showSkipButtons = !live && maxWidth >= 368.dp
         GlassSurface(
             modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().height(LandscapeMiniPlayerHeight)
                 .then(if (hasTrack) gestureModifier else Modifier)
@@ -150,7 +151,7 @@ internal fun LandscapeMiniPlayer(
                     onClick = {
                         connection?.player?.let { player ->
                             if (playbackState == Player.STATE_ENDED) {
-                                player.seekTo(0, 0)
+                                if (live) player.seekToDefaultPosition() else player.seekTo(0, 0)
                                 player.playWhenReady = true
                             } else player.togglePlayPause()
                         }
@@ -160,7 +161,7 @@ internal fun LandscapeMiniPlayer(
                     },
                 ) {
                     AppleMusicPlayPauseMotionContent(
-                        systemName = playbackControlSymbol(playbackState, playing, endedSymbol = "play.fill"),
+                        systemName = playbackControlSymbol(playbackState, playing, live = live, endedSymbol = "play.fill"),
                         size = 32.dp,
                         tint = colors.content,
                     ) { symbol ->

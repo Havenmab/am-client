@@ -40,6 +40,7 @@ class ListQueue(
     val startIndex: Int = 0,
     val position: Int = 0,
     override val playlistSource: PlaylistQueueSource? = null,
+    val stationSource: com.ljyh.mei.playback.StationSource? = null,
 ) : Queue {
 
     override val totalCount: Int = items.size
@@ -51,7 +52,7 @@ class ListQueue(
         if (items.getOrNull(startIndex)?.first == trackId) return this
         val index = items.indexOfFirst { it.first == trackId }
         if (index < 0) return null
-        return ListQueue(id, title, items, startIndex = index, playlistSource = playlistSource)
+        return ListQueue(id, title, items, startIndex = index, playlistSource = playlistSource, stationSource = stationSource)
     }
 
     private val _state = MutableStateFlow<Queue.QueueState>(Queue.QueueState.Idle)

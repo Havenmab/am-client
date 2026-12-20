@@ -11,6 +11,18 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import com.ljyh.mei.R
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.LayerOutsets
@@ -122,6 +134,20 @@ internal fun PlayerProgressSection(
     horizontalPadding: Dp? = null,
     viewportBounds: Rect? = null,
 ) {
+    if (playerConnection.mediaMetadata.collectAsState().value?.isLiveRadio == true) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = horizontalPadding ?: AppleMusicDimensions.progressInset)
+                .height(42.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val rail = Modifier.weight(1f).height(5.dp).background(Color.White.copy(alpha = 0.35f), CircleShape)
+            Spacer(rail.onGloballyPositioned { onProgressTrackTopChanged?.invoke(it.positionInRoot().y) })
+            Text(stringResource(R.string.player_radio_live), Modifier.padding(horizontal = 12.dp),
+                color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(rail)
+        }
+        return
+    }
     // Read the ticking position here so only progress recomposes, leaving the
     // title, sheet and glass playback controls outside this update boundary.
     val progressBarStyle = rememberEnumPreference(

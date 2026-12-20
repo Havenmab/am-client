@@ -68,10 +68,13 @@ internal fun playbackControlSymbol(
     playbackState: Int,
     playWhenReady: Boolean,
     endedSymbol: String = "arrow.counterclockwise",
+    live: Boolean = false,
 ): String = when {
+    live && playbackState == Player.STATE_ENDED -> "play.fill"
     playbackState == Player.STATE_ENDED -> endedSymbol
     !playWhenReady -> "play.fill"
     playbackState == Player.STATE_BUFFERING -> BufferingSymbol
+    live -> "stop.fill"
     else -> "pause.fill"
 }
 

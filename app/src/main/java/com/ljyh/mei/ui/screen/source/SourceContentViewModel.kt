@@ -908,6 +908,21 @@ class SourceContentViewModel @Inject constructor(
         const val MAX_PAGE_SIZE = 100
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    internal suspend fun feedStation(card: SourceFeedCard): com.ljyh.mei.playback.queue.ListQueue {
+        val displayed = state.value
+        val token = generation
+        val target = card.target as? SourceFeedTarget.Station ?: throw SourceException(SourceErrorCode.UNSUPPORTED)
+        if (displayed.sections.none { card in it.cards }) throw SourceException(SourceErrorCode.INVALID_RESPONSE)
+        val owner = provider(displayed.providerId) ?: throw SourceException(SourceErrorCode.MISSING_PROVIDER)
+        if (!sameOwner(owner, displayed)) throw CancellationException("Station owner changed")
+        val stations = owner as? StationCapability ?: throw SourceException(SourceErrorCode.UNSUPPORTED)
+        val playback = stations.openStation(target)
+        currentCoroutineContext().ensureActive()
+        if (token != generation || !sameOwner(owner, displayed)) throw CancellationException("Station owner changed")
+        return com.ljyh.mei.playback.stationQueue(card, owner, displayed.accountRevision, playback)
+    }
+
     /** A pending card remains pinned to the displayed source and account until playback commits. */
     suspend fun feedQueue(card: SourceFeedCard): Pair<List<Track>, Boolean> {
         val displayed = state.value

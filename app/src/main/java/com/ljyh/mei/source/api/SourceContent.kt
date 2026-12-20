@@ -142,8 +142,8 @@ sealed interface SourceFeedTarget {
     data class Route(val route: String, val parameters: Map<String, String> = emptyMap()) : SourceFeedTarget
     data class Radio(val seedIds: List<String>, val similar: Boolean = false) : SourceFeedTarget
     data class Queue(val feature: String, val action: String, val parameters: com.google.gson.JsonObject) : SourceFeedTarget
-    /** A radio station or episode. The host has no station playback, so a tap only acknowledges it. */
-    data class Station(val stationId: String) : SourceFeedTarget
+    /** A missing format (including older cached cards) is resolved at playback time. */
+    data class Station(val stationId: String, val stream: Boolean? = null) : SourceFeedTarget
     /** A page outside the app, always https, opened in the browser. */
     data class ExternalUrl(val url: String) : SourceFeedTarget
     /** The full view of a shelf the same feed published, addressed by its section id. */

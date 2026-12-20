@@ -21,6 +21,8 @@ import com.ljyh.mei.source.api.SourceFeedPage
 import com.ljyh.mei.source.api.SourceItem
 import com.ljyh.mei.source.api.SourcePage
 import com.ljyh.mei.source.api.SourcePlaylist
+import com.ljyh.mei.source.api.StationPlayback
+import com.ljyh.mei.source.api.SourceFeedTarget
 import com.ljyh.mei.source.api.Track
 import com.ljyh.mei.source.api.TrackRef
 
@@ -60,6 +62,12 @@ interface AppleMusicBackend {
         throw SourceException(SourceErrorCode.UNSUPPORTED, "Artist works are not available")
     suspend fun playlist(ref: PlaylistRef): SourcePlaylist
     suspend fun playlistTracks(ref: PlaylistRef, page: PageRequest): SourcePage<Track>
+    suspend fun openStation(target: SourceFeedTarget.Station): StationPlayback =
+        throw SourceException(SourceErrorCode.UNSUPPORTED)
+
+    suspend fun nextStationTracks(stationId: String): List<Track> =
+        throw SourceException(SourceErrorCode.UNSUPPORTED)
+
     suspend fun feed(kind: FeedKind, categoryId: String?, page: PageRequest): SourceFeedPage
 
     // Library and account.

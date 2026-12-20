@@ -1311,7 +1311,9 @@
     <string name="source_empty_home">No recommendations yet</string>
     <string name="source_empty_discover">Nothing to discover yet</string>
     <string name="source_empty_radio">No radio stations yet</string>
-    <string name="source_station_unavailable">Radio playback isn’t available yet</string>
+    <string name="source_station_unavailable">This station could not be played</string>
+    <string name="player_radio_live">LIVE</string>
+    <string name="player_radio_stop">Stop</string>
     <string name="source_station_kind">Radio Station</string>
     <string name="source_feed_more_like">More Like</string>
     <string name="source_feed_row_more">More</string>

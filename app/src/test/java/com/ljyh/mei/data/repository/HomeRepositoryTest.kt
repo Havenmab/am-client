@@ -489,6 +489,7 @@ class HomeRepositoryTest {
             val album = SourceAlbumInfo(AlbumRef("qq", "album-2"), "Album", artwork, listOf(SourceArtist("Artist", artist.ref)), 120, publishedAtMs = 1234)
             val items = listOf(SourceItem.PlaylistItem(playlist), SourceItem.AlbumItem(album), SourceItem.ArtistItem(artist))
             val targets = listOf(SourceFeedTarget.Content(playlist.ref), SourceFeedTarget.Route("podcasts"),
+                SourceFeedTarget.Station("ra.1", true), SourceFeedTarget.Station("ra.2", false), SourceFeedTarget.Station("ra.3"),
                 SourceFeedTarget.Radio(listOf("track-1")), SourceFeedTarget.Queue("discovery", "dailySongs", JsonObject().apply { addProperty("id", "public-id") }))
             return SourceFeedPage(listOf(SourceFeedSection("hero", title, SourceFeedLayout.HERO, items,
                 targets.mapIndexed { index, target -> SourceFeedCard("card-$index", "Card", artwork, "Subtitle", artwork, target) }),

@@ -32,4 +32,9 @@ enum class PlayerAction(
 }
 
 internal fun PlayerAction.availableFor(metadata: MediaMetadata?, owner: MusicProvider? = null): Boolean =
-    this != PlayerAction.ADD_TO_PLAYLIST || MoreAction.ADD_TO_PLAYLIST.availableFor(metadata, owner)
+    when {
+        metadata?.stationStream != null -> this == PlayerAction.SLEEP_TIMER || this == PlayerAction.MORE ||
+            this == PlayerAction.QUEUE || this == PlayerAction.LYRICS
+        this == PlayerAction.ADD_TO_PLAYLIST -> MoreAction.ADD_TO_PLAYLIST.availableFor(metadata, owner)
+        else -> true
+    }

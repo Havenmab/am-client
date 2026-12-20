@@ -148,7 +148,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun getLike(metadata: MediaMetadata?) {
-        if (metadata == null || metadata.isLocal || metadata.isPodcast) { clearLikeSelection(); return }
+        if (metadata == null || metadata.isLocal || metadata.isPodcast || metadata.stationStream != null) { clearLikeSelection(); return }
         getSourceLike(metadata.trackRef)
     }
 
@@ -208,7 +208,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun like(metadata: MediaMetadata) {
-        if (metadata.trackRef != mediaMetadata?.trackRef || metadata.isLocal || metadata.isPodcast) return
+        if (metadata.trackRef != mediaMetadata?.trackRef || metadata.isLocal || metadata.isPodcast || metadata.stationStream != null) return
         val ref = metadata.trackRef
         val provider = sourceLikeProvider(ref) ?: return
         if (selectedLikeRef != ref || selectedLikeProvider !== provider) getSourceLike(ref)

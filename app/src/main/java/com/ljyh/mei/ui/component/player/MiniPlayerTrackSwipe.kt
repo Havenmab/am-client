@@ -167,7 +167,7 @@ internal fun MiniPlayerTrackSwipe(
         .pointerInput(connection, sheet, edgeInset, consumeMovement, enabled, swipeWidth) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
-                if (!enabled) return@awaitEachGesture
+                if (!enabled || currentMetadata.isLiveRadio) return@awaitEachGesture
                 fun rootPosition(position: Offset) = coordinates?.takeIf { it.isAttached }
                     ?.localToRoot(position) ?: position
                 val origin = rootPosition(down.position)

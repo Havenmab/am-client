@@ -202,7 +202,7 @@ internal class SourceContentParser(
             if (action !in features[feature].orEmpty()) invalid()
             SourceFeedTarget.Queue(feature, action, parameters(raw))
         }
-        "station" -> SourceFeedTarget.Station(text(raw, "stationId", 2048))
+        "station" -> SourceFeedTarget.Station(text(raw, "stationId", 2048), optionalBoolean(raw, "stream"))
         "externalUrl" -> {
             val url = text(raw, "url", 8192)
             val uri = try { java.net.URI(url) } catch (_: java.net.URISyntaxException) { invalid() }

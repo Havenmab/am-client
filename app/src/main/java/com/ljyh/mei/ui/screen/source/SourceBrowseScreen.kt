@@ -183,6 +183,72 @@ import com.ljyh.mei.ui.screen.main.home.HomeShimmer
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
+internal fun rememberFeedCardActions(
+    viewModel: SourceContentViewModel,
+    state: SourceContentState,
+    selectedId: String,
+    categoryId: String?,
+    openTarget: (SourceFeedTarget) -> Unit,
+): Pair<String?, (SourceFeedCard) -> Unit> {
+    val context = LocalContext.current
+    val player = LocalPlayerConnection.current
+    val scope = rememberCoroutineScope()
+    var loadingCard by remember(selectedId, categoryId) { mutableStateOf<String?>(null) }
+    var cardJob by remember { mutableStateOf<Job?>(null) }
+    var actionGeneration by remember { mutableStateOf(0L) }
+    DisposableEffect(selectedId, state.providerVersion, state.accountRevision, categoryId) {
+        onDispose { actionGeneration++; cardJob?.cancel(); cardJob = null; loadingCard = null }
+    }
+    fun openCard(card: SourceFeedCard) {
+        if (state.providerId != selectedId || loadingCard == card.id) return
+        val generation = ++actionGeneration
+        cardJob?.cancel()
+        loadingCard = null
+        val target = card.target
+        if (target !is SourceFeedTarget.Queue && target !is SourceFeedTarget.Station) {
+            openTarget(target)
+        } else cardJob = scope.launch {
+            loadingCard = card.id
+            try {
+                if (player == null) throw IllegalStateException("Player unavailable")
+                if (target is SourceFeedTarget.Station) {
+                    val request = player.queueRequestId
+                    val queue = viewModel.feedStation(card)
+                    if (generation == actionGeneration && player.queueRequestId == request) {
+                        player.playQueue(queue, shuffle = false, repeatMode = androidx.media3.common.Player.REPEAT_MODE_OFF)
+                    }
+                    return@launch
+                }
+                val (tracks, episode) = viewModel.feedQueue(card)
+                val items = tracks.map { track ->
+                    track.toMediaMetadata().copy(isPodcast = episode).toMediaItem().let { it.mediaId to it }
+                }
+                player.playQueue(
+                    ListQueue(
+                        id = "source-home:$selectedId:${card.id}",
+                        title = card.title,
+                        items = items,
+                        startIndex = 0,
+                    ),
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val message = if (target is SourceFeedTarget.Station) R.string.source_station_unavailable else R.string.load_failed
+                timber.log.Timber.tag("SourceFeed").w("Card load failed (%s)",
+                    (error as? com.ljyh.mei.source.api.SourceException)?.code ?: error.javaClass.simpleName)
+                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            } finally {
+                if (generation == actionGeneration) loadingCard = null
+            }
+        }
+    }
+    val current = rememberUpdatedState<(SourceFeedCard) -> Unit> { openCard(it) }
+    return loadingCard to remember { { card: SourceFeedCard -> current.value(card) } }
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+@Composable
 fun SourceFeedScreen(
     title: String,
     kind: FeedKind,
@@ -200,8 +266,6 @@ fun SourceFeedScreen(
         },
     )
     val context = LocalContext.current
-    val player = LocalPlayerConnection.current
-    val scope = rememberCoroutineScope()
     val state by viewModel.state.collectAsState()
     val preferredId by viewModel.selectedProviderId.collectAsState()
     val selectedId = providerId ?: preferredId
@@ -214,50 +278,12 @@ fun SourceFeedScreen(
     val bottom = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
     val play = rememberSourceQueuePlayer("source-feed:$selectedId:${kind.name}", title)
     val categories = state.categories.takeIf { state.providerId == selectedId }.orEmpty()
-    var loadingCard by remember(selectedId, categoryId) { mutableStateOf<String?>(null) }
-    var cardJob by remember { mutableStateOf<Job?>(null) }
-    var actionGeneration by remember { mutableStateOf(0L) }
-    DisposableEffect(selectedId, state.providerVersion, state.accountRevision, categoryId) {
-        onDispose { actionGeneration++; cardJob?.cancel(); cardJob = null; loadingCard = null }
-    }
     fun openTarget(target: SourceFeedTarget) {
         openSourceFeedTarget(target, selectedId, context, nav) { sectionId ->
             navigateSourceShelf(nav, selectedId, kind, categoryId, sectionId)
         }
     }
-    fun openCard(card: SourceFeedCard) {
-        if (state.providerId != selectedId || loadingCard == card.id) return
-        val generation = ++actionGeneration
-        cardJob?.cancel()
-        loadingCard = null
-        val target = card.target
-        // Every target but the queue is shared with the shelf page, so a card behaves the same there.
-        if (target !is SourceFeedTarget.Queue) {
-            openTarget(target)
-        } else cardJob = scope.launch {
-            loadingCard = card.id
-            try {
-                val (tracks, episode) = viewModel.feedQueue(card)
-                val items = tracks.map { track ->
-                    track.toMediaMetadata().copy(isPodcast = episode).toMediaItem().let { it.mediaId to it }
-                }
-                player?.playQueue(
-                    ListQueue(
-                        id = "source-home:$selectedId:${card.id}",
-                        title = card.title,
-                        items = items,
-                        startIndex = 0,
-                    ),
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                Toast.makeText(context, R.string.load_failed, Toast.LENGTH_SHORT).show()
-            } finally {
-                if (generation == actionGeneration) loadingCard = null
-            }
-        }
-    }
+    val (loadingCard, onActionCard) = rememberFeedCardActions(viewModel, state, selectedId, categoryId, ::openTarget)
     SourceBrowseScrollRequests(listState)
     val feedRequest = remember(kind, categoryId, providerId) { SourceContentRequest.Feed(kind, categoryId, providerId) }
     LaunchedEffect(feedRequest) { viewModel.open(feedRequest) }
@@ -265,8 +291,6 @@ fun SourceFeedScreen(
     val onOpenContent = remember(nav) { { ref: ContentRef -> navigateSourceContent(nav, ref) } }
     val onMoreTrack = remember(selection) { { track: Track, anchor: Rect -> selection.value = track to anchor } }
     // Local function references can compare equal even when their captured source or player changes.
-    val currentOpenCard = rememberUpdatedState<(SourceFeedCard) -> Unit> { card -> openCard(card) }
-    val onActionCard = remember { { card: SourceFeedCard -> currentOpenCard.value(card) } }
     val currentOpenTarget = rememberUpdatedState<(SourceFeedTarget) -> Unit> { target -> openTarget(target) }
     val onSeeAllTarget = remember { { target: SourceFeedTarget -> currentOpenTarget.value(target) } }
     BoxWithConstraints(Modifier.fillMaxSize()) {

@@ -18,6 +18,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -48,8 +49,8 @@ data class AppleMusicAccountSummary(
 class AppleMusicHttp @Inject constructor(
     private val credentials: AppleMusicCredentials,
     private val developerToken: AppleMusicDeveloperToken,
-) {
-    private val client = OkHttpClient.Builder()
+) : StationTransport {
+    private val transport = OkHttpClient.Builder()
         .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .writeTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -58,6 +59,11 @@ class AppleMusicHttp @Inject constructor(
         // A connect or handshake timeout on one address is retried on the next one. These are reads, and
         // a stalled edge node otherwise costs the full timeout before the request fails.
         .retryOnConnectionFailure(true)
+        .build()
+
+    // Asset and license requests have fixed destinations. Never forward their headers to a CDN.
+    private val stationClient = transport.newBuilder().followRedirects(false).followSslRedirects(false).build()
+    private val client = transport.newBuilder()
         // A redirect is a new socket, so the allow-list has to be enforced per hop and not per call.
         .addNetworkInterceptor { chain ->
             val url = chain.request().url
@@ -146,6 +152,45 @@ class AppleMusicHttp @Inject constructor(
         )
     }
 
+    override suspend fun stationAttributes(id: String): JsonObject? =
+        get("/v1/catalog/${storefront()}/stations/${stationPathId(id)}")
+            .children("data").firstOrNull().child("attributes")
+
+    override suspend fun stationBatch(id: String): JsonObject =
+        post("/v1/me/stations/next-tracks/${stationPathId(id)}?extend=extendedAssetUrls")
+
+    override suspend fun stationAssets(params: Map<String, String>, revision: String): JsonObject {
+        val url = "https://api.music.apple.com/v1/play/assets".toHttpUrl().newBuilder()
+        params.forEach { (key, value) -> url.addQueryParameter(key, value) }
+        return stationRequest(url.build(), null, revision)
+    }
+
+    override suspend fun stationLicense(server: String, body: JsonObject, revision: String): JsonObject {
+        val url = server.toHttpUrlOrNull()?.takeIf {
+            it.isHttps && it.port == HTTPS_PORT && it.host in LICENSE_HOSTS &&
+                it.username.isEmpty() && it.password.isEmpty()
+        } ?: throw SourceException(SourceErrorCode.PERMISSION_DENIED)
+        return stationRequest(url, body, revision)
+    }
+
+    private suspend fun stationRequest(url: HttpUrl, body: JsonObject?, revision: String): JsonObject {
+        val user = credentials.mediaUserToken()?.takeIf { credentialRevision(it) == revision }
+            ?: throw SourceException(SourceErrorCode.AUTH_REQUIRED)
+        val method = if (body == null) METHOD_GET else METHOD_POST
+        val started = System.nanoTime()
+        suspend fun request(token: String): RawResponse {
+            val request = buildRequest(url, method, body, token, null).newBuilder()
+                .header("X-Apple-Music-User-Token", user)
+                .header("Content-Type", "application/json")
+                .build()
+            return exchange(request, stationClient)
+        }
+        val first = request(developerToken.token())
+        val raw = if (first.code == HTTP_UNAUTHORIZED) request(developerToken.refresh()) else first
+        if (raw.code == HTTP_FORBIDDEN) throw SourceException(SourceErrorCode.PERMISSION_DENIED)
+        return interpret(url.newBuilder().query(null).build(), method, raw, started)
+    }
+
     private suspend fun send(
         path: String,
         params: Map<String, String>,
@@ -229,9 +274,9 @@ class AppleMusicHttp @Inject constructor(
     }
 
     /** Cancellation owns the socket until the body has been consumed, so a killed caller stops the read. */
-    private suspend fun exchange(request: Request): RawResponse =
+    private suspend fun exchange(request: Request, transport: OkHttpClient = client): RawResponse =
         suspendCancellableCoroutine { continuation ->
-            val call = client.newCall(request)
+            val call = transport.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, error: IOException) {
@@ -345,6 +390,7 @@ private const val ACCOUNT_PATH = "/v1/me/account"
 private const val PROFILE_PATH = "/v1/me"
 private const val DEFAULT_LANGUAGE = "en-US"
 internal const val FALLBACK_STOREFRONT = "us"
+private val LICENSE_HOSTS = setOf("play.itunes.apple.com", "play.music.apple.com", "play-edge.itunes.apple.com")
 private val ALLOWED_HOSTS = setOf(API_HOST, APPLE_MUSIC_HOST)
 private val STOREFRONT_SHAPE = Regex("[a-z]{2}")
 private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

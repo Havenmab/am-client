@@ -21,6 +21,8 @@ import com.ljyh.mei.source.api.SourceFeedPage
 import com.ljyh.mei.source.api.SourceItem
 import com.ljyh.mei.source.api.SourcePage
 import com.ljyh.mei.source.api.SourcePlaylist
+import com.ljyh.mei.source.api.StationPlayback
+import com.ljyh.mei.source.api.SourceFeedTarget
 import com.ljyh.mei.source.api.Track
 import com.ljyh.mei.source.api.TrackRef
 import com.ljyh.mei.source.apple.AppleMusicBackend
@@ -41,6 +43,7 @@ class WebAppleMusicBackend @Inject constructor(
     private val appleSession: AppleMusicSession,
     private val catalog: AppleMusicCatalogApi,
     private val librarySource: AppleMusicLibraryApi,
+    private val stations: AppleMusicStations,
 ) : AppleMusicBackend {
     override val session: AppleMusicSession get() = appleSession
 
@@ -77,6 +80,12 @@ class WebAppleMusicBackend @Inject constructor(
 
     override suspend fun playlistTracks(ref: PlaylistRef, page: PageRequest): SourcePage<Track> =
         catalog.playlistTracks(ref, page)
+
+    override suspend fun openStation(target: SourceFeedTarget.Station): StationPlayback =
+        stations.openStation(target)
+
+    override suspend fun nextStationTracks(stationId: String): List<Track> =
+        stations.nextStationTracks(stationId)
 
     override suspend fun feed(kind: FeedKind, categoryId: String?, page: PageRequest): SourceFeedPage =
         librarySource.feed(kind, categoryId, page)

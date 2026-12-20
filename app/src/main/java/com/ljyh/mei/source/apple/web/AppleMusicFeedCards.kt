@@ -40,7 +40,7 @@ internal object AppleMusicFeedCards {
             title = name,
             artworkUrl = attributes.artworkUrl(SQUARE_ARTWORK_EDGE),
             subtitle = attributes.child("editorialNotes").text("short").orEmpty(),
-            target = SourceFeedTarget.Station(id),
+            target = SourceFeedTarget.Station(id, stationStreamFormat(attributes)),
         )
     }
 
@@ -56,7 +56,7 @@ internal object AppleMusicFeedCards {
             artworkUrl = attributes.artworkUrl(SQUARE_ARTWORK_EDGE),
             subtitle = notes.text("standard") ?: notes.text("tagline") ?: notes.text("short").orEmpty(),
             detail = notes.text("short"),
-            target = SourceFeedTarget.Station(id),
+            target = SourceFeedTarget.Station(id, stationStreamFormat(attributes)),
         )
     }
 
@@ -135,7 +135,7 @@ internal object AppleMusicFeedCards {
                 id = id,
                 title = attributes.text("name") ?: return null,
                 artworkUrl = cover,
-                target = SourceFeedTarget.Station(id),
+                target = SourceFeedTarget.Station(id, stationStreamFormat(attributes)),
                 detail = detail,
                 eyebrow = reason,
                 tagline = tagline,

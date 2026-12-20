@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -56,20 +57,21 @@ fun PlayerControls(
     showSideSpacers: Boolean = true,
     evenSpacing: Boolean = false,
 ) {
+    val live = playerConnection.mediaMetadata.collectAsState().value?.isLiveRadio == true
     val buttonTargetSize = 64.dp
     val skipPressOffset = if (evenSpacing) 0.dp else 2.dp
     Box(modifier = modifier) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = if (evenSpacing) Arrangement.SpaceEvenly else Arrangement.Start,
+            horizontalArrangement = if (live) Arrangement.Center else if (evenSpacing) Arrangement.SpaceEvenly else Arrangement.Start,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(buttonTargetSize)
         ) {
             val buttonSlot = if (evenSpacing) Modifier else Modifier.weight(1f)
-            if (showSideSpacers) Spacer(Modifier.weight(0.4f))
+            if (!live && showSideSpacers) Spacer(Modifier.weight(0.4f))
 
-            Box(modifier = buttonSlot) {
+            if (!live) Box(modifier = buttonSlot) {
                 PlayerTransportButton(
                     enabled = canSkipPrevious,
                     onClick = playerConnection::seekToPrevious,
@@ -83,11 +85,14 @@ fun PlayerControls(
             }
             Box(modifier = buttonSlot) {
                 val playPauseLabel = stringResource(
-                    if (isPlaying && playbackState != STATE_ENDED) R.string.player_pause else R.string.player_play,
+                    if (live && isPlaying) R.string.player_radio_stop else if (isPlaying && playbackState != STATE_ENDED) R.string.player_pause else R.string.player_play,
                 )
                 PlayerTransportButton(
                     onClick = {
-                        if (playbackState == STATE_ENDED) {
+                        if (live && playbackState == STATE_ENDED) {
+                            playerConnection.player.seekToDefaultPosition()
+                            playerConnection.player.play()
+                        } else if (playbackState == STATE_ENDED) {
                             playerConnection.player.seekTo(0, 0)
                             playerConnection.player.playWhenReady = true
                         } else {
@@ -99,10 +104,10 @@ fun PlayerControls(
                         .align(Alignment.Center)
                         .semantics { contentDescription = playPauseLabel },
                 ) {
-                    AppleMusicPlayPauseIcon(playbackControlSymbol(playbackState, isPlaying))
+                    AppleMusicPlayPauseIcon(playbackControlSymbol(playbackState, isPlaying, live = live))
                 }
             }
-            Box(modifier = buttonSlot) {
+            if (!live) Box(modifier = buttonSlot) {
                 PlayerTransportButton(
                     enabled = canSkipNext,
                     onClick = playerConnection::seekToNext,
@@ -115,7 +120,7 @@ fun PlayerControls(
                 }
             }
 
-            if (showSideSpacers) Spacer(Modifier.weight(0.4f))
+            if (!live && showSideSpacers) Spacer(Modifier.weight(0.4f))
         }
     }
 }

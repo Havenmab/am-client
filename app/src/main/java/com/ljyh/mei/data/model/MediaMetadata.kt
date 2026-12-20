@@ -37,7 +37,10 @@ data class MediaMetadata(
     val hasAlternateVersion: Boolean = false,
     /** What the source already knows about lyrics; null when it cannot tell before a lookup. */
     val hasLyrics: Boolean? = null,
+    @Transient val stationStream: com.ljyh.mei.source.api.StationPlayback.Stream? = null,
 ) {
+    val isLiveRadio: Boolean get() = stationStream?.live == true
+
     data class Artist(
         val id: Long,
         val name: String,

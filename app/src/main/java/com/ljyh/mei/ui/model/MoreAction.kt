@@ -46,6 +46,9 @@ enum class SortOrder {
 }
 
 internal fun MoreAction.availableFor(metadata: MediaMetadata?, provider: MusicProvider? = null): Boolean {
+    if (metadata?.stationStream != null) {
+        return this == MoreAction.SLEEP_TIMER || this == MoreAction.BOTTOM_ACTION || this == MoreAction.VIEW_PLAYLIST
+    }
     val online = metadata != null && !metadata.isLocal && !metadata.isPodcast
     val owner = provider?.takeIf { it.id == metadata?.trackRef?.providerId && it.status == SourceStatus.READY }
     return when (this) {

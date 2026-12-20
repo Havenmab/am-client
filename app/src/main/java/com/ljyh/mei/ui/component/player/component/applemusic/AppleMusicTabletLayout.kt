@@ -260,7 +260,7 @@ fun AppleMusicTabletLayout(
                     Spacer(Modifier.height(16.dp))
 
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        PlayerPageActionButton(
+                        if (mediaMetadata?.isLiveRadio != true) PlayerPageActionButton(
                             systemName = "shuffle",
                             contentDescription = stringResource(R.string.notification_mode_shuffle),
                             isSelected = shuffleEnabled,
@@ -282,7 +282,7 @@ fun AppleMusicTabletLayout(
                             showSideSpacers = false,
                             modifier = Modifier.weight(1f),
                         )
-                        PlayerPageActionButton(
+                        if (mediaMetadata?.isLiveRadio != true) PlayerPageActionButton(
                             systemName = if (repeatMode == Player.REPEAT_MODE_ONE) "repeat.1" else "repeat",
                             contentDescription = stringResource(R.string.loop_playback),
                             isSelected = repeatMode != Player.REPEAT_MODE_OFF,

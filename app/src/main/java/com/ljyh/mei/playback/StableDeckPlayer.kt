@@ -11,6 +11,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
+import com.ljyh.mei.data.model.metadata
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.ByteArrayOutputStream
@@ -235,11 +236,31 @@ class StableDeckPlayer(
         return outgoingDeck
     }
 
+    override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
+        if (activeDeck.currentMediaItem?.metadata?.isLiveRadio != true) {
+            return super.handleSetPlayWhenReady(playWhenReady)
+        }
+        if (playWhenReady) {
+            activeDeck.seekToDefaultPosition()
+            if (activeDeck.playbackState == Player.STATE_IDLE) activeDeck.prepare()
+            activeDeck.play()
+        } else {
+            activeDeck.pause()
+            activeDeck.stop()
+        }
+        return Futures.immediateVoidFuture()
+    }
+
     override fun handleSeek(
         mediaItemIndex: Int,
         positionMs: Long,
         seekCommand: Int,
     ): ListenableFuture<*> {
+        if (activeDeck.currentMediaItem?.metadata?.isLiveRadio == true &&
+            mediaItemIndex == activeDeck.currentMediaItemIndex) {
+            if (seekCommand == Player.COMMAND_SEEK_TO_DEFAULT_POSITION) activeDeck.seekToDefaultPosition()
+            return Futures.immediateVoidFuture()
+        }
         if (internalQueueUpdateDepth == 0) onSeekRequested?.invoke()
         val skipsTrack = seekCommand == Player.COMMAND_SEEK_TO_PREVIOUS ||
             seekCommand == Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM ||

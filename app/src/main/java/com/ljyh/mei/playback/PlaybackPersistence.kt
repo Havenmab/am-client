@@ -168,7 +168,10 @@ class PlaybackPersistence(
     ): PlaybackSnapshot {
         val items = cachedItems ?: buildList(player.mediaItemCount) {
             repeat(player.mediaItemCount) { index ->
-                add(player.getMediaItemAt(index).toSnapshot())
+                val item = player.getMediaItemAt(index)
+                // Stream URLs expire. Restoring one as a song would also queue a bogus catalog request.
+                if (item.metadata?.stationStream != null) return PlaybackSnapshot()
+                add(item.toSnapshot())
             }
         }.also { cachedItems = it }
         val currentIndex = player.currentMediaItemIndex

@@ -142,7 +142,7 @@ class AppleMusicEditorialApi @Inject constructor(
             val contentTarget = when {
                 contentType == TYPE_CURATORS -> content?.let(AppleMusicFeedCards::curator)?.target
                 contentType == TYPE_STATIONS -> content?.let(AppleMusicFeedCards::contentId)
-                    ?.let(SourceFeedTarget::Station)
+                    ?.let { SourceFeedTarget.Station(it, stationStreamFormat(contentAttributes)) }
                 else -> null
             }
             // A doorway with both a resource and a store page still prefers the resource the host can open.
@@ -246,7 +246,7 @@ class AppleMusicEditorialApi @Inject constructor(
                 title = onAir.text("title")?.takeIf { it != stationName } ?: stationName,
                 artworkUrl = AppleMusicFeedCards.templateUrl(attributes.child("artwork"), ON_AIR_ARTWORK_EDGE),
                 iconUrl = AppleMusicFeedCards.templateUrl(tile.child("attributes").child("stationGlyph"), GLYPH_EDGE),
-                target = SourceFeedTarget.Station(stationId),
+                target = SourceFeedTarget.Station(stationId, stream = true),
                 detail = onAir.child("description").text("standard")
                     ?: notes.text("standard")
                     ?: notes.text("tagline")

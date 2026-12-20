@@ -93,8 +93,8 @@ internal fun SourceShelfScreen(
     val openShelf: (String) -> Unit = remember(nav, providerId, kind, categoryId) {
         { id -> navigateSourceShelf(nav, providerId, kind, categoryId, id) }
     }
-    val openCard: (SourceFeedCard) -> Unit = remember(nav, providerId, context, openShelf) {
-        { card -> openSourceFeedTarget(card.target, providerId, context, nav, openShelf) }
+    val (_, openCard) = rememberFeedCardActions(viewModel, state, providerId, categoryId) { target ->
+        openSourceFeedTarget(target, providerId, context, nav, openShelf)
     }
     MeiloXPinnedPage(
         title = section?.title?.takeIf(String::isNotBlank) ?: stringResource(R.string.source_shelf_title),
