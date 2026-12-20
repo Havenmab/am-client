@@ -172,19 +172,17 @@ internal class PlayerSheetLayers(
         trackSwipe.dispose()
     }
 
-    private fun baseMotionFrame(progress: Float, closing: Boolean) = PlayerSheetMotionFrame(
-        playerContainerRect(sourceContainer, hostBounds, progress), progress,
-    )
     private var motionGeometryVersion by mutableIntStateOf(0)
     private val cachedMotionFrame = derivedStateOf(structuralEqualityPolicy()) {
         motionGeometryVersion
         // The sheet state clamps at its anchors. Keep the released top free to pass them.
-        release.frame ?: when {
-            portraitTransition && sourceContainer.isUsable() ->
-                playerPortraitMotionFrame(sourceContainer, hostBounds, state.progress)
-            closingDrag -> playerClosingDragFrame(hostBounds, state.progress,
+        release.frame ?: if (closingDrag) {
+            playerClosingDragFrame(hostBounds, state.progress,
                 (state.expandedBound.value - state.collapsedBound.value) * hostDensity)
-            else -> motionPath.frame(state.progress, ::baseMotionFrame)
+        } else {
+            motionPath.frame(state.progress) { progress, _ ->
+                playerSheetTransitionFrame(sourceContainer, hostBounds, progress)
+            }
         }
     }
     private val motionFrame get() = cachedMotionFrame.value

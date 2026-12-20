@@ -62,12 +62,10 @@ internal fun playerCoverSwipeStartsInside(
 ): Boolean = enabled && opacity > 0f && !artwork.isEmpty && artwork.contains(position) &&
     (clip == null || clip.contains(position))
 
-/** Let the page follow the finger at full width before shrinking toward the bar. */
-internal fun playerPortraitMotionFrame(source: Rect, host: Rect, progress: Float): PlayerSheetMotionFrame {
+/** Align every edge with the same progress so the cover reaches full width at the top. */
+internal fun playerSheetTransitionFrame(source: Rect, host: Rect, progress: Float): PlayerSheetMotionFrame {
     val p = progress.coerceIn(0f, 1f)
-    val morph = (p / 0.8f).coerceAtMost(1f)
-    val bounds = playerContainerRect(source, host, morph)
-    return PlayerSheetMotionFrame(bounds.translate(Offset(0f, mix(source.top, host.top, p) - bounds.top)), morph)
+    return PlayerSheetMotionFrame(playerContainerRect(source, host, p), p)
 }
 
 internal fun playerPortraitReveal(progress: Float): Float {

@@ -26,27 +26,38 @@ class PlayerPortraitMotionTest {
         return playerContainerAnchoredArtworkRect(mini, target, bar, host, p).translate(Offset(0f, offset))
     }
 
-    @Test fun dragFollowsTheFingerBeforeTheCoverShrinksIntoTheMeasuredBar() {
-        val opening = (0..100).map { playerPortraitMotionFrame(bar, host, it / 100f) }
-        assertEquals(bar, opening.first().bounds)
-        assertEquals(host, opening.last().bounds)
-        assertEquals(mini, artwork(opening.first(), host))
-        assertEquals(host, artwork(opening.last(), host))
-        assertEquals(host.width, artwork(opening[90], host).width, 0.001f)
-        assertEquals(host.top + 72f, artwork(opening[90], host).top, 0.001f)
-        assertEquals(214f, artwork(opening[40], host).width, 0.001f)
-        var last = host
-        for (i in 100 downTo 0) {
-            val current = artwork(playerPortraitMotionFrame(bar, host, i / 100f), host)
-            assertEquals(artwork(opening[i], host), current)
-            assertTrue(current.left >= last.left && current.top >= last.top)
-            assertTrue(current.width <= last.width + 0.001f)
-            last = current
+    @Test fun openingReachesTheRightEdgeAndTheTopTogether() {
+        for (step in 0..100) {
+            val p = step / 100f
+            val frame = playerSheetTransitionFrame(bar, host, p)
+            val video = artwork(frame, host)
+            assertEquals(mix(mini.right, host.right, p), video.right, 0.001f)
+            assertEquals(mix(mini.top, host.top, p), video.top, 0.001f)
+            if (step < 100) {
+                assertTrue(video.right < host.right)
+                assertTrue(video.top > host.top)
+            }
+        }
+    }
+
+    @Test fun dragKeepsTheWholeVideoAttachedToThePageUntilRelease() {
+        val travel = host.height - 64f
+        for (step in 100 downTo 0) {
+            val p = step / 100f
+            val frame = playerClosingDragFrame(host, p, travel)
+            val video = artwork(frame, host)
+            assertEquals(host.left, video.left, 0.001f)
+            assertEquals(host.top + (1f - p) * travel, video.top, 0.001f)
+            assertEquals(host.width, video.width, 0.001f)
+            assertEquals(host.height, video.height, 0.001f)
+            assertEquals(1f, playerPortraitReveal(frame.morphProgress), 0f)
+            val released = playerReleaseFrame(frame, bar, false, 1f, frame.bounds.top)
+            assertEquals(video, artwork(released, host))
         }
     }
 
     @Test fun fastReleaseCarriesBothCoversPastTheBarThenSettlesAtTheMeasuredInset() = runBlocking {
-        val start = playerPortraitMotionFrame(bar, host, 0.10f)
+        val start = playerClosingDragFrame(host, 0.10f, host.height - 64f)
         val peaks = listOf(1200f, 3600f).map { velocity ->
             val clock = BroadcastFrameClock()
             val release = PlayerSheetRelease()
@@ -78,8 +89,8 @@ class PlayerPortraitMotionTest {
         assertTrue(peaks.last() > peaks.first() && peaks.last() > 0f)
     }
 
-    @Test fun reversingAPartialShrinkRestoresTheWholePortraitWithoutASizeJump() {
-        val start = playerPortraitMotionFrame(bar, host, 0.4f)
+    @Test fun reversingAClosingDragReturnsTheFullSizeVideoToTheTop() {
+        val start = playerClosingDragFrame(host, 0.4f, host.height - 64f)
         val first = playerReleaseFrame(start, host, true, 1f, start.bounds.top)
         assertEquals(artwork(start, host), artwork(first, host))
         var previous = artwork(first, host)
@@ -88,7 +99,8 @@ class PlayerPortraitMotionTest {
             val top = mix(host.top, start.bounds.top, remaining)
             val frame = playerReleaseFrame(start, host, true, remaining, top)
             val current = artwork(frame, host)
-            assertTrue(current.width >= previous.width && current.height >= previous.height)
+            assertEquals(host.width, current.width, 0.001f)
+            assertEquals(host.height, current.height, 0.001f)
             assertTrue(current.top <= previous.top)
             previous = current
         }
@@ -97,7 +109,7 @@ class PlayerPortraitMotionTest {
 
     @Test fun staticCoverAndVideoShareAnOriginAndWidthThroughoutTheFade() {
         for (i in 0..20) {
-            val frame = playerPortraitMotionFrame(bar, host, i / 100f)
+            val frame = playerSheetTransitionFrame(bar, host, i / 100f)
             val target = playerPortraitCardTarget(host, card, 0f, frame.morphProgress)
             val still = artwork(frame, target)
             val video = artwork(frame, host)
@@ -137,8 +149,8 @@ class PlayerPortraitMotionTest {
             PlayerArtworkGeometry(localCard, IntSize(330, 330), 0.5f, portraitBounds = localPortrait), host,
         ) { error("Expected explicit geometry") }
         val target = checkNotNull(geometry.portraitBounds)
-        val start = playerPortraitMotionFrame(bar, host, 0f)
-        val end = playerPortraitMotionFrame(bar, host, 1f)
+        val start = playerSheetTransitionFrame(bar, host, 0f)
+        val end = playerSheetTransitionFrame(bar, host, 1f)
         assertEquals(mini, artwork(start, target))
         assertEquals(localPortrait.translate(host.topLeft), artwork(end, target))
         assertEquals(card, playerPortraitCardTarget(target, geometry.bounds, geometry.opacity, 1f))
