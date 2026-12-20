@@ -133,6 +133,7 @@ private class StationLicense(
     private val acquire: suspend (String, ByteArray) -> ByteArray,
 ) : MediaDrmCallback, HlsPlaylistParserFactory {
     private val parsers = DefaultHlsPlaylistParserFactory()
+    private val provisionRoute = StationProvisionRoute()
     private var loggedMedia = false
     @Volatile private var uri: String? = null
 
@@ -155,7 +156,9 @@ private class StationLicense(
         }
 
     override fun executeProvisionRequest(uuid: UUID, request: ExoMediaDrm.ProvisionRequest) =
-        trace("provision") { provision.executeProvisionRequest(uuid, request) }
+        provisionRoute.execute(request) { routed, endpoint ->
+            trace("provision endpoint=$endpoint") { provision.executeProvisionRequest(uuid, routed) }
+        }
 
     override fun executeKeyRequest(uuid: UUID, request: ExoMediaDrm.KeyRequest) = trace("license") {
         val identifier = uri ?: throw IOException("Missing station license identifier")
