@@ -305,6 +305,7 @@ class MusicService : MediaLibraryService(),
     private var rangeRecoveryAttempts = 0
     private var stallRecoveryAttempts = 0
     private var temporaryRecoveryAttempts = 0
+    private val stationRecovery = StationRecoveryTracker()
 
     private val binder = MusicBinder()
 
@@ -1977,8 +1978,35 @@ class MusicService : MediaLibraryService(),
         failureProgressJob = null
         playbackFailures.resetProgress()
         if (player.currentMetadata?.stationStream != null) {
-            Timber.tag("MusicService").w("Station playback failed (%s)", error.errorCodeName)
-            pauseFailedPlayback(getString(R.string.source_station_unavailable))
+            val causes = generateSequence(error as Throwable?) { it.cause }.take(8).joinToString(" -> ") { cause ->
+                val message = cause.message?.replace(Regex("https?://\\S+"), "<url>")?.take(180)
+                cause.javaClass.simpleName + if (message.isNullOrBlank()) "" else ":$message"
+            }
+            Timber.tag("MusicService").w(
+                "Station playback failed (%s), causes=%s", error.errorCodeName, causes,
+            )
+            val retryable = error.errorCode in setOf(
+                PlaybackException.ERROR_CODE_TIMEOUT,
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                PlaybackException.ERROR_CODE_DRM_PROVISIONING_FAILED,
+            )
+            val mediaId = player.currentMediaItem?.mediaId
+            if (stationRecovery.shouldRetry(mediaId, retryable)) {
+                scope.launch {
+                    kotlinx.coroutines.delay(750)
+                    if (player.currentMediaItem?.mediaId == mediaId &&
+                        player.currentMetadata?.stationStream != null
+                    ) {
+                        Timber.tag("MusicService").i("Retrying live stream after %s", error.errorCodeName)
+                        player.seekToDefaultPosition()
+                        player.prepare()
+                        player.play()
+                    }
+                }
+            } else {
+                pauseFailedPlayback(getString(R.string.source_station_unavailable))
+            }
             return
         }
         val causes = generateSequence(error.cause) { it.cause }.take(16).toList()
@@ -2247,6 +2275,7 @@ class MusicService : MediaLibraryService(),
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         stationNowPlaying.reset()
+        stationRecovery.onMediaItem(mediaItem?.mediaId)
         if (isRefreshingPlaybackSource) return
         // Which item the player moved to, and why: a skip with no preceding error is otherwise invisible.
         Timber.tag("MusicService").d(

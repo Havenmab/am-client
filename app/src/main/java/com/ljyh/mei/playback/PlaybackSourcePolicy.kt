@@ -352,3 +352,22 @@ internal class PlaybackFailureTracker(
         previousPositionMs = positionMs
     }
 }
+
+/** Limits automatic restarts of one live item when its manifest, DRM, or media request stalls. */
+internal class StationRecoveryTracker(private val maximumRetries: Int = 1) {
+    private var mediaId: String? = null
+    private var retries = 0
+
+    fun onMediaItem(mediaId: String?) {
+        if (this.mediaId != mediaId) {
+            this.mediaId = mediaId
+            retries = 0
+        }
+    }
+
+    fun shouldRetry(mediaId: String?, retryable: Boolean): Boolean {
+        if (!retryable || mediaId == null || this.mediaId != mediaId || retries >= maximumRetries) return false
+        retries++
+        return true
+    }
+}

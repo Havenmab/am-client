@@ -19,6 +19,19 @@ import org.junit.Test
 
 class PlaybackQualityRecoveryTest {
     @Test
+    fun liveStreamRecoveryRetriesOneTransientFailurePerStation() {
+        val recovery = StationRecoveryTracker()
+        recovery.onMediaItem("station-a")
+
+        assertFalse(recovery.shouldRetry("station-a", retryable = false))
+        assertTrue(recovery.shouldRetry("station-a", retryable = true))
+        assertFalse(recovery.shouldRetry("station-a", retryable = true))
+
+        recovery.onMediaItem("station-b")
+        assertTrue(recovery.shouldRetry("station-b", retryable = true))
+    }
+
+    @Test
     fun runtimeAndNetworkFailuresRemainTemporaryThroughResolutionWrappers() {
         listOf(
             SourceRuntimeUnavailableException(),
