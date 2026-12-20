@@ -132,6 +132,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -231,7 +232,12 @@ class MusicService : MediaLibraryService(),
     lateinit var sleepTimerNotification: SleepTimerNotification
         private set
     private val serviceJob = SupervisorJob()
-    var scope = CoroutineScope(Dispatchers.Main + serviceJob)
+    private val serviceExceptionHandler = CoroutineExceptionHandler { _, error ->
+        if (error !is CancellationException) {
+            Timber.tag("MusicService").e(error, "Unhandled playback coroutine failure")
+        }
+    }
+    var scope = CoroutineScope(Dispatchers.Main + serviceJob + serviceExceptionHandler)
     private val automaticCachePlayback = AutomaticCachePlaybackTracker(scope)
     private val stationNowPlaying by lazy { StationNowPlaying(player, sourceRouter, scope) }
     private var historySessionMediaId: String? = null

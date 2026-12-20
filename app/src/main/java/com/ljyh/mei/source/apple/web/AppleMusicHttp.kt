@@ -180,7 +180,7 @@ class AppleMusicHttp @Inject constructor(
         val started = System.nanoTime()
         suspend fun request(token: String): RawResponse {
             val request = buildRequest(url, method, body, token, null).newBuilder()
-                .header("X-Apple-Music-User-Token", user)
+                .header("Media-User-Token", user)
                 .header("Content-Type", "application/json")
                 .build()
             return exchange(request, stationClient)

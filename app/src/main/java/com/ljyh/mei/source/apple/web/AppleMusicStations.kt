@@ -94,11 +94,30 @@ class AppleMusicStations internal constructor(
         val live = attributes.flag("isLive") ?: (attributes.text("streamingRadioSubType") != "Episode")
         val direct = stationMediaUrl(attributes.text("assetUrl"))
             ?: attributes.children("offers").firstNotNullOfOrNull { stationMediaUrl(it.text("hlsUrl")) }
-        val asset = if (direct != null) null else {
-            http.stationAssets(stationAssetParams(attributes, id), owner.revision)
-                .child("results").children("assets").firstOrNull { stationMediaUrl(it.text("url")) != null }
-        }
-        val url = direct ?: stationMediaUrl(asset.text("url")) ?: throw SourceException(SourceErrorCode.UNAVAILABLE)
+        // Live catalog URLs do not carry the playback license endpoint. Ask the playback
+        // service for the signed asset even when the catalog already exposes an HLS URL.
+        // Episodes remain on their catalog URL because they use the ordinary public stream.
+        val asset = if (live || direct == null) {
+            try {
+                val assets = http.stationAssets(stationAssetParams(attributes, id), owner.revision)
+                    .child("results").children("assets")
+                    .filter { stationMediaUrl(it.text("url")) != null }
+                assets.firstOrNull { it.text("keyServerUrl") != null } ?: assets.firstOrNull()
+            } catch (error: SourceException) {
+                // A catalog URL is still useful for an unencrypted stream. Keep it as a
+                // fallback for transport failures, while authentication and permission
+                // failures remain visible to the caller.
+                if (direct == null || error.code in setOf(
+                        SourceErrorCode.AUTH_REQUIRED,
+                        SourceErrorCode.AUTH_EXPIRED,
+                        SourceErrorCode.PERMISSION_DENIED,
+                    )
+                ) throw error
+                null
+            }
+        } else null
+        val url = stationMediaUrl(asset.text("url")) ?: direct
+            ?: throw SourceException(SourceErrorCode.UNAVAILABLE)
         val server = asset.text("keyServerUrl")
         return StationPlayback.Stream(
             url, live, attributes.text("name").orEmpty(), attributes.artworkUrl(1000),

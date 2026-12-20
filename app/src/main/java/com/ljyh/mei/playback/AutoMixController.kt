@@ -437,6 +437,15 @@ class AutoMixController internal constructor(
             return
         }
         val nextItem = player.getMediaItemAt(nextIndex)
+        // A live source has no finite song boundary and must stay on the primary deck.
+        // Preparing it on the standby deck can create a second DRM session and turn a
+        // transient source failure into a service-wide playback failure.
+        if (player.currentMediaItem?.metadata?.stationStream != null ||
+            nextItem.metadata?.stationStream != null
+        ) {
+            clearStandby(resetRetry = true)
+            return
+        }
         // A resolved pair with no plan and no crossfade to fall back to needs no second deck at all.
         if (configuration.mode == AutoMixMode.Smart && smartPlanResolved && smartPlan == null &&
             configuration.fallbackBehavior == AutoMixFallbackBehavior.Normal
@@ -653,9 +662,17 @@ class AutoMixController internal constructor(
      * push the plan past the outgoing transition; null leaves the derived bar grid in place.
      */
     private suspend fun structureOf(item: MediaItem, durationMs: Long): AutoMixStructure? {
+        if (item.metadata?.stationStream != null) return null
         val startedAt = System.nanoTime()
-        val result = withTimeoutOrNull(STRUCTURE_TIMEOUT_MS) {
-            analyzer.structure(item.mediaId, sourceResolver(item), durationMs)
+        val result = try {
+            withTimeoutOrNull(STRUCTURE_TIMEOUT_MS) {
+                analyzer.structure(item.mediaId, sourceResolver(item), durationMs)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Timber.tag(TAG).w(error, "Structure source unavailable for %s", item.mediaId)
+            null
         }
         if (result == null) {
             val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
@@ -695,7 +712,9 @@ class AutoMixController internal constructor(
      * with the current track's (the analyzer serialises scans, this makes the order deterministic).
      */
     private fun prefetchStructure(mediaItem: MediaItem?, after: String? = null) {
-        if (mediaItem == null || !effectiveEnabled || configuration.engine != AutoMixEngine.Cupertino) return
+        if (mediaItem == null || mediaItem.metadata?.stationStream != null ||
+            !effectiveEnabled || configuration.engine != AutoMixEngine.Cupertino
+        ) return
         val durationMs = mediaItem.metadata?.duration ?: 0L
         if (durationMs <= 1_000L) return
         val mediaId = mediaItem.mediaId
@@ -708,8 +727,14 @@ class AutoMixController internal constructor(
                     val previous = synchronized(structurePrefetchJobs) { structurePrefetchJobs[after] }
                     previous?.join()
                 }
-                withTimeoutOrNull(STRUCTURE_PREFETCH_TIMEOUT_MS) {
-                    analyzer.structure(mediaId, sourceResolver(mediaItem), durationMs)
+                try {
+                    withTimeoutOrNull(STRUCTURE_PREFETCH_TIMEOUT_MS) {
+                        analyzer.structure(mediaId, sourceResolver(mediaItem), durationMs)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Timber.tag(TAG).w(error, "Structure prefetch source unavailable for %s", mediaId)
                 }
             } finally {
                 synchronized(structurePrefetchJobs) {

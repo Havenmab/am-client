@@ -35,7 +35,9 @@ internal class StationMediaSourceFactory(
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
         val stream = mediaItem.metadata?.stationStream ?: return songs.createMediaSource(mediaItem)
         val data = OkHttpDataSource.Factory(client)
-        val hls = HlsMediaSource.Factory(data).setMetadataType(HlsMediaSource.METADATA_TYPE_ID3)
+        val hls = HlsMediaSource.Factory(data)
+            .setMetadataType(HlsMediaSource.METADATA_TYPE_ID3)
+            .setUseSessionKeys(true)
         stream.license?.let { acquire ->
             val callback = StationLicense(data, acquire)
             hls.setPlaylistParserFactory(callback)
@@ -53,11 +55,22 @@ internal class StationMediaSourceFactory(
         val client = OkHttpClient.Builder()
             .dns(publicAddressDns)
             .proxy(Proxy.NO_PROXY)
-            .followSslRedirects(false)
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
+            .followSslRedirects(true)
             .addNetworkInterceptor { chain ->
-                if (!chain.request().url.isHttps) throw IOException("Insecure radio URL")
-                chain.proceed(chain.request())
+                val request = chain.request()
+                if (!request.url.isHttps) throw IOException("Insecure radio URL")
+                chain.proceed(request.newBuilder()
+                    .header("User-Agent", RADIO_USER_AGENT)
+                    .header("Origin", "https://music.apple.com")
+                    .header("Referer", "https://music.apple.com/")
+                    .header("Accept", "*/*")
+                    .build())
             }.build()
+
+        const val RADIO_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36"
     }
 }
 
