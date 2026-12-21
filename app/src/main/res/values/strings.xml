@@ -1367,4 +1367,6 @@
     <string name="source_action_failed">Action failed</string>
     <string name="source_save_failed">Couldn’t save your changes. Try again later.</string>
   <string name="queue_autoplay">∞ 自动连播</string>
+  <string name="queue_autoplay_title">自动连播</string>
+  <string name="queue_autoplay_description">将继续播放类似音乐</string>
 </resources>

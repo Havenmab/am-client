@@ -140,6 +140,10 @@ fun AppleMusicTabletLayout(
         val tabletHandleTopInset = AppleMusicDimensions.handleTopInset
         val tabletQueueTopInset = tabletHandleTopInset + 24.dp
         val nearSquare = rememberDeviceInfo().isNearSquare
+        // Keep the left control cluster above the shared bottom action rail. The
+        // rail belongs to the detail side but its empty span remains available
+        // across the lower edge of the tablet layout.
+        val tabletFooterLift = if (nearSquare) 28.dp else 20.dp
         val minPaneWidth = if (nearSquare) {
             val halfContentWidth = (maxWidth - tabletMargin * 3) / 2
             val controlsWidth = 48.dp * 2 + 64.dp * 3
@@ -196,6 +200,7 @@ fun AppleMusicTabletLayout(
                 Column(
                     modifier = Modifier.fillMaxWidth()
                         .wrapContentHeight(unbounded = true)
+                        .offset(y = -tabletFooterLift)
                         .onSizeChanged { footerHeightPx = it.height },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {

@@ -71,6 +71,8 @@ class PlaybackQueueManager(
     private var queueAutoplayStationId: String? = null
     private var queueAutoplayCapability: QueueAutoplayCapability? = null
     private val queueAutoplayEntryIds = mutableSetOf<String>()
+    private val _queueAutoplayStartEntryId = MutableStateFlow<String?>(null)
+    val queueAutoplayStartEntryId = _queueAutoplayStartEntryId.asStateFlow()
     private val _queueAutoplayEnabled = MutableStateFlow(false)
     val queueAutoplayEnabled = _queueAutoplayEnabled.asStateFlow()
 
@@ -167,6 +169,7 @@ class PlaybackQueueManager(
         queueAutoplayStationId = null
         queueAutoplayCapability = null
         queueAutoplayEntryIds.clear()
+        _queueAutoplayStartEntryId.value = null
         _queueAutoplayEnabled.value = false
     }
 
@@ -216,6 +219,12 @@ class PlaybackQueueManager(
         val start = deck.mediaItemCount - additions.size
         for (index in start until deck.mediaItemCount) {
             deck.getMediaItemAt(index).queueEntryId?.takeIf { it.isNotBlank() }?.let(queueAutoplayEntryIds::add)
+        }
+        if (_queueAutoplayStartEntryId.value == null) {
+            _queueAutoplayStartEntryId.value = (start until deck.mediaItemCount)
+                .asSequence()
+                .mapNotNull { deck.getMediaItemAt(it).queueEntryId?.takeIf(String::isNotBlank) }
+                .firstOrNull()
         }
         _queueState.value = QueueState.ItemsAdded(additions.size)
         checkAndLoadMetadata()

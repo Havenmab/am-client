@@ -1306,4 +1306,6 @@
     <string name="source_action_failed">操作に失敗しました</string>
     <string name="source_save_failed">変更を保存できませんでした。しばらくしてからもう一度お試しください。</string>
   <string name="queue_autoplay">∞ 自動再生</string>
+  <string name="queue_autoplay_title">自動再生</string>
+  <string name="queue_autoplay_description">似た音楽を続けて再生します</string>
 </resources>

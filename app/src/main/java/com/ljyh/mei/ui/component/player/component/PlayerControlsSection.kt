@@ -97,7 +97,7 @@ fun PlayerControlsSection(
 
         // 紧凑模式下可能需要隐藏底部 Toolbar 或者减小间距
         if (!isCompact) {
-            Spacer(Modifier.height(spacerHeight))
+            Spacer(Modifier.height((spacerHeight - 8.dp).coerceAtLeast(4.dp)))
             PlayerActionToolbar(
                 modifier = Modifier.padding(horizontal = PlayerHorizontalPadding).playerAdditiveBlend(),
                 lyricsVisible = lyricsVisible,
@@ -110,7 +110,7 @@ fun PlayerControlsSection(
                 onMoreClick = onMoreClick
             )
             Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(8.dp))
         } else {
             // 紧凑模式底部留白少一点
             Spacer(Modifier.height(16.dp))
