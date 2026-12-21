@@ -125,7 +125,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -143,12 +142,6 @@ import com.ljyh.mei.constants.AudioOutputModeKey
 import com.ljyh.mei.constants.songListCoverCornerRadius
 import com.ljyh.mei.constants.songListCoverSize
 import com.ljyh.mei.ui.component.playlist.songListDividerColor
-import com.ljyh.mei.ui.component.playlist.CreatePlaylistSheet
-import com.ljyh.mei.ui.component.player.PlayerViewModel
-import com.ljyh.mei.source.api.LikeCapability
-import com.ljyh.mei.source.api.PlaylistEditAction
-import com.ljyh.mei.source.api.PlaylistEditCapability
-import com.ljyh.mei.source.api.TrackRef
 import com.ljyh.mei.data.model.metadata
 import com.ljyh.mei.playback.PlayerConnection
 import com.ljyh.mei.playback.playbackOrderIndices
@@ -156,9 +149,6 @@ import com.ljyh.mei.playback.queueEntryId
 import io.github.neoruaa.glasmio.glass.GlasmioMenuAnchorState
 import io.github.neoruaa.glasmio.glass.glasmioMenuGesture
 import io.github.neoruaa.glasmio.glass.rememberGlasmioMenuAnchorState
-import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
-import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
-import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
 import io.github.neoruaa.glasmio.ui.GlasmioTooltip
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
@@ -640,6 +630,7 @@ fun PlayerQueuePage(
     val queueTitle by playerConnection.queueTitle.collectAsStateWithLifecycle()
     var currentIndex by remember(player) { mutableIntStateOf(player.currentMediaItemIndex) }
     val shuffleEnabled by playerConnection.shuffleModeEnabled.collectAsStateWithLifecycle()
+    val queueAutoplayEnabled by playerConnection.service.queueManager.queueAutoplayEnabled.collectAsStateWithLifecycle()
     val (autoMixEnabled, setAutoMixEnabled) = rememberPreference(AutoMixEnabledKey, false)
     // USB bit-perfect output bypasses the mixer, so there is nothing to crossfade into.
     val (audioOutputMode, _) = rememberEnumPreference(AudioOutputModeKey, AudioOutputMode.AudioTrack)
@@ -1188,6 +1179,16 @@ fun PlayerQueuePage(
             )
             QueueModeButton(
                 indication = indication,
+                systemName = "infinity",
+                label = stringResource(R.string.queue_autoplay),
+                selected = queueAutoplayEnabled,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    playerConnection.service.queueManager.setQueueAutoplayEnabled(!queueAutoplayEnabled)
+                },
+            )
+            QueueModeButton(
+                indication = indication,
                 systemName = "circlebadge.2",
                 label = stringResource(R.string.automix),
                 selected = autoMixEnabled && autoMixAvailable,
@@ -1196,11 +1197,6 @@ fun PlayerQueuePage(
                 onClick = { setAutoMixEnabled(!autoMixEnabled) },
             )
         }
-    }
-    val queueTracks = remember(entriesSnapshot) {
-        entriesSnapshot.mapNotNull { entry ->
-            entry.mediaItem.metadata?.takeUnless { it.isLocal || it.isPodcast }?.trackRef
-        }.distinct()
     }
     val continueHeading: @Composable (Modifier) -> Unit = { headingModifier ->
         Row(headingModifier, verticalAlignment = Alignment.CenterVertically) {
@@ -1222,18 +1218,23 @@ fun PlayerQueuePage(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            QueueCollectionMenu(queueTracks, queueTitle)
         }
     }
     val landscapeHeading: @Composable (Modifier) -> Unit = { headingModifier ->
         val headingWidth = with(density) { viewportSize.width.toDp() } - horizontalPadding - contentEndPadding
-        val buttonWidth = ((headingWidth - 144.dp) / 2).coerceIn(48.dp, 76.dp)
+        val buttonWidth = ((headingWidth - 152.dp) / 2).coerceIn(48.dp, 76.dp)
         Row(
             headingModifier.fillMaxWidth().padding(top = 18.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (buttonWidth == 48.dp) 8.dp else 12.dp),
         ) {
             continueHeading(Modifier.weight(1f).playerAdditiveBlend())
+            QueueModeButton(
+                systemName = "infinity", label = stringResource(R.string.queue_autoplay),
+                selected = queueAutoplayEnabled, modifier = Modifier.width(buttonWidth),
+                indication = indication,
+                onClick = { playerConnection.service.queueManager.setQueueAutoplayEnabled(!queueAutoplayEnabled) },
+            )
             QueueModeButton(
                 systemName = "circlebadge.2", label = stringResource(R.string.automix),
                 selected = autoMixEnabled && autoMixAvailable, modifier = Modifier.width(buttonWidth),
@@ -2154,87 +2155,3 @@ private fun QueueModeButton(
 }
 
 private val QueueTrailingIconColor = Color.White.copy(alpha = 0.3f)
-
-@Composable
-private fun QueueCollectionMenu(tracks: List<TrackRef>, queueTitle: String?) {
-    val viewModel: PlayerViewModel = hiltViewModel()
-    val providers by viewModel.sourceProviders.collectAsStateWithLifecycle()
-    val likeTracks = remember(tracks, providers) {
-        val capable = providers.filter { it is LikeCapability && it.canReadLikes && it.canWriteLikes }
-            .map { it.id }.toSet()
-        tracks.filter { it.providerId in capable }
-    }
-    val playlistProvider = tracks.firstOrNull()?.providerId?.takeIf { id -> tracks.all { it.providerId == id } }
-    val editor = providers.firstOrNull { it.id == playlistProvider } as? PlaylistEditCapability
-    val canSave = editor?.playlistEditActions?.containsAll(setOf(PlaylistEditAction.CREATE, PlaylistEditAction.ADD_TRACKS)) == true
-    if (likeTracks.isEmpty() && !canSave) return
-
-    val busy by viewModel.queueCollectionInProgress.collectAsStateWithLifecycle()
-    var menuOpen by remember { mutableStateOf(false) }
-    var pendingLikes by remember { mutableStateOf(emptyList<TrackRef>()) }
-    var pendingPlaylist by remember { mutableStateOf(emptyList<TrackRef>()) }
-    GlasmioMenu(
-        expanded = menuOpen,
-        onExpandedChange = { menuOpen = it },
-        itemCount = (if (likeTracks.isEmpty()) 0 else 1) + (if (canSave) 1 else 0),
-        anchorEnabled = !busy,
-        fullScreen = true,
-        keepAnchorVisible = true,
-        anchor = { open ->
-            Box(
-                Modifier.size(34.dp).clickable(
-                    interactionSource = null,
-                    indication = null,
-                    enabled = !busy,
-                    role = Role.Button,
-                    onClick = open,
-                ),
-                contentAlignment = Alignment.Center,
-            ) {
-                SfIcon("ellipsis", stringResource(R.string.queue_actions), tint = QueueTrailingIconColor, size = 18.dp)
-            }
-        },
-    ) { backdrop, close ->
-        if (likeTracks.isNotEmpty()) GlasmioMenuItem(
-            title = stringResource(R.string.queue_like_all),
-            systemName = "heart",
-            backdrop = backdrop,
-            onClick = {
-                close()
-                pendingLikes = likeTracks
-            },
-        )
-        if (canSave) GlasmioMenuItem(
-            title = stringResource(R.string.queue_save_playlist),
-            systemName = "music.note.list",
-            backdrop = backdrop,
-            onClick = {
-                close()
-                pendingPlaylist = tracks
-            },
-        )
-    }
-    GlasmioAlertDialog(
-        visible = pendingLikes.isNotEmpty(),
-        onDismissRequest = { pendingLikes = emptyList() },
-        title = stringResource(R.string.queue_like_all),
-        message = stringResource(R.string.queue_like_all_confirm, pendingLikes.size),
-        buttons = listOf(
-            GlasmioAlertButtonSpec(stringResource(R.string.cancel), { pendingLikes = emptyList() }, GlasmioAlertButtonRole.Cancel),
-            GlasmioAlertButtonSpec(stringResource(R.string.done), onClick = {
-                val snapshot = pendingLikes
-                pendingLikes = emptyList()
-                viewModel.likeQueueTracks(snapshot)
-            }),
-        ),
-    )
-    if (pendingPlaylist.isNotEmpty()) CreatePlaylistSheet(
-        defaultText = queueTitle.orEmpty().take(20),
-        onDismiss = { pendingPlaylist = emptyList() },
-        onConfirm = { title, privacy ->
-            val snapshot = pendingPlaylist
-            pendingPlaylist = emptyList()
-            viewModel.saveQueuePlaylist(snapshot, title, privacy)
-        },
-    )
-}

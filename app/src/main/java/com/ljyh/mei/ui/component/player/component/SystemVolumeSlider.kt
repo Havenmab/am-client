@@ -14,11 +14,14 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -69,6 +72,7 @@ internal fun systemVolumeLevel(fraction: Float, minimum: Int, maximum: Int): Int
 
 internal const val SystemVolumeSpeakerSymbol = "speaker.wave.3.fill"
 internal const val SystemVolumeSpeakerBaseClipRightFraction = 0.47f
+internal val SystemVolumeSpeakerLeadingSlotWidth = 22.dp * SystemVolumeSpeakerBaseClipRightFraction
 
 @Composable
 internal fun SystemVolumeSlider(
@@ -142,17 +146,19 @@ internal fun SystemVolumeSlider(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        SfIcon(
-            systemName = SystemVolumeSpeakerSymbol,
-            contentDescription = null,
-            tint = Color.White,
-            size = 22.dp,
-            modifier = Modifier.alpha(iconAlpha).drawWithContent {
-                clipRect(right = size.width * SystemVolumeSpeakerBaseClipRightFraction) {
-                    this@drawWithContent.drawContent()
-                }
-            },
-        )
+        Box(Modifier.width(SystemVolumeSpeakerLeadingSlotWidth).height(22.dp)) {
+            SfIcon(
+                systemName = SystemVolumeSpeakerSymbol,
+                contentDescription = null,
+                tint = Color.White,
+                size = 22.dp,
+                modifier = Modifier.requiredSize(22.dp).alpha(iconAlpha).drawWithContent {
+                    clipRect(right = size.width * SystemVolumeSpeakerBaseClipRightFraction) {
+                        this@drawWithContent.drawContent()
+                    }
+                },
+            )
+        }
         val trackModifier = Modifier
             .weight(1f)
             .height(40.dp)

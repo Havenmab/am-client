@@ -25,6 +25,7 @@ import com.ljyh.mei.source.api.StationPlayback
 import com.ljyh.mei.source.api.SourceFeedTarget
 import com.ljyh.mei.source.api.Track
 import com.ljyh.mei.source.api.TrackRef
+import com.ljyh.mei.source.api.QueueAutoplayResult
 import com.ljyh.mei.source.apple.AppleMusicBackend
 import com.ljyh.mei.source.apple.AppleMusicSession
 import javax.inject.Inject
@@ -86,6 +87,12 @@ class WebAppleMusicBackend @Inject constructor(
 
     override suspend fun nextStationTracks(stationId: String): List<Track> =
         stations.nextStationTracks(stationId)
+
+    override suspend fun startQueueAutoplay(seed: List<TrackRef>): QueueAutoplayResult =
+        stations.startQueueAutoplay(seed)
+
+    override suspend fun nextQueueAutoplayTracks(stationId: String): List<Track> =
+        stations.nextQueueAutoplayTracks(stationId)
 
     override suspend fun feed(kind: FeedKind, categoryId: String?, page: PageRequest): SourceFeedPage =
         librarySource.feed(kind, categoryId, page)

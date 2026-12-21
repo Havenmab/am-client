@@ -1145,13 +1145,6 @@
     <string name="mcp_save_failed">Could not save the local MCP settings.</string>
     <string name="queue_modes_intro_title">Playback Modes</string>
     <string name="queue_automix_description">Blends the transitions between songs</string>
-    <string name="queue_actions">Queue Actions</string>
-    <string name="queue_like_all">Add Queue to Liked Songs</string>
-    <string name="queue_like_all_confirm">Add %1$d songs to Liked Songs?</string>
-    <string name="queue_liked_count">%1$d of %2$d songs in Liked Songs</string>
-    <string name="queue_save_playlist">Save Queue as Playlist</string>
-    <string name="queue_playlist_count">%1$d of %2$d songs saved to the playlist</string>
-    <string name="queue_collection_failed">Couldn’t save the queue</string>
     <string name="detail_save_cover">Save Cover</string>
     <string name="detail_cover_saving">Saving cover…</string>
     <string name="detail_cover_saved">Cover saved to Photos</string>
@@ -1373,4 +1366,5 @@
     <string name="appearance_merge_navigation_search">Merge search into navigation bar</string>
     <string name="source_action_failed">Action failed</string>
     <string name="source_save_failed">Couldn’t save your changes. Try again later.</string>
+  <string name="queue_autoplay">∞ 自动连播</string>
 </resources>

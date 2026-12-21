@@ -1139,13 +1139,6 @@
     <string name="mcp_save_failed">无法保存本地 MCP 设置。</string>
     <string name="queue_modes_intro_title">播放模式</string>
     <string name="queue_automix_description">自动混合歌曲之间的过渡</string>
-    <string name="queue_actions">队列操作</string>
-    <string name="queue_like_all">将队列添加到喜欢</string>
-    <string name="queue_like_all_confirm">将 %1$d 首歌曲添加到喜欢？</string>
-    <string name="queue_liked_count">%2$d 首歌中有 %1$d 首已加入喜欢</string>
-    <string name="queue_save_playlist">将队列存为歌单</string>
-    <string name="queue_playlist_count">已将 %2$d 首歌中的 %1$d 首存入歌单</string>
-    <string name="queue_collection_failed">无法保存队列</string>
     <string name="detail_save_cover">保存封面</string>
     <string name="detail_cover_saving">正在保存封面…</string>
     <string name="detail_cover_saved">封面已保存到相册</string>
@@ -1367,4 +1360,5 @@
     <string name="appearance_merge_navigation_search">合并导航栏搜索</string>
     <string name="source_action_failed">操作失败</string>
     <string name="source_save_failed">未能保存更改，请稍后重试。</string>
+  <string name="queue_autoplay">∞ 自动连播</string>
 </resources>

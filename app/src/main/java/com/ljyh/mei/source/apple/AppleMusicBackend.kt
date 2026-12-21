@@ -25,6 +25,7 @@ import com.ljyh.mei.source.api.StationPlayback
 import com.ljyh.mei.source.api.SourceFeedTarget
 import com.ljyh.mei.source.api.Track
 import com.ljyh.mei.source.api.TrackRef
+import com.ljyh.mei.source.api.QueueAutoplayResult
 
 /**
  * The Apple Music seam: the host provider above it stays source-neutral, the implementation below it
@@ -66,6 +67,12 @@ interface AppleMusicBackend {
         throw SourceException(SourceErrorCode.UNSUPPORTED)
 
     suspend fun nextStationTracks(stationId: String): List<Track> =
+        throw SourceException(SourceErrorCode.UNSUPPORTED)
+
+    suspend fun startQueueAutoplay(seed: List<TrackRef>): QueueAutoplayResult =
+        throw SourceException(SourceErrorCode.UNSUPPORTED)
+
+    suspend fun nextQueueAutoplayTracks(stationId: String): List<Track> =
         throw SourceException(SourceErrorCode.UNSUPPORTED)
 
     suspend fun feed(kind: FeedKind, categoryId: String?, page: PageRequest): SourceFeedPage

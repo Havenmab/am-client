@@ -16,6 +16,7 @@ import com.ljyh.mei.source.api.AlbumRef
 import com.ljyh.mei.source.api.PlaylistRef
 import com.ljyh.mei.source.api.TrackRefCodec
 import com.ljyh.mei.source.api.TrackRef
+import com.ljyh.mei.source.api.QueueAutoplayCapability
 import com.ljyh.mei.source.api.ProviderInstanceId
 import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.source.api.AccountRevisionCapability
@@ -66,6 +67,12 @@ class PlaybackQueueManager(
     private var localShuffleGeneration = 0L
     private var localShufflePreviousState: QueueState? = null
     private var queueSelectionJob: Job? = null
+    private var queueAutoplayJob: Job? = null
+    private var queueAutoplayStationId: String? = null
+    private var queueAutoplayCapability: QueueAutoplayCapability? = null
+    private val queueAutoplayEntryIds = mutableSetOf<String>()
+    private val _queueAutoplayEnabled = MutableStateFlow(false)
+    val queueAutoplayEnabled = _queueAutoplayEnabled.asStateFlow()
 
     private val _isShuffleModeEnabled = MutableStateFlow(false)
     val shuffleModeIntent = _isShuffleModeEnabled.asStateFlow()
@@ -78,6 +85,7 @@ class PlaybackQueueManager(
             queueSelectionJob?.cancel()
             detachPaging()
             if (replaced) playlistSource = null
+            if (replaced) clearQueueAutoplay()
         }
         (player as? StableDeckPlayer)?.onQueueItemsAdded = {
             detachPaging()
@@ -151,6 +159,84 @@ class PlaybackQueueManager(
         pageJob?.cancel()
         pageJob = null
         playlistSource = playlistSource?.copy(continuation = null)
+    }
+
+    private fun clearQueueAutoplay() {
+        queueAutoplayJob?.cancel()
+        queueAutoplayJob = null
+        queueAutoplayStationId = null
+        queueAutoplayCapability = null
+        queueAutoplayEntryIds.clear()
+        _queueAutoplayEnabled.value = false
+    }
+
+    fun setQueueAutoplayEnabled(enabled: Boolean): Boolean {
+        if (enabled == _queueAutoplayEnabled.value) return true
+        if (!enabled) {
+            clearQueueAutoplay()
+            return true
+        }
+        val current = player.currentMediaItem ?: return false
+        val providerId = current.metadata?.trackRef?.providerId ?: TrackRefCodec.decode(current.mediaId)?.providerId
+            ?: return false
+        val capability = sourceRouter?.registry?.provider(providerId) as? QueueAutoplayCapability ?: return false
+        val seed = (0 until player.mediaItemCount)
+            .mapNotNull { player.getMediaItemAt(it).metadata?.trackRef ?: TrackRefCodec.decode(player.getMediaItemAt(it).mediaId) }
+            .takeLast(10)
+        if (seed.isEmpty()) return false
+        queueAutoplayJob?.cancel()
+        _queueAutoplayEnabled.value = true
+        queueAutoplayJob = scope.launch(Dispatchers.Main) {
+            try {
+                pageJob?.join()
+                val result = capability.startQueueAutoplay(seed)
+                if (!_queueAutoplayEnabled.value) return@launch
+                queueAutoplayStationId = result.stationId
+                queueAutoplayCapability = capability
+                appendAutoplayTracks(result.tracks)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Timber.tag(TAG).w("Queue autoplay unavailable: %s", (error as? SourceException)?.code)
+                _queueAutoplayEnabled.value = false
+            }
+        }
+        return true
+    }
+
+    private fun appendAutoplayTracks(tracks: List<com.ljyh.mei.source.api.Track>) {
+        val existing = (0 until player.mediaItemCount).mapNotNull {
+            player.getMediaItemAt(it).metadata?.trackRef ?: TrackRefCodec.decode(player.getMediaItemAt(it).mediaId)
+        }.toSet()
+        val additions = tracks.filterNot { it.ref in existing }.distinctBy { it.ref }
+            .map { it.toMediaMetadata().toMediaItem() }
+        if (additions.isEmpty()) return
+        val deck = player as? StableDeckPlayer ?: return
+        deck.withInternalQueueUpdate { deck.addMediaItems(additions) }
+        val start = deck.mediaItemCount - additions.size
+        for (index in start until deck.mediaItemCount) {
+            deck.getMediaItemAt(index).queueEntryId?.takeIf { it.isNotBlank() }?.let(queueAutoplayEntryIds::add)
+        }
+        _queueState.value = QueueState.ItemsAdded(additions.size)
+        checkAndLoadMetadata()
+    }
+
+    private fun refillQueueAutoplay() {
+        if (!_queueAutoplayEnabled.value || queueAutoplayJob?.isActive == true) return
+        val stationId = queueAutoplayStationId ?: return
+        val capability = queueAutoplayCapability ?: return
+        val remaining = player.mediaItemCount - player.currentMediaItemIndex
+        if (remaining > 3) return
+        queueAutoplayJob = scope.launch(Dispatchers.Main) {
+            try {
+                val tracks = capability.nextQueueAutoplayTracks(stationId)
+                if (_queueAutoplayEnabled.value) appendAutoplayTracks(tracks)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Timber.tag(TAG).w("Queue autoplay refill unavailable: %s", (error as? SourceException)?.code)
+            }
+        }
     }
 
     private fun refillStation() {
@@ -515,6 +601,7 @@ class PlaybackQueueManager(
 
     override fun onPlaybackStateChanged(playbackState: Int) {
         if (playbackState == Player.STATE_ENDED && player.playWhenReady) refillStation()
+        if (playbackState == Player.STATE_ENDED && player.playWhenReady) refillQueueAutoplay()
         if (playbackState == Player.STATE_IDLE && player.playerError != null) {
             _queueState.value = QueueState.Error(player.playerError?.message ?: "播放错误")
         }
@@ -524,6 +611,7 @@ class PlaybackQueueManager(
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         if (mediaItem == null) return
         refillStation()
+        refillQueueAutoplay()
         // 基础元数据加载逻辑
         checkAndLoadMetadata()
     }
@@ -825,6 +913,7 @@ class PlaybackQueueManager(
         player.removeListener(this)
         loadingIds.clear()
         artworkRepairAttempts.clear()
+        queueAutoplayJob?.cancel()
         // 不要 cancel scope，因为它是由外部 Service 传进来的
     }
 
