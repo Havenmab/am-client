@@ -12,7 +12,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -168,7 +168,7 @@ internal fun SystemVolumeSlider(
                             currentSetFraction.value(if (isRtl) 1f - raw else raw)
                         }
                         update(down.position.x)
-                        drag(down.id, PointerEventPass.Initial) { change ->
+                        horizontalDrag(down.id) { change ->
                             change.consume()
                             update(change.position.x)
                         }
