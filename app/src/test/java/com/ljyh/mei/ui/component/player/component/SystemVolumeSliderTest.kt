@@ -21,8 +21,7 @@ class SystemVolumeSliderTest {
     }
 
     @Test
-    fun lowSpeakerSymbolIndicatesMutedVolume() {
-        assertEquals("speaker.slash.fill", systemVolumeLowIcon(0f))
-        assertEquals("speaker.fill", systemVolumeLowIcon(0.01f))
+    fun speakerSymbolNeverShowsMutedSlash() {
+        assertEquals("speaker.fill", SystemVolumeSpeakerSymbol)
     }
 }

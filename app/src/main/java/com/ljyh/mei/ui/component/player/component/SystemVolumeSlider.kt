@@ -64,8 +64,7 @@ internal fun systemVolumeLevel(fraction: Float, minimum: Int, maximum: Int): Int
         .coerceIn(minimum, maximum)
 }
 
-internal fun systemVolumeLowIcon(fraction: Float): String =
-    if (fraction <= 0f) "speaker.slash.fill" else "speaker.fill"
+internal const val SystemVolumeSpeakerSymbol = "speaker.fill"
 
 @Composable
 internal fun SystemVolumeSlider(
@@ -136,7 +135,7 @@ internal fun SystemVolumeSlider(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         SfIcon(
-            systemName = systemVolumeLowIcon(currentFraction),
+            systemName = SystemVolumeSpeakerSymbol,
             contentDescription = null,
             tint = Color.White,
             size = 22.dp,
