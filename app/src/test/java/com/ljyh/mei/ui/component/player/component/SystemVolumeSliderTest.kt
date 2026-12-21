@@ -21,7 +21,8 @@ class SystemVolumeSliderTest {
     }
 
     @Test
-    fun speakerSymbolNeverShowsMutedSlash() {
-        assertEquals("speaker.fill", SystemVolumeSpeakerSymbol)
+    fun leftSpeakerUsesTheRightSpeakerBaseWithoutWaves() {
+        assertEquals("speaker.wave.3.fill", SystemVolumeSpeakerSymbol)
+        assertEquals(0.47f, SystemVolumeSpeakerBaseClipRightFraction, 0f)
     }
 }
