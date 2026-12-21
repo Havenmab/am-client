@@ -72,6 +72,7 @@ import io.github.zennmn.lyrickt.LyricTypography
 import com.ljyh.mei.ui.component.player.component.PlayerControls
 import com.ljyh.mei.ui.component.player.component.PlayerPageActionButton
 import com.ljyh.mei.ui.component.player.component.PlayerProgressSection
+import com.ljyh.mei.ui.component.player.component.SystemVolumeSlider
 import com.ljyh.mei.sing.KaraokeEnabledKey
 import com.ljyh.mei.sing.KaraokeLevelKey
 import com.ljyh.mei.ui.component.player.component.PlayerLyricTools
@@ -302,6 +303,8 @@ fun AppleMusicTabletLayout(
                             },
                         )
                     }
+                    Spacer(Modifier.height(16.dp))
+                    SystemVolumeSlider(horizontalPadding = 0.dp)
                 }
             }
 

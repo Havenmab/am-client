@@ -493,6 +493,7 @@
     <string name="library_recently_added">Recently Added</string>
     <string name="player_play">Play</string>
     <string name="player_pause">Pause</string>
+    <string name="player_volume">Volume</string>
     <string name="player_buffering">Buffering</string>
     <string name="player_next">Next</string>
     <string name="player_playback_error">Playback error</string>

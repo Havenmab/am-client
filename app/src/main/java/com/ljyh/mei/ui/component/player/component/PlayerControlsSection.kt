@@ -89,6 +89,12 @@ fun PlayerControlsSection(
             )
         }
 
+        Spacer(Modifier.height(spacerHeight))
+        SystemVolumeSlider(
+            modifier = Modifier.playerAdditiveBlend(),
+            horizontalPadding = AppleMusicDimensions.progressInset,
+        )
+
         // 紧凑模式下可能需要隐藏底部 Toolbar 或者减小间距
         if (!isCompact) {
             Spacer(Modifier.height(spacerHeight))

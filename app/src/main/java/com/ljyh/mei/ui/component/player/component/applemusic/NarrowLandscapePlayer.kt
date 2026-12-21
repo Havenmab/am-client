@@ -42,6 +42,7 @@ import io.github.zennmn.lyrickt.LyricTypography
 import com.ljyh.mei.ui.component.player.component.PlayerActionToolbar
 import com.ljyh.mei.ui.component.player.component.PlayerControls
 import com.ljyh.mei.ui.component.player.component.PlayerProgressSection
+import com.ljyh.mei.ui.component.player.component.SystemVolumeSlider
 import com.ljyh.mei.ui.component.player.overlay.PlayerOverlayHandler
 import com.ljyh.mei.ui.component.player.state.PlayerStateContainer
 import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
@@ -210,6 +211,7 @@ internal fun NarrowLandscapePlayer(
                         canSkipNext = state.canSkipNext.value, isPlaying = playing, playbackState = playbackState,
                         showSideSpacers = false, evenSpacing = true,
                     )
+                    SystemVolumeSlider(horizontalPadding = 0.dp)
                 }
             }
 
