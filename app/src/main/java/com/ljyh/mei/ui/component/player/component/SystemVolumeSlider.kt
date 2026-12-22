@@ -29,13 +29,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -161,6 +156,11 @@ internal fun SystemVolumeSlider(
         animationSpec = spring(dampingRatio = 0.6f, stiffness = 200f),
         label = "SystemVolumeTrackThickness",
     )
+    val trackOpacity by animateFloatAsState(
+        targetValue = if (pressed.floatValue > 0f) 0.8f else 0.6f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = 200f),
+        label = "SystemVolumeTrackOpacity",
+    )
     val iconAlpha by animateFloatAsState(
         targetValue = if (pressed.floatValue > 0f) 1f else 0.5f,
         animationSpec = spring(
@@ -217,25 +217,8 @@ internal fun SystemVolumeSlider(
                     }
                 }
             }
-        Canvas(trackModifier.alpha(if (enabled) 1f else 0.35f)) {
-            val height = trackHeight.toPx().coerceAtMost(size.height)
-            val top = (size.height - height) / 2f
-            val radius = height / 2f
-            val activeWidth = size.width * currentFraction.coerceIn(0f, 1f)
-            val activeLeft = if (isRtl) size.width - activeWidth else 0f
-            val outline = Path().apply {
-                addRoundRect(RoundRect(Rect(0f, top, size.width, top + height), CornerRadius(radius)))
-            }
-            clipPath(outline) {
-                drawRect(Color.White.copy(alpha = 0.36f), Offset(0f, top), size.copy(height = height))
-                if (activeWidth > 0f) {
-                    drawRect(
-                        Color.White,
-                        Offset(activeLeft, top),
-                        size.copy(width = activeWidth, height = height),
-                    )
-                }
-            }
+        Canvas(trackModifier.alpha(if (enabled) trackOpacity else trackOpacity * 0.35f)) {
+            drawPlayerTrack(currentFraction, trackHeight.toPx(), isRtl)
         }
         VolumeSpeaker(waves = true, opacity = iconAlpha)
     }

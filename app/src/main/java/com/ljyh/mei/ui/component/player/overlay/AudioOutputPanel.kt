@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -22,6 +21,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.LayerOutsets
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -41,6 +42,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import coil3.compose.AsyncImage
+import com.kyant.capsule.ContinuousCapsule
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.ljyh.mei.R
 import com.ljyh.mei.playback.OutputChoices
@@ -99,10 +101,11 @@ internal fun AudioOutputPanel(state: PlayerStateContainer, onDismiss: () -> Unit
                 Modifier.fillMaxSize()
                     .graphicsLayer {
                         val fraction = progress.value
-                        alpha = fraction.coerceIn(0f, 1f)
                         scaleX = outputPanelScale(fraction)
                         scaleY = scaleX
                         transformOrigin = origin
+                        // Preserve the exterior shadow while the panel is transformed.
+                        outsets = LayerOutsets(72.dp, 72.dp, 72.dp, 72.dp)
                     }
                     .navigationGlassBackground(
                         backdrop = LocalGlassBackdrop.current,
@@ -113,8 +116,14 @@ internal fun AudioOutputPanel(state: PlayerStateContainer, onDismiss: () -> Unit
                         isDark = true,
                         appearance = LocalGlassAppearance.current,
                         blurRadius = 25.dp,
+                        shadowAlpha = progress.value.coerceIn(0f, 1f),
+                        glassFractionProvider = { progress.value.coerceIn(0f, 1f) },
                     )
                     .clip(shape)
+                    .graphicsLayer {
+                        // Fade the panel contents independently from its material and shadow.
+                        alpha = progress.value.coerceIn(0f, 1f)
+                    }
                     .pointerInput(Unit) { detectTapGestures {} }
                     .semantics {
                         paneTitle = label
@@ -131,15 +140,16 @@ internal fun AudioOutputPanel(state: PlayerStateContainer, onDismiss: () -> Unit
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    val coverShape = ContinuousRoundedRectangle(8.dp)
                     Box(
-                        Modifier.size(64.dp).clip(ContinuousRoundedRectangle(8.dp))
-                            .background(Color.White.copy(alpha = .12f)),
+                        Modifier.size(64.dp).clip(coverShape)
+                            .background(Color.White.copy(alpha = .12f), coverShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (!track?.coverUrl.isNullOrBlank()) AsyncImage(
                             model = track.coverUrl.appleArtworkEdge(300),
                             contentDescription = null,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier.fillMaxSize().clip(coverShape),
                             contentScale = ContentScale.Crop,
                         )
                     }
@@ -235,9 +245,10 @@ private fun OutputRow(
         device.kind == OutputKind.Bluetooth -> stringResource(R.string.player_device_bluetooth)
         else -> stringResource(R.string.audio_output)
     }
+    val capsuleShape = ContinuousCapsule
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape)
-            .background(if (selected) Color.White.copy(alpha = .47f) else Color.Transparent)
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(capsuleShape)
+            .background(if (selected) Color.White.copy(alpha = .47f) else Color.Transparent, capsuleShape)
             .selectable(selected, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
