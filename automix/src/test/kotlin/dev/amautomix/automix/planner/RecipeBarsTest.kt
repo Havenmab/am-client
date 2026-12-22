@@ -32,6 +32,23 @@ class RecipeBarsTest {
     }
 
     @Test
+    fun core26Keeps25G83RecipeBarsIrrespectiveOfCatalog() {
+        val catalog = StyleCatalog.of(
+            listOf(
+                StyleDef(id = 8, name = "short-eight", durationBars = 12),
+                StyleDef(id = 12, name = "short-twelve", durationBars = 4)
+            )
+        )
+        // 25G83 beat-matched recipe: styles 8/9 = 8 bars, style 12 = 16 bars.
+        assertEquals(8, RecipeBars.forStyle(8, catalog, PlannerCore.CORE26))
+        assertEquals(8, RecipeBars.forStyle(9, StyleCatalog.EMPTY, PlannerCore.CORE26))
+        assertEquals(16, RecipeBars.forStyle(12, catalog, PlannerCore.CORE26))
+        // CORE27 (default) follows the catalog durations.
+        assertEquals(12, RecipeBars.forStyle(8, catalog, PlannerCore.CORE27))
+        assertEquals(4, RecipeBars.forStyle(12, catalog, PlannerCore.CORE27))
+    }
+
+    @Test
     fun fallbackTableMatchesAndMix() {
         assertEquals(2, RecipeBars.fallback(5))
         assertEquals(4, RecipeBars.fallback(16))

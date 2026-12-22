@@ -447,6 +447,9 @@
     <string name="notification_like_failed">Couldn’t update liked songs. Try again.</string>
     <string name="automix">AutoMix</string>
     <string name="automix_enabled">Enable AutoMix</string>
+    <string name="automix_core">AutoMix core</string>
+    <string name="automix_core_26">26 core (default)</string>
+    <string name="automix_core_27">27 core (experimental)</string>
     <string name="automix_smart">Smart Mix</string>
     <string name="automix_fixed">Fixed Crossfade</string>
     <string name="automix_duration">Crossfade · %1$d sec</string>

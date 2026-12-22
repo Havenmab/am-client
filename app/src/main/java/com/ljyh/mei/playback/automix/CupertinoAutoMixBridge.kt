@@ -30,10 +30,12 @@ import dev.amautomix.automix.model.VocalActivityRegion
 import dev.amautomix.automix.planner.AutoMixPlanner
 import dev.amautomix.automix.planner.FallbackGainRamp
 import dev.amautomix.automix.planner.LoudnessProvider
+import dev.amautomix.automix.planner.PlannerCore
 import dev.amautomix.automix.planner.PlannerInput
 import dev.amautomix.automix.planner.PlannedTransition
 import dev.amautomix.automix.planner.Candidate
 import dev.amautomix.automix.planner.RecipeBars
+import dev.amautomix.automix.planner.SmartCrossFadePlanner
 import dev.amautomix.automix.planner.StrategyFamily
 import timber.log.Timber
 import dev.amautomix.automix.planner.TimeSpan
@@ -47,6 +49,7 @@ import dev.amautomix.automix.render.RenderRequest
 import dev.amautomix.automix.render.TimeRegion
 import kotlin.math.abs
 import kotlin.math.roundToLong
+import kotlin.math.sqrt
 
 /**
  * One side of a planned transition: the beat analysis plus the Apple metadata the
@@ -75,6 +78,9 @@ data class CupertinoTrack(
 enum class CupertinoAutoMixSource {
     /** A beat-matched style won in AutoMixPlanner.plan. */
     BeatMatched,
+
+    /** A Smart crossfade style (3, 33, 4 or 44) won before the fallback tiers. */
+    Smart,
 
     /**
      * No beat-matched winner: the A1 fallback candidate stands in — the constant-power cross-fade
@@ -117,7 +123,9 @@ data class CupertinoAutoMixDecision(
     val incomingEndMs: Long = 0L,
 ) {
     /** True when the A1 fallback candidate (cross-fade or dead-air/gapless) produced this plan. */
-    val fallback: Boolean get() = source != CupertinoAutoMixSource.BeatMatched
+    val fallback: Boolean
+        get() = source == CupertinoAutoMixSource.FallbackCrossfade ||
+            source == CupertinoAutoMixSource.FallbackDeadAir
 }
 
 /**
@@ -189,6 +197,7 @@ object CupertinoAutoMixBridge {
         outgoing: CupertinoTrack,
         incoming: CupertinoTrack,
         catalog: StyleCatalog,
+        core: PlannerCore = PlannerCore.CORE27,
     ): CupertinoAutoMixDecision? {
         if (outgoing.durationMs <= 1_000L || incoming.durationMs <= 1_000L) {
             Timber.tag(TAG).d(
@@ -220,7 +229,11 @@ object CupertinoAutoMixBridge {
             return null
         }
 
-        val planner = AutoMixPlanner(catalog = catalog, loudness = loudnessProvider(outgoing, incoming))
+        val planner = AutoMixPlanner(
+            catalog = catalog,
+            loudness = loudnessProvider(outgoing, incoming),
+            core = core,
+        )
         val input = PlannerInput(
             outgoing = outgoingInfo,
             incoming = incomingInfo,
@@ -271,7 +284,7 @@ object CupertinoAutoMixBridge {
         // planner picked (after trim/shift), so a device log can be replayed offline.
         val gridFamily = decision.family
         if (gridFamily != null) {
-            val recipeBars = RecipeBars.forStyle(decision.styleId, catalog)
+            val recipeBars = RecipeBars.forStyle(decision.styleId, catalog, core)
             Timber.tag(TAG).d(
                 "cupertino grid: style=" + decision.styleId +
                     " out=[" + candidateSummary(planner.generateCandidates(outgoingInfo, gridFamily, recipeBars, false)) + "]" +
@@ -318,8 +331,151 @@ object CupertinoAutoMixBridge {
         outgoing: CupertinoTrack,
         incoming: CupertinoTrack,
         catalog: StyleCatalog,
+        core: PlannerCore = PlannerCore.CORE27,
+        currentOutgoingPositionMs: Long? = null,
     ): CupertinoAutoMixDecision? =
-        plan(outgoing, incoming, catalog) ?: fallbackDecision(outgoing, incoming, catalog)
+        plan(outgoing, incoming, catalog, core)
+            ?: smartDecision(outgoing, incoming, catalog, currentOutgoingPositionMs)
+            ?: fallbackDecision(outgoing, incoming, catalog)
+
+    /** Section intervals between consecutive markers (no final tail), as the Smart provider needs. */
+    private fun smartSections(info: TransitionInfo): TransitionInfo {
+        val starts = info.sections.map { it.startTime }.filter { it.isFinite() }.distinct().sorted()
+        if (starts.size < 2) return info.copy(sections = emptyList())
+        val intervals = starts.zipWithNext().mapIndexed { index, (start, end) ->
+            Section(start, end, index)
+        }
+        return info.copy(sections = intervals)
+    }
+
+    /**
+     * Smart crossfade decision: the 25G83 styles 3/33 (overlap, optional reverb tail) and 4/44
+     * (ease-in ring-out, optional reverb tail), selected before DeadAir/Fallback. The regions are
+     * built from the last outgoing section's stable tail and the first incoming section's
+     * non-silent/rhythmic start; the incoming lane starts silent for 4/44 and both lanes overlap
+     * at unity for 3/33, exactly like TahoeSmartCrossFade / TahoeNativeWindowBridge.
+     */
+    private fun smartDecision(
+        outgoing: CupertinoTrack,
+        incoming: CupertinoTrack,
+        catalog: StyleCatalog,
+        currentOutgoingPositionMs: Long?,
+    ): CupertinoAutoMixDecision? {
+        if (outgoing.durationMs <= 1_000L || incoming.durationMs <= 1_000L) return null
+        // Tahoe Smart uses the intervals between consecutive section markers (the last marker
+        // ends the last section); our TransitionInfo sections normally extend the final section
+        // to the track end for candidate grids. Rebuild the marker intervals for Smart so the
+        // last outgoing section ends at the last marker, exactly as TahoeFlexEvent.songStructure.
+        val outgoingInfo = smartSections(transitionInfo(outgoing))
+        val incomingInfo = smartSections(transitionInfo(incoming))
+        if (outgoingInfo.sections.isEmpty() || incomingInfo.sections.isEmpty()) {
+            Timber.tag(TAG).d("cupertino smart decline: no sections")
+            return null
+        }
+        val outgoingLoudness = songLoudnessSamples(outgoing)
+        val incomingLoudness = songLoudnessSamples(incoming)
+        if (outgoingLoudness.isNullOrEmpty() || incomingLoudness.isNullOrEmpty()) {
+            Timber.tag(TAG).d("cupertino smart decline: no loudness map")
+            return null
+        }
+        val smart = SmartCrossFadePlanner.plan(
+            outgoing = outgoingInfo,
+            outgoingLoudness = outgoingLoudness,
+            outgoingDurationSeconds = outgoing.durationMs / 1_000.0,
+            incoming = incomingInfo,
+            incomingLoudness = incomingLoudness,
+            incomingDurationSeconds = incoming.durationMs / 1_000.0,
+            currentOutgoingPositionSeconds = currentOutgoingPositionMs?.let { it / 1_000.0 },
+            lateToEarly = true,
+        )
+        if (smart == null) {
+            Timber.tag(TAG).d("cupertino smart decline: " + inputSummary(outgoing, incoming))
+            return null
+        }
+        val style = catalog.byId(smart.styleId) ?: return null
+        val duration = smart.regions.outgoingEnd - smart.regions.outgoingStart
+        if (!(duration > 0.0)) return null
+        val outgoingStyleBpm = nativeRegionBpm(
+            outgoingInfo, smart.regions.outgoingStart, smart.regions.outgoingEnd, outgoingInfo.averageTempo,
+        )
+        val incomingStyleBpm = nativeRegionBpm(
+            incomingInfo, smart.regions.incomingStart, smart.regions.incomingEnd, incomingInfo.averageTempo,
+        )
+        val render = styleRender(
+            style,
+            smart.regions.outgoingStart,
+            smart.regions.outgoingEnd,
+            smart.regions.incomingStart,
+            smart.regions.incomingEnd,
+            duration,
+            outgoingStyleBpm,
+            incomingStyleBpm,
+        )
+        val gains = smartStyleGains(smart.styleId, duration)
+        val summary = inputSummary(outgoing, incoming)
+        Timber.tag(TAG).d(
+            "cupertino smart plan: style=" + smart.styleId + " (" + style.name + ") score=" +
+                smart.score + " outgoingStartMs=" + (smart.regions.outgoingStart * 1_000).roundToLong() +
+                " incomingStartMs=" + (smart.regions.incomingStart * 1_000).roundToLong() +
+                " durationMs=" + (duration * 1_000).roundToLong() + " tag=" + smart.incomingTag +
+                " nonSilent=" + smart.outgoingNonSilentSeconds + " " + summary,
+        )
+        return CupertinoAutoMixDecision(
+            plan = SmartAutoMixPlan(
+                outgoingStartMs = (smart.regions.outgoingStart * 1_000).roundToLong(),
+                incomingStartMs = (smart.regions.incomingStart * 1_000).roundToLong(),
+                durationMs = (duration * 1_000).roundToLong(),
+                incomingSpanMs = ((smart.regions.incomingEnd - smart.regions.incomingStart) * 1_000).roundToLong(),
+                outgoingEndRate = 1f,
+                incomingStartRate = 1f,
+                confidence = smart.score,
+                styleId = smart.styleId,
+                styleName = style.name,
+                styleGains = gains,
+                styleFilters = render?.filters,
+                rateRampStart = 0f,
+                rateRampEnd = 1f,
+                styleEffects = render?.effects,
+                outgoingRateLane = null,
+                incomingRateLane = null,
+            ),
+            styleId = smart.styleId,
+            styleName = style.name,
+            family = null,
+            relationship = 1.0,
+            matchedBars = 0,
+            score = smart.score,
+            source = CupertinoAutoMixSource.Smart,
+            inputSummary = summary,
+            outgoingEndMs = (smart.regions.outgoingEnd * 1_000).roundToLong(),
+            incomingEndMs = (smart.regions.incomingEnd * 1_000).roundToLong(),
+        )
+    }
+
+    /**
+     * Smart gain envelope. Tahoe's Smart path keeps the outgoing lane at unity for the whole
+     * overlap (the outgoing only stops at the region end); style 3/33 also keeps incoming at unity,
+     * while style 4/44 rings the incoming in over the first 2 s with ease-out-0.5. A style gain
+     * envelope is always supplied so AutoMixController does not fall back to its equal-power
+     * crossfade for Smart plans.
+     */
+    private fun smartStyleGains(styleId: Int, durationSeconds: Double): AutoMixStyleGains {
+        val points = ArrayList<DualLaneMixPoint>()
+        val step = GAIN_SAMPLE_SECONDS
+        var time = 0.0
+        while (time < durationSeconds - 1e-9) {
+            points.add(DualLaneMixPoint(time, 1.0, smartIncomingGain(styleId, time)))
+            time += step
+        }
+        points.add(DualLaneMixPoint(durationSeconds, 1.0, smartIncomingGain(styleId, durationSeconds)))
+        return AutoMixStyleGains(points = points, usesOutgoing = true, usesIncoming = true)
+    }
+
+    private fun smartIncomingGain(styleId: Int, elapsedSeconds: Double): Double {
+        if (styleId != 4 && styleId != 44) return 1.0
+        val u = (elapsedSeconds / 2.0).coerceIn(0.0, 1.0)
+        return sqrt(u)
+    }
 
     /**
      * A1 fallback candidate for a pair the beat-matched chain declined. Everything geometric comes
@@ -964,7 +1120,16 @@ object CupertinoAutoMixBridge {
         val outExitRate = rates.first.coerceIn(MIN_RATE, MAX_RATE)
         val incomingStartRate = rates.second.coerceIn(MIN_RATE, MAX_RATE)
         val styleRender = style?.let { def ->
-            styleRender(def, decision, outgoingSpan, outgoingStyleBpm, incomingStyleBpm)
+            styleRender(
+                def,
+                decision.outgoing.startSec,
+                decision.outgoing.endSec,
+                decision.incoming.startSec,
+                decision.incoming.endSec,
+                outgoingSpan,
+                outgoingStyleBpm,
+                incomingStyleBpm,
+            )
         }
         val ramp = style?.let { tsRampWindow(it, decision.outgoing.startSec, decision.outgoing.endSec, outExitRate) } ?: (0f to 1f)
         // Native rate schedule per lane: the beat-matched rates over the style's rate window
@@ -1015,7 +1180,10 @@ object CupertinoAutoMixBridge {
      */
     private fun styleRender(
         style: StyleDef,
-        decision: PlannedTransition,
+        outgoingStartSec: Double,
+        outgoingEndSec: Double,
+        incomingStartSec: Double,
+        incomingEndSec: Double,
         transitionSeconds: Double,
         outgoingBpm: Double,
         incomingBpm: Double,
@@ -1024,8 +1192,8 @@ object CupertinoAutoMixBridge {
         val program = PureDataRenderer().render(
             RenderRequest(
                 style = style,
-                outgoingRegion = TimeRegion(decision.outgoing.startSec, decision.outgoing.endSec),
-                incomingRegion = TimeRegion(decision.incoming.startSec, decision.incoming.endSec),
+                outgoingRegion = TimeRegion(outgoingStartSec, outgoingEndSec),
+                incomingRegion = TimeRegion(incomingStartSec, incomingEndSec),
                 outgoingBpm = outgoingBpm,
                 incomingBpm = incomingBpm,
                 transitionSeconds = transitionSeconds,

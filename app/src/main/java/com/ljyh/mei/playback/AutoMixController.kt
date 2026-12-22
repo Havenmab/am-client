@@ -10,6 +10,8 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.ExoPlayer
+import com.ljyh.mei.constants.AutoMixCore
+import com.ljyh.mei.constants.AutoMixCoreKey
 import com.ljyh.mei.constants.AutoMixDurationKey
 import com.ljyh.mei.constants.AutoMixEnabledKey
 import com.ljyh.mei.constants.AutoMixFadeCurve
@@ -26,6 +28,7 @@ import com.ljyh.mei.playback.automix.CupertinoTrack
 import com.ljyh.mei.playback.automix.AutoMixStructure
 import com.ljyh.mei.source.api.TrackRefCodec
 import dev.amautomix.automix.catalog.StyleCatalog
+import dev.amautomix.automix.planner.PlannerCore
 import com.ljyh.mei.utils.dataStore
 import com.ljyh.mei.utils.toEnum
 import kotlinx.coroutines.CancellationException
@@ -56,6 +59,7 @@ data class AutoMixRuntimeConfiguration(
     val enabled: Boolean = false,
     val mode: AutoMixMode = AutoMixMode.Smart,
     val engine: AutoMixEngine = AutoMixEngine.Cupertino,
+    val core: AutoMixCore = AutoMixCore.Core26,
     val durationMs: Long = 8_000,
     val fadeCurve: AutoMixFadeCurve = AutoMixFadeCurve.EqualPower,
     val tempoMatching: Boolean = true,
@@ -633,11 +637,13 @@ class AutoMixController internal constructor(
                 structure = incomingStructure,
             ),
             catalog = catalog,
+            core = if (configuration.core == AutoMixCore.Core27) PlannerCore.CORE27 else PlannerCore.CORE26,
+            currentOutgoingPositionMs = player.activeDeck.currentPosition.coerceAtLeast(0L),
         )
         if (decision != null) {
             if (decision.fallback) {
                 Timber.tag(TAG).d(
-                    "cupertino fallback plan: source=" + decision.source + " style=" + decision.styleId +
+                    "cupertino fallback plan: core=" + configuration.core + " source=" + decision.source + " style=" + decision.styleId +
                         " (" + decision.styleName + ") outgoingStartMs=" + decision.plan.outgoingStartMs +
                         " incomingStartMs=" + decision.plan.incomingStartMs + " durationMs=" + decision.plan.durationMs +
                         " outEndMs=" + decision.outgoingEndMs + " inEndMs=" + decision.incomingEndMs +
@@ -645,7 +651,7 @@ class AutoMixController internal constructor(
                 )
             } else {
                 Timber.tag(TAG).d(
-                    "cupertino plan: style=" + decision.styleId + " (" + decision.styleName + ") family=" +
+                    "cupertino plan: core=" + configuration.core + " style=" + decision.styleId + " (" + decision.styleName + ") family=" +
                         decision.family + " score=" + decision.score + " relationship=" + decision.relationship +
                         " bars=" + decision.matchedBars + " outgoingStartMs=" + decision.plan.outgoingStartMs +
                         " incomingStartMs=" + decision.plan.incomingStartMs + " durationMs=" + decision.plan.durationMs +
@@ -802,23 +808,28 @@ class AutoMixController internal constructor(
                     incomingSource = sourceResolver(incoming),
                 )
                 val incomingDurationMs = player.getMediaItemAtOrNull(incomingIndex)?.metadata?.duration ?: 0L
-                // The iOS-27.2.1 chain plans first: a beat-matched winner, or the A1 fallback
-                // candidate when the beat-matched families decline. The MeloX planner is both the
-                // legacy engine and the last resort when the newer chain has no plan for the pair.
+                // Cupertino (both 26 and 27 cores) is the And-Mix decision chain: Beat -> Smart ->
+                // DeadAir -> Fallback, and nothing else. When every tier declines we intentionally
+                // do not run the old MeloX planner, otherwise our audible behavior would diverge
+                // from And-Mix. The legacy planner only remains for the explicit Legacy engine.
                 val cupertino = cupertinoPlan(outgoing, incoming, pair, outgoingDurationMs, incomingDurationMs)
-                val plan = cupertino?.plan ?: AutoMixTransitionPlanner.plan(
-                    options = AutoMixTransitionOptions(
-                        transitionBars = configuration.transitionBars,
-                        tailCutBars = configuration.tailCutBars,
-                        tempoMatching = configuration.tempoMatching,
-                        maximumTempoAdjustmentPercent = configuration.maximumTempoAdjustmentPercent,
-                        skipsQuietOpening = configuration.skipsQuietOpening,
-                        minimumAnalysisConfidence = configuration.minimumAnalysisConfidence,
-                    ),
-                    outgoingDurationMs = outgoingDurationMs,
-                    incomingDurationMs = incomingDurationMs,
-                    pair = pair,
-                )
+                val plan = cupertino?.plan ?: if (configuration.engine == AutoMixEngine.Legacy) {
+                    AutoMixTransitionPlanner.plan(
+                        options = AutoMixTransitionOptions(
+                            transitionBars = configuration.transitionBars,
+                            tailCutBars = configuration.tailCutBars,
+                            tempoMatching = configuration.tempoMatching,
+                            maximumTempoAdjustmentPercent = configuration.maximumTempoAdjustmentPercent,
+                            skipsQuietOpening = configuration.skipsQuietOpening,
+                            minimumAnalysisConfidence = configuration.minimumAnalysisConfidence,
+                        ),
+                        outgoingDurationMs = outgoingDurationMs,
+                        incomingDurationMs = incomingDurationMs,
+                        pair = pair,
+                    )
+                } else {
+                    null
+                }
                 currentCoroutineContext().ensureActive()
                 if (effectiveEnabled && configuration.mode == AutoMixMode.Smart && player.isPlaying &&
                     generation == sourceGeneration && preparation == preparationGeneration &&
@@ -1690,6 +1701,7 @@ internal fun Preferences.toAutoMixConfiguration() = AutoMixRuntimeConfiguration(
     // user setting that survives is the crossfade length (used when a pair falls back to a plain fade).
     mode = AutoMixMode.Smart,
     engine = this[AutoMixEngineKey].toEnum(AutoMixEngine.Cupertino),
+    core = this[AutoMixCoreKey].toEnum(AutoMixCore.Core26),
     durationMs = (((this[AutoMixDurationKey] ?: 8f).coerceIn(1f, 12f)) * 1_000).toLong(),
     fadeCurve = AutoMixFadeCurve.EqualPower,
     tempoMatching = true,

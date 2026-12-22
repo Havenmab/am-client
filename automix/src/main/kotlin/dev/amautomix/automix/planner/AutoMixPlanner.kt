@@ -51,6 +51,11 @@ data class AutoMixPlanResult(
  *     -> best candidate per style
  *     -> DJB2-seeded millipoint weighted selection
  *
+ * [core] selects the planning surface: [PlannerCore.CORE27] (default, macOS 26B131)
+ * runs all four strategy families with the 26B131 score table; [PlannerCore.CORE26]
+ * (macOS 25G83) runs only the filtered cross-fade family (styles 8/9/12) with the
+ * 25G83 recipe and scoring semantics.
+ *
  * The A1 fallback strategy (dedicated Fallback Cross-Fade + dead-air/gapless gain ramps) is
  * modelled separately in [FallbackStyle] and exposed through [fallbackPlan] / [planWithFallback];
  * it is not wired into the bridge/controller yet. Not modelled here: the 25G83 policy layer and
@@ -62,9 +67,11 @@ class AutoMixPlanner(
     private val tonality: TonalityGate = TonalityGate.REQUIRE_POSITIVE,
     private val loudness: LoudnessProvider = LoudnessProvider.NONE,
     private val stability: StabilityFilter = StabilityFilter.ALLOW_ALL,
-    private val config: PlannerConfig = PlannerConfig()
+    private val config: PlannerConfig = PlannerConfig(),
+    // 26B131 is the target default; CORE26 keeps the frozen 25G83 planner surface.
+    val core: PlannerCore = PlannerCore.CORE27
 ) {
-    private val scorer = Scorer(tonality)
+    private val scorer = Scorer(tonality, core = core)
 
     /**
      * Runs selection and returns the winning transition, or null. [diagnostics], when given,
@@ -157,7 +164,10 @@ class AutoMixPlanner(
         val winners = ArrayList<PlannedTransition>()
         val matchedFamilies = ArrayList<String>()
 
-        for (family in families) {
+        // CORE26 (25G83) runs only the filtered cross-fade family (styles 8/9/12).
+        // CORE27 (26B131) keeps every requested family (all four by default).
+        val activeFamilies = families.filter { it in core.families }
+        for (family in activeFamilies) {
             if (!ignoreGenreGate && !StrategyFamily.matches(family, input.outgoingGenres, input.incomingGenres)) continue
             matchedFamilies += if (ignoreGenreGate) family.key + "(ungated)" else family.key
             // Native grids for both sides; only when both are available do they replace the
@@ -168,7 +178,7 @@ class AutoMixPlanner(
             for (styleId in family.styleIds) {
                 val styleDef = catalog.byId(styleId)
                 val styleName = styleDef?.name ?: ("style-" + styleId)
-                val recipeBars = RecipeBars.forStyle(styleId, catalog)
+                val recipeBars = RecipeBars.forStyle(styleId, catalog, core)
                 val outgoingCandidates = if (useNative) nativeOutgoing
                     else fallbackCandidates(input.outgoing, family, recipeBars, false)
                 val incomingCandidates = if (useNative) nativeIncoming
@@ -176,7 +186,8 @@ class AutoMixPlanner(
                 if (outgoingCandidates.isEmpty() || incomingCandidates.isEmpty()) {
                     diagnostics?.add(
                         "style=" + styleId + " " + family.key + " no-candidates out=" +
-                            outgoingCandidates.size + " in=" + incomingCandidates.size,
+                            outgoingCandidates.size + " in=" + incomingCandidates.size +
+                            " core=" + core.name,
                     )
                     continue
                 }
@@ -349,14 +360,14 @@ class AutoMixPlanner(
                         " tempo=" + rejectedTempo + " trim=" + rejectedTrim +
                         " place=" + rejectedPlacement + " loud=" + rejectedLoudness +
                         " bars=" + rejectedBars + " score=" + rejectedScore +
-                        " best=" + (best != null),
+                        " best=" + (best != null) + " core=" + core.name,
                 )
             }
         }
         diagnostics?.add(
             "families=" + matchedFamilies + " outGenres=" + input.outgoingGenres +
                 " inGenres=" + input.incomingGenres + " tonality=" + input.tonalityTag +
-                " trailingLoudness=" + input.trailingLoudnessRatio,
+                " trailingLoudness=" + input.trailingLoudnessRatio + " core=" + core.name,
         )
         return winners
     }

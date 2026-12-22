@@ -161,5 +161,16 @@ This project is distributed under AGPL-3.0-only; see https://github.com/22cms/si
 
 ---
 
+And-Mix AutoMix reference (automix/, app/src/main/java/com/ljyh/mei/playback/automix/, AutoMix*.kt)
+Decision tables, transition styles, beat/smart planner constants, DSP graphs and time/pitch
+routines are ported from And-Mix, Copyright (c) YuanXiaoNa and GeminiNeon:
+https://github.com/yuanxiaona09/And-Mix (reference revision 609425fd68e6eeaa18deeda8f5a66fcf2f849a5d,
+0.6.0-beta33, 2026-12-22).
+The referenced revision shipped no LICENSE/COPYING/NOTICE file; the upstream authors retain
+all rights. This port requires the upstream authors' permission; confirm the permission
+before redistributing a build that contains it; see docs/automix-and-mix-feasibility.md.
+
+---
+
 kissfft (app/src/main/cpp/sing/kissfft/)
 Copyright (c) 2003-2010 Mark Borgerding, BSD-3-Clause.

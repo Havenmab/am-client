@@ -6,6 +6,9 @@ import androidx.media3.common.Player
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import com.ljyh.mei.constants.AudioOutputMode
 import com.ljyh.mei.constants.AudioOutputModeKey
+import com.ljyh.mei.constants.AutoMixCore
+import com.ljyh.mei.constants.AutoMixCoreKey
+import com.ljyh.mei.constants.AutoMixEngine
 import com.ljyh.mei.constants.AutoMixEnabledKey
 import com.ljyh.mei.constants.AutoMixFadeCurve
 import java.nio.ByteBuffer
@@ -37,6 +40,17 @@ class AutoMixDecisionTest {
         assertTrue(preferences.toAutoMixConfiguration().enabled)
         preferences[AutoMixEnabledKey] = false
         assertFalse(preferences.toAutoMixConfiguration().enabled)
+    }
+
+    @Test
+    fun autoMixCoreDefaultsTo26AndStoresTheSelectedCore() {
+        val preferences = mutablePreferencesOf()
+        assertEquals(AutoMixCore.Core26, preferences.toAutoMixConfiguration().core)
+
+        preferences[AutoMixCoreKey] = AutoMixCore.Core27.name
+        assertEquals(AutoMixCore.Core27, preferences.toAutoMixConfiguration().core)
+        // AutoMix core is independent from the legacy engine switch.
+        assertTrue(preferences.toAutoMixConfiguration().engine == AutoMixEngine.Cupertino)
     }
 
     @Test

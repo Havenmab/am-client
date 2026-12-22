@@ -346,14 +346,18 @@ class PlannerTest {
     }
 
     @Test
-    fun styleNineVocalCrossingZeroesTheScore() {
-        val planner = AutoMixPlanner(StyleCatalog.EMPTY)
+    fun styleNineVocalCrossingZeroesTheScoreOnlyOnCore26() {
+        val core26 = AutoMixPlanner(StyleCatalog.EMPTY, core = PlannerCore.CORE26)
         // no vocal map: the crossing factor stays at 1.0 (style 9 keeps its score)
-        assertTrue(planner.evaluate(danceInput()).any { it.styleId == 9 })
-        // significant vocals on both sides across every beat -> crossing -> style 9 scores 0
+        assertTrue(core26.evaluate(danceInput()).any { it.styleId == 9 })
+        // significant vocals on both sides across every beat -> crossing
         val regions = listOf(VocalActivityRegion(0.0, 120.0, 3))
         val input = danceInput().copy(leadVocals = regions, followVocals = regions)
-        assertTrue(planner.evaluate(input).none { it.styleId == 9 })
+        // 25G83: the crossing factor is part of style 9's score -> zeroed
+        assertTrue(core26.evaluate(input).none { it.styleId == 9 })
+        // 26B131: scoring has no crossing factor, so style 9 is still planned
+        val core27 = AutoMixPlanner(StyleCatalog.EMPTY)
+        assertTrue(core27.evaluate(input).any { it.styleId == 9 })
     }
 
     @Test
@@ -384,5 +388,152 @@ class PlannerTest {
         AutoMixPlanner(StyleCatalog.EMPTY, loudness = recorder)
             .evaluate(danceInput().copy(leadingVocals = true))
         assertTrue(seen.isNotEmpty() && seen.all { it.second })
+    }
+
+    // ---- planner cores: CORE26 = macOS 25G83, CORE27 = macOS 26B131 (default) ----
+
+    private fun pairInput(genre: Int): PlannerInput = PlannerInput(
+        outgoing = makeSong(),
+        incoming = makeSong(),
+        outgoingGenres = setOf(genre),
+        incomingGenres = setOf(genre),
+        tonalityTag = 1
+    )
+
+    /** Only the expanded (0.287) gate passes, which is exactly style 12's rule. */
+    private val expandedOnlyTempo = TempoCompatibility { _, _, multiplier, mode ->
+        mode == TempoGateMode.EXPANDED && multiplier == 1.0
+    }
+
+    @Test
+    fun core26PlansOnlyFilteredCrossFadeStyles() {
+        val planner26 = AutoMixPlanner(StyleCatalog.EMPTY, core = PlannerCore.CORE26)
+        val dance = planner26.evaluate(danceInput())
+        assertTrue(dance.isNotEmpty())
+        assertTrue(dance.all { it.family == StrategyFamily.BEAT_MATCHED_FILTERED_CROSSFADE })
+        assertTrue(dance.all { it.styleId in setOf(8, 9, 12) })
+        // CORE26 never returns styles 15-20 (HipHop/Pop/Dance families are 27-only).
+        assertTrue(dance.none { it.styleId in 15..20 })
+        // on a 120/120 pair the filtered family returns styles 8 and 9
+        assertTrue(dance.any { it.styleId == 8 })
+        assertTrue(dance.any { it.styleId == 9 })
+
+        val plan = planner26.plan(danceInput())
+        assertNotNull(plan)
+        assertTrue(plan!!.styleId in setOf(8, 9, 12))
+
+        // a Dance-family request is not run by the 25G83 core
+        assertTrue(
+            planner26.evaluate(
+                danceInput(),
+                families = listOf(StrategyFamily.BEAT_MATCHED_DANCE)
+            ).isEmpty()
+        )
+        // Pop pairs are denied to the filtered family and CORE26 has no Pop family
+        assertTrue(planner26.evaluate(pairInput(14)).isEmpty())
+        // HipHop genres still enter the filtered family and stay within 8/9/12
+        val hipHop = planner26.evaluate(pairInput(15))
+        assertTrue(hipHop.isNotEmpty())
+        assertTrue(hipHop.all { it.styleId in setOf(8, 9, 12) })
+        assertTrue(hipHop.none { it.styleId in 15..20 })
+    }
+
+    @Test
+    fun core26StyleTwelveUsesThe25G83RecipeAndScore() {
+        val planner26 = AutoMixPlanner(
+            StyleCatalog.EMPTY,
+            tempoCompatibility = expandedOnlyTempo,
+            core = PlannerCore.CORE26
+        )
+        val winners = planner26.evaluate(danceInput())
+        // tight gate rejects 8/9 and the dance styles, so style 12 is alone
+        assertEquals(listOf(12), winners.map { it.styleId })
+        val winner = winners.single()
+        assertEquals(StrategyFamily.BEAT_MATCHED_FILTERED_CROSSFADE, winner.family)
+        assertEquals(16, winner.recipeBars) // 25G83 style 12 recipe = 16 bars
+        // 25G83 style 12: base 10 * matched_bars(16) > 7 + 0.001 * (120 - 40)
+        assertEquals(10.08, winner.score, tolerance)
+        assertEquals(80.0, winner.endpointDifference, tolerance)
+    }
+
+    @Test
+    fun core27UsesAllFourFamiliesAnd26B131Scores() {
+        val planner27 = AutoMixPlanner(StyleCatalog.EMPTY)
+        // genre 17 reaches both Dance and Filtered families
+        val dance = planner27.evaluate(danceInput())
+        val danceFamilies = dance.map { it.family }.toSet()
+        assertTrue(danceFamilies.contains(StrategyFamily.BEAT_MATCHED_DANCE))
+        assertTrue(danceFamilies.contains(StrategyFamily.BEAT_MATCHED_FILTERED_CROSSFADE))
+        assertTrue(dance.any { it.styleId == 17 })
+        assertTrue(dance.any { it.styleId == 19 })
+        assertTrue(dance.any { it.styleId in setOf(8, 9, 12) })
+
+        // HipHop family (15, 18) and Pop family (16, 20) are 26B131-only surfaces
+        val hipHop = planner27.evaluate(pairInput(15)).map { it.styleId }
+        assertTrue(hipHop.containsAll(listOf(15, 18)))
+        val pop = planner27.evaluate(pairInput(14)).map { it.styleId }
+        assertTrue(pop.containsAll(listOf(16, 20)))
+    }
+
+    @Test
+    fun core27ScoresDancePairWith26B131Table() {
+        val byStyle = AutoMixPlanner(StyleCatalog.EMPTY).evaluate(danceInput()).associateBy { it.styleId }
+        // no loudness provider / vocal map: loudness ratio 1, leading vocals false.
+        // Every style picks the 120 s outgoing end against the 16 s [0, 8] incoming window (endpoint 104).
+        assertEquals(75.104, byStyle.getValue(17).score, tolerance) // 75 * 1 + 0.001 * 104
+        assertEquals(17.104, byStyle.getValue(19).score, tolerance) // 17 * 1 + 0.001 * 104
+        assertEquals(20.104, byStyle.getValue(8).score, tolerance)  // 20 * 1 * 1 + 0.001 * 104
+        assertEquals(50.104, byStyle.getValue(9).score, tolerance)  // 50 * 1 * 1 + 0.001 * 104
+        assertTrue(byStyle.values.all { it.endpointDifference == 104.0 })
+        // style 12 needs the tight-incompatible / expanded-compatible tempo gate
+        assertEquals(4, byStyle.size)
+    }
+
+    @Test
+    fun core27StyleNineAndTwelveScoresDifferFromCore26() {
+        val planner26 = AutoMixPlanner(StyleCatalog.EMPTY, core = PlannerCore.CORE26)
+        val planner27 = AutoMixPlanner(StyleCatalog.EMPTY)
+
+        val nine26 = planner26.evaluate(danceInput()).first { it.styleId == 9 }
+        val nine27 = planner27.evaluate(danceInput()).first { it.styleId == 9 }
+        // 25G83 style 9: base 15 (matched_bars > 7, no crossing/vocals, loudness 1) + 0.104
+        assertEquals(15.104, nine26.score, tolerance)
+        // 26B131 style 9: base 50 * 1 * 1 + 0.104; matched bars/crossing are not score factors
+        assertEquals(50.104, nine27.score, tolerance)
+        assertEquals(35.0, nine27.score - nine26.score, tolerance)
+
+        // style 12 under the expanded-only tempo gate
+        val twelve26 = AutoMixPlanner(
+            StyleCatalog.EMPTY,
+            tempoCompatibility = expandedOnlyTempo,
+            core = PlannerCore.CORE26
+        ).evaluate(danceInput()).single()
+        val twelve27 = AutoMixPlanner(
+            StyleCatalog.EMPTY,
+            tempoCompatibility = expandedOnlyTempo
+        ).evaluate(danceInput()).single()
+        assertEquals(12, twelve26.styleId)
+        assertEquals(12, twelve27.styleId)
+        // 25G83 style 12: base 10 * matched_bars(16) > 7 + 0.08
+        assertEquals(10.08, twelve26.score, tolerance)
+        // 26B131 style 12: base 20 + 0.08
+        assertEquals(20.08, twelve27.score, tolerance)
+        assertEquals(10.0, twelve27.score - twelve26.score, tolerance)
+    }
+
+    @Test
+    fun diagnosticsReportThePlannerCore() {
+        val log26 = ArrayList<String>()
+        AutoMixPlanner(StyleCatalog.EMPTY, core = PlannerCore.CORE26).evaluate(danceInput(), log26)
+        assertTrue(log26.isNotEmpty())
+        assertTrue(log26.any { it.contains("core=CORE26") })
+        assertTrue(log26.none { it.contains("core=CORE27") })
+
+        val log27 = ArrayList<String>()
+        AutoMixPlanner(StyleCatalog.EMPTY).evaluate(danceInput(), log27)
+        assertTrue(log27.isNotEmpty())
+        assertTrue(log27.any { it.contains("core=CORE27") })
+        // the bridge keys the ungated fallback off the family summary prefix
+        assertTrue(log27.any { it.startsWith("families=") })
     }
 }

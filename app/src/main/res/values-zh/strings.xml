@@ -447,6 +447,9 @@
     <string name="notification_like_failed">无法更新我喜欢的音乐，请重试。</string>
     <string name="automix">自动混音</string>
     <string name="automix_enabled">启用自动混音</string>
+    <string name="automix_core">混音核心</string>
+    <string name="automix_core_26">26 核心（默认）</string>
+    <string name="automix_core_27">27 核心（实验性）</string>
     <string name="automix_smart">智能混音</string>
     <string name="automix_fixed">固定交叉淡化</string>
     <string name="automix_duration">交叉淡化 · %1$d 秒</string>

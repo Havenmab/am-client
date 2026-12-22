@@ -33,6 +33,8 @@ import com.ljyh.mei.R
 import com.ljyh.mei.constants.AllowConcurrentPlaybackKey
 import com.ljyh.mei.constants.AudioOutputMode
 import com.ljyh.mei.constants.AudioOutputModeKey
+import com.ljyh.mei.constants.AutoMixCore
+import com.ljyh.mei.constants.AutoMixCoreKey
 import com.ljyh.mei.constants.AutoMixDurationKey
 import com.ljyh.mei.constants.AutoMixEnabledKey
 import com.ljyh.mei.constants.LoopPlaybackKey
@@ -101,8 +103,9 @@ fun PlaySetting(
         ?: NotificationAction.None
     val (noAudioSource, onNoAudioSourceChange) = rememberPreference(NoAudioSourceKey, true)
     val (autoMixEnabled, onAutoMixEnabledChange) = rememberPreference(AutoMixEnabledKey, false)
+    val (autoMixCore, onAutoMixCoreChange) = rememberEnumPreference(AutoMixCoreKey, AutoMixCore.Core26)
     // The iOS AutoMix exposes no per-song knobs: the decision chain picks the overlap itself and the
-    // only dial left is the crossfade length, used when a pair falls back to a plain fade.
+    // only transition dial left is the crossfade length, used when a pair falls back to a plain fade.
     val (storedAutoMixDuration, onAutoMixDurationChange) = rememberPreference(AutoMixDurationKey, 8f)
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
     var autoMixDurationPreview by remember { mutableStateOf<Float?>(null) }
@@ -241,6 +244,23 @@ fun PlaySetting(
                     stringResource(R.string.automix_enabled), "waveform.path", autoMixEnabled, onAutoMixEnabledChange,
                     enabled = !usbBitPerfect,
                 )
+                if (autoMixEnabled && !usbBitPerfect) {
+                    SettingsChoice(
+                        R.string.automix_core,
+                        "cpu",
+                        autoMixCore,
+                        AutoMixCore.entries,
+                        { core ->
+                            stringResource(
+                                when (core) {
+                                    AutoMixCore.Core26 -> R.string.automix_core_26
+                                    AutoMixCore.Core27 -> R.string.automix_core_27
+                                },
+                            )
+                        },
+                        onAutoMixCoreChange,
+                    )
+                }
             }
         }
         if (autoMixEnabled && !usbBitPerfect) {
