@@ -128,22 +128,19 @@ fun AppleMusicTabletLayout(
         val safePadding = WindowInsets.displayCutout.asPaddingValues()
         val lyricStart = maxWidth / 2 - 58.dp / 2
         val footerHeight = with(density) { footerHeightPx.toDp() }.takeIf { it > 0.dp } ?: 220.dp
-        // The same margin anchors all four visible edges, including the lyric text.
+        val actionBottom = maxOf(24.dp, safePadding.calculateBottomPadding())
         val tabletMargin = maxOf(
             maxWidth / 16,
             32.dp,
             safePadding.calculateTopPadding(),
             safePadding.calculateStartPadding(layoutDirection),
             safePadding.calculateEndPadding(layoutDirection),
-            lyricStart + footerHeight + 24.dp - maxHeight,
         ).coerceAtMost(lyricStart / 2)
         val tabletHandleTopInset = AppleMusicDimensions.handleTopInset
         val tabletQueueTopInset = tabletHandleTopInset + 24.dp
         val nearSquare = rememberDeviceInfo().isNearSquare
-        // Keep the left control cluster above the shared bottom action rail. The
-        // rail belongs to the detail side but its empty span remains available
-        // across the lower edge of the tablet layout.
-        val tabletFooterLift = if (nearSquare) 28.dp else 20.dp
+        // Reserve the entire action row across both panes, including the empty left side.
+        val controlsBottom = maxHeight - actionBottom - PLAYER_ACTION_BUTTON_SIZE - 32.dp
         val minPaneWidth = if (nearSquare) {
             val halfContentWidth = (maxWidth - tabletMargin * 3) / 2
             val controlsWidth = 48.dp * 2 + 64.dp * 3
@@ -151,7 +148,13 @@ fun AppleMusicTabletLayout(
         } else 0.dp
         val paneWidth = (lyricStart - tabletMargin * 2).coerceAtLeast(minPaneWidth)
         val tabletMainTextSize = ((maxWidth - tabletMargin - paneWidth).value / 15f).coerceIn(28f, 40f)
-        val paneTop = if (nearSquare) maxOf(tabletMargin, (maxHeight - paneWidth - footerHeight) / 2) else tabletMargin
+        val topInset = safePadding.calculateTopPadding() + tabletHandleTopInset + AppleMusicDimensions.handleHeight + 8.dp
+        val paneTop = maxOf(topInset, if (nearSquare) {
+            (controlsBottom - paneWidth - footerHeight) / 2
+        } else {
+            tabletMargin - 24.dp
+        })
+        val coverSize = (controlsBottom - paneTop - footerHeight).coerceIn(0.dp, paneWidth)
         val paneMotion = tween<androidx.compose.ui.unit.Dp>(300, easing = FastOutSlowInEasing)
         val paneOffsetTarget = if (!showDetail) {
             (maxWidth - paneWidth) / 2 - tabletMargin
@@ -193,18 +196,17 @@ fun AppleMusicTabletLayout(
                         playerConnection = stateContainer.playerConnection,
                         mediaMetadata = it,
                         isPlaying = isPlaying,
-                        modifier = Modifier.size(paneWidth)
+                        modifier = Modifier.size(coverSize)
                     )
                 }
 
                 Column(
                     modifier = Modifier.fillMaxWidth()
                         .wrapContentHeight(unbounded = true)
-                        .offset(y = -tabletFooterLift)
                         .onSizeChanged { footerHeightPx = it.height },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Spacer(Modifier.height(36.dp))
+                    Spacer(Modifier.height(if (nearSquare) 8.dp else 16.dp))
                     mediaMetadata?.let {
                         val albumTitleStyle = MaterialTheme.typography.titleMedium.copy(
                             fontSize = 18.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold,
@@ -321,7 +323,6 @@ fun AppleMusicTabletLayout(
                     .fillMaxHeight()
             ) {
                 val actionEnd = maxOf(40.dp, safePadding.calculateEndPadding(layoutDirection))
-                val actionBottom = maxOf(24.dp, safePadding.calculateBottomPadding())
                 val queueTop = safePadding.calculateTopPadding() +
                     tabletQueueTopInset + AppleMusicDimensions.handleHeight + 24.dp
                 val queueBottom = actionBottom + 42.dp
@@ -366,7 +367,7 @@ fun AppleMusicTabletLayout(
                                 modifier = Modifier.fillMaxSize(),
                                 seekPreviewMs = stateContainer.seekPreviewMs,
                                 // 对齐左侧封面的垂直中心
-                                focusCenterPx = with(density) { (tabletMargin + paneWidth / 2).toPx() },
+                                focusCenterPx = with(density) { (paneTop + coverSize / 2).toPx() },
                                 typography = LyricTypography(
                                     mainTextSizeSp = tabletMainTextSize,
                                     backgroundTextSizeSp = tabletMainTextSize * 0.65f,

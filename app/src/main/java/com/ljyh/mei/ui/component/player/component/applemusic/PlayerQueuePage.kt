@@ -658,7 +658,7 @@ fun PlayerQueuePage(
     var currentIndex by remember(player) { mutableIntStateOf(player.currentMediaItemIndex) }
     val shuffleEnabled by playerConnection.shuffleModeEnabled.collectAsStateWithLifecycle()
     val queueAutoplayEnabled by playerConnection.service.queueManager.queueAutoplayEnabled.collectAsStateWithLifecycle()
-    val autoplayStartEntryId by playerConnection.service.queueManager.queueAutoplayStartEntryId.collectAsStateWithLifecycle()
+    val autoplayIds by playerConnection.service.queueManager.queueAutoplayEntryIds.collectAsStateWithLifecycle()
     val (autoMixEnabled, setAutoMixEnabled) = rememberPreference(AutoMixEnabledKey, false)
     // USB bit-perfect output bypasses the mixer, so there is nothing to crossfade into.
     val (audioOutputMode, _) = rememberEnumPreference(AudioOutputModeKey, AudioOutputMode.AudioTrack)
@@ -710,8 +710,8 @@ fun PlayerQueuePage(
         entriesSnapshot.indexOfFirst { it.rawIndex == currentIndex }
     }
     val currentEntry = entriesSnapshot.getOrNull(currentQueueIndex)
-    val autoplayQueueIndex = remember(entriesSnapshot, autoplayStartEntryId) {
-        entriesSnapshot.indexOfFirst { it.key == autoplayStartEntryId }
+    val autoplayQueueIndex = remember(entriesSnapshot, autoplayIds) {
+        entriesSnapshot.indexOfFirst { it.key in autoplayIds }
     }
     val headerAnchor = rememberPlayerQueueHeaderAnchor(
         listState, currentEntry?.key, active && inlineCurrent && !initialScrollPending,
@@ -813,7 +813,7 @@ fun PlayerQueuePage(
         }
         val snapshot = QueueRowsSnapshot(
             model, playingKey, tops, viewportSize.height.toFloat(), rowHeightPx, historyGapPx,
-            autoplayStartEntryId,
+            model.firstOrNull { it.key in autoplayIds }?.key,
             queueAutoplayEnabled,
             layout.visibleItemsInfo.firstOrNull { it.key == "autoplay_section" }?.size?.toFloat()
                 ?: autoplayHeadingHeightPx.toFloat(),
@@ -1262,7 +1262,6 @@ fun PlayerQueuePage(
             }
         }
     }
-    val autoplayHeadingModifier = additiveFade
     val landscapeHeading: @Composable (Modifier) -> Unit = { headingModifier ->
         val headingWidth = with(density) { viewportSize.width.toDp() } - horizontalPadding - contentEndPadding
         val buttonWidth = ((headingWidth - 152.dp) / 2).coerceIn(48.dp, 76.dp)
@@ -1521,10 +1520,10 @@ fun PlayerQueuePage(
                     }
                 }
                 queueSongs(0, autoplaySectionIndex)
-                if (queueAutoplayEnabled && autoplayQueueIndex >= 0) {
+                if (queueAutoplayEnabled) {
                     item(key = "autoplay_section") {
                         QueueAutoplayHeader(
-                            autoplayHeadingModifier
+                            liveRows.then(additiveFade)
                                 .padding(horizontal = selectionPadding)
                                 .onSizeChanged { autoplayHeadingHeightPx = it.height },
                         )

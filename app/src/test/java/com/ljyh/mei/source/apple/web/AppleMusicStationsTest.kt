@@ -2,6 +2,8 @@ package com.ljyh.mei.source.apple.web
 
 import com.google.gson.JsonParser
 import com.google.gson.JsonObject
+import com.ljyh.mei.source.api.ProviderIds
+import com.ljyh.mei.source.api.TrackRef
 import com.ljyh.mei.source.api.SourceErrorCode
 import com.ljyh.mei.source.api.StationPlayback
 import com.ljyh.mei.source.apple.FakeAppleMusicSession
@@ -111,6 +113,11 @@ class AppleMusicStationsTest {
             calls += "catalog:$id"
             return catalog
         }
+        override suspend fun queueAutoplay(seedIds: List<String>): JsonObject {
+            calls += "continuous:${seedIds.joinToString()}"
+            return json("""{"results":{"station":{"id":"st:ra.continuous"},
+                "tracks":[{"type":"songs","id":"99","attributes":{"name":"First"}}]}}""")
+        }
         override suspend fun stationBatch(id: String): JsonObject {
             calls += "batch:$id"
             return json("""{"data":[{"type":"songs","id":"100","attributes":{"name":"Song"}}]}""")
@@ -142,6 +149,15 @@ class AppleMusicStationsTest {
         assertEquals("BAUG", http.licenseBody.text("challenge"))
         assertEquals("fixture", http.licenseBody.text("uri"))
         assertEquals(listOf("catalog:ra.1", "assets:ra.1", "license"), http.calls)
+    }
+
+    @Test fun continuousStationUsesTheReturnedIdForTheNextBatch() = runTest {
+        val http = Transport()
+        val stations = AppleMusicStations(http, AppleMusicMapper(), FakeAppleMusicSession())
+        val first = stations.startQueueAutoplay(listOf(TrackRef(ProviderIds.APPLE_MUSIC, "12")))
+        assertEquals("99", first.tracks.single().ref.trackId)
+        assertEquals("100", stations.nextQueueAutoplayTracks(first.stationId).single().ref.trackId)
+        assertEquals(listOf("continuous:12", "batch:ra.continuous"), http.calls)
     }
 
     @Test fun personalStationAndItsContinuationDoNotRequireCatalogAccess() = runTest {
