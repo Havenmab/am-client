@@ -92,19 +92,18 @@ internal fun AudioOutputPanel(state: PlayerStateContainer, onDismiss: () -> Unit
         val width = if (tablet) 350.dp else minOf(350.dp, maxWidth * .79f)
         val height = if (tablet) 312.dp else minOf(366.dp, width * 1.04f)
         val shape = ContinuousRoundedRectangle(34.dp)
-        Box(
-            Modifier.size(width, height)
-                .graphicsLayer {
-                    val fraction = progress.value
-                    alpha = fraction.coerceIn(0f, 1f)
-                    scaleX = .78f + .22f * fraction
-                    scaleY = scaleX
-                    transformOrigin = TransformOrigin(if (tablet) .07f else .5f, 1f)
-                }
-        ) {
-            PanelBlur(Modifier.matchParentSize())
+        val origin = TransformOrigin(if (tablet) .07f else .5f, 1f)
+        Box(Modifier.size(width, height)) {
+            PanelBlur(Modifier.matchParentSize(), origin) { progress.value }
             Column(
                 Modifier.fillMaxSize()
+                    .graphicsLayer {
+                        val fraction = progress.value
+                        alpha = fraction.coerceIn(0f, 1f)
+                        scaleX = outputPanelScale(fraction)
+                        scaleY = scaleX
+                        transformOrigin = origin
+                    }
                     .navigationGlassBackground(
                         backdrop = LocalGlassBackdrop.current,
                         shape = { shape },
@@ -166,31 +165,56 @@ internal fun AudioOutputPanel(state: PlayerStateContainer, onDismiss: () -> Unit
     }
 }
 
+private val BlurOutset = 72.dp
+
+private fun outputPanelScale(progress: Float) = .78f + .22f * progress
+
+// Keep backdrop sampling fixed in screen space. Only the feathered mask follows the panel.
+internal fun outputBlurStops(length: Float, edge: Float, pivot: Float, progress: Float): FloatArray {
+    val inset = (length - 2 * edge) * (1f - outputPanelScale(progress))
+    val start = inset * pivot
+    val end = length - inset * (1f - pivot)
+    return floatArrayOf(
+        (start / length).coerceAtLeast(0f),
+        (start + edge) / length,
+        (end - edge) / length,
+        (end / length).coerceAtMost(1f),
+    )
+}
+
 @Composable
-private fun PanelBlur(modifier: Modifier) {
-    // Sample the player beneath the panel and feather the blur into the surrounding controls.
+private fun PanelBlur(modifier: Modifier, origin: TransformOrigin, progress: () -> Float) {
+    // The panel's fading layer clips overflow, so composite the entire halo separately.
     Box(
         modifier.layout { measurable, constraints ->
-            val outset = 48.dp.roundToPx()
+            val outset = BlurOutset.roundToPx()
             val layer = measurable.measure(constraints.offset(outset * 2, outset * 2))
             layout(constraints.maxWidth, constraints.maxHeight) { layer.place(-outset, -outset) }
-        }.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-            .drawWithCache {
-                val edge = 48.dp.toPx()
-                val colors = listOf(Color.Transparent, Color.Black, Color.Black, Color.Transparent)
-                fun stops(length: Float) = floatArrayOf(0f, edge / length, 1f - edge / length, 1f)
-                val horizontal = Brush.horizontalGradient(*stops(size.width).zip(colors).toTypedArray())
-                val vertical = Brush.verticalGradient(*stops(size.height).zip(colors).toTypedArray())
-                onDrawWithContent {
-                    drawContent()
-                    drawRect(horizontal, blendMode = BlendMode.DstIn)
-                    drawRect(vertical, blendMode = BlendMode.DstIn)
-                }
+        }.graphicsLayer {
+            compositingStrategy = CompositingStrategy.Offscreen
+            alpha = (progress() * 1.5f).coerceIn(0f, 1f)
+        }.drawWithCache {
+            val edge = BlurOutset.roundToPx().toFloat()
+            val fraction = progress()
+            fun stops(length: Float, pivot: Float): Array<Pair<Float, Color>> {
+                val positions = outputBlurStops(length, edge, pivot, fraction)
+                return arrayOf(
+                    positions[0] to Color.Transparent, positions[1] to Color.Black,
+                    positions[2] to Color.Black, positions[3] to Color.Transparent,
+                )
             }
+            val horizontal = Brush.horizontalGradient(*stops(size.width, origin.pivotFractionX))
+            val vertical = Brush.verticalGradient(*stops(size.height, origin.pivotFractionY))
+            onDrawWithContent {
+                drawContent()
+                drawRect(horizontal, blendMode = BlendMode.DstIn)
+                drawRect(vertical, blendMode = BlendMode.DstIn)
+            }
+        }
             .drawBackdrop(
                 backdrop = LocalBlurBackdrop.current,
                 shape = { ContinuousRoundedRectangle(72.dp) },
-                effects = { blur(7.dp.toPx()) },
+                effects = { blur(9.dp.toPx()) },
                 highlight = null, shadow = null,
             )
     )
@@ -269,7 +293,7 @@ private fun OutputWaveform(meter: PlaybackBeatMeter, playing: Boolean) {
             if (amplitude < .01f) {
                 drawCircle(Color.White.copy(alpha = .45f), step * .29f, Offset(x, center.y))
             } else drawLine(
-                Color.White.copy(alpha = .9f),
+                Color.White.copy(alpha = .62f),
                 Offset(x, center.y - amplitude), Offset(x, center.y + amplitude),
                 strokeWidth = step * .58f, cap = StrokeCap.Round,
             )

@@ -14,14 +14,10 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -44,6 +40,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -52,6 +49,8 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -71,8 +70,44 @@ internal fun systemVolumeLevel(fraction: Float, minimum: Int, maximum: Int): Int
 }
 
 internal const val SystemVolumeSpeakerSymbol = "speaker.wave.3.fill"
-internal const val SystemVolumeSpeakerBaseClipRightFraction = 0.47f
-internal val SystemVolumeSpeakerLeadingSlotWidth = 22.dp * SystemVolumeSpeakerBaseClipRightFraction
+private val SpeakerSize = 22.dp
+
+// Glasmio fits ink to 88% of the slot. The large regular symbol's first contour
+// spans 1510 of its 3403 units. The gap before the first wave crosses the midpoint.
+internal fun speakerInkWidth(slotPx: Float, waves: Boolean): Float =
+    slotPx * 0.88f * if (waves) 1f else 1510f / 3403f
+
+// Center the visible part in its rounded layout width without rounding the bearing again.
+internal fun speakerTranslation(slotPx: Float, width: Int, waves: Boolean): Float {
+    val bearing = (slotPx.roundToInt() - speakerInkWidth(slotPx, waves = true)) / 2f
+    return (width - speakerInkWidth(slotPx, waves)) / 2f - bearing
+}
+
+@Composable
+private fun VolumeSpeaker(waves: Boolean, opacity: Float) {
+    SfIcon(
+        systemName = SystemVolumeSpeakerSymbol,
+        contentDescription = null,
+        tint = Color.White,
+        size = SpeakerSize,
+        weight = FontWeight.Normal,
+        modifier = Modifier.layout { measurable, constraints ->
+            val slot = SpeakerSize.roundToPx()
+            val icon = measurable.measure(Constraints.fixed(slot, slot))
+            val width = speakerInkWidth(SpeakerSize.toPx(), waves).roundToInt().coerceAtMost(constraints.maxWidth)
+            val offset = speakerTranslation(SpeakerSize.toPx(), width, waves)
+            layout(width, slot) {
+                icon.placeWithLayer(0, 0) {
+                    translationX = offset
+                    alpha = opacity
+                }
+            }
+        }.drawWithContent {
+            if (waves) drawContent()
+            else clipRect(right = size.width / 2f) { this@drawWithContent.drawContent() }
+        },
+    )
+}
 
 @Composable
 internal fun SystemVolumeSlider(
@@ -144,21 +179,9 @@ internal fun SystemVolumeSlider(
             scaleX = trackScale
         },
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(Modifier.width(SystemVolumeSpeakerLeadingSlotWidth).height(22.dp)) {
-            SfIcon(
-                systemName = SystemVolumeSpeakerSymbol,
-                contentDescription = null,
-                tint = Color.White,
-                size = 22.dp,
-                modifier = Modifier.requiredSize(22.dp).alpha(iconAlpha).drawWithContent {
-                    clipRect(right = size.width * SystemVolumeSpeakerBaseClipRightFraction) {
-                        this@drawWithContent.drawContent()
-                    }
-                },
-            )
-        }
+        VolumeSpeaker(waves = false, opacity = iconAlpha)
         val trackModifier = Modifier
             .weight(1f)
             .height(40.dp)
@@ -214,12 +237,6 @@ internal fun SystemVolumeSlider(
                 }
             }
         }
-        SfIcon(
-            systemName = "speaker.wave.3.fill",
-            contentDescription = null,
-            tint = Color.White,
-            size = 22.dp,
-            modifier = Modifier.alpha(iconAlpha),
-        )
+        VolumeSpeaker(waves = true, opacity = iconAlpha)
     }
 }

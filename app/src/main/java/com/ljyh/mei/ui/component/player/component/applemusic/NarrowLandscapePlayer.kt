@@ -210,7 +210,7 @@ internal fun NarrowLandscapePlayer(
                         canSkipNext = state.canSkipNext.value, isPlaying = playing, playbackState = playbackState,
                         showSideSpacers = false, evenSpacing = true,
                     )
-                    SystemVolumeSlider(horizontalPadding = 0.dp)
+                    SystemVolumeSlider(horizontalPadding = 1.dp)
                 }
             }
 
