@@ -93,8 +93,8 @@ class CupertinoAutoMixCoreTest {
     @Test
     fun smartCrossfadeWinsBeforeFallbackAndCarriesTheSmartGains() {
         // Outgoing 120 s: last derived section [96, 112], a loud tail until 116 s and a -60 dB fade
-        // after. Incoming 90 s starts loud. The Smart provider sees a falling outgoing trend and
-        // an incoming first section, producing style 44 (<=5 s non-silent tail) over [116, 120].
+        // after. The 1 s slope window sees the fade at 115 s -> 3 s stable prefix, so the region is
+        // [115, 120]. Incoming 90 s starts loud; style 44 wins (non-silent tail 3.98 s < 5 s).
         val outgoing = smartTrack(
             120_000L,
             listOf(0.0, 16.0, 32.0, 48.0, 64.0, 80.0, 96.0, 112.0),
@@ -117,9 +117,9 @@ class CupertinoAutoMixCoreTest {
         decision!!
         assertEquals(CupertinoAutoMixSource.Smart, decision.source)
         assertEquals(44, decision.styleId)
-        assertEquals(116_000L, decision.plan.outgoingStartMs)
+        assertEquals(115_000L, decision.plan.outgoingStartMs)
         assertEquals(0L, decision.plan.incomingStartMs)
-        assertEquals(4_000L, decision.plan.durationMs)
+        assertEquals(5_000L, decision.plan.durationMs)
         assertEquals(1.0f, decision.plan.outgoingEndRate, 1e-6f)
         assertEquals(1.0f, decision.plan.incomingStartRate, 1e-6f)
 
@@ -153,7 +153,7 @@ class CupertinoAutoMixCoreTest {
             loudnessCurve(90_000L) { -20f },
         )
 
-        // Placement is too late: outgoingStart (116 s) is already behind the playhead (117 s).
+        // Placement is too late: outgoingStart (115 s) is already behind the playhead (117 s).
         val late = CupertinoAutoMixBridge.planWithFallback(
             outgoing, incoming, catalog, PlannerCore.CORE27, currentOutgoingPositionMs = 117_000L,
         )
