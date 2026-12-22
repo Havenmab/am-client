@@ -86,7 +86,6 @@
     <string name="sleep_timer_title">让音乐陪你入睡</string>
     <string name="sleep_timer_track_short">本曲结束</string>
     <string name="more_action_floating_lyrics">悬浮窗歌词</string>
-    <string name="more_action_bottom_actions">播放界面底部标签</string>
     <string name="more_action_song_info">歌曲信息</string>
     <string name="more_action_comments">查看评论</string>
     <string name="more_actions_title">更多操作</string>
@@ -106,12 +105,12 @@
     <string name="player_navigation_album">前往专辑</string>
     <string name="player_navigation_playlist">前往播放列表</string>
     <string name="player_action_lyrics">歌词</string>
-    <string name="player_action_customize">自定义播放器操作</string>
-    <string name="player_action_customize_hint">轻点添加或移除，最多显示五个操作。</string>
-    <string name="player_action_visible">显示中</string>
-    <string name="player_action_available">可添加</string>
-    <string name="player_action_keep_one">请至少保留一个操作</string>
-    <string name="player_action_max_five">最多显示五个操作</string>
+    <string name="player_action_airplay">隔空播放</string>
+    <string name="player_device_speaker">设备扬声器</string>
+    <string name="player_device_bluetooth">蓝牙设备</string>
+    <string name="player_output_music">音乐</string>
+    <string name="player_output_failed">无法切换播放设备</string>
+    <string name="player_output_engine">请在播放设置中选择 AudioTrack 后再切换设备</string>
     <string name="more_actions_sort">操作排序</string>
     <string name="more_actions_sort_title">选择排序方式</string>
     <string name="more_actions_sort_frequency">使用频率</string>

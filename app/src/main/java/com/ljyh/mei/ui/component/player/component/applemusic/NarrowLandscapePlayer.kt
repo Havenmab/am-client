@@ -46,7 +46,6 @@ import com.ljyh.mei.ui.component.player.component.SystemVolumeSlider
 import com.ljyh.mei.ui.component.player.overlay.PlayerOverlayHandler
 import com.ljyh.mei.ui.component.player.state.PlayerStateContainer
 import com.ljyh.mei.ui.component.sheet.LocalPlayerSheet
-import com.ljyh.mei.ui.model.MoreAction
 import kotlin.math.roundToInt
 
 /** Phone landscape layout with artwork left and portrait detail behavior on the right. */
@@ -313,14 +312,11 @@ internal fun NarrowLandscapePlayer(
                 .narrowPlayerLayer(opacity = { toolbarVisibility.value }, enabled = active && controlsShown)) {
                 PlayerActionToolbar(
                     modifier = Modifier.playerAdditiveBlend(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    evenSpacing = true,
                     lyricsVisible = showLyrics, queueVisible = showQueue,
                     onLyricClick = { onPageSelected(if (showLyrics) AppleMusicPlayerPage.Artwork else AppleMusicPlayerPage.Lyrics) },
                     onPlaylistClick = { onPageSelected(if (showQueue) AppleMusicPlayerPage.Artwork else AppleMusicPlayerPage.Queue) },
-                    onSleepTimerClick = overlay::showSleepTimer,
-                    onAddToPlaylistClick = { metadata?.let { overlay.showAddToPlaylist(it) } },
-                    onDownloadClick = { overlay.handleMoreAction(MoreAction.DOWNLOAD) },
-                    onMoreClick = overlay::showMoreAction,
+                    onAudioOutputClick = overlay::showAudioOutput,
                 )
             }
         }

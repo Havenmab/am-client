@@ -22,7 +22,6 @@ import com.ljyh.mei.ui.component.player.component.localPlaybackQualityTitle
 import com.ljyh.mei.ui.component.player.component.PlayerNavigationMenu
 import com.ljyh.mei.ui.component.player.component.sheet.AlbumArtistBottomSheet
 import com.ljyh.mei.ui.component.player.component.sheet.MoreActionsSheet
-import com.ljyh.mei.ui.component.player.component.sheet.PlayerActionSettingsSheet
 import com.ljyh.mei.ui.component.player.component.sheet.PlaylistBottomSheet
 import com.ljyh.mei.ui.component.player.component.sheet.SleepTimerSheet
 import com.ljyh.mei.ui.component.player.component.sheet.SongInfoSheet
@@ -177,8 +176,8 @@ fun CommonOverlayHandler(
             )
         }
 
-        OverlayState.BottomAction -> {
-            PlayerActionSettingsSheet(onDismiss = { overlayHandler.dismiss() })
+        OverlayState.AudioOutput -> {
+            AudioOutputPanel(stateContainer, overlayHandler::dismiss)
         }
 
         OverlayState.MoreAction -> {

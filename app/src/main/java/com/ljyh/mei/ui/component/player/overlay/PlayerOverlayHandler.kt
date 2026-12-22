@@ -77,10 +77,10 @@ class PlayerOverlayHandler(
     }
 
     /**
-     * 显示底部设置弹窗
+     * 选择播放设备
      */
-    fun showBottomAction() {
-        _currentOverlay.value = OverlayState.BottomAction
+    fun showAudioOutput() {
+        _currentOverlay.value = OverlayState.AudioOutput
     }
 
     /**
@@ -160,9 +160,6 @@ class PlayerOverlayHandler(
             MoreAction.PICTURE_IN_PICTURE -> {
                 dismiss()
                 enterFloatingLyricsPip(context, stateContainer.isPlaying.value)
-            }
-            MoreAction.BOTTOM_ACTION -> {
-                showBottomAction()
             }
             MoreAction.SONG_INFO -> {
                 mediaMetadata?.let {

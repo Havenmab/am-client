@@ -53,10 +53,7 @@ fun PlayerControlsSection(
     queueVisible: Boolean,
     onLyricClick: () -> Unit,
     onPlaylistClick: () -> Unit,
-    onSleepTimerClick: () -> Unit,
-    onAddToPlaylistClick: () -> Unit,
-    onDownloadClick: () -> Unit,
-    onMoreClick: () -> Unit,
+    onAudioOutputClick: () -> Unit,
     modifier: Modifier = Modifier,
     isCompact: Boolean = false,
     controlSpacing: Dp? = null,
@@ -96,26 +93,17 @@ fun PlayerControlsSection(
             horizontalPadding = AppleMusicDimensions.progressInset,
         )
 
-        // 紧凑模式下可能需要隐藏底部 Toolbar 或者减小间距
-        if (!isCompact) {
-            Spacer(Modifier.height(6.dp))
-            PlayerActionToolbar(
-                modifier = Modifier.padding(horizontal = PlayerHorizontalPadding).playerAdditiveBlend(),
-                lyricsVisible = lyricsVisible,
-                queueVisible = queueVisible,
-                onLyricClick = onLyricClick,
-                onPlaylistClick = onPlaylistClick,
-                onSleepTimerClick = onSleepTimerClick,
-                onAddToPlaylistClick = onAddToPlaylistClick,
-                onDownloadClick = onDownloadClick,
-                onMoreClick = onMoreClick
-            )
-            Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
-            Spacer(Modifier.height(18.dp))
-        } else {
-            // 紧凑模式底部留白少一点
-            Spacer(Modifier.height(16.dp))
-        }
+        if (!isCompact) Spacer(Modifier.height(6.dp))
+        PlayerActionToolbar(
+            modifier = Modifier.playerAdditiveBlend(),
+            lyricsVisible = lyricsVisible,
+            queueVisible = queueVisible,
+            onLyricClick = onLyricClick,
+            onPlaylistClick = onPlaylistClick,
+            onAudioOutputClick = onAudioOutputClick,
+        )
+        Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+        if (!isCompact) Spacer(Modifier.height(18.dp))
     }
 }
 

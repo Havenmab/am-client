@@ -26,7 +26,7 @@ sealed interface OverlayState {
     data class SongInfo(val metadata: MediaMetadata): OverlayState
     data object MoreAction: OverlayState
     data class Share(val metadata: MediaMetadata): OverlayState
-    data object BottomAction: OverlayState
+    data object AudioOutput : OverlayState
 
     data class TrackActionMenu(
         val track: MediaMetadata,

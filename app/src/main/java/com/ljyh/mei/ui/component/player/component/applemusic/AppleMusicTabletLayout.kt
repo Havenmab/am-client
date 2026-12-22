@@ -69,6 +69,7 @@ import com.ljyh.mei.ui.component.player.component.PLAYER_ACTION_BUTTON_SIZE
 import com.ljyh.mei.ui.component.player.component.PLAYER_ACTION_OPACITY
 import com.ljyh.mei.ui.component.player.component.rememberLyricsAvailable
 import io.github.zennmn.lyrickt.LyricTypography
+import com.ljyh.mei.ui.component.player.component.AudioOutputButton
 import com.ljyh.mei.ui.component.player.component.PlayerControls
 import com.ljyh.mei.ui.component.player.component.PlayerPageActionButton
 import com.ljyh.mei.ui.component.player.component.PlayerProgressSection
@@ -128,6 +129,9 @@ fun AppleMusicTabletLayout(
         val safePadding = WindowInsets.displayCutout.asPaddingValues()
         val lyricStart = maxWidth / 2 - 58.dp / 2
         val footerHeight = with(density) { footerHeightPx.toDp() }.takeIf { it > 0.dp } ?: 220.dp
+        val actionEnd = maxOf(
+            40.dp, safePadding.calculateStartPadding(layoutDirection), safePadding.calculateEndPadding(layoutDirection),
+        )
         val actionBottom = maxOf(24.dp, safePadding.calculateBottomPadding())
         val tabletMargin = maxOf(
             maxWidth / 16,
@@ -139,7 +143,7 @@ fun AppleMusicTabletLayout(
         val tabletHandleTopInset = AppleMusicDimensions.handleTopInset
         val tabletQueueTopInset = tabletHandleTopInset + 24.dp
         val nearSquare = rememberDeviceInfo().isNearSquare
-        // Reserve the entire action row across both panes, including the empty left side.
+        // Reserve the entire action row across both panes.
         val controlsBottom = maxHeight - actionBottom - PLAYER_ACTION_BUTTON_SIZE - 32.dp
         val minPaneWidth = if (nearSquare) {
             val halfContentWidth = (maxWidth - tabletMargin * 3) / 2
@@ -322,7 +326,6 @@ fun AppleMusicTabletLayout(
                     .weight(1f)
                     .fillMaxHeight()
             ) {
-                val actionEnd = maxOf(40.dp, safePadding.calculateEndPadding(layoutDirection))
                 val queueTop = safePadding.calculateTopPadding() +
                     tabletQueueTopInset + AppleMusicDimensions.handleHeight + 24.dp
                 val queueBottom = actionBottom + 42.dp
@@ -472,5 +475,11 @@ fun AppleMusicTabletLayout(
                 }
             }
         }
+        AudioOutputButton(
+            onClick = overlayHandler::showAudioOutput,
+            modifier = Modifier.align(Alignment.BottomStart)
+                .padding(start = actionEnd, bottom = actionBottom)
+                .playerAdditiveBlend().alpha(PLAYER_ACTION_OPACITY),
+        )
     }
 }

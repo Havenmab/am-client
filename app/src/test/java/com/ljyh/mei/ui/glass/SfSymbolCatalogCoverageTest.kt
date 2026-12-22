@@ -37,7 +37,7 @@ class SfSymbolCatalogCoverageTest {
                 val conditional = conditionalSymbols.findAll(source).flatMap { match ->
                     match.groupValues.drop(1).asSequence().filter(String::isNotEmpty)
                 }
-                val enums = if (file.name in setOf("MoreAction.kt", "PlayerAction.kt", "SearchScreen.kt")) {
+                val enums = if (file.name in setOf("MoreAction.kt", "SearchScreen.kt")) {
                     enumSymbols.findAll(source).map { it.groupValues[1] }
                 } else {
                     emptySequence()

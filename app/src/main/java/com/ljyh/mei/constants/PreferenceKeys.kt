@@ -45,7 +45,6 @@ val AccentColorKey = longPreferencesKey("accentColor")
 const val DefaultInterfaceLetterSpacing = 0.4f
 const val MaxInterfaceLetterSpacing = 1.4f
 val InterfaceLetterSpacingKey = floatPreferencesKey("interfaceLetterSpacing")
-val PlayerActionKey = stringPreferencesKey("playerBottomAction")
 
 val NormalLyricTextSizeKey = stringPreferencesKey("lyricTextSize")
 val NormalLyricTextWeightKey = intPreferencesKey("lyricTextWeight")

@@ -25,8 +25,6 @@ enum class MoreAction(
     // --- 高级功能 ---
     SLEEP_TIMER("sleep", R.string.more_action_sleep_timer, "moon", 3, 2),
     PICTURE_IN_PICTURE("pip", R.string.more_action_floating_lyrics, "pip", 4, 1),
-    // 播放界面底部功能
-    BOTTOM_ACTION("bottom_action", R.string.more_action_bottom_actions, "switch.2", 4, 4),
 
     // --- 信息 ---
     SONG_INFO("song_info", R.string.more_action_song_info, "info.circle", 4, 1);
@@ -47,7 +45,7 @@ enum class SortOrder {
 
 internal fun MoreAction.availableFor(metadata: MediaMetadata?, provider: MusicProvider? = null): Boolean {
     if (metadata?.stationStream != null) {
-        return this == MoreAction.SLEEP_TIMER || this == MoreAction.BOTTOM_ACTION || this == MoreAction.VIEW_PLAYLIST
+        return this == MoreAction.SLEEP_TIMER || this == MoreAction.VIEW_PLAYLIST
     }
     val online = metadata != null && !metadata.isLocal && !metadata.isPodcast
     val owner = provider?.takeIf { it.id == metadata?.trackRef?.providerId && it.status == SourceStatus.READY }

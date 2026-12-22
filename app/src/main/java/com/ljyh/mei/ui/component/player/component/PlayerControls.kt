@@ -45,6 +45,9 @@ import com.ljyh.mei.ui.component.player.component.applemusic.AppleMusicSkipIcon
 import com.ljyh.mei.ui.component.player.component.applemusic.playbackControlSymbol
 import kotlinx.coroutines.delay
 
+internal val TransportButtonSize = 64.dp
+internal const val TransportEdgeWeight = 0.4f
+
 @OptIn(UnstableApi::class)
 @Composable
 fun PlayerControls(
@@ -58,7 +61,7 @@ fun PlayerControls(
     evenSpacing: Boolean = false,
 ) {
     val live = playerConnection.mediaMetadata.collectAsState().value?.isLiveRadio == true
-    val buttonTargetSize = 64.dp
+    val buttonTargetSize = TransportButtonSize
     val skipPressOffset = if (evenSpacing) 0.dp else 2.dp
     Box(modifier = modifier) {
         Row(
@@ -69,7 +72,7 @@ fun PlayerControls(
                 .height(buttonTargetSize)
         ) {
             val buttonSlot = if (evenSpacing) Modifier else Modifier.weight(1f)
-            if (!live && showSideSpacers) Spacer(Modifier.weight(0.4f))
+            if (!live && showSideSpacers) Spacer(Modifier.weight(TransportEdgeWeight))
 
             if (!live) Box(modifier = buttonSlot) {
                 PlayerTransportButton(
@@ -120,7 +123,7 @@ fun PlayerControls(
                 }
             }
 
-            if (!live && showSideSpacers) Spacer(Modifier.weight(0.4f))
+            if (!live && showSideSpacers) Spacer(Modifier.weight(TransportEdgeWeight))
         }
     }
 }
