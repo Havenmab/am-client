@@ -2,8 +2,6 @@ package com.ljyh.mei.ui.component.player.overlay
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -21,12 +19,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.LayerOutsets
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -53,11 +51,13 @@ import com.ljyh.mei.playback.PlaybackSpectrum
 import com.ljyh.mei.ui.component.player.state.PlayerStateContainer
 import com.ljyh.mei.ui.component.utils.rememberDeviceInfo
 import com.ljyh.mei.utils.appleArtworkEdge
+import io.github.neoruaa.glasmio.core.GlasmioMotion
 import io.github.neoruaa.glasmio.core.LocalGlassAppearance
 import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
 import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
 import io.github.neoruaa.glasmio.glass.navigationGlassBackground
 import io.github.neoruaa.glasmio.glass.rememberNavigationInnerShadows
+import io.github.neoruaa.glasmio.glass.rememberStationaryBackdrop
 import io.github.neoruaa.glasmio.glass.render.drawBackdrop
 import io.github.neoruaa.glasmio.glass.render.effects.blur
 import io.github.neoruaa.glasmio.icons.SfIcon
@@ -69,15 +69,13 @@ internal fun AudioOutputPanel(state: PlayerStateContainer, onDismiss: () -> Unit
     val outputs = service.outputDevices
     val choices by outputs.choices.collectAsStateWithLifecycle(OutputChoices(emptyList(), null, null))
     val tablet = rememberDeviceInfo().usesTabletLayout
-    val progress = remember { Animatable(0f) }
+    val progress = remember { Animatable(0f).apply { updateBounds(lowerBound = 0f) } }
     var closing by remember { mutableStateOf(false) }
     val close = { closing = true }
     BackHandler(onBack = close)
     LaunchedEffect(closing) {
-        if (closing) {
-            progress.animateTo(0f, tween(150))
-            onDismiss()
-        } else progress.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 470f))
+        progress.animateTo(if (closing) 0f else 1f, GlasmioMotion.spring())
+        if (closing) onDismiss()
     }
     val direction = LocalLayoutDirection.current
     val safe = WindowInsets.safeDrawing.asPaddingValues()
@@ -95,20 +93,27 @@ internal fun AudioOutputPanel(state: PlayerStateContainer, onDismiss: () -> Unit
         val height = if (tablet) 312.dp else minOf(366.dp, width * 1.04f)
         val shape = ContinuousRoundedRectangle(34.dp)
         val origin = TransformOrigin(if (tablet) .07f else .5f, 1f)
-        Box(Modifier.size(width, height)) {
+        var host by remember { mutableStateOf<LayoutCoordinates?>(null) }
+        val sampling = rememberStationaryBackdrop(LocalGlassBackdrop.current, remember { { host } })
+        Box(
+            Modifier.size(width, height)
+                .onGloballyPositioned { host = it }
+                .graphicsLayer {
+                    // Fade the sampled pixels, shadow, halo and controls as a single surface.
+                    alpha = progress.value.coerceIn(0f, 1f)
+                    outsets = LayerOutsets(BlurOutset, BlurOutset, BlurOutset, BlurOutset)
+                }
+        ) {
             PanelBlur(Modifier.matchParentSize(), origin) { progress.value }
             Column(
                 Modifier.fillMaxSize()
-                    .graphicsLayer {
-                        val fraction = progress.value
-                        scaleX = outputPanelScale(fraction)
-                        scaleY = scaleX
-                        transformOrigin = origin
-                        // Preserve the exterior shadow while the panel is transformed.
-                        outsets = LayerOutsets(72.dp, 72.dp, 72.dp, 72.dp)
-                    }
                     .navigationGlassBackground(
-                        backdrop = LocalGlassBackdrop.current,
+                        backdrop = sampling,
+                        layerBlock = {
+                            transformOrigin = origin
+                            scaleX = outputPanelScale(progress.value)
+                            scaleY = scaleX
+                        },
                         shape = { shape },
                         containerColor = Color(0xFF424246).copy(alpha = .48f),
                         navigationMaterial = true,
@@ -116,14 +121,8 @@ internal fun AudioOutputPanel(state: PlayerStateContainer, onDismiss: () -> Unit
                         isDark = true,
                         appearance = LocalGlassAppearance.current,
                         blurRadius = 25.dp,
-                        shadowAlpha = progress.value.coerceIn(0f, 1f),
-                        glassFractionProvider = { progress.value.coerceIn(0f, 1f) },
                     )
                     .clip(shape)
-                    .graphicsLayer {
-                        // Fade the panel contents independently from its material and shadow.
-                        alpha = progress.value.coerceIn(0f, 1f)
-                    }
                     .pointerInput(Unit) { detectTapGestures {} }
                     .semantics {
                         paneTitle = label
@@ -177,7 +176,8 @@ internal fun AudioOutputPanel(state: PlayerStateContainer, onDismiss: () -> Unit
 
 private val BlurOutset = 72.dp
 
-private fun outputPanelScale(progress: Float) = .78f + .22f * progress
+// Match Glasmio popovers and keep the inverse sampling transform valid at rest.
+private fun outputPanelScale(progress: Float) = .02f + .98f * progress.coerceAtLeast(0f)
 
 // Keep backdrop sampling fixed in screen space. Only the feathered mask follows the panel.
 internal fun outputBlurStops(length: Float, edge: Float, pivot: Float, progress: Float): FloatArray {
@@ -194,7 +194,7 @@ internal fun outputBlurStops(length: Float, edge: Float, pivot: Float, progress:
 
 @Composable
 private fun PanelBlur(modifier: Modifier, origin: TransformOrigin, progress: () -> Float) {
-    // The panel's fading layer clips overflow, so composite the entire halo separately.
+    // Isolate the feather masks so DstIn only affects the blurred copy.
     Box(
         modifier.layout { measurable, constraints ->
             val outset = BlurOutset.roundToPx()
@@ -202,7 +202,6 @@ private fun PanelBlur(modifier: Modifier, origin: TransformOrigin, progress: () 
             layout(constraints.maxWidth, constraints.maxHeight) { layer.place(-outset, -outset) }
         }.graphicsLayer {
             compositingStrategy = CompositingStrategy.Offscreen
-            alpha = (progress() * 1.5f).coerceIn(0f, 1f)
         }.drawWithCache {
             val edge = BlurOutset.roundToPx().toFloat()
             val fraction = progress()
