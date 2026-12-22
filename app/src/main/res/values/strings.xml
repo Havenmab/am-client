@@ -86,7 +86,6 @@
     <string name="sleep_timer_title">Drift off with your music</string>
     <string name="sleep_timer_track_short">This song</string>
     <string name="more_action_floating_lyrics">Floating lyrics</string>
-    <string name="more_action_bottom_actions">Player bottom actions</string>
     <string name="more_action_song_info">Song information</string>
     <string name="more_action_comments">View comments</string>
     <string name="more_actions_title">More Actions</string>
@@ -106,12 +105,12 @@
     <string name="player_navigation_album">Go to Album</string>
     <string name="player_navigation_playlist">Go to Playlist</string>
     <string name="player_action_lyrics">Lyrics</string>
-    <string name="player_action_customize">Customize Player Actions</string>
-    <string name="player_action_customize_hint">Tap to add or remove actions. Up to five actions can be shown.</string>
-    <string name="player_action_visible">Visible</string>
-    <string name="player_action_available">Available</string>
-    <string name="player_action_keep_one">Keep at least one action</string>
-    <string name="player_action_max_five">Up to five actions can be shown</string>
+    <string name="player_action_airplay">AirPlay</string>
+    <string name="player_device_speaker">Device speaker</string>
+    <string name="player_device_bluetooth">Bluetooth device</string>
+    <string name="player_output_music">Music</string>
+    <string name="player_output_failed">Could not switch audio output</string>
+    <string name="player_output_engine">Select AudioTrack in playback settings to switch devices</string>
     <string name="more_actions_sort">Sort actions</string>
     <string name="more_actions_sort_title">Sort actions by</string>
     <string name="more_actions_sort_frequency">Usage frequency</string>
@@ -493,6 +492,7 @@
     <string name="library_recently_added">Recently Added</string>
     <string name="player_play">Play</string>
     <string name="player_pause">Pause</string>
+    <string name="player_volume">Volume</string>
     <string name="player_buffering">Buffering</string>
     <string name="player_next">Next</string>
     <string name="player_playback_error">Playback error</string>
@@ -1144,13 +1144,6 @@
     <string name="mcp_save_failed">Could not save the local MCP settings.</string>
     <string name="queue_modes_intro_title">Playback Modes</string>
     <string name="queue_automix_description">Blends the transitions between songs</string>
-    <string name="queue_actions">Queue Actions</string>
-    <string name="queue_like_all">Add Queue to Liked Songs</string>
-    <string name="queue_like_all_confirm">Add %1$d songs to Liked Songs?</string>
-    <string name="queue_liked_count">%1$d of %2$d songs in Liked Songs</string>
-    <string name="queue_save_playlist">Save Queue as Playlist</string>
-    <string name="queue_playlist_count">%1$d of %2$d songs saved to the playlist</string>
-    <string name="queue_collection_failed">Couldn’t save the queue</string>
     <string name="detail_save_cover">Save Cover</string>
     <string name="detail_cover_saving">Saving cover…</string>
     <string name="detail_cover_saved">Cover saved to Photos</string>
@@ -1372,4 +1365,7 @@
     <string name="appearance_merge_navigation_search">Merge search into navigation bar</string>
     <string name="source_action_failed">Action failed</string>
     <string name="source_save_failed">Couldn’t save your changes. Try again later.</string>
+  <string name="queue_autoplay">∞ 自动连播</string>
+  <string name="queue_autoplay_title">自动连播</string>
+  <string name="queue_autoplay_description">将继续播放类似音乐</string>
 </resources>

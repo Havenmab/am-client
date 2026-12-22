@@ -329,7 +329,13 @@ fun BottomSheetPlayer(
     }
 
     // 公共的弹窗处理层
-    val overlayBackdrop = if (presentation.isCollapsed) collapsedBackdrop else playerBackdrop
+    val overlayBackdrop = when {
+        // The output panel shares the player’s Compose root, including in a floating window.
+        overlayHandler.currentOverlayValue == OverlayState.AudioOutput ->
+            rememberCombinedBackdrop(playerBackgroundBackdrop, playerContentBackdrop, playerCoverBackdrop)
+        presentation.isCollapsed -> collapsedBackdrop
+        else -> playerBackdrop
+    }
     CompositionLocalProvider(
         LocalGlassBackdrop provides overlayBackdrop,
         LocalBlurBackdrop provides overlayBackdrop,

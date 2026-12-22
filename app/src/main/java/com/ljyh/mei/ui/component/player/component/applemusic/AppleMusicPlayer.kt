@@ -278,7 +278,7 @@ internal fun AppleMusicPlayer(
         val statusBarTop = with(density) { WindowInsets.statusBars.getTop(this).toFloat() }
         val topSafeArea = (statusBarTop - (playerBoundsInRoot?.top ?: 0f)).coerceAtLeast(0f)
 
-        val bottomControlsHeightDp = if (isCompactControls) 220.dp else 300.dp
+        val bottomControlsHeightDp = if (isCompactControls) 264.dp else 300.dp
         val bottomControlsHeight = with(density) { bottomControlsHeightDp.toPx() }
         var controlsBaselineHeightPx by remember(screenWidth, maxHeightPx) { mutableFloatStateOf(0f) }
         var albumRowSize by remember { mutableStateOf(IntSize.Zero) }
@@ -845,14 +845,7 @@ internal fun AppleMusicPlayer(
                                     if (showQueue) page = AppleMusicPlayerPage.Artwork
                                     else overlayHandler.showPlaylist()
                                 },
-                                onSleepTimerClick = { overlayHandler.showSleepTimer() },
-                                onAddToPlaylistClick = {
-                                    mediaMetadata?.let { overlayHandler.showAddToPlaylist(it) }
-                                },
-                                onDownloadClick = {
-                                    overlayHandler.handleMoreAction(com.ljyh.mei.ui.model.MoreAction.DOWNLOAD)
-                                },
-                                onMoreClick = { overlayHandler.showMoreAction() },
+                                onAudioOutputClick = overlayHandler::showAudioOutput,
                                 modifier = Modifier.onSizeChanged { measured ->
                                     val next = measured.height + recoveredControlSpace
                                     val heightChange = kotlin.math.abs(next - controlsBaselineHeightPx)

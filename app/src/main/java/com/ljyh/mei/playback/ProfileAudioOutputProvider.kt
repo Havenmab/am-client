@@ -3,6 +3,7 @@ package com.ljyh.mei.playback
 import android.media.AudioDeviceInfo
 import android.media.AudioRouting
 import android.media.AudioTimestamp
+import android.media.AudioTrack
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
@@ -18,9 +19,11 @@ import kotlin.math.abs
 internal class ProfileAudioOutputProvider(
     val mode: AudioOutputMode,
     delegate: AudioOutputProvider,
+    private val onTrackCreated: (AudioTrack) -> Unit = {},
 ) : ForwardingAudioOutputProvider(delegate) {
     override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioOutput {
         val output = super.getAudioOutput(config)
+        if (output is AudioTrackAudioOutput) onTrackCreated(output.audioTrack)
         return if (output is AudioTrackAudioOutput && !config.isOffload && !config.isTunneling &&
             Util.isEncodingLinearPcm(config.encoding)
         ) BluetoothAudioOutput(output) else output

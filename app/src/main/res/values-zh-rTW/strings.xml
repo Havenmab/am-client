@@ -68,7 +68,6 @@
     <string name="sleep_timer_title">讓音樂陪你入睡</string>
     <string name="sleep_timer_track_short">本曲結束</string>
     <string name="more_action_floating_lyrics">懸浮窗歌詞</string>
-    <string name="more_action_bottom_actions">播放器底部動作</string>
     <string name="more_action_song_info">歌曲資訊</string>
     <string name="more_action_comments">檢視留言</string>
     <string name="more_actions_title">更多操作</string>
@@ -88,12 +87,12 @@
     <string name="player_navigation_album">前往專輯</string>
     <string name="player_navigation_playlist">前往播放列表</string>
     <string name="player_action_lyrics">歌詞</string>
-    <string name="player_action_customize">自訂播放器動作</string>
-    <string name="player_action_customize_hint">點選加入或移除，最多顯示五個動作。</string>
-    <string name="player_action_visible">顯示中</string>
-    <string name="player_action_available">可加入</string>
-    <string name="player_action_keep_one">請至少保留一個動作</string>
-    <string name="player_action_max_five">最多顯示五個動作</string>
+    <string name="player_action_airplay">隔空播放</string>
+    <string name="player_device_speaker">裝置揚聲器</string>
+    <string name="player_device_bluetooth">藍牙裝置</string>
+    <string name="player_output_music">音樂</string>
+    <string name="player_output_failed">無法切換播放裝置</string>
+    <string name="player_output_engine">請在播放設定中選擇 AudioTrack 後再切換裝置</string>
     <string name="more_actions_sort">操作排序</string>
     <string name="more_actions_sort_title">選擇排序方式</string>
     <string name="more_actions_sort_frequency">使用頻率</string>
@@ -1119,13 +1118,6 @@
     <string name="mcp_save_failed">無法儲存本機 MCP 設定。</string>
     <string name="queue_modes_intro_title">播放模式</string>
     <string name="queue_automix_description">自動混合歌曲之間的轉場</string>
-    <string name="queue_actions">佇列操作</string>
-    <string name="queue_like_all">將佇列加入喜愛歌曲</string>
-    <string name="queue_like_all_confirm">將 %1$d 首歌曲加入喜愛歌曲？</string>
-    <string name="queue_liked_count">%2$d 首歌曲中有 %1$d 首已加入喜愛歌曲</string>
-    <string name="queue_save_playlist">將佇列儲存為歌單</string>
-    <string name="queue_playlist_count">已將 %2$d 首歌曲中的 %1$d 首存入歌單</string>
-    <string name="queue_collection_failed">無法儲存佇列</string>
     <string name="detail_save_cover">儲存封面</string>
     <string name="detail_cover_saving">正在儲存封面…</string>
     <string name="detail_cover_saved">封面已儲存至相簿</string>
@@ -1324,4 +1316,7 @@
     <string name="appearance_merge_navigation_search">合併導覽列搜尋</string>
     <string name="source_action_failed">操作失敗</string>
     <string name="source_save_failed">無法儲存變更，請稍後再試。</string>
+  <string name="queue_autoplay">∞ 自動連播</string>
+  <string name="queue_autoplay_title">自動連播</string>
+  <string name="queue_autoplay_description">將繼續播放類似音樂</string>
 </resources>

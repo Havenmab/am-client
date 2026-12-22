@@ -16,6 +16,7 @@ import com.ljyh.mei.source.api.AlbumRef
 import com.ljyh.mei.source.api.PlaylistRef
 import com.ljyh.mei.source.api.TrackRefCodec
 import com.ljyh.mei.source.api.TrackRef
+import com.ljyh.mei.source.api.QueueAutoplayCapability
 import com.ljyh.mei.source.api.ProviderInstanceId
 import com.ljyh.mei.source.api.ProviderIds
 import com.ljyh.mei.source.api.AccountRevisionCapability
@@ -66,6 +67,12 @@ class PlaybackQueueManager(
     private var localShuffleGeneration = 0L
     private var localShufflePreviousState: QueueState? = null
     private var queueSelectionJob: Job? = null
+    private var queueAutoplayJob: Job? = null
+    private var queueAutoplay: QueueAutoplay? = null
+    private val _queueAutoplayEntryIds = MutableStateFlow<Set<String>>(emptySet())
+    val queueAutoplayEntryIds = _queueAutoplayEntryIds.asStateFlow()
+    private val _queueAutoplayEnabled = MutableStateFlow(false)
+    val queueAutoplayEnabled = _queueAutoplayEnabled.asStateFlow()
 
     private val _isShuffleModeEnabled = MutableStateFlow(false)
     val shuffleModeIntent = _isShuffleModeEnabled.asStateFlow()
@@ -78,6 +85,8 @@ class PlaybackQueueManager(
             queueSelectionJob?.cancel()
             detachPaging()
             if (replaced) playlistSource = null
+            if (replaced) clearQueueAutoplay()
+            else if (_queueAutoplayEnabled.value) scope.launch(Dispatchers.Main) { refillQueueAutoplay() }
         }
         (player as? StableDeckPlayer)?.onQueueItemsAdded = {
             detachPaging()
@@ -110,6 +119,7 @@ class PlaybackQueueManager(
                 if (player.playbackState == Player.STATE_IDLE) player.prepare()
                 player.playWhenReady = true
             }
+            refillQueueAutoplay()
         }
     }
 
@@ -151,6 +161,79 @@ class PlaybackQueueManager(
         pageJob?.cancel()
         pageJob = null
         playlistSource = playlistSource?.copy(continuation = null)
+    }
+
+    private fun clearQueueAutoplay() {
+        queueAutoplayJob?.cancel()
+        queueAutoplayJob = null
+        queueAutoplay = null
+        _queueAutoplayEntryIds.value = emptySet()
+        _queueAutoplayEnabled.value = false
+    }
+
+    fun setQueueAutoplayEnabled(enabled: Boolean): Boolean {
+        if (enabled == _queueAutoplayEnabled.value) return true
+        val deck = player as? StableDeckPlayer ?: return false
+        if (!enabled) {
+            val ids = _queueAutoplayEntryIds.value
+            clearQueueAutoplay()
+            val order = deck.playbackOrderIndices()
+            val current = order.indexOf(deck.currentMediaItemIndex)
+            if (current >= 0 && ids.isNotEmpty()) {
+                cancelLocalShuffle()
+                val pending = order.drop(current + 1).filter { deck.getMediaItemAt(it).queueEntryId in ids }
+                deck.withInternalQueueUpdate {
+                    pending.sortedDescending().forEach(deck::removeMediaItem)
+                }
+            }
+            return true
+        }
+        val current = player.currentMediaItem ?: return false
+        if (station != null || current.metadata?.isLiveRadio == true) return false
+        val providerId = current.metadata?.trackRef?.providerId ?: TrackRefCodec.decode(current.mediaId)?.providerId
+            ?: return false
+        val capability = sourceRouter?.registry?.provider(providerId) as? QueueAutoplayCapability ?: return false
+        queueAutoplay = QueueAutoplay(capability)
+        _queueAutoplayEnabled.value = true
+        refillQueueAutoplay(initial = true)
+        return true
+    }
+
+    private fun queueTrackRef(index: Int): TrackRef? {
+        val item = player.getMediaItemAt(index)
+        return item.metadata?.trackRef ?: TrackRefCodec.decode(item.mediaId)
+    }
+
+    private fun refillQueueAutoplay(initial: Boolean = false) {
+        val session = queueAutoplay ?: return
+        val deck = player as? StableDeckPlayer ?: return
+        if (released || queueAutoplayJob?.isActive == true) return
+        if (!initial && !needsAutoplayRefill(deck.playbackOrderIndices(), deck.currentMediaItemIndex)) return
+        queueAutoplayJob = scope.launch(Dispatchers.Main) {
+            try {
+                pageJob?.join()
+                localShuffleJob?.join()
+                if (!initial && !needsAutoplayRefill(deck.playbackOrderIndices(), deck.currentMediaItemIndex)) return@launch
+                val added = session.load(
+                    seed = { deck.playbackOrderIndices().takeLast(10).mapNotNull(::queueTrackRef) },
+                ) { tracks ->
+                    localShuffleJob?.join()
+                    currentCoroutineContext().ensureActive()
+                    val existing = (0 until deck.mediaItemCount).mapNotNull(::queueTrackRef).toSet()
+                    val additions = freshStationTracks(tracks, existing).map { it.toMediaMetadata().toMediaItem() }
+                    if (additions.isEmpty()) return@load false
+                    appendPlaylistPage(deck, additions, autoplay = true)
+                    true
+                }
+                if (!added) Timber.tag(TAG).w("Queue autoplay returned no new tracks")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
+                Timber.tag(TAG).w("Queue autoplay unavailable: %s", (error as? SourceException)?.code)
+                if (initial) clearQueueAutoplay()
+            }
+        }
     }
 
     private fun refillStation() {
@@ -230,17 +313,25 @@ class PlaybackQueueManager(
         }
     }
 
-    private fun appendPlaylistPage(deck: StableDeckPlayer, additions: List<MediaItem>) {
+    private fun appendPlaylistPage(deck: StableDeckPlayer, additions: List<MediaItem>, autoplay: Boolean = false) {
         val size = deck.mediaItemCount
         val order = deck.playbackOrderIndices()
         val resume = deck.playbackState == Player.STATE_ENDED && deck.playWhenReady &&
             deck.currentMediaItemIndex == order.lastOrNull()
-        val extended = if (deck.shuffleModeEnabled) {
-            extendPlaylistOrder(order, deck.currentMediaItemIndex, additions.size, shuffleRandom)
-        } else null
+        val extended = when {
+            autoplay -> appendAutoplayOrder(order, additions.size)
+            deck.shuffleModeEnabled -> extendPlaylistOrder(order, deck.currentMediaItemIndex, additions.size, shuffleRandom)
+            else -> null
+        }
         deck.withInternalQueueUpdate {
             deck.addMediaItems(additions)
             if (extended != null) deck.setPlaybackOrder(extended)
+            if (autoplay) {
+                _queueAutoplayEntryIds.value += (size until deck.mediaItemCount).mapNotNull {
+                    deck.getMediaItemAt(it).queueEntryId
+                }
+                Timber.tag(TAG).d("Queue autoplay appended %d tracks at %d, resume=%s", additions.size, size, resume)
+            }
             if (resume) {
                 deck.seekToDefaultPosition(extended?.get(size) ?: size)
                 deck.prepare()
@@ -263,7 +354,10 @@ class PlaybackQueueManager(
         // A queue that already committed its own playback order must not be reshuffled again.
         if (shuffleModeEnabled && _isShuffleModeEnabled.value) return
         _isShuffleModeEnabled.value = shuffleModeEnabled
-        if (shuffleModeEnabled) requestLocalShuffle() else cancelLocalShuffle()
+        if (shuffleModeEnabled) requestLocalShuffle() else {
+            cancelLocalShuffle()
+            refillQueueAutoplay()
+        }
     }
 
     override fun onTimelineChanged(timeline: Timeline, reason: Int) {
@@ -296,8 +390,10 @@ class PlaybackQueueManager(
         }
         val prefix = protected.mapNotNull { byEntry[it] }
         val prefixSet = prefix.toSet()
-        return prefix + plan.order.filter { index -> index !in prefixSet &&
+        val pending = plan.order.filter { index -> index !in prefixSet &&
             (plan.entries[index].mediaId !in plan.unavailable || plan.entries[index].metadata?.isLocal == true) }
+        val ids = _queueAutoplayEntryIds.value
+        return prefix + if (ids.isEmpty()) pending else autoplayLast(pending) { plan.entries[it].queueEntryId in ids }
     }
 
     private suspend fun hydrateShufflePlan(plan: ShufflePlan, previousOrder: List<String>, previousPrefix: List<String>,
@@ -382,7 +478,12 @@ class PlaybackQueueManager(
 
     private fun protectedPlaybackEntries(order: List<String>, previousPrefix: List<String> = emptyList()): List<String> {
         val current = player.currentMediaItem?.queueEntryId ?: return emptyList()
-        if (order.isEmpty()) return listOf(current)
+        if (order.isEmpty()) {
+            if (current in _queueAutoplayEntryIds.value) {
+                return (0..player.currentMediaItemIndex).mapNotNull { player.getMediaItemAt(it).queueEntryId }
+            }
+            return listOf(current)
+        }
         val position = order.indexOf(current)
         if (position < 0) return (previousPrefix + current).distinct()
         return order.take(position + 1)
@@ -515,6 +616,7 @@ class PlaybackQueueManager(
 
     override fun onPlaybackStateChanged(playbackState: Int) {
         if (playbackState == Player.STATE_ENDED && player.playWhenReady) refillStation()
+        if (playbackState == Player.STATE_ENDED && player.playWhenReady) refillQueueAutoplay()
         if (playbackState == Player.STATE_IDLE && player.playerError != null) {
             _queueState.value = QueueState.Error(player.playerError?.message ?: "播放错误")
         }
@@ -524,6 +626,7 @@ class PlaybackQueueManager(
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         if (mediaItem == null) return
         refillStation()
+        refillQueueAutoplay()
         // 基础元数据加载逻辑
         checkAndLoadMetadata()
     }
@@ -599,12 +702,16 @@ class PlaybackQueueManager(
         val indexByEntry = entries.indices.associateBy { entries[it].queueEntryId }
         val prefix = protectedEntries.mapNotNull { indexByEntry[it] }
         val protected = prefix.toSet()
-        val order = prefix + entries.indices.filterNot { it in protected }.shuffled(shuffleRandom)
+        val pending = entries.indices.filterNot { it in protected }
+        val ids = _queueAutoplayEntryIds.value
+        val (autoplay, playlist) = pending.partition { entries[it].queueEntryId in ids }
+        val order = prefix + playlist.shuffled(shuffleRandom) + autoplay
         val metadata = entries.filterNot(::needsMetadataHydration).associateBy(MediaItem::mediaId).toMutableMap()
         val plan = ShufflePlan(entries, order.toMutableList(), emptySet(), metadata)
         val finalOrder = hydrateShufflePlan(plan, orderBeforeRequest, prefixBeforeRequest, preview = true, ensureCurrent = ensureCurrent)
         val applied = stablePlayer.withInternalQueueUpdate { applyShufflePlan(stablePlayer, plan, finalOrder) }
         if (!applied) return false
+        refillQueueAutoplay()
         _queueState.value = QueueState.Playing("播放列表", player.mediaItemCount)
         return true
     }
@@ -753,14 +860,13 @@ class PlaybackQueueManager(
      */
     fun addToQueue(items: List<MediaItem>) {
         scope.launch(Dispatchers.Main) {
-            val order = player.playbackOrderIndices(true)
-            val previousSize = player.mediaItemCount
-            player.addMediaItems(items)
-            (player as? StableDeckPlayer)?.setPlaybackOrder(order + (previousSize until player.mediaItemCount))
-
-            if (player.playbackState == Player.STATE_IDLE) {
-                player.prepare()
-            }
+            val ids = _queueAutoplayEntryIds.value
+            val order = player.playbackOrderIndices()
+            val current = order.indexOf(player.currentMediaItemIndex)
+            val boundary = if (ids.isEmpty()) order.size else order.indices.firstOrNull {
+                it > current && player.getMediaItemAt(order[it]).queueEntryId in ids
+            } ?: order.size
+            insertQueueItems(items, order, boundary, order.getOrNull(boundary) ?: order.size)
         }
     }
 
@@ -769,21 +875,20 @@ class PlaybackQueueManager(
      */
     fun playNext(items: List<MediaItem>) {
         scope.launch(Dispatchers.Main) {
-            val order = player.playbackOrderIndices(true)
-            val currentPosition = order.indexOf(player.currentMediaItemIndex)
-            val insertIndex =
-                if (player.mediaItemCount == 0) 0 else player.currentMediaItemIndex + 1
-            player.addMediaItems(insertIndex, items)
-            val remapped = order.map { if (it >= insertIndex) it + items.size else it }.toMutableList()
-            remapped.addAll(currentPosition + 1, (insertIndex until insertIndex + items.size).toList())
-            (player as? StableDeckPlayer)?.setPlaybackOrder(remapped)
-
-            if (player.playbackState == Player.STATE_IDLE) {
-                player.prepare()
-            }
+            val order = player.playbackOrderIndices()
+            val position = order.indexOf(player.currentMediaItemIndex) + 1
+            val index = if (order.isEmpty()) 0 else player.currentMediaItemIndex + 1
+            insertQueueItems(items, order, position, index)
         }
     }
 
+    private fun insertQueueItems(items: List<MediaItem>, order: List<Int>, position: Int, index: Int) {
+        player.addMediaItems(index, items)
+        val remapped = order.map { if (it >= index) it + items.size else it }.toMutableList()
+        remapped.addAll(position, (index until index + items.size).toList())
+        (player as? StableDeckPlayer)?.setPlaybackOrder(remapped)
+        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+    }
 
     private suspend fun loadSongDetails(ids: List<String>): List<MediaItem> {
         return withContext(Dispatchers.IO) {
@@ -825,6 +930,7 @@ class PlaybackQueueManager(
         player.removeListener(this)
         loadingIds.clear()
         artworkRepairAttempts.clear()
+        queueAutoplayJob?.cancel()
         // 不要 cancel scope，因为它是由外部 Service 传进来的
     }
 

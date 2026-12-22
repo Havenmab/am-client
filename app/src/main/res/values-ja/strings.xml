@@ -68,7 +68,6 @@
   <string name="sleep_timer_title">音楽とともに眠りにつく</string>
   <string name="sleep_timer_track_short">この曲</string>
   <string name="more_action_floating_lyrics">歌詞をフローティング表示</string>
-  <string name="more_action_bottom_actions">プレーヤー下部のアクション</string>
   <string name="more_action_song_info">曲の情報</string>
   <string name="more_action_comments">コメントを表示</string>
   <string name="more_actions_title">その他のアクション</string>
@@ -88,12 +87,12 @@
   <string name="player_navigation_album">アルバムを開く</string>
   <string name="player_navigation_playlist">プレイリストを開く</string>
   <string name="player_action_lyrics">歌詞</string>
-  <string name="player_action_customize">プレーヤーのアクションをカスタマイズ</string>
-  <string name="player_action_customize_hint">タップしてアクションを追加または削除します。最大で 5 つまで表示できます。</string>
-  <string name="player_action_visible">表示中</string>
-  <string name="player_action_available">追加可能</string>
-  <string name="player_action_keep_one">アクションは最低 1 つ残してください</string>
-  <string name="player_action_max_five">最大で 5 つまで表示できます</string>
+  <string name="player_action_airplay">AirPlay</string>
+  <string name="player_device_speaker">デバイスのスピーカー</string>
+  <string name="player_device_bluetooth">Bluetooth デバイス</string>
+  <string name="player_output_music">ミュージック</string>
+  <string name="player_output_failed">出力デバイスを切り替えられません</string>
+  <string name="player_output_engine">再生設定で AudioTrack を選択してください</string>
   <string name="more_actions_sort">並べ替えアクション</string>
   <string name="more_actions_sort_title">アクションの並べ替え基準</string>
   <string name="more_actions_sort_frequency">使用頻度</string>
@@ -1122,13 +1121,6 @@
     <string name="mcp_save_failed">ローカル MCP の設定を保存できませんでした。</string>
     <string name="queue_modes_intro_title">再生モード</string>
     <string name="queue_automix_description">曲の切り替えを自動でミックスします</string>
-    <string name="queue_actions">再生キューの操作</string>
-    <string name="queue_like_all">キューの曲をお気に入りに追加</string>
-    <string name="queue_like_all_confirm">%1$d 曲をお気に入りに追加しますか？</string>
-    <string name="queue_liked_count">%2$d 曲中 %1$d 曲がお気に入りに追加済み</string>
-    <string name="queue_save_playlist">キューをプレイリストに保存</string>
-    <string name="queue_playlist_count">%2$d 曲中 %1$d 曲をプレイリストに保存しました</string>
-    <string name="queue_collection_failed">キューを保存できませんでした</string>
     <string name="detail_save_cover">カバーを保存</string>
     <string name="detail_cover_saving">カバーを保存中…</string>
     <string name="detail_cover_saved">カバーを写真に保存しました</string>
@@ -1312,4 +1304,7 @@
     <string name="appearance_merge_navigation_search">検索をナビゲーションバーに統合</string>
     <string name="source_action_failed">操作に失敗しました</string>
     <string name="source_save_failed">変更を保存できませんでした。しばらくしてからもう一度お試しください。</string>
+  <string name="queue_autoplay">∞ 自動再生</string>
+  <string name="queue_autoplay_title">自動再生</string>
+  <string name="queue_autoplay_description">似た音楽を続けて再生します</string>
 </resources>

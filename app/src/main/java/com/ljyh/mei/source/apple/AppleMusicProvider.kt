@@ -48,6 +48,8 @@ import com.ljyh.mei.source.api.SourcePlaylist
 import com.ljyh.mei.source.api.SourceStatus
 import com.ljyh.mei.source.api.StationCapability
 import com.ljyh.mei.source.api.StationPlayback
+import com.ljyh.mei.source.api.QueueAutoplayCapability
+import com.ljyh.mei.source.api.QueueAutoplayResult
 import com.ljyh.mei.source.api.SourceFeedTarget
 import com.ljyh.mei.source.api.Track
 import com.ljyh.mei.source.api.TrackRef
@@ -75,7 +77,7 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
     MusicProvider, TypedSearchCapability, CatalogCapability, BatchCatalogCapability, AlbumCapability,
     ArtistCapability, ArtistShelvesCapability, ArtistWorksCapability, AlbumVersionsCapability,
     AlbumShelvesCapability,
-    PlaylistCapability, FeedCapability, StationCapability,
+    PlaylistCapability, FeedCapability, StationCapability, QueueAutoplayCapability,
     LibraryCapability, AccountCapability,
     LikeCapability, BatchLikeCapability, CollectionCapability, QualityCapability, PlaybackCapability,
     ResourceValidationCapability, AccountRevisionCapability, PreparedPlaybackCapability,
@@ -176,6 +178,14 @@ class AppleMusicProvider @Inject constructor(private val backend: AppleMusicBack
 
     override suspend fun nextStationTracks(stationId: String): List<Track> =
         online { backend.nextStationTracks(stationId) }
+
+    override suspend fun startQueueAutoplay(seed: List<TrackRef>): QueueAutoplayResult = online {
+        backend.startQueueAutoplay(seed.map { backend.playableRef(it) })
+    }
+
+    override suspend fun nextQueueAutoplayTracks(stationId: String): List<Track> = online {
+        backend.nextQueueAutoplayTracks(stationId)
+    }
 
     override suspend fun getFeed(kind: FeedKind, categoryId: String?, page: PageRequest): SourceFeedPage =
         online { backend.feed(kind, categoryId, page) }

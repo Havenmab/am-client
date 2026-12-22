@@ -211,6 +211,8 @@ class MusicService : MediaLibraryService(),
         ).also { karaokeProcessors[deckSlot] = it }
     private lateinit var usbAudioOutput: UsbAudioOutput
     val audioOutputStatus get() = usbAudioOutput.status
+    internal lateinit var outputDevices: PlaybackOutputDevices
+        private set
     private var audioOutputMode = AudioOutputMode.AudioTrack
     val context = this
     private lateinit var mediaSession: MediaLibrarySession
@@ -404,6 +406,7 @@ class MusicService : MediaLibraryService(),
             .setSeekForwardIncrementMs(5000)
             .build()
         player = StableDeckPlayer(firstDeck, secondDeck, playbackAudioAttributes)
+        outputDevices = PlaybackOutputDevices(this, player, scope) { audioOutputMode }
         listOf(firstDeck, secondDeck).forEachIndexed { index, deck ->
             deck.addAnalyticsListener(object : AnalyticsListener {
                 override fun onAudioDecoderInitialized(
@@ -1610,6 +1613,7 @@ class MusicService : MediaLibraryService(),
         automaticCachePlayback.reset()
         persistPlaybackSnapshotBlocking()
         CacheManager.release()
+        outputDevices.release()
         mediaSession.release()
         player.removeListener(this)
         sleepTimer.clear()
@@ -1797,7 +1801,7 @@ class MusicService : MediaLibraryService(),
         findFullyCachedPlaybackKey(cache, mediaId, quality)
             ?.takeUnless { mediaUriProvider.isRejectedCachedSource(mediaId, it) }
 
-    private fun createAudioOutputProvider(mode: AudioOutputMode): AudioOutputProvider =
+    private fun createAudioOutputProvider(mode: AudioOutputMode, deckSlot: Int): AudioOutputProvider =
         ProfileAudioOutputProvider(mode, when (mode) {
             AudioOutputMode.AAudio -> NativeAudioOutputProvider(this, useOpenSles = false)
             AudioOutputMode.OpenSLES -> NativeAudioOutputProvider(this, useOpenSles = true)
@@ -1816,7 +1820,7 @@ class MusicService : MediaLibraryService(),
                         .build(),
                 )
                 .build()
-        })
+        }) { track -> outputDevices.trackCreated(deckSlot, track) }
 
     /**
      * 唱歌开关是纯运行时开关：处理器始终以**输入格式**挂在音频链上，开关只改它内部的标志
@@ -1861,6 +1865,7 @@ class MusicService : MediaLibraryService(),
      */
     private fun applyAudioOutputMode(mode: AudioOutputMode, force: Boolean = false) {
         if (!force && audioOutputMode == mode) return
+        if (audioOutputMode != mode) outputDevices.clearPreference()
         audioOutputMode = mode
         autoMixController.resetForQualityChange()
         audioPlayer.reset()
@@ -1871,7 +1876,7 @@ class MusicService : MediaLibraryService(),
         val resumePlayback = deck.playWhenReady
         usbAudioOutput.setEnabled(mode == AudioOutputMode.UsbBitPerfect)
         closeAudioEffectSession()
-        player.deckPlayers.forEach { physicalDeck ->
+        player.deckPlayers.forEachIndexed { deckSlot, physicalDeck ->
             // Re-negotiate the decoder too: the old output may use passthrough or a
             // different PCM depth that the newly selected engine cannot consume.
             physicalDeck.stop()
@@ -1882,7 +1887,7 @@ class MusicService : MediaLibraryService(),
                 if (physicalDeck.getRendererType(rendererIndex) == C.TRACK_TYPE_AUDIO) {
                     physicalDeck.createMessage(physicalDeck.getRenderer(rendererIndex))
                         .setType(Renderer.MSG_SET_AUDIO_OUTPUT_PROVIDER)
-                        .setPayload(createAudioOutputProvider(mode))
+                        .setPayload(createAudioOutputProvider(mode, deckSlot))
                         .send()
                 }
             }
@@ -1936,7 +1941,7 @@ class MusicService : MediaLibraryService(),
                 DefaultAudioSink.Builder(this@MusicService)
                     .setAudioOutputProvider(AudioTrackAudioOutputProvider.Builder(this@MusicService).build())
                     .build()
-            } else ModeAudioSink(createAudioOutputProvider(audioOutputMode)) { provider ->
+            } else ModeAudioSink(createAudioOutputProvider(audioOutputMode, deckSlot)) { provider ->
                 val mode = (provider as ProfileAudioOutputProvider).mode
                 val fallback = DefaultAudioSink.Builder(this@MusicService)
                     .setAudioOutputProvider(beatMeter.wrap(provider))

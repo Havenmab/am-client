@@ -159,6 +159,18 @@ class AppleMusicHttp @Inject constructor(
     override suspend fun stationBatch(id: String): JsonObject =
         post("/v1/me/stations/next-tracks/${stationPathId(id)}?extend=extendedAssetUrls")
 
+    override suspend fun queueAutoplay(seedIds: List<String>): JsonObject {
+        val data = com.google.gson.JsonArray().apply {
+            seedIds.take(10).forEach { id ->
+                add(JsonObject().apply {
+                    addProperty("id", id)
+                    addProperty("type", "songs")
+                })
+            }
+        }
+        return post("/v1/me/stations/continuous?with=tracks", JsonObject().apply { add("data", data) })
+    }
+
     override suspend fun stationAssets(params: Map<String, String>, revision: String): JsonObject {
         val url = "https://api.music.apple.com/v1/play/assets".toHttpUrl().newBuilder()
         params.forEach { (key, value) -> url.addQueryParameter(key, value) }

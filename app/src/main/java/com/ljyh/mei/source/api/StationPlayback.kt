@@ -5,6 +5,13 @@ interface StationCapability {
     suspend fun nextStationTracks(stationId: String): List<Track>
 }
 
+data class QueueAutoplayResult(val stationId: String, val tracks: List<Track>)
+
+interface QueueAutoplayCapability {
+    suspend fun startQueueAutoplay(seed: List<TrackRef>): QueueAutoplayResult
+    suspend fun nextQueueAutoplayTracks(stationId: String): List<Track>
+}
+
 sealed interface StationPlayback {
     data class Songs(val tracks: List<Track>) : StationPlayback
 

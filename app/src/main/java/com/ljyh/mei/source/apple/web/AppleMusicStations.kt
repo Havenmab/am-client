@@ -7,6 +7,10 @@ import com.ljyh.mei.source.api.SourceFeedTarget
 import com.ljyh.mei.source.api.StationCapability
 import com.ljyh.mei.source.api.StationPlayback
 import com.ljyh.mei.source.api.Track
+import com.ljyh.mei.source.api.TrackRef
+import com.ljyh.mei.source.api.ProviderIds
+import com.ljyh.mei.source.api.QueueAutoplayCapability
+import com.ljyh.mei.source.api.QueueAutoplayResult
 import com.ljyh.mei.source.apple.AppleMusicSession
 import com.ljyh.mei.source.apple.AppleMusicSessionState
 import java.util.Base64
@@ -69,6 +73,8 @@ internal fun stationLicenseBytes(response: JsonObject): ByteArray {
 internal interface StationTransport {
     suspend fun stationAttributes(id: String): JsonObject?
     suspend fun stationBatch(id: String): JsonObject
+    suspend fun queueAutoplay(seedIds: List<String>): JsonObject =
+        throw SourceException(SourceErrorCode.UNSUPPORTED)
     suspend fun stationAssets(params: Map<String, String>, revision: String): JsonObject
     suspend fun stationLicense(server: String, body: JsonObject, revision: String): JsonObject
 }
@@ -77,7 +83,7 @@ class AppleMusicStations internal constructor(
     private val http: StationTransport,
     private val mapper: AppleMusicMapper,
     private val session: AppleMusicSession,
-) : StationCapability {
+) : StationCapability, QueueAutoplayCapability {
     @Inject constructor(http: AppleMusicHttp, mapper: AppleMusicMapper, session: AppleMusicSession) :
         this(http as StationTransport, mapper, session)
 
@@ -85,6 +91,24 @@ class AppleMusicStations internal constructor(
         val id = stationPathId(stationId)
         return stationSongs(http.stationBatch(id), mapper)
     }
+
+    override suspend fun startQueueAutoplay(seed: List<TrackRef>): QueueAutoplayResult {
+        val ids = seed.asSequence()
+            .filter { it.providerId == ProviderIds.APPLE_MUSIC }
+            .map { it.trackId }
+            .filter { APPLE_CONTENT_ID.matches(it) }
+            .distinct().take(10).toList()
+        if (ids.isEmpty()) throw SourceException(SourceErrorCode.UNAVAILABLE)
+        val results = http.queueAutoplay(ids).child("results")
+        val stationId = results.child("station").text("id")
+            ?: throw SourceException(SourceErrorCode.INVALID_RESPONSE)
+        val tracks = results.children("tracks").mapNotNull { row ->
+            mapper.track(row)?.takeUnless { it.isMusicVideo }
+        }.distinctBy { it.ref }
+        return QueueAutoplayResult(stationId, tracks)
+    }
+
+    override suspend fun nextQueueAutoplayTracks(stationId: String): List<Track> = nextStationTracks(stationId)
 
     override suspend fun openStation(target: SourceFeedTarget.Station): StationPlayback {
         val id = stationPathId(target.stationId)

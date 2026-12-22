@@ -134,7 +134,16 @@ class AppleMusicArtworkMotionTest {
         currentKey = current.toString(),
         tops = mapOf(PlayerQueueCurrentHeaderKey to headerTop, "queue_upcoming_controls_bottom" to controlsBottom),
         viewportHeight = viewport, rowHeight = 56f, historyGap = 16f,
+        autoplayKey = null, autoplayEnabled = false, autoplayHeight = 0f,
     )
+
+    @Test fun autoplayHeaderFollowsThePlaylistWhileWaitingAndAfterSelectingTheLastSong() {
+        assertEquals(5, playerQueueAutoplaySectionIndex(2, -1, 5, true))
+        assertEquals(5, playerQueueAutoplaySectionIndex(2, 8, 8, true))
+        assertEquals(8, playerQueueAutoplaySectionIndex(2, 8, 11, false))
+        assertEquals(0, playerQueueAutoplaySectionIndex(10, 8, 0, true))
+        assertEquals(0, playerQueueAutoplaySectionIndex(10, 8, 3, true))
+    }
 
     @Test fun queueHeaderOffsetSurvivesLeavingTheMeasuredWindowInEitherDirection() {
         val snapshot = queueSnapshot(4)
@@ -169,7 +178,7 @@ class AppleMusicArtworkMotionTest {
         val destination = after.rows(before.rows().keys)
         val source = before.rows(destination.keys)
         assertTrue("A neighbor below the viewport must be available before entry", "upcoming:8" in source)
-        assertTrue("The current header is never a song animation", source.values.none { it.entry.key == "3" })
+        assertTrue("The current header is never a song animation", source.values.none { it.entry?.key == "3" })
         assertFalse(destination.containsKey("upcoming:4"))
         for (progress in listOf(0f, 0.2f, 0.5f, 0.8f, 1f)) {
             val departing = queueRowPlacement(source.getValue("upcoming:4").placement, null, progress)
@@ -215,7 +224,7 @@ class AppleMusicArtworkMotionTest {
         val previous = snapshot(7).rows(before.keys)
         assertEquals(listOf("history:6", "history:2", "history:7"), before.keys.filter { it.startsWith("history:") })
         assertEquals(536f, before.getValue("upcoming:1").placement.top, 0f)
-        assertFalse(before.values.any { it.entry.key == "0" })
+        assertFalse(before.values.any { it.entry?.key == "0" })
         for (progress in listOf(0f, 0.25f, 0.5f, 0.75f, 1f)) {
             val entering = queueRowPlacement(null, next.getValue("history:0").placement, progress)
             assertEquals(228f, entering.top, 0f)

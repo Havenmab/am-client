@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ljyh.mei.source.api.TrackRefCodec
 import com.ljyh.mei.ui.component.player.component.PlayerQualityDropdown
+import com.ljyh.mei.ui.component.player.component.drawPlayerTrack
 import com.ljyh.mei.ui.component.player.component.playerRailClock
 import com.ljyh.mei.ui.component.player.component.rememberAutoMixRailGlow
 import com.ljyh.mei.ui.local.LocalNavController
@@ -251,10 +252,10 @@ internal fun AppleMusicProgressSlider(
                 },
             ) {
                 val trackHeight = thickness.value.toPx().coerceIn(0f, size.height)
-                val top = (size.height - trackHeight) / 2f
-                val radius = trackHeight / 2f
                 val activeWidth = size.width * fraction.coerceIn(0f, 1f)
                 val activeLeft = if (isRtl) size.width - activeWidth else 0f
+                val radius = trackHeight / 2f
+                val top = (size.height - trackHeight) / 2f
                 val glow = railGlow.value
                 if (glow > 0f && activeWidth > 0f) {
                     glowPaint.alpha = (glow * 0.45f * 255).toInt()
@@ -265,18 +266,7 @@ internal fun AppleMusicProgressSlider(
                         )
                     }
                 }
-                val outline = Path().apply {
-                    addRoundRect(RoundRect(Rect(0f, top, size.width, top + trackHeight), CornerRadius(radius)))
-                }
-                // Clip once: the active segment ends flat, even near either round outer edge.
-                clipPath(outline) {
-                    drawRect(Color.White.copy(alpha = 0.5f), Offset(0f, top), Size(size.width, trackHeight))
-                    if (activeWidth > 0f) drawRect(
-                        Color.White,
-                        Offset(activeLeft, top),
-                        Size(activeWidth, trackHeight),
-                    )
-                }
+                drawPlayerTrack(fraction, trackHeight, isRtl)
             }
         }
 

@@ -1,7 +1,6 @@
 package com.ljyh.mei.ui.component.player.component
 
 import com.ljyh.mei.ui.model.MoreAction
-import com.ljyh.mei.ui.model.PlayerAction
 import com.ljyh.mei.ui.model.SortOrder
 import com.ljyh.mei.ui.model.resolveMoreActionOrder
 import com.ljyh.mei.ui.model.availableFor
@@ -20,7 +19,7 @@ import org.junit.Test
 
 class MoreActionsTest {
     @Test
-    fun playerToolbarKeepsConfiguredOrderAndSupportsAnyOwningPlaylistEditor() {
+    fun addToPlaylistSupportsAnyOwningPlaylistEditor() {
         val metadata = MediaMetadata(0, "Song", "", emptyList(), 180000, MediaMetadata.Album(0, "Album"),
             trackRef = TrackRef("qq", "mid:opaque"))
         val editor = object : MusicProvider, PlaylistEditCapability {
@@ -36,18 +35,16 @@ class MoreActionsTest {
             override suspend fun removeTracks(ref: PlaylistRef, tracks: List<TrackRef>): Unit = error("Discovery must not write")
             override suspend fun reorderTracks(ref: PlaylistRef, tracks: List<TrackRef>): Unit = error("Discovery must not write")
         }
-        val configured = listOf(PlayerAction.SLEEP_TIMER, PlayerAction.ADD_TO_PLAYLIST, PlayerAction.LYRICS)
-        assertEquals(configured, configured.filter { it.availableFor(metadata, editor) })
         assertTrue(MoreAction.ADD_TO_PLAYLIST.availableFor(metadata, editor))
-        assertFalse(PlayerAction.ADD_TO_PLAYLIST.availableFor(metadata, null))
-        assertFalse(PlayerAction.ADD_TO_PLAYLIST.availableFor(metadata.copy(trackRef = TrackRef("another", "mid")), editor))
-        assertFalse(PlayerAction.ADD_TO_PLAYLIST.availableFor(metadata.copy(isLocal = true), editor))
-        assertFalse(PlayerAction.ADD_TO_PLAYLIST.availableFor(metadata.copy(isPodcast = true), editor))
+        assertFalse(MoreAction.ADD_TO_PLAYLIST.availableFor(metadata, null))
+        assertFalse(MoreAction.ADD_TO_PLAYLIST.availableFor(metadata.copy(trackRef = TrackRef("another", "mid")), editor))
+        assertFalse(MoreAction.ADD_TO_PLAYLIST.availableFor(metadata.copy(isLocal = true), editor))
+        assertFalse(MoreAction.ADD_TO_PLAYLIST.availableFor(metadata.copy(isPodcast = true), editor))
         editor.playlistEditActions = emptySet()
-        assertEquals(listOf(PlayerAction.SLEEP_TIMER, PlayerAction.LYRICS), configured.filter { it.availableFor(metadata, editor) })
+        assertFalse(MoreAction.ADD_TO_PLAYLIST.availableFor(metadata, editor))
         editor.playlistEditActions = setOf(PlaylistEditAction.ADD_TRACKS)
         editor.status = SourceStatus.DISABLED
-        assertFalse(PlayerAction.ADD_TO_PLAYLIST.availableFor(metadata, editor))
+        assertFalse(MoreAction.ADD_TO_PLAYLIST.availableFor(metadata, editor))
     }
 
     @Test
@@ -65,7 +62,7 @@ class MoreActionsTest {
     }
     @Test
     fun customOrderSurvivesRemovedDuplicateAndNewActionsWithoutLosingMeiloXFeatures() {
-        val actions = resolveMoreActionOrder(SortOrder.CUSTOM, listOf("pip", "removed", "download", "pip"))
+        val actions = resolveMoreActionOrder(SortOrder.CUSTOM, listOf("pip", "bottom_action", "removed", "download", "pip"))
         assertEquals(listOf(MoreAction.PICTURE_IN_PICTURE, MoreAction.DOWNLOAD), actions.take(2))
         assertEquals(MoreAction.entries.toSet(), actions.toSet())
         assertEquals(MoreAction.entries.size, actions.size)
