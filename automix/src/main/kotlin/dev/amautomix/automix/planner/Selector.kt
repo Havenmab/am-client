@@ -33,14 +33,16 @@ object Selector {
             .filter { it.score.isFinite() && it.score > 0.0 }
             .sortedByDescending { it.score }
         if (ordered.isEmpty()) return null
+        // 26B131 TahoePlanner27.selectWeighted: truncate each score*1000 with a Java
+        // (long) cast; do not round. The endpoint term makes most scores fractional.
         var total = 0L
         for (candidate in ordered) {
-            total += Math.round(candidate.score * 1000.0)
+            total += (candidate.score * 1000.0).toLong()
         }
         if (total <= 0L) return ordered.first()
         var draw = java.lang.Long.remainderUnsigned(seed, total)
         for (candidate in ordered) {
-            draw -= Math.round(candidate.score * 1000.0)
+            draw -= (candidate.score * 1000.0).toLong()
             if (draw < 0L) return candidate
         }
         return ordered.last()

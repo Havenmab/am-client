@@ -198,6 +198,7 @@ object CupertinoAutoMixBridge {
         incoming: CupertinoTrack,
         catalog: StyleCatalog,
         core: PlannerCore = PlannerCore.CORE27,
+        currentOutgoingPositionMs: Long? = null,
     ): CupertinoAutoMixDecision? {
         if (outgoing.durationMs <= 1_000L || incoming.durationMs <= 1_000L) {
             Timber.tag(TAG).d(
@@ -211,7 +212,11 @@ object CupertinoAutoMixBridge {
         // them cannot enter the beat-matched families and planWithFallback drops to the A1
         // fallback - the same observable outcome for our library (approximation: native allows a
         // mixed subscription/non-subscription pair, we treat any non-Apple side as fallback-only).
-        if (outgoing.genreIds.isEmpty() || incoming.genreIds.isEmpty()) {
+        // 25G83 recipe planning has no genre gate (TahoeBeatRecipeScoring takes no genres);
+        // only the 26B131 TahoePlanner27 families require genres on both sides.
+        if (core == PlannerCore.CORE27 &&
+            (outgoing.genreIds.isEmpty() || incoming.genreIds.isEmpty())
+        ) {
             Timber.tag(TAG).d(
                 "cupertino decline: genres out=" + outgoing.genreIds.size + " in=" + incoming.genreIds.size,
             )
@@ -243,36 +248,15 @@ object CupertinoAutoMixBridge {
             leadingVocals = leadingVocals(incoming, incomingInfo),
             leadVocals = vocalRegions(outgoing),
             followVocals = vocalRegions(incoming),
+            // 26B131 TahoePlanner27 passes max(0, current) + 10.5 s as its minimum outgoing
+            // start; 25G83 only requires the candidate at/after the current position.
+            minOutgoingStart = currentOutgoingPositionMs?.let {
+                val now = it.coerceAtLeast(0L) / 1_000.0
+                now + if (core == PlannerCore.CORE27) 10.5 else 0.0
+            } ?: 0.0,
         )
         val diagnostics = ArrayList<String>()
         var decision = planner.plan(input, diagnostics)
-        if (decision == null && diagnostics.any { it.startsWith("families=[]") }) {
-            // The genre gate matched no strategy family. Apple's genre relationships sometimes
-            // answer only the root "Music" (J-Pop / Anime songs on 2026-12-17), and genres such
-            // as Soundtrack sit in no family's allowed set; the native chain then leaves the
-            // pair to its fallback tier, which for quiet song edges is dead air / gapless. Keep
-            // a beat-matched cross-fade for such pairs by re-running the generic filtered
-            // cross-fade family with the genre gate bypassed (logged per pair as a deviation).
-            val ungated = ArrayList<String>()
-            decision = planner.plan(
-                input,
-                ungated,
-                families = listOf(StrategyFamily.BEAT_MATCHED_FILTERED_CROSSFADE),
-                ignoreGenreGate = true,
-            )
-            if (decision != null) {
-                Timber.tag(TAG).d(
-                    "cupertino plan(ungated filtered): style=" + decision.styleId + " family=" +
-                        decision.family + " genres=" + outgoing.genreIds + "/" +
-                        incoming.genreIds + " " + inputSummary(outgoing, incoming),
-                )
-            } else {
-                Timber.tag(TAG).d(
-                    "cupertino decline: planner(ungated filtered) " + ungated.joinToString(" | ") +
-                        " " + inputSummary(outgoing, incoming),
-                )
-            }
-        }
         if (decision == null) {
             Timber.tag(TAG).d(
                 "cupertino decline: planner " + diagnostics.joinToString(" | ") +
@@ -334,7 +318,7 @@ object CupertinoAutoMixBridge {
         core: PlannerCore = PlannerCore.CORE27,
         currentOutgoingPositionMs: Long? = null,
     ): CupertinoAutoMixDecision? =
-        plan(outgoing, incoming, catalog, core)
+        plan(outgoing, incoming, catalog, core, currentOutgoingPositionMs)
             ?: smartDecision(outgoing, incoming, catalog, currentOutgoingPositionMs)
             ?: fallbackDecision(outgoing, incoming, catalog)
 

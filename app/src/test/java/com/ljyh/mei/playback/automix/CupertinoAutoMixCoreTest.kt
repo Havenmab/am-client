@@ -76,8 +76,43 @@ class CupertinoAutoMixCoreTest {
         assertNotNull(core27)
         assertTrue(core27!!.styleId in setOf(16, 20))
 
-        // 25G83 filtered crossfade denies both-Pop pairs and has no other family.
-        assertNull(CupertinoAutoMixBridge.plan(outgoing, incoming, catalog, PlannerCore.CORE26))
+        // 25G83 recipe ranking is genre-independent: it still plans this pair via 8/9/12.
+        val core26 = CupertinoAutoMixBridge.plan(outgoing, incoming, catalog, PlannerCore.CORE26)
+        assertNotNull(core26)
+        assertTrue(core26!!.styleId in setOf(8, 9, 12))
+    }
+
+    @Test
+    fun currentPositionGateDiffersBetweenCores() {
+        val outgoing = track(120_000L, setOf(17))
+        val incoming = track(120_000L, setOf(17))
+        // 26B131: minOutgoingStart = current + 10.5 s. At 90 s the 96 s candidate start is too
+        // early for Core27 (needs >= 100.5 s), but 25G83 only requires start >= current, so
+        // Core26 still plans it.
+        assertNull(
+            CupertinoAutoMixBridge.plan(
+                outgoing, incoming, catalog, PlannerCore.CORE27,
+                currentOutgoingPositionMs = 90_000L,
+            )
+        )
+        val core26 = CupertinoAutoMixBridge.plan(
+            outgoing, incoming, catalog, PlannerCore.CORE26,
+            currentOutgoingPositionMs = 90_000L,
+        )
+        assertNotNull(core26)
+        assertTrue(core26!!.styleId in setOf(8, 9, 12))
+    }
+
+    @Test
+    fun core26PlansLocalPairWithoutGenresWhileCore27DoesNot() {
+        val outgoing = track(120_000L, emptySet())
+        val incoming = track(120_000L, emptySet())
+
+        val core26 = CupertinoAutoMixBridge.plan(outgoing, incoming, catalog, PlannerCore.CORE26)
+        assertNotNull(core26)
+        assertTrue(core26!!.styleId in setOf(8, 9, 12))
+        // 26B131 requires Apple genres on both sides; no beat-matched family for a local pair.
+        assertNull(CupertinoAutoMixBridge.plan(outgoing, incoming, catalog, PlannerCore.CORE27))
     }
 
     @Test

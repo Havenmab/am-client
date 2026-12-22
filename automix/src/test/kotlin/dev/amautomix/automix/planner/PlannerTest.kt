@@ -429,8 +429,11 @@ class PlannerTest {
                 families = listOf(StrategyFamily.BEAT_MATCHED_DANCE)
             ).isEmpty()
         )
-        // Pop pairs are denied to the filtered family and CORE26 has no Pop family
-        assertTrue(planner26.evaluate(pairInput(14)).isEmpty())
+        // 25G83 recipe ranking is genre-independent: both-Pop pairs still enter the
+        // filtered 8/9/12 recipes (26B131 would route them to its Pop family).
+        val pop = planner26.evaluate(pairInput(14))
+        assertTrue(pop.isNotEmpty())
+        assertTrue(pop.all { it.styleId in setOf(8, 9, 12) })
         // HipHop genres still enter the filtered family and stay within 8/9/12
         val hipHop = planner26.evaluate(pairInput(15))
         assertTrue(hipHop.isNotEmpty())
@@ -536,4 +539,41 @@ class PlannerTest {
         // the bridge keys the ungated fallback off the family summary prefix
         assertTrue(log27.any { it.startsWith("families=") })
     }
+
+    @Test
+    fun core26PlansWithoutGenresWhileCore27NeedsThem() {
+        val noGenres = PlannerInput(
+            outgoing = makeSong(),
+            incoming = makeSong(),
+            outgoingGenres = emptySet(),
+            incomingGenres = emptySet(),
+            tonalityTag = 1
+        )
+        val core26 = AutoMixPlanner(StyleCatalog.EMPTY, core = PlannerCore.CORE26)
+        val planned = core26.evaluate(noGenres)
+        assertTrue(planned.isNotEmpty())
+        assertTrue(planned.all { it.styleId in setOf(8, 9, 12) })
+        assertNotNull(core26.plan(noGenres))
+
+        val core27 = AutoMixPlanner(StyleCatalog.EMPTY)
+        assertTrue(core27.evaluate(noGenres).isEmpty())
+    }
+
+    @Test
+    fun minimumOutgoingStartIsEnforcedForBothCores() {
+        val song = makeSong()
+        val input = PlannerInput(
+            outgoing = song,
+            incoming = song,
+            outgoingGenres = setOf(17),
+            incomingGenres = setOf(17),
+            tonalityTag = 1,
+            minOutgoingStart = 119.0
+        )
+        // makeSong has a 120 s outgoing end; no candidate may start at/after 119 s while
+        // still ending at 120 s with a valid incoming window.
+        assertTrue(AutoMixPlanner(StyleCatalog.EMPTY, core = PlannerCore.CORE26).evaluate(input).isEmpty())
+        assertTrue(AutoMixPlanner(StyleCatalog.EMPTY, core = PlannerCore.CORE27).evaluate(input).isEmpty())
+    }
+
 }

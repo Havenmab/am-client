@@ -4,6 +4,7 @@ import dev.amautomix.automix.catalog.StyleCatalog
 import dev.amautomix.automix.model.Downbeat
 import dev.amautomix.automix.model.LoudnessSample
 import dev.amautomix.automix.model.LoudnessModel
+import dev.amautomix.automix.model.TempoMap
 import dev.amautomix.automix.model.TransitionInfo
 import dev.amautomix.automix.model.VocalActivityRegion
 
@@ -28,7 +29,11 @@ data class PlannerInput(
     // leadingVocals is evaluated per incoming candidate and style 9's vocal crossing is computed
     // from both candidates' beat sequences; without them the pair-level flag above stands in.
     val leadVocals: List<VocalActivityRegion> = emptyList(),
-    val followVocals: List<VocalActivityRegion> = emptyList()
+    val followVocals: List<VocalActivityRegion> = emptyList(),
+    // Earliest allowed outgoing start in song-local seconds (26B131 minOutgoingStart =
+    // current playback position + 10.5 s; 25G83 only requires the start to be at/after the
+    // current position, applied by the bridge as a smaller value).
+    val minOutgoingStart: Double = 0.0
 )
 
 /** Outcome of [AutoMixPlanner.planWithFallback]: the beat-matched winner or the A1 fallback. */
@@ -86,6 +91,15 @@ class AutoMixPlanner(
     ): PlannedTransition? {
         val winners = evaluate(input, diagnostics, families, ignoreGenreGate)
         if (winners.isEmpty()) return null
+        // 25G83 TahoeBeatRanking.select(): highest score, first in style order on ties.
+        // 26B131 TahoePlanner27.selectWeighted(): DJB2-seeded millipoint draw.
+        if (core == PlannerCore.CORE26) {
+            var best: PlannedTransition? = null
+            for (winner in winners) {
+                if (best == null || winner.score > best.score) best = winner
+            }
+            return best
+        }
         val outgoingSeconds = planningDuration(input.outgoing, input.outgoingPlanningSeconds)
         val incomingSeconds = planningDuration(input.incoming, input.incomingPlanningSeconds)
         val seed = Selector.pairSelectorSeed(seedSeconds(outgoingSeconds), seedSeconds(incomingSeconds))
@@ -168,8 +182,12 @@ class AutoMixPlanner(
         // CORE27 (26B131) keeps every requested family (all four by default).
         val activeFamilies = families.filter { it in core.families }
         for (family in activeFamilies) {
-            if (!ignoreGenreGate && !StrategyFamily.matches(family, input.outgoingGenres, input.incomingGenres)) continue
-            matchedFamilies += if (ignoreGenreGate) family.key + "(ungated)" else family.key
+            // 25G83 recipe ranking is genre-independent (TahoeBeatRecipeScoring takes no
+            // genres); only the 26B131 TahoePlanner27 families gate on genres.
+            if (core == PlannerCore.CORE27 && !ignoreGenreGate &&
+                !StrategyFamily.matches(family, input.outgoingGenres, input.incomingGenres)
+            ) continue
+            matchedFamilies += if (core == PlannerCore.CORE27 && ignoreGenreGate) family.key + "(ungated)" else family.key
             // Native grids for both sides; only when both are available do they replace the
             // old grid, so outgoing and incoming can never come from different models.
             val nativeOutgoing = nativeCandidates(input.outgoing, family, false, outgoingDuration)
@@ -205,34 +223,71 @@ class AutoMixPlanner(
                         rejectedStability++
                         continue
                     }
-                    val outgoingBpm = input.outgoing.meanBpm(outgoing.startSec, outgoing.endSec)
+                    // Target 25G83 filters raw outgoing candidates with the loudness gate, and
+                    // 26B131 TahoePlanner27 checks the raw outCand (before trimming).
+                    if (!loudness.outgoingLoudnessPasses(
+                            input.outgoing, outgoing.startSec, outgoing.endSec
+                        )
+                    ) {
+                        rejectedLoudness++
+                        continue
+                    }
+                    // TahoePlanner27: candidate gates use the candidate-start tempo
+                    // (leadTempos.at(candidate)); meanTempoMultiplier uses the candidate mean.
+                    val outgoingMeanBpm = TempoMap.candidateMeanBpm(
+                        input.outgoing, outgoing.startSec, outgoing.endSec
+                    )
+                    val outgoingStartBpm = TempoMap.candidateBpm(input.outgoing, outgoing.startSec)
+                    val outgoingBpm = if (outgoingStartBpm > 0.0) outgoingStartBpm else outgoingMeanBpm
                     for (incoming in incomingCandidates) {
                         if (!stability.isUsable(input.incoming, incoming.startSec, incoming.endSec)) {
                             rejectedStability++
                             continue
                         }
-                        val incomingBpm = input.incoming.meanBpm(incoming.startSec, incoming.endSec)
-                        val gateMode = gateModeFor(family, styleId)
+                        val incomingMeanBpm = TempoMap.candidateMeanBpm(
+                            input.incoming, incoming.startSec, incoming.endSec
+                        )
+                        val incomingStartBpm = TempoMap.candidateBpm(input.incoming, incoming.startSec)
+                        val incomingBpm = if (incomingStartBpm > 0.0) incomingStartBpm else incomingMeanBpm
+                        // Native meanTempoMultiplier chooses exactly one relationship from the
+                        // candidate mean BPMs; it does not try all three multipliers.
+                        val nearest = tempoCompatibility.nearestMultiplier(
+                            outgoingMeanBpm, incomingMeanBpm
+                        )
+                        if (nearest < 0) {
+                            rejectedTempo++
+                            continue
+                        }
                         for (multiplier in config.rateMultipliers) {
                             if (!(multiplier > 0.0)) continue
-                            // Style 12 (0x2c0b71200..): the pre-transform tempo must be
-                            // incompatible and the transformed one compatible.
-                            val tempoOk = if (styleId == 12) {
-                                !tempoCompatibility.isCompatible(
-                                    outgoingBpm, incomingBpm, multiplier, TempoGateMode.TIGHT
-                                ) && tempoCompatibility.isCompatible(
-                                    outgoingBpm, incomingBpm, multiplier, TempoGateMode.EXPANDED
+                            val relationshipIndex = relationshipIndex(multiplier)
+                            if (relationshipIndex != nearest) continue
+                            // 26B131 TahoePlanner27 gates with pair/expanded relationship tags,
+                            // independent of the mean-BPM multiplier; 25G83 recipe ranking uses
+                            // the tight gate (and style 12's tight-before/expanded-after rule).
+                            // 26B131 gates on the raw candidate BPMs before transformation
+                            // (TahoePlanner27 tightTag/expandedTag). 25G83 has no pre-gate here:
+                            // its recipe score is evaluated on the scaled incoming BPM below.
+                            val tempoOk = if (core == PlannerCore.CORE27) {
+                                val tightTag = tempoCompatibility.relationshipTag(
+                                    outgoingBpm, incomingBpm, TempoGateMode.TIGHT
                                 )
+                                val expandedTag = tempoCompatibility.relationshipTag(
+                                    outgoingBpm, incomingBpm, TempoGateMode.EXPANDED
+                                )
+                                when {
+                                    styleId == 12 -> tightTag > 251 && expandedTag <= 251
+                                    family == StrategyFamily.BEAT_MATCHED_HIPHOP ||
+                                        family == StrategyFamily.BEAT_MATCHED_POP -> expandedTag <= 251
+                                    else -> tightTag <= 251
+                                }
                             } else {
-                                tempoCompatibility.isCompatible(
-                                    outgoingBpm, incomingBpm, multiplier, gateMode
-                                )
+                                true
                             }
                             if (!tempoOk) {
                                 rejectedTempo++
                                 continue
                             }
-                            val relationshipIndex = relationshipIndex(multiplier)
                             // TahoeDuration.prepareBeatPairFromStructure (+ TahoePlanner27's
                             // style 12 span, shiftBars offsets below): the outgoing window is
                             // trimmed to its last recipeBars bars, then the incoming window is
@@ -271,28 +326,64 @@ class AutoMixPlanner(
                                 }
                                 effectiveIncoming = shifted
                             }
-                            if (!fitsPlacement(
+                            // 25G83 recipe tempo tags: style 8/9 require a tight relationship on
+                            // the executed (trimmed/scaled) incoming; style 12 requires a tight
+                            // before-tag on the raw candidate and an expanded after-tag on the
+                            // scaled incoming (TahoeBeatRecipeScoring.styleTwelveAfterTag).
+                            if (core == PlannerCore.CORE26) {
+                                val scaledStartBpm = TempoMap.candidateBpm(
+                                    input.incoming, effectiveIncoming.startSec
+                                )
+                                val scaledBpm = if (scaledStartBpm > 0.0) scaledStartBpm
+                                else TempoMap.candidateMeanBpm(
+                                    input.incoming, effectiveIncoming.startSec, effectiveIncoming.endSec
+                                )
+                                val tightBefore = tempoCompatibility.relationshipTag(
+                                    outgoingBpm, incomingBpm, TempoGateMode.TIGHT
+                                )
+                                val tightAfter = tempoCompatibility.relationshipTag(
+                                    outgoingBpm, scaledBpm, TempoGateMode.TIGHT
+                                )
+                                val expandedAfter = tempoCompatibility.relationshipTag(
+                                    outgoingBpm, scaledBpm, TempoGateMode.EXPANDED
+                                )
+                                val recipeTempoOk = if (styleId == 12) {
+                                    tightBefore > 251 && expandedAfter <= 251
+                                } else {
+                                    tightAfter <= 251
+                                }
+                                if (!recipeTempoOk) {
+                                    rejectedTempo++
+                                    continue
+                                }
+                            }
+                            val placementOk = if (core == PlannerCore.CORE26) {
+                                fitsCore26Placement(
                                     effectiveOutgoing,
                                     effectiveIncoming,
                                     input,
                                     outgoingDuration,
                                     incomingDuration
                                 )
-                            ) {
+                            } else {
+                                fitsPlacement(
+                                    effectiveOutgoing,
+                                    effectiveIncoming,
+                                    input,
+                                    outgoingDuration,
+                                    incomingDuration
+                                )
+                            }
+                            if (!placementOk) {
                                 rejectedPlacement++
                                 continue
                             }
-                            // 25G83 0x27ecc9568 (TahoeSmartCrossFade.evaluateOutgoingLoudnessGate):
-                            // the outgoing region must average above -30 dB with |fade rate| < 1 dB/s.
-                            if (!loudness.outgoingLoudnessPasses(
-                                    input.outgoing, effectiveOutgoing.startSec, effectiveOutgoing.endSec
-                                )
-                            ) {
-                                rejectedLoudness++
-                                continue
-                            }
                             val matchedBars = matchedBars(effectiveOutgoing, effectiveIncoming, multiplier)
-                            if (!satisfiesMatchedBars(family, recipeBars, effectiveOutgoing, matchedBars)) {
+                            // 25G83 has no matched-bars admission gate before scoring: style 8's
+                            // bar factor can still score and styles 9/12 zero themselves at <= 7.
+                            if (core == PlannerCore.CORE27 &&
+                                !satisfiesMatchedBars(family, recipeBars, effectiveOutgoing, matchedBars)
+                            ) {
                                 rejectedBars++
                                 continue
                             }
@@ -314,13 +405,12 @@ class AutoMixPlanner(
                                 endSec = effectiveIncoming.endSec,
                                 leadingVocals = leadingVocals
                             ) ?: input.trailingLoudnessRatio
-                            // TahoeDuration.BoundaryTable.scaledCandidate: the style 8 bar count is
-                            // taken from the relationship-scaled incoming candidate; when that
-                            // boundary does not exist the prepared candidate stands in.
-                            val scaledIncoming = scaledIncoming(effectiveIncoming, relationshipIndex, input.incoming)
-                                ?: effectiveIncoming
+                            // 25G83 TahoeDuration.style8BarCount(executed, multiplier): the bar
+                            // count is taken from the already-prepared/scaled incoming region with
+                            // the relationship applied once. (The old extra scaledCandidate here
+                            // double-scaled it for relationship 0/2.)
                             val bars = scorer.candidateBars(
-                                effectiveOutgoing.bars, scaledIncoming.bars, relationshipIndex
+                                effectiveOutgoing.bars, effectiveIncoming.bars, relationshipIndex
                             )
                             val score = scorer.score(
                                 styleId = styleId,
@@ -417,6 +507,9 @@ class AutoMixPlanner(
             return if (incoming) lastSectionIncoming(downbeats, durationSeconds)
             else lastSectionOutgoing(downbeats, durationSeconds)
         }
+        // TahoeDuration.candidateTimeLimit: generic (non-lastSection) outgoing ends use
+        // minimumOutgoingStart and incoming ends use maximumIncomingEnd, for both cores. Only
+        // the 27 lastSection families use the 0.4/0.6 windows (lastSection* below).
         val bounds = SongTimingBounds.fromPlanningDuration(durationSeconds)
         return if (incoming) sectionEndCandidates(info, downbeats, bounds.maximumIncomingEnd)
         else phraseGridEndCandidates(info, downbeats, bounds.minimumOutgoingStart)
@@ -830,6 +923,40 @@ class AutoMixPlanner(
         return matchedBars >= minOf(recipeBars, config.minimumMatchedBars)
     }
 
+    /**
+     * 25G83 TransitionPlanner duration/complexity gates: `fitsOutgoing`/`fitsIncoming` cap a
+     * lane span at min(song, 60 s); `fitsPreferred` caps the scaled incoming span at the shorter
+     * preferred transition (D >= 60 ? (D-30)/2 : min(D,2)). The recipe's outgoing start must also
+     * be at/after the current playhead (TahoePolicyRequest.outgoingAfter).
+     */
+    private fun fitsCore26Placement(
+        outgoing: Candidate,
+        incoming: Candidate,
+        input: PlannerInput,
+        outgoingDuration: Double,
+        incomingDuration: Double,
+    ): Boolean {
+        fun fitsSpan(duration: Double, maximum: Double, candidate: Candidate): Boolean {
+            if (!duration.isFinite() || !maximum.isFinite()) return true
+            if (!(candidate.endSec > candidate.startSec)) return false
+            return candidate.endSec - candidate.startSec <= maximum + 1e-9
+        }
+        val outgoingMaximum = if (outgoingDuration.isFinite()) minOf(outgoingDuration, 60.0) else Double.NaN
+        val incomingMaximum = if (incomingDuration.isFinite()) minOf(incomingDuration, 60.0) else Double.NaN
+        val preferredMaximum = if (!incomingDuration.isFinite()) Double.NaN else if (incomingDuration >= 60.0) {
+            maxOf(0.0, incomingDuration - 30.0) * 0.5
+        } else {
+            minOf(incomingDuration, 2.0)
+        }
+        if (!fitsSpan(outgoingDuration, outgoingMaximum, outgoing)) return false
+        if (!fitsSpan(incomingDuration, incomingMaximum, incoming)) return false
+        if (!fitsSpan(incomingDuration, preferredMaximum, incoming)) return false
+        if (outgoing.startSec < input.minOutgoingStart - 1e-9) return false
+        if (incoming.startSec < -1e-9) return false
+        if (incomingDuration.isFinite() && incoming.endSec > incomingDuration + 1e-9) return false
+        return true
+    }
+
     private fun fitsPlacement(
         outgoing: Candidate,
         incoming: Candidate,
@@ -839,7 +966,11 @@ class AutoMixPlanner(
     ): Boolean {
         val outgoingBounds = SongTimingBounds.fromPlanningDuration(outgoingDuration)
         val incomingBounds = SongTimingBounds.fromPlanningDuration(incomingDuration)
-        val minimumStart = maxOf(config.minimumOutgoingStart, outgoingBounds.minimumOutgoingStart)
+        val minimumStart = maxOf(
+            config.minimumOutgoingStart,
+            input.minOutgoingStart,
+            outgoingBounds.minimumOutgoingStart
+        )
         if (outgoing.startSec < minimumStart - 1e-9) return false
         if (outgoing.endSec < outgoingBounds.minimumOutgoingEnd - 1e-9) return false
         if (outgoing.endSec > outgoingDuration + 1e-9) return false

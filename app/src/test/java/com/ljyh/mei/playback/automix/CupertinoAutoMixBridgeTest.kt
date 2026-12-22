@@ -261,19 +261,17 @@ class CupertinoAutoMixBridgeTest {
     }
 
     @Test
-    fun genreGateMismatchUsesTheGenericFilteredCrossfadeInsteadOfGapless() {
-        // 2026-12-17 device log: every declining pair had families=[] (Apple listed only the root
-        // "Music" genre for J-Pop/Anime songs; Soundtrack (16) is in no family's allowed set), and
-        // the fallback then picked dead air / Gapless. Such pairs now re-run the generic filtered
-        // cross-fade family with the genre gate bypassed instead of dropping straight to gapless.
+    fun unknownGenrePairFallsBackInsteadOfInventingAFamily() {
+        // A genre outside every 26B131 family (Soundtrack 16) must not enter a beat-matched
+        // family. Target And-Mix declines Beat and lets the next tier win; with no loudness/Smart
+        // evidence that is the A1 constant-power crossfade, not an invented filtered family.
         val outgoing = track(120_000L, genres = setOf(16))
         val incoming = track(90_000L, genres = setOf(16))
 
         val decision = CupertinoAutoMixBridge.planWithFallback(outgoing, incoming, catalog)!!
 
-        assertFalse(decision.fallback)
-        assertEquals(StrategyFamily.BEAT_MATCHED_FILTERED_CROSSFADE, decision.family)
-        assertTrue("style=" + decision.styleId, decision.styleId in setOf(8, 9, 12))
+        assertTrue(decision.fallback)
+        assertEquals(CupertinoAutoMixSource.FallbackCrossfade, decision.source)
     }
 
     @Test

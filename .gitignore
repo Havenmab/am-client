@@ -12,6 +12,7 @@
 .DS_Store
 /build
 /automix/build
+/lyrics/build
 /captures
 .externalNativeBuild
 .cxx

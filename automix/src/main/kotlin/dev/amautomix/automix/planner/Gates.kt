@@ -27,9 +27,47 @@ fun interface TempoCompatibility {
         mode: TempoGateMode
     ): Boolean
 
+    /**
+     * 25G83/26B131 `am_apple_nearest_tempo_multiplier`: the nearest of follow * {0.5, 1, 2} to
+     * lead in natural-log BPM space. 0/1/2 are the relationship tags, -1 means invalid input.
+     * The native proximity is independent of the 0.16/0.287 gates; those are [relationshipTag].
+     */
+    fun nearestMultiplier(outgoingBpm: Double, incomingBpm: Double): Int {
+        if (!(outgoingBpm > 0.0) || !(incomingBpm > 0.0) ||
+            !outgoingBpm.isFinite() || !incomingBpm.isFinite()
+        ) return -1
+        var best = 0
+        var bestDistance = Double.MAX_VALUE
+        for (k in 0..2) {
+            val ratio = when (k) { 0 -> 0.5; 1 -> 1.0; else -> 2.0 }
+            val distance = kotlin.math.abs(kotlin.math.ln(outgoingBpm) - kotlin.math.ln(incomingBpm * ratio))
+            if (k == 0 || distance < bestDistance) {
+                best = k
+                bestDistance = distance
+            }
+        }
+        return best
+    }
+
+    /**
+     * 25G83/26B131 `am_apple_pair_tempo_relationship`: nearest relationship tag when the
+     * nearest log distance is within the gate threshold, else 0xFC. An exact match is the
+     * bare tag; a stretched match sets 0x80. Callers treat tag values <= 0xFB as compatible.
+     */
+    fun relationshipTag(outgoingBpm: Double, incomingBpm: Double, mode: TempoGateMode): Int {
+        val tag = nearestMultiplier(outgoingBpm, incomingBpm)
+        if (tag < 0) return INCOMPATIBLE_TAG
+        val ratio = when (tag) { 0 -> 0.5; 1 -> 1.0; else -> 2.0 }
+        if (!isCompatible(outgoingBpm, incomingBpm, ratio, mode)) return INCOMPATIBLE_TAG
+        val distance = kotlin.math.abs(kotlin.math.ln(outgoingBpm) - kotlin.math.ln(incomingBpm * ratio))
+        return if (distance == 0.0) tag else 0x80 or tag
+    }
+
     companion object {
         const val TIGHT_THRESHOLD: Double = 0.16
         const val EXPANDED_THRESHOLD: Double = 0.287
+        const val INCOMPATIBLE_TAG: Int = 0xFC
+        const val STRETCHED_BIT: Int = 0x80
     }
 }
 
@@ -61,7 +99,7 @@ class NaturalLogTempoCompatibility(
      * (multiplier 2^(k-1) = 0.5 / 1 / 2), returns 0xFC when incompatible,
      * otherwise 0x80|k (stretch needed) or bare k on an exact tempo match.
      */
-    fun relationshipTag(outgoingBpm: Double, incomingBpm: Double, mode: TempoGateMode): Int {
+    override fun relationshipTag(outgoingBpm: Double, incomingBpm: Double, mode: TempoGateMode): Int {
         if (!(outgoingBpm > 0.0) || !(incomingBpm > 0.0)) return INCOMPATIBLE_TAG
         var bestK = 1
         var bestDist = Double.MAX_VALUE

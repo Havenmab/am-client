@@ -68,7 +68,7 @@ data class AutoMixRuntimeConfiguration(
     val tailCutBars: Int = 0,
     val skipsQuietOpening: Boolean = true,
     val minimumAnalysisConfidence: Float = 0.42f,
-    val fallbackBehavior: AutoMixFallbackBehavior = AutoMixFallbackBehavior.Crossfade,
+    val fallbackBehavior: AutoMixFallbackBehavior = AutoMixFallbackBehavior.Normal,
 )
 
 internal data class AutoMixStatus(
@@ -611,14 +611,16 @@ class AutoMixController internal constructor(
         val outgoingPlanningMs = outgoing.metadata?.duration?.takeIf { it > 1_000L } ?: outgoingDurationMs
         val incomingPlanningMs = incoming.metadata?.duration?.takeIf { it > 1_000L } ?: incomingDurationMs
         val outgoingWindowStartMs = (outgoingDurationMs - BeatNetAutoMixAnalyzer.WINDOW_DURATION_MS).coerceAtLeast(0L)
-        // The structure/instrument scan only feeds the beat-matched planner; without genres on
-        // both sides that planner declines before reading it, so the fallback path skips it.
-        val beatMatchPossible = outgoingGenres.isNotEmpty() && incomingGenres.isNotEmpty()
-        if (!beatMatchPossible) {
+        // The structure/instrument scan feeds the 26B131 Beat families, the 25G83 recipes and
+        // the Smart tier. Smart and 25G83 need no genres, so a local pair without Apple genres
+        // must still run it instead of falling back to a bar-grid approximation.
+        val beatMatchPossible = configuration.core == AutoMixCore.Core26 ||
+            (outgoingGenres.isNotEmpty() && incomingGenres.isNotEmpty())
+        if (configuration.core == AutoMixCore.Core27 && !beatMatchPossible) {
             Timber.tag(TAG).d("cupertino: genres missing out=" + outgoingGenres + " in=" + incomingGenres)
         }
-        val outgoingStructure = if (beatMatchPossible) structureOf(outgoing, outgoingDurationMs) else null
-        val incomingStructure = if (beatMatchPossible) structureOf(incoming, incomingDurationMs) else null
+        val outgoingStructure = structureOf(outgoing, outgoingDurationMs)
+        val incomingStructure = structureOf(incoming, incomingDurationMs)
         val decision = CupertinoAutoMixBridge.planWithFallback(
             outgoing = CupertinoTrack(
                 analysis = pair.outgoing,
@@ -1710,5 +1712,12 @@ internal fun Preferences.toAutoMixConfiguration() = AutoMixRuntimeConfiguration(
     tailCutBars = 0,
     skipsQuietOpening = true,
     minimumAnalysisConfidence = 0.42f,
-    fallbackBehavior = AutoMixFallbackBehavior.Crossfade,
+    // And-Mix waits for Beat/Smart/DeadAir/Fallback; it never starts a timer crossfade
+    // before the decision arrives or after every tier declined. Only the legacy engine keeps
+    // the old fixed-duration fallback.
+    fallbackBehavior = if (this[AutoMixEngineKey].toEnum(AutoMixEngine.Cupertino) == AutoMixEngine.Legacy) {
+        AutoMixFallbackBehavior.Crossfade
+    } else {
+        AutoMixFallbackBehavior.Normal
+    },
 )

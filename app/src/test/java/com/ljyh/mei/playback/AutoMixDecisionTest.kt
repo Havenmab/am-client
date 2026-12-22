@@ -54,6 +54,39 @@ class AutoMixDecisionTest {
     }
 
     @Test
+    fun cupertinoDoesNotStartATimerFallbackWhileThePlanIsPending() {
+        // And-Mix waits for its Beat/Smart/DeadAir/Fallback decision; the Cupertino engine
+        // must not let the old fixed-duration timer start a transition before the plan arrives
+        // or after every tier declined.
+        val configuration = mutablePreferencesOf().toAutoMixConfiguration()
+        assertEquals(AutoMixFallbackBehavior.Normal, configuration.fallbackBehavior)
+        assertFalse(
+            autoMixShouldBeginTransition(
+                smartMode = true,
+                plan = null,
+                planResolved = false,
+                fallbackBehavior = configuration.fallbackBehavior,
+                currentPositionMs = 100_000L,
+                remainingMs = 3_000L,
+                durationMs = 8_000L,
+                shortFallbackDurationMs = 3_000L,
+            )
+        )
+        assertFalse(
+            autoMixShouldBeginTransition(
+                smartMode = true,
+                plan = null,
+                planResolved = true,
+                fallbackBehavior = configuration.fallbackBehavior,
+                currentPositionMs = 116_000L,
+                remainingMs = 1_000L,
+                durationMs = 8_000L,
+                shortFallbackDurationMs = 3_000L,
+            )
+        )
+    }
+
+    @Test
     fun standbyWithoutASmartPlanWaitsUntilTheFixedTransitionNeedsPreparation() {
         fun defer(
             hasPlan: Boolean = false,

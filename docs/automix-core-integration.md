@@ -1,7 +1,7 @@
 # AutoMix 26 / 27 双核心接入记录
 
 分支：`experimental/and-mix-integration`（基于 upstream main `bf39baa`）
-参考实现：[And-Mix](https://github.com/yuanxiaona09/And-Mix) commit `609425f`（`0.6.0-beta33`）
+参考实现：[And-Mix](https://github.com/yuanxiaona09/And-Mix) commit `609425f`（`0.6.0-beta33`）；另以用户提供的 `And-Mix-0.6.0-beta34.apk` 反编译 DEX 与原生 `libam_apple_schedule.so` 做行为/表对照
 范围：只接入 AutoMix 相关能力；不引入 USB 独占、高精度重采样或 Xposed 形态。
 
 ## 1. 接入结果
@@ -22,7 +22,7 @@
 - 设置项：`app/src/main/java/com/ljyh/mei/ui/screen/setting/PlaySetting.kt`，复用 `SettingsChoice`；文案在四个 locale 的 `strings.xml`。
 - 控制器：`AutoMixController` 读取核心、传给桥接层，并在切换核心时取消/重建规划；Cupertino 下只剩 Beat → Smart → DeadAir → Fallback。
 - 规划核心：`automix/src/main/kotlin/dev/amautomix/automix/planner/PlannerCore.kt`。
-  - `CORE26`：只跑 filtered crossfade（styles 8/9/12），25G83 评分与 recipe bars。
+  - `CORE26`：只跑 filtered crossfade（styles 8/9/12），25G83 评分与 recipe bars；25G83 不做 genre gate，候选按最高分选择（不是 DJB2 加权）。
   - `CORE27`：四个 family、26B131 `scoreStyle27` 评分表；Pop 16/20 与其余非 8/9/12 风格走 100 基准，17/19 走专门公式，9/17 受调性门控。
 - Smart 规划：`automix/src/main/kotlin/dev/amautomix/automix/planner/SmartCrossFadePlanner.kt`.
   - 最后一段 outgoing section + stable tail；首段 incoming section 的 non-silent / rhythmic start；trend tag、区域截断、时机检查、`3 + 0.001*(outEnd-inEnd)` 评分与 3/33/4/44 选择。
@@ -48,8 +48,28 @@
 - 26 核心与 27 核心共享现有 `TransitionStyles.json` 中的 8/9/12 与 3/4/33/44 定义；USB 独占、HQ 重采样未接入。
 - And-Mix 仓库在参考 revision 无 LICENSE 文件，详见 `THIRD_PARTY_NOTICES` 与 `docs/automix-and-mix-feasibility.md`；发布前需确认授权。
 
-## 5. 构建与验证
+## 5. 2026-12-22 对照 beta34 / 实机结果的修正
+
+用户实机结果与旧单测不一致后，按 `beta34` APK 与 target 源码逐条修正了以下“测试集自己成立、目标实际不成立”的假设：
+
+- **Core26 无 genre gate**：`TahoeBeatRecipeScoring` 不接收 genres，25G83 的 8/9/12 recipe 对所有曲目都可运行；旧实现的 `StrategyFamily.matches` + bridge `genres.isEmpty()` 会把本地曲目/未知 genre 全部拒掉。bridge、controller、planner 现已放开，只有 Core27 保留 genres 门槛。
+- **Core26 用最高分**：旧实现 `TahoeBeatRanking.select()` 错用了 26B131 的 DJB2 加权抽签；Core26 改为最高分、同分按 8→9→12 顺序。
+- **Core26 无 matched-bars 准入门**：旧实现先要求 `matched >= 4`，而 25G83 的 style 9/12 在评分内部以 `< =7` 归零，style 8 可由 bar 因子得分；已移除 Core26 前置门。
+- **Core26 候选/响度/时长门**：outgoing 响度门改为按原始候选；placement 改用 25G83 的 `fitsOutgoing` / `fitsPreferred` / `fitsIncoming` 三个 span 上限，而不是 26B131 的 `SongTimingBounds`。
+- **Core26 tempo 门在缩放之后**：style 8/9 用缩放后 incoming 的 tight tag，style 12 用原始 tight-before + 缩放后 expanded-after；不再对原始 BPM 提前一刀切。
+- **Core26 style8 bar count 只缩一次**：原生 `style8BarCount(executed, multiplier)` 基于 prepare 后的 incoming；旧实现又做一次 `scaledCandidate`，在 0.5/2 倍关系下会双倍缩放。
+- **均值/候选 BPM**：新增按 bar span 求 span BPM：gate 用候选起点 BPM，`meanTempoMultiplier` 用 candidateMeanBpm（完全包含在候选内的 span 的等权平均，回退首 BPM）；不再用整段重叠加权均值。
+- **Core27 当前播放位置**：最小 outgoing start = max(0, current) + 10.5 s（旧实现只有 0）；Core26 只要求 start >= current。
+- **Core27 tempo**：先用候选起点 BPM 计算 tight/expanded 关系标签，再用候选均值 BPM 的唯一最近倍率；旧实现循环 0.5/1/2 三个倍率并通过 `isCompatible` 判定。
+- **Core27 选择**：`selectWeighted` 的 `score*1000` 是 Java `(long)` 截断，旧实现用了 `Math.round`；已经改截断。
+- **Core27 Pop 基准**：16/20 的 base 是 100（旧实现误为 50），已修正。
+- **Core27 响度门/未知 genre**：响度门检查原始 outCand；去掉“families=[] 时绕过 genre gate 重跑 filtered”的旧救援逻辑，目标会按顺序落到 Smart/DeadAir/Fallback。
+- **Smart 与本地曲目**：结构/乐器扫描对所有曲目都运行（不再因缺少 Apple genres 跳过），否则 Smart 只能用 bar 近似 sections；Cupertino 不再用固定时长的定时 fallback 顶替尚未到达/已全部拒绝的决策，统一等 Beat→Smart→DeadAir→Fallback。
+- **beta34 Smart**：incoming trend 的 falling 分界为 -6 dB（与 beta34 DEX 对照）；强一致上升返回 consistency bit，允许选 3/33。
+- **25G83 效果表对照**：从 beta34 的 `libam_apple_schedule.so` 表读出 8/9/12 的 effect 行，确认与 `TransitionStyles.json` 的 LP/HP/gain/rate 定义一致；当前 26 核心复用这些 JSON 表有原生对照依据。
+
+## 6. 构建与验证
 
 - `:automix:testDebugUnitTest`（`-Pglasmio.source=false`）：161 tests, 0 failures；包含 25G83/26B131 评分与 PlannerCore 选择、29 个 Smart 用例。
-- App 侧新增 `CupertinoAutoMixCoreTest`（核心差异、Smart 决策与增益、过晚 placement 拒绝）与 `AutoMixDecisionTest` 核心偏好用例。
+- App 侧新增/更新 `CupertinoAutoMixCoreTest`（无 genre 的 26 核心、26 最高分、27 的 current+10.5 门、Smart 决策与增益）、`CupertinoAutoMixBridgeTest`（未知 genre 不再造 family）、`AutoMixDecisionTest`（Cupertino 不再用定时 fallback）。本机 1.8 GiB 内存上 App 全量 Kotlin 编译 30 分钟未完成，故 App 编译与 release-test APK 由 GitHub Actions 验证。
 - 环境：本机补装 Android SDK 37.2 / NDK 27.1 / CMake 3.22.1；Gradle 冷启动首次约十余分钟。App 级测试结果见最终提交说明。
