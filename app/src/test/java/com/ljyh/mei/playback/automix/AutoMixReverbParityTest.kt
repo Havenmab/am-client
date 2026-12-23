@@ -16,6 +16,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -186,6 +187,21 @@ class AutoMixReverbParityTest {
         assertEquals(0.05f, defaults.auxReverbMaxDelay, 0f)
         assertEquals(1f, defaults.auxReverbRandomize, 0f)
         assertEquals("RVga default is 0 dB, not 1", 0f, defaults.auxReverbGainDb, 0f)
+        assertFalse("direct settings keep the wetGain>0 gate", defaults.wetBranchEnabled)
+
+        // TahoeDsp27 hasWetBranch = AUX_DELAY/AUX_REVERB tracks or fx_mixer_wet: any wet-branch track
+        // opens the branch even while wetGain is 0. AutoMixTransition maps that to wetBranchEnabled.
+        val wetBranch = AutoMixStyleEffects(
+            durationSeconds = 10.0,
+            outgoing = AutoMixLaneEffect(
+                auxReverbRandomize = track("AUX_REVERB", "fx_reverb_randomize_reflections", 1.0),
+            ),
+            incoming = AutoMixLaneEffect(),
+        )
+        assertTrue(
+            "AUX_REVERB track opens hasWetBranch",
+            autoMixEffectAt(0f, wetBranch, wetBranch.outgoing)!!.wetBranchEnabled,
+        )
 
         val aux = AutoMixStyleEffects(
             durationSeconds = 10.0,
@@ -771,5 +787,110 @@ class AutoMixReverbParityTest {
         val endFrame = kotlin.math.ceil(0.5 * 44_101).toLong()
         val tailFrames = kotlin.math.ceil(6.5 * 44_101).toLong()
         assertEquals(endFrame + tailFrames, engine.tailEndFrame())
+    }
+
+    @Test
+    fun wetBranchFlagRunsAuxReverbAtZeroWetGain() {
+        // Styles 5/7/14/16/17 ramp fx_mixer_wet from 0 while AUX_DELAY/AUX_REVERB is active: target
+        // hasWetBranch runs the wet stages regardless of the current gain, so reverb/filter history
+        // advances. wetBranchEnabled carries that; direct settings without it keep wetGain>0.
+        val base = AutoMixEffectSettings(
+            dryGain = 1f,
+            wetGain = 0f,
+            sendGain = 1f,
+            delayDryWet = 0f,
+            delayFeedback = 0f,
+            auxReverbDryWet = 1f,
+            auxReverbSeconds = 2f,
+            auxReverbHighDecay = 1f,
+            auxReverbMinDelay = 0.008f,
+            auxReverbMaxDelay = 0.05f,
+            auxReverbRandomize = 1f,
+            auxReverbGainDb = 0f,
+            wetBranchEnabled = true,
+        )
+        val dsp = AutoMixEffectDsp()
+        dsp.configure(rate.toInt(), 2)
+        dsp.apply(base)
+        assertNotNull("wetBranchEnabled builds the AUX stage at wetGain 0", dsp.currentAuxSample)
+        val input = floatArrayOf(0.5f, -0.25f)
+        val output = FloatArray(2)
+        dsp.processFrame(input, output)
+        // Output is dryGain * input only while fx_mixer_wet is 0; the wet stage still ran.
+        assertEquals("wetGain=0 left is dry", 0.5f, output[0], 1e-6f)
+        assertEquals("wetGain=0 right is dry", -0.25f, output[1], 1e-6f)
+        assertArrayEquals(defaultRings44100, dsp.auxReverbRingFrames!!)
+
+        val off = AutoMixEffectDsp()
+        off.configure(rate.toInt(), 2)
+        off.apply(base.copy(wetBranchEnabled = false))
+        assertNull("without the flag wetGain=0 leaves the aux stage off", off.currentAuxSample)
+    }
+
+    @Test
+    fun smart44OutgoingMatchesStyle33TargetGolden() {
+        // Style 44 has the same six lane-0 outgoing reverb rows as style 33 (and adds the lane-1
+        // incoming OUT_GAIN ramp, which is not part of the outgoing SmartPcm). Its outgoing engine
+        // must therefore produce the identical target golden.
+        val engine = KotlinSmartPcm(44, 44_100, 17.5, 22.5, 0.5, 5.5)
+        assertEquals(771_750L, engine.startFrame())
+        assertEquals(1_278_900L, engine.tailEndFrame())
+        val sample = engine.currentReverbSample
+        assertEquals(6f, sample.reverb.highDecay, 0f)
+        assertEquals(5f, sample.reverb.lowDecay, 0f)
+        assertEquals(0.9f, sample.reverb.minimumDelay, 0f)
+        assertEquals(0.05f, sample.reverb.maximumDelay, 0f)
+        assertEquals(100f, sample.reverb.wetPercent, 0f)
+        assertEquals(1f, sample.reverb.gainDb, 0f)
+        assertEquals(1f, sample.returnGain, 0f)
+
+        val activeFrames = 220_500
+        val active = ByteBuffer.allocateDirect(activeFrames * 2 * 4).order(ByteOrder.nativeOrder())
+        for (index in 0 until activeFrames) {
+            active.putFloat((0.25 * sin(0.01 * index)).toFloat())
+            active.putFloat((-0.2 * sin(0.013 * index)).toFloat())
+        }
+        active.flip()
+        assertTrue(engine.process(active, activeFrames, 4, 771_750L))
+        assertArrayEquals("Smart 44 min .9 / max .05 ring layout", smart33Rings44100, engine.reverbDelayFrames)
+        for (index in smartActiveIndices.indices) {
+            val frame = smartActiveIndices[index]
+            assertEquals(
+                "style 44 active left[" + frame + "]",
+                smartActiveGolden[2 * index],
+                active.getFloat(frame * 8),
+                1e-6f,
+            )
+            assertEquals(
+                "style 44 active right[" + frame + "]",
+                smartActiveGolden[2 * index + 1],
+                active.getFloat(frame * 8 + 4),
+                1e-6f,
+            )
+        }
+
+        val tailFrames = 256
+        val tail = ByteBuffer.allocateDirect(tailFrames * 2 * 4).order(ByteOrder.nativeOrder())
+        for (index in 0 until tailFrames) {
+            tail.putFloat(0f)
+            tail.putFloat(0f)
+        }
+        tail.flip()
+        assertTrue(engine.process(tail, tailFrames, 4, 992_250L))
+        for (index in smartTailIndices.indices) {
+            val frame = smartTailIndices[index]
+            assertEquals(
+                "style 44 tail left[" + frame + "]",
+                smartTailGolden[2 * index],
+                tail.getFloat(frame * 8),
+                1e-6f,
+            )
+            assertEquals(
+                "style 44 tail right[" + frame + "]",
+                smartTailGolden[2 * index + 1],
+                tail.getFloat(frame * 8 + 4),
+                1e-6f,
+            )
+        }
     }
 }
