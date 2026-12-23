@@ -138,5 +138,6 @@
 
 - **SmartPcm Kotlin fallback**：已实现 `KotlinSmartPcm`（`app/src/main/java/com/ljyh/mei/playback/automix/KotlinSmartPcm.kt`），无 `.so` 时由 `AutoMixSmartPcmProcessor` 使用；参数来自 beta34 表提取（33/44 的 high/low decay、delay、wet、send 2 s ramp、return），活动窗 + 6.5 s 自然尾音。它不等同于 native delay-line 存储的逐字节移植；native 库存在时仍优先 native。
 - **native 参考实现尚未替换所有调用点**：`NativeTempoMath` 已独立验证；现有 planner 仍使用 `TempoMap`/`AutoMixPlanner` 的对应实现，需要逐步把 candidate 生成/tempo spans/mean 解析切到该实现并做差分测试。
-- **F10/F11**：Smart `incomingStart` 的 `max(nonSilent, rhythmic)` vs `nonSilent` 仍是 beta34 日志未确认项；`incomingRhythmicStart` 缺 scale-2 segment 事件，当前用 bar/section 事件重建。
+- **F10 已确认**：beta34 `TransitionDiagnostics.probeLoudnessRegions` 的 JADX fallback 反编译显示，policy 路径在 nonSilent 与 rhythmic 都有限时取 `max(nonSilent, rhythmic)`，当前实现正确；`stylingRegionsAt` 的 nonSilent-only 只是 timeline/diagnostic 路径，不是 policy 输入。
+- **F11 仍待**：`incomingRhythmicStart` 缺少 scale-2 segment 事件；当前用 bar/section 事件重建，target 的 segment boundary 事件需要后续从 `tempoSegments`/Apple videoEvents 映射。
 - **F8 非 4/4 剩余的 scale-1/2/3 划分、F9 的 incoming asset duration、F6 的完整 `resolveLane`/`alignedBeatSchedule27` 检查**：数值门已实现，调度器/ramp 可执行性仍需后续接入。
