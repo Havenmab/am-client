@@ -752,6 +752,16 @@ class SmartCrossFadePlannerTest {
             ).isNaN()
         )
 
+        // A scale-2 tempo-segment boundary before the first section participates in the
+        // previous/latest scan and can become the rhythmic anchor even without a bar there.
+        val segmentBoundary = track(
+            40.0, listOf(20.0 to 30.0), downbeats = listOf(12.0, 16.0)
+        ).copy(tempoSegments = listOf(
+            dev.amautomix.automix.model.TempoSegment(0.0, 18.0, 120.0),
+            dev.amautomix.automix.model.TempoSegment(18.0, 40.0, 120.0),
+        ))
+        assertEquals(18.0, SmartCrossFadePlanner.incomingRhythmicStart(segmentBoundary, 2.0), tolerance)
+
         // The first boundary is the earlier section start, not the later end marker.
         val twoSections = track(
             40.0, listOf(10.0 to 20.0, 20.0 to 30.0), downbeats = listOf(4.0, 8.0)

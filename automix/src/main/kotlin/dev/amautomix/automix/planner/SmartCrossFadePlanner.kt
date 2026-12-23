@@ -109,6 +109,7 @@ object SmartCrossFadePlanner {
 
     private const val BEAT_SCALE: Int = 0
     private const val BAR_SCALE: Int = 1
+    private const val SEGMENT_SCALE: Int = 2
     private const val SECTION_SCALE: Int = 3
 
     /** One scored Smart style; mirrors `TahoeSmartCrossFade.CandidateScore`. */
@@ -491,12 +492,12 @@ object SmartCrossFadePlanner {
      * it is within [outgoingDurationSeconds] of the boundary, otherwise the later one, otherwise
      * NaN. Beats (scale 0) are skipped; a missing section boundary returns NaN.
      *
-     * TransitionInfo mapping (approximation): the reference's FlexTempo stream carries
-     * scale 3 = section marker, 2 = segment marker, 1 = bar and 0 = beat. TransitionInfo exposes
-     * sections, downbeats and beats but no scale-2 segment boundaries, so this port builds the
-     * event list from sections (starts and ends -> scale 3), downbeats (scale 1) and beats
-     * (scale 0). That is exact for the module path because only events before the *first* section
-     * start are read, where the reference has only bar/beat events.
+     * TransitionInfo mapping: the reference's FlexTempo stream carries scale 3 = section marker,
+     * 2 = segment marker, 1 = bar and 0 = beat. This port builds event lists from sections,
+     * downbeats, beats and the tempo-segment boundaries (`tempoSegments` internal starts -> scale
+     * 2); section markers win over segment/bar markers at the same time, and a segment marker wins
+     * over a bar marker. The segment times themselves are the bridge's tempo-segment boundaries,
+     * not Apple's private videoEvents, so this remains an input-model approximation for F11.
      */
     fun incomingRhythmicStart(incoming: TransitionInfo, outgoingDurationSeconds: Double): Double {
         val events = structureEvents(incoming)
@@ -540,9 +541,23 @@ object SmartCrossFadePlanner {
             sectionBoundaries.add(section.startTime)
             sectionBoundaries.add(section.endTime)
         }
-        for (beat in info.beats) events.add(StructureEvent(beat.time, BEAT_SCALE))
+        // Target tempo segments start on non-short events; the bridge's TempoSegment boundaries
+        // are our available scale-2 approximation. Section markers take precedence at the same
+        // time, and a segment marker replaces the bar marker at that time (one event per time).
+        val segmentBoundaries = HashSet<Double>()
+        for (index in 1 until info.tempoSegments.size) {
+            segmentBoundaries.add(info.tempoSegments[index].startTime)
+        }
+        for (beat in info.beats) {
+            if (beat.time !in sectionBoundaries && beat.time !in segmentBoundaries) {
+                events.add(StructureEvent(beat.time, BEAT_SCALE))
+            }
+        }
+        for (time in segmentBoundaries) {
+            if (time !in sectionBoundaries) events.add(StructureEvent(time, SEGMENT_SCALE))
+        }
         for (downbeat in info.downbeatList) {
-            if (downbeat.time !in sectionBoundaries) {
+            if (downbeat.time !in sectionBoundaries && downbeat.time !in segmentBoundaries) {
                 events.add(StructureEvent(downbeat.time, BAR_SCALE))
             }
         }
