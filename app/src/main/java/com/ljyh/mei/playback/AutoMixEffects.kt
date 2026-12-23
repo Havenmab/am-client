@@ -17,6 +17,13 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
+ * TahoeDsp27 L361: the AUX_REVERB randomization flag is the boolean threshold
+ * `fx_reverb_randomize_reflections >= 0.5`; the raw automation value is not a seed. When set,
+ * the target AppleReverb2 uses the fixed seed 1.
+ */
+internal fun auxReverbRandomizeEnabled(raw: Float): Boolean = raw >= 0.5f
+
+/**
  * The AutoMix send/delay chain of one deck, in DSPGraph terms:
  *   input -> send (send_mixer_gain) -> delay (dry/wet, time, feedback, LP) -> wet (fx_mixer_wet)
  *   input -> dry (fx_mixer_dry)
@@ -30,13 +37,20 @@ data class AutoMixEffectSettings(
     val sendGain: Float = 1f,
     // The defaults below are the 27.2.1 DSPGraph parameter defaults (DSPGraph.dspg):
     // DLdw 0, DLdt 1, DLfb 50, DLlf 2500, RXvw 1, RXvt 1, RXfr 1/RXfm 1/RXff 0/RXfd 0/RXfc 0,
-    // RXgr 1/RXgd 1/RXgw 0.5/RXgg 0.5/RXgf 0.5, RXpr 1/RXpm 1, RVdw 0, RVlf 1. A style that turns
-    // an effect on without automating one of its parameters keeps the graph's default, not zero.
+    // RXgr 1/RXgd 1/RXgw 0.5/RXgg 0.5/RXgf 0.5, RXpr 1/RXpm 1, RVdw 0, RVlf 1, RVhf 0.5,
+    // RVmi .008, RVma .05, RVga 0. A style that turns an effect on without automating one of its
+    // parameters keeps the graph's default, not zero.
     val delayDryWet: Float = 0f,
     val delaySeconds: Float = 1f,
     val delayFeedback: Float = 0.5f,
     val delayLowPassHz: Float = 2500f,
-    /** REMIX_FX reverb, applied in line: send into the reverb, mixed with dry by the dry/wet pair. */
+    /**
+     * REMIX_FX reverb (TahoeDsp27 L279/L327-331/L373-375/L487-490): an AppleReverb2, NOT the
+     * CPlatinumVerb of CLiveRemixerFX_FreezeReverb. When on it runs
+     * setParams(rxRevTime, rxRevTime * 0.7, 100, 0): rxRevTime is the low decay, 0.7 * rxRevTime
+     * the high decay, wet 100% and gain 0 dB; the ring layout is .008/.05 s with fixed seed 1.
+     * RXvt defaults to 1 s and clamps 0.2..20; RXvs (send) defaults 0; RXvd/RXvw (dry/wet) 1.
+     */
     val reverbOn: Boolean = false,
     val reverbSend: Float = 0f,
     val reverbDry: Float = 1f,
@@ -73,10 +87,12 @@ data class AutoMixEffectSettings(
     val tapeDelayFeedback: Float = 0f,
     val tapeDelayLevel: Float = 0f,
     /**
-     * AUX_REVERB in the wet branch (after the delay). The AUReverb2 parameters are the engine's
-     * RV* graph parameters (AutomationEffectParameter table): RVdw dry/wet 0..1 (stored as a
-     * percentage), RVlf/RVhf decay seconds, RVmi/RVma min/max delay seconds, RVrr randomization
-     * 1..1000, RVga gain dB (default 1.0).
+     * AUX_REVERB in the wet branch (after the delay). TahoeDsp27 L358-368 evaluates the
+     * fx_reverb_* automations every block (engine RV* parameters): RVdw dry/wet 0..1 (sent as
+     * wet percent 0..100, default 0), RVlf/RVhf decay seconds (clamp 0.1..20, default 1/.5),
+     * RVmi/RVma min/max delay seconds (clamp 0.0001..1, default .008/.05, max >= min + .001),
+     * RVrr randomization: a boolean threshold (>= 0.5 enables the fixed-seed1 Darwin jitter; the
+     * raw value is NOT a seed), and RVga gain dB (clamp -24..24, default 0.0).
      */
     val auxReverbDryWet: Float = 0f,
     val auxReverbSeconds: Float = 1f,
@@ -84,13 +100,21 @@ data class AutoMixEffectSettings(
     val auxReverbMinDelay: Float = 0.008f,
     val auxReverbMaxDelay: Float = 0.05f,
     val auxReverbRandomize: Float = 1f,
-    val auxReverbGainDb: Float = 1f,
+    val auxReverbGainDb: Float = 0f,
     /** AUFilter peak EQ (Fcg1/Fcf1/Fbw1): centre Hz, gain dB and bandwidth octaves. */
     val peakEqHz: Float = 2500f,
     val peakEqGainDb: Float = 0f,
     val peakEqBandwidthOctaves: Float = 2f,
     /** remixfx_lfo_phase_sync: on the rising edge the gater and flanger LFO phases restart. */
     val lfoPhaseSync: Boolean = false,
+    /**
+     * True when the style activates the wet branch (AUX_DELAY / AUX_REVERB tracks or
+     * fx_mixer_wet), even while the current wet gain is 0. TahoeDsp27 hasWetBranch always runs
+     * the send/delay, AUX_REVERB and HP2/LP2 stages, so their state advances before the wet gain
+     * opens (styles 5/7/14/16/17 ramp fx_mixer_wet from 0). Direct callers leave it false and
+     * the wet branch follows wetGain > 0.
+     */
+    val wetBranchEnabled: Boolean = false,
 )
 
 /** Live effect settings of one deck: the transition loop writes, the audio thread reads. */
@@ -134,11 +158,12 @@ class AutoMixEffectState {
     @Volatile var auxReverbMinDelay: Float = 0.008f
     @Volatile var auxReverbMaxDelay: Float = 0.05f
     @Volatile var auxReverbRandomize: Float = 1f
-    @Volatile var auxReverbGainDb: Float = 1f
+    @Volatile var auxReverbGainDb: Float = 0f
     @Volatile var peakEqHz: Float = 2500f
     @Volatile var peakEqGainDb: Float = 0f
     @Volatile var peakEqBandwidthOctaves: Float = 2f
     @Volatile var lfoPhaseSync: Boolean = false
+    @Volatile var wetBranchEnabled: Boolean = false
 
     /**
      * Content position (microseconds) of the PCM the deck's [AutoMixEffectProcessor] has just
@@ -223,6 +248,7 @@ class AutoMixEffectState {
         peakEqGainDb = settings.peakEqGainDb
         peakEqBandwidthOctaves = settings.peakEqBandwidthOctaves
         lfoPhaseSync = settings.lfoPhaseSync
+        wetBranchEnabled = settings.wetBranchEnabled
     }
 
     fun reset() = apply(AutoMixEffectSettings())
@@ -272,6 +298,7 @@ class AutoMixEffectState {
         peakEqGainDb = peakEqGainDb,
         peakEqBandwidthOctaves = peakEqBandwidthOctaves,
         lfoPhaseSync = lfoPhaseSync,
+        wetBranchEnabled = wetBranchEnabled,
     )
 }
 
@@ -283,7 +310,7 @@ class AutoMixEffectState {
  *   -> AUFilter peak EQ (Fcg1/Fcf1/Fbw1) -> main lane filters: AUHP1 -> AULP1
  *   -> dry (fx_mixer_dry)
  *   -> send (send_mixer_gain) -> delay (dry/wet, time, feedback, one-pole LP)
- *      -> AUX_REVERB (AUReverb2) -> wet (fx_mixer_wet)
+ *      -> AUX_REVERB (AUReverb2 -> HP2 10 Hz -> LP2 22 kHz, wet-only) -> wet (fx_mixer_wet)
  *
  * The lane and remix filters come from [AutoMixFilterDsp] so the remix pair sits after the
  * repeater and the main pair after the whole remix section, as in the native graph. The remix
@@ -317,7 +344,7 @@ internal class AutoMixEffectDsp {
     private var tapeDelayActive = false
     private var tapeDelayFeedback = 0f
     private var tapeDelayGain = 0f
-    private var bypassed = true
+    private var wetPathActive = false
     private var reverbActive = false
     private var flangerActive = false
     private var flangerPhase = 0f
@@ -332,11 +359,22 @@ internal class AutoMixEffectDsp {
     private var peakEqState = arrayOf<AutoMixBiquadState>()
     private var auxReverbActive = false
     private var reverb2: AutoMixReverb2? = null
+    // AUX_REVERB wet-only return stage (TahoeDsp27 L528-537): AppleReverb2 output (already mixed
+    // by wetPercent) -> HP2 10 Hz -> LP2 22 kHz -> caller's wetGain; no wet recovery, no dry add.
     private var auxStage: AutoMixSmartReverbReturn? = null
     private var auxSample: AutoMixSmartReverbSample? = null
     private var reverbPrepared = false
     private var reverbSecondsApplied = Float.NaN
     private var lfoSyncPositive = false
+
+    /** Diagnostics: current REMIX_FX reverb ring lengths in frames (null before first use). */
+    internal val remixReverbRingFrames: IntArray? get() = reverb2?.ringFrames
+
+    /** Diagnostics: current AUX_REVERB ring lengths in frames (null while the wet path is off). */
+    internal val auxReverbRingFrames: IntArray? get() = auxStage?.reverbDelayFrames
+
+    /** Diagnostics: the AUX_REVERB sample last handed to the return stage. */
+    internal val currentAuxSample: AutoMixSmartReverbSample? get() = auxSample
 
     private var frameValues = FloatArray(2)
     private var frameDelayedMix = FloatArray(2)
@@ -376,8 +414,10 @@ internal class AutoMixEffectDsp {
         peakEq = AutoMixBiquadCoefficients.PASSTHROUGH
         peakEqActive = false
         peakEqState = Array(channelCount) { AutoMixBiquadState() }
-        reverb2 = AutoMixReverb2(sampleRate.toDouble())
-        auxStage = AutoMixSmartReverbReturn(sampleRate.toDouble())
+        // AUX/REMIX use the target AppleReverb2 path that clamps ring writes to [-4, 4]
+        // (TahoeDsp27 L654/L873); the Smart native C path does not clamp.
+        reverb2 = AutoMixReverb2(sampleRate.toDouble(), clampRingWrite = true)
+        auxStage = AutoMixSmartReverbReturn(sampleRate.toDouble(), clampRingWrite = true)
         auxSample = null
         reverbPrepared = false
         reverbSecondsApplied = Float.NaN
@@ -392,9 +432,13 @@ internal class AutoMixEffectDsp {
             .roundToInt().coerceIn(1, maxDelaySamples - 1)
         val cutoff = newSettings.delayLowPassHz.coerceIn(20f, sampleRate * 0.45f)
         lowPassCoefficient = (1.0 - exp(-2.0 * PI * cutoff / sampleRate)).toFloat()
-        bypassed = newSettings.wetGain < BYPASS_EPSILON
-        reverbActive = newSettings.reverbOn && newSettings.reverbSend > BYPASS_EPSILON &&
-            newSettings.reverbWet > BYPASS_EPSILON
+        // Target TahoeDsp27 L334 hasWetBranch: run the send/delay + wet-branch stages whenever
+        // the style activates them, even at wetGain 0, so their history advances before the wet
+        // gain opens. Direct settings without the flag keep the old wetGain > 0 gate.
+        wetPathActive = newSettings.wetBranchEnabled || newSettings.wetGain > BYPASS_EPSILON
+        // TahoeDsp27 L373/L487: REMIX_FX runs whenever rxRevOn, regardless of send/dry/wet
+        // values; setParams is called then and the dry/wet pair still applies at send = 0.
+        reverbActive = newSettings.reverbOn
         if (reverbActive) ensureReverb(newSettings.reverbSeconds)
         flangerActive = newSettings.flangerOn && newSettings.flangerMix > BYPASS_EPSILON
         // The rate fields are the AURemixFX LFO/repeater table indices (TahoeDsp27 LFO_BEATS /
@@ -456,7 +500,12 @@ internal class AutoMixEffectDsp {
             AutoMixBiquadCoefficients.PASSTHROUGH
         }
         peakEqActive = peakEq != AutoMixBiquadCoefficients.PASSTHROUGH
-        auxReverbActive = newSettings.wetGain > BYPASS_EPSILON && newSettings.auxReverbDryWet > BYPASS_EPSILON
+        // Target TahoeDsp27 L334/L528-537: whenever the wet branch is open it ALWAYS runs the
+        // AUX AppleReverb2 (at wetPercent 0 that is a passthrough of the send/delay signal) and
+        // ALWAYS applies HP2 10 Hz / LP2 22 kHz before fx_mixer_wet. So this must not be gated by
+        // auxReverbDryWet: styles with AUX_DELAY only (or a wet=0 tick) still get the wet-branch
+        // filter, and an AUX_REVERB at wet=0 still feeds/filters the wet signal.
+        auxReverbActive = wetPathActive
         auxSample = if (auxReverbActive) buildAuxSample(newSettings) else null
     }
 
@@ -473,60 +522,67 @@ internal class AutoMixEffectDsp {
      * Prepares the REMIX_FX reverb on first use and re-derives its decay when the style's
      * reverb time changes (the C generation-change path keeps the ring history).
      *
-     * The real remix reverb is not AUReverb2: CLiveRemixerFX_FreezeReverb (SonicAudioUnits)
-     * runs CPlatinumVerb (5-tap early reflections + 7 feedback combs + 4 allpasses + tone
-     * filters), and its decay is one scalar T60 = 0.99 * RXvt seconds with NO frequency-dependent
-     * damping (comb feedback g = 10^(-3*delay/(Fs*time*0.99))). AUReverb2's low/high decay pair
-     * is therefore set equal (damping = 0) and scaled by 0.99 so the tail length matches RXvt;
-     * the structure (early reflections, comb density, tone) is still an approximation.
+     * TahoeDsp27 L373-375 / L487-490: the remix reverb is an AppleReverb2, NOT CPlatinumVerb. While
+     * rxRevOn it runs `setParams(rxRevTime, rxRevTime * 0.7, 100, 0)`: rxRevTime (clamped 0.2..20,
+     * default 1) is the low decay, 0.7 * rxRevTime the high decay, wet 100% and gain 0 dB. The
+     * ring layout is the AUReverb2 catalogue range .008/.05 s with the fixed seed 1 and ring
+     * writes clamped to [-4, 4] as in AppleReverb2.
      */
     private fun ensureReverb(seconds: Float) {
-        val reverb = reverb2 ?: AutoMixReverb2(sampleRate.toDouble()).also { reverb2 = it }
-        val low = REMIX_REVERB_T60_SCALE * seconds.coerceAtLeast(MIN_REVERB_SECONDS)
+        val reverb = reverb2 ?: AutoMixReverb2(sampleRate.toDouble(), clampRingWrite = true).also { reverb2 = it }
+        val time = clampTarget(seconds, MIN_REVERB_SECONDS, MAX_REVERB_SECONDS)
+        val low = time
+        val high = time * REMIX_REVERB_HIGH_DECAY_RATIO
         if (!reverbPrepared) {
             reverb.initialize(
                 minimumDelay = REVERB_MIN_DELAY_SECONDS,
                 maximumDelay = REVERB_MAX_DELAY_SECONDS,
                 seed = REVERB_SEED,
                 lowDecay = low,
-                highDecay = low,
+                highDecay = high,
                 wetPercent = 100f,
                 gainDb = 0f,
+                randomize = true,
             )
             reverbPrepared = true
-            reverbSecondsApplied = seconds
-        } else if (seconds != reverbSecondsApplied) {
-            reverb.update(low, low, 100f, 0f)
-            reverbSecondsApplied = seconds
+            reverbSecondsApplied = time
+        } else if (time != reverbSecondsApplied) {
+            reverb.update(low, high, 100f, 0f)
+            reverbSecondsApplied = time
         }
     }
 
     /**
-     * The AUX_REVERB branch runs through [AutoMixSmartReverbReturn] (AUReverb2 with its own
-     * wet_percent / gain_db, then the wet recovery, HP2 10 Hz, LP2 22 kHz, Gain4 = the caller's
-     * wetGain and the separate dry delay path). fx_reverb_dry_wet (0..1) feeds AUReverb2's
-     * wet_percent; the C's return stage recovers the wet-only signal before adding the dry back,
-     * so any value > 0 yields the full filtered wet return and 0 switches the reverb off
-     * (return_process_sample). The sample is rebuilt in [apply] only when the settings change,
-     * so the render path allocates nothing.
+     * The AUX_REVERB branch is a wet-only path (TahoeDsp27 L528-537): AppleReverb2 at this
+     * sample (its output already mixes send and wet by wetPercent), then HP2 10 Hz -> LP2 22 kHz,
+     * then the caller's wetGain. Unlike the Smart return (smart_reverb_return.c), it has NO wet
+     * recovery and NO extra dry add - the main dry path is only added in [processFrame].
+     * The sample is rebuilt in [apply] whenever the settings change (per block, as the controller
+     * publishes the lane automations), so the render path allocates nothing and the aux reverb
+     * sees the latest min/max/randomize/decay/wet/gain. At wetPercent 0 the target still runs the
+     * wet branch: AppleReverb2 passes its send/delay input through and HP2/LP2 filter it.
+     *
+     * TahoeDsp27 L358-368 clamps every block: minDelay 0.0001..1 (default .008), maxDelay
+     * min+.001..1 (default .05), randomize = fx_reverb_randomize_reflections >= 0.5 with the
+     * fixed seed 1 (the raw 333 in styles 33/44 is NOT a seed), low/high decay 0.1..20
+     * (default 1/.5), wet 0..100 (default 0) and gain -24..24 dB (default 0.0, not 1).
      */
     private fun buildAuxSample(settings: AutoMixEffectSettings): AutoMixSmartReverbSample {
-        val low = settings.auxReverbSeconds.coerceIn(0.001f, 20f)
-        // The engine's RV* parameters (AutomationEffectParameter): RVlf/RVhf are separate decay
-        // times (not a fixed 1:0.5 ratio - styles 11/13/14/33/44 automate both, e.g. 6 s : 5 s),
-        // RVmi/RVma size the 16 delay rings (0.008..0.9 s in style 33), RVrr (333 in styles
-        // 11/33) seeds the reflection jitter, RVga is the gain in dB (default 1.0, not 0).
-        val minimumDelay = settings.auxReverbMinDelay.coerceIn(0.0001f, 1f)
-        val maximumDelay = maxOf(settings.auxReverbMaxDelay.coerceIn(0.0001f, 1f), minimumDelay + 0.001f)
+        val low = clampTarget(settings.auxReverbSeconds, 0.1f, 20f)
+        val high = clampTarget(settings.auxReverbHighDecay, 0.1f, 20f)
+        val minimumDelay = clampTarget(settings.auxReverbMinDelay, 0.0001f, 1f)
+        // Java clamp(minDelay + 0.001, 1.0): min wins when the lower bound passes 1.0.
+        val maximumDelay = clampTarget(settings.auxReverbMaxDelay, minimumDelay + 0.001f, 1f)
         return AutoMixSmartReverbSample(
             reverb = AutoMixSmartReverbDefaults(
-                wetPercent = (settings.auxReverbDryWet * 100f).coerceIn(0f, 100f),
-                gainDb = settings.auxReverbGainDb.coerceIn(-20f, 20f),
+                wetPercent = clampTarget(settings.auxReverbDryWet * 100f, 0f, 100f),
+                gainDb = clampTarget(settings.auxReverbGainDb, -24f, 24f),
                 minimumDelay = minimumDelay,
                 maximumDelay = maximumDelay,
                 lowDecay = low,
-                highDecay = settings.auxReverbHighDecay.coerceIn(0.001f, 20f),
-                seed = settings.auxReverbRandomize.coerceIn(1f, 1000f),
+                highDecay = high,
+                seed = REVERB_SEED.toFloat(),
+                randomize = auxReverbRandomizeEnabled(settings.auxReverbRandomize),
             ),
             sendGain = 1f,
             returnGain = 1f,
@@ -607,23 +663,24 @@ internal class AutoMixEffectDsp {
             tapeDelayWriteCursor += 1
             if (tapeDelayWriteCursor >= maxTapeDelaySamples) tapeDelayWriteCursor = 0
         }
-        // 2. REMIX_FX reverb (AUReverb2: 100% wet, mixed here by dry/wet). remixfx_reverb_send is
-        //    the send into the reverb (TahoeDsp27 L487-490: rxReverb.processSample(l * rxRevSend,
-        //    r * rxRevSend)) - it fades the tail in with remixfx_reverb_on, so omitting it made the
-        //    reverb jump from silent to full input the moment the switch crossed 0.5 (style 20).
+        // 2. REMIX_FX reverb (AppleReverb2, setParams(time, time*0.7, 100, 0)). remixfx_reverb
+        //    runs whenever rxRevOn: send = rxRevSend (clamped 0..1), then
+        //    out = l * rxRevDry + reverb.out * rxRevWet (TahoeDsp27 L487-490), even at send = 0.
         if (reverbActive) {
             val reverb = reverb2
+            val send = active.reverbSend.coerceIn(0f, 1f)
+            val dry = active.reverbDry.coerceIn(0f, 1f)
+            val wet = active.reverbWet.coerceIn(0f, 1f)
             if (reverb != null) {
-                val send = active.reverbSend.coerceIn(0f, 1f)
                 val leftValue = frameValues[0] * send
                 val rightValue = (if (channels >= 2) frameValues[1] else frameValues[0]) * send
                 reverb.renderFrame(leftValue, rightValue, reverbOutputs, reverbScratch)
                 for (channel in 0 until channels) {
-                    val wet = reverbOutputs[if (channel == 0) 0 else if (channel == 1) 1 else 0]
-                    frameValues[channel] = frameValues[channel] * active.reverbDry + wet * active.reverbWet
+                    val reverbOut = reverbOutputs[if (channel == 0) 0 else if (channel == 1) 1 else 0]
+                    frameValues[channel] = frameValues[channel] * dry + reverbOut * wet
                 }
             } else {
-                for (channel in 0 until channels) frameValues[channel] *= active.reverbDry
+                for (channel in 0 until channels) frameValues[channel] *= dry
             }
         }
         // 2a. AUFilter peak EQ (Fcg1/Fcf1/Fbw1), ahead of the main HP/LP (TahoeDsp27 L495-498).
@@ -643,7 +700,7 @@ internal class AutoMixEffectDsp {
             val value = frameValues[channel]
             val dry = value * active.dryGain
             frameDry[channel] = dry
-            if (bypassed) continue
+            if (!wetPathActive) continue
             anyWet = true
             val base = channel * maxDelaySamples
             var readIndex = writeCursor - delaySamples
@@ -659,18 +716,20 @@ internal class AutoMixEffectDsp {
             for (channel in 0 until channels) outputs[channel] = frameDry[channel]
             return
         }
-        // 4. AUX_REVERB in the wet branch, then the wet gain
+        // 4. AUX_REVERB in the wet branch, then the wet gain. TahoeDsp27 L528-537 is wet-only:
+        //    AUReverb2 output (it already mixes send/wet by wetPercent) -> HP2 -> LP2 -> wetGain;
+        //    no wet recovery and no added dry (the dry path is frameDry above).
         if (auxReverbActive) {
             val stage = auxStage
             val sample = auxSample
             if (stage != null && sample != null) {
                 val leftMix = frameDelayedMix[0]
                 val rightMix = if (channels >= 2) frameDelayedMix[1] else frameDelayedMix[0]
-                // SmartReverbReturn = AUReverb2 -> wet recovery -> HP2 -> LP2 -> Gain4 + dry delay.
-                stage.processReturnFrame(sample, leftMix, rightMix, leftMix, rightMix, auxReverbOutputs)
+                // AUX wet-only return: AppleReverb2 output -> HP2 -> LP2 (no recovery/dry add).
+                stage.processAuxFrame(sample, leftMix, rightMix, auxReverbOutputs)
                 for (channel in 0 until channels) {
-                    val mixed = auxReverbOutputs[if (channel == 0) 0 else if (channel == 1) 1 else 0]
-                    outputs[channel] = frameDry[channel] + mixed * active.wetGain
+                    val wet = auxReverbOutputs[if (channel == 0) 0 else if (channel == 1) 1 else 0]
+                    outputs[channel] = frameDry[channel] + wet * active.wetGain
                 }
             } else {
                 for (channel in 0 until channels) {
@@ -703,6 +762,13 @@ internal class AutoMixEffectDsp {
     private fun clampAudio(value: Float): Float =
         if (!value.isFinite()) 0f else max(-4f, min(4f, value))
 
+    /**
+     * TahoeDsp27.clamp(v, lo, hi): non-finite falls back to lo; otherwise `max(lo, min(hi, v))`
+     * (matching Java when a lower bound such as minDelay + 0.001 exceeds 1.0).
+     */
+    private fun clampTarget(value: Float, lo: Float, hi: Float): Float =
+        if (!value.isFinite()) lo else max(lo, min(hi, value))
+
     companion object {
         const val MAX_DELAY_SECONDS: Float = 2f
         const val MIN_DELAY_SECONDS: Float = 0.005f
@@ -730,13 +796,10 @@ internal class AutoMixEffectDsp {
         private const val REVERB_MIN_DELAY_SECONDS: Float = 0.008f
         private const val REVERB_MAX_DELAY_SECONDS: Float = 0.05f
         private const val REVERB_SEED: Int = 1
-        /**
-         * REMIX_FX FreezeReverb / CPlatinumVerb: RT60 = 0.99 * RXvt with a single scalar decay
-         * (CLiveRemixerFX_FreezeReverb::SetReverbParameter passes the time straight to
-         * CPlatinumVerb::Coefficients; comb g = exp10(-3*delay/(Fs*time*0.99))).
-         */
-        private const val REMIX_REVERB_T60_SCALE: Float = 0.99f
-        private const val MIN_REVERB_SECONDS: Float = 0.05f
+        /** TahoeDsp27 L328/L374: rxRevTime clamps 0.2..20 s; high decay = 0.7 * rxRevTime. */
+        private const val MIN_REVERB_SECONDS: Float = 0.2f
+        private const val MAX_REVERB_SECONDS: Float = 20f
+        private const val REMIX_REVERB_HIGH_DECAY_RATIO: Float = 0.7f
     }
 }
 

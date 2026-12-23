@@ -67,6 +67,20 @@ jobs:
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --no-daemon --build-cache
 
+      # Reverb parity regression suite. App test compilation needs more memory than the local
+      # 1.8 GiB host, so CI owns this run; the local root only runs :automix tests.
+      - name: Run AutoMix reverb unit tests
+        run: |
+          ./gradlew :app:testDebugUnitTest \
+            --tests 'com.ljyh.mei.playback.automix.AutoMixReverb2Test' \
+            --tests 'com.ljyh.mei.playback.automix.AutoMixSmartReverbReturnTest' \
+            --tests 'com.ljyh.mei.playback.automix.KotlinSmartPcmTest' \
+            --tests 'com.ljyh.mei.playback.automix.RemixReverbRoutingTest' \
+            --tests 'com.ljyh.mei.playback.automix.AuxReverbRoutingTest' \
+            --tests 'com.ljyh.mei.playback.automix.AutoMixReverbParityTest' \
+            --tests 'com.ljyh.mei.playback.AutoMixEffectTest' \
+            --no-daemon --max-workers=1
+
       # The artifact store has a small account-wide quota and this APK is ~100 MB, so a failing upload
       # must not fail the build: the APK is also published to the rolling prerelease below.
       - name: Upload debug APK

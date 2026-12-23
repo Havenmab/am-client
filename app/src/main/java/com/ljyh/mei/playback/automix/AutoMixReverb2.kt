@@ -20,16 +20,28 @@ import kotlin.math.pow
  * Only the ring lengths depend on the sample rate (frames = rate * seconds);
  * the decay/mix math matches the C exactly. Some constants are taken from the
  * reference verbatim (3.0, 0.575646273248512, 0.25).
+ *
+ * Target parity (And-Mix beta34):
+ *  - Both REMIX_FX and AUX_REVERB use AppleReverb2
+ *    (stage2/android/src/TahoeDsp27.java), NOT CPlatinumVerb. Its
+ *    configureDelayLines(minimum, maximum, randomize) jitters the 16 delay
+ *    lengths with fixed seed-1 Darwin draws when randomize is true and uses
+ *    zero jitter when false; a seed knob is never read.
+ *  - AppleReverb2 clamps each ring write with clampAudio (finite, [-4, 4])
+ *    while the Smart 33/44 native path (stage2/apple-schedule/reverb_stereo.c)
+ *    does not. [clampRingWrite] selects that branch (false for Smart,
+ *    true for REMIX_FX/AUX_REVERB).
+ *  - Dynamic parameter changes follow update_dynamic_sample: a decay change
+ *    bumps the generation and re-derives the feedback gains while keeping the
+ *    ring history; a minimum/maximum delay (or randomize) change rebuilds the
+ *    ring capacities, clears the state and marks the block uninitialized so
+ *    the next render prepares it again (target configureDelayLines + prepare).
  */
 class AutoMixReverb2(
     val sampleRate: Double,
     val channelCount: Int = 2,
+    val clampRingWrite: Boolean = false,
 ) {
-    init {
-        require(sampleRate > 0.0 && sampleRate.isFinite()) { "Invalid reverb sample rate: " + sampleRate }
-        require(channelCount in 1..2) { "AUReverb2 supports 1 or 2 channels: " + channelCount }
-    }
-
     private val lengths = IntArray(DELAY_COUNT)
     private val delaySeconds = DoubleArray(DELAY_COUNT)
     private val rings = Array(DELAY_COUNT) { FloatArray(1) }
@@ -54,28 +66,113 @@ class AutoMixReverb2(
     private var initialized: Boolean = false
     private var generation: Int = 0
 
+    // Target configureDelayLines bookkeeping. A seed is tracked only to tell whether a
+    // legacy prepare(seed != 1) must be rebuilt into the fixed seed-1 randomize layout.
+    private var hasDelayConfig: Boolean = false
+    private var configuredMinimumDelay: Float = Float.NaN
+    private var configuredMaximumDelay: Float = Float.NaN
+    private var configuredRandomize: Boolean = true
+    private var configuredSeed: Int = FIXED_SEED
+    private var hasAppliedDecay: Boolean = false
+    private var appliedLowDecay: Float = Float.NaN
+    private var appliedHighDecay: Float = Float.NaN
+    private var dynamicGeneration: Int = 0
+
+    init {
+        require(sampleRate > 0.0 && sampleRate.isFinite()) { "Invalid reverb sample rate: " + sampleRate }
+        require(channelCount in 1..2) { "AUReverb2 supports 1 or 2 channels: " + channelCount }
+        // TahoeDsp27 AppleReverb2's constructor runs configureDelayLines(.008, .05, true).
+        configureDelayLines(DEFAULT_MINIMUM_DELAY, DEFAULT_MAXIMUM_DELAY, randomize = true)
+    }
+
     /** Prime ring lengths in frames (for tests / diagnostics). */
     val ringFrames: IntArray get() = lengths.copyOf()
 
     /** Ring lengths in seconds at the configured sample rate. */
     val ringSeconds: DoubleArray get() = delaySeconds.copyOf()
 
+    /** Feedback-path coefficients (diagnostics / parity tests; same values as the private arrays). */
+    val historyGainValues: FloatArray get() = historyGains.copyOf()
+    val ringGainValues: FloatArray get() = ringGains.copyOf()
+
     val isInitialized: Boolean get() = initialized
 
     /**
      * Allocates the 16 ring buffers for the given delay range/seed and resets
      * their cursors. Ring lengths follow [reverbLengths] (Darwin random draws).
+     * [randomize] false disables the jitter (zero-jitter target mode).
      */
-    fun prepare(minimumDelay: Float, maximumDelay: Float, seed: Int) {
-        val draws = draws(seed)
-        reverbLengths(lengths, sampleRate, minimumDelay, maximumDelay, draws)
+    fun prepare(
+        minimumDelay: Float,
+        maximumDelay: Float,
+        seed: Int,
+        randomize: Boolean = true,
+    ) {
+        val draws = if (randomize) draws(seed) else IntArray(DELAY_COUNT - 2)
+        reverbLengths(lengths, sampleRate, minimumDelay, maximumDelay, draws, randomize)
+        allocateRings()
+        configuredMinimumDelay = minimumDelay
+        configuredMaximumDelay = maximumDelay
+        configuredRandomize = randomize
+        configuredSeed = if (randomize) seed else 0
+        hasDelayConfig = true
+        hasAppliedDecay = false
+        appliedLowDecay = Float.NaN
+        appliedHighDecay = Float.NaN
+        initialized = false
+        reset()
+    }
+
+    /**
+     * Target TahoeDsp27 AppleReverb2.configureDelayLines(minimum, maximum, randomize):
+     * recomputes the 16 prime ring lengths, rebuilds the ring buffers and resets
+     * cursors/history. randomize=true uses the fixed seed-1 Darwin draws (the
+     * target ignores any seed parameter; fx_reverb_randomize_reflections is a
+     * boolean, not a seed); randomize=false uses zero jitter. No-op (returns
+     * false) when minimum/maximum/randomize are unchanged. Rebuilding marks the
+     * block uninitialized so the next dynamic render re-prepares it, matching
+     * update_dynamic_sample setting initialized=0 after lengths change.
+     */
+    fun configureDelayLines(
+        minimumDelay: Float,
+        maximumDelay: Float,
+        randomize: Boolean,
+    ): Boolean {
+        if (hasDelayConfig &&
+            minimumDelay == configuredMinimumDelay &&
+            maximumDelay == configuredMaximumDelay &&
+            randomize == configuredRandomize &&
+            (!randomize || configuredSeed == FIXED_SEED)
+        ) {
+            return false
+        }
+        val draws = if (randomize) draws(FIXED_SEED) else IntArray(DELAY_COUNT - 2)
+        reverbLengths(lengths, sampleRate, minimumDelay, maximumDelay, draws, randomize)
+        allocateRings()
+        configuredMinimumDelay = minimumDelay
+        configuredMaximumDelay = maximumDelay
+        configuredRandomize = randomize
+        configuredSeed = if (randomize) FIXED_SEED else 0
+        hasDelayConfig = true
+        // Apple Reverb2 sets lastLowDecay/lastHighDecay = NaN in configureDelayLines.
+        hasAppliedDecay = false
+        appliedLowDecay = Float.NaN
+        appliedHighDecay = Float.NaN
+        initialized = false
+        reset()
+        return true
+    }
+
+    /** True when the current ring layout was built with randomize=true (jittered). */
+    val delayJitterEnabled: Boolean get() = hasDelayConfig && configuredRandomize
+
+    private fun allocateRings() {
         for (index in 0 until DELAY_COUNT) {
             val capacity = ringCapacity(lengths[index])
             rings[index] = FloatArray(capacity)
             masks[index] = capacity - 1
             delaySeconds[index] = lengths[index] / sampleRate
         }
-        reset()
     }
 
     /** Clears every ring and cursor; keeps the allocated ring capacities. */
@@ -98,7 +195,9 @@ class AutoMixReverb2(
     fun decay(lowDecay: Float, highDecay: Float, outputGain: Float = 1f) {
         val shorter = if (highDecay > lowDecay) lowDecay else highDecay
         val low = lowDecay.toDouble()
-        val ratio = low / shorter
+        // Target reverb_stereo.c:99 / TahoeDsp27.AppleReverb2:827 divide the float parameters
+        // before widening: (double)(low_decay / shorter), not low/shorter in double.
+        val ratio = (lowDecay / shorter).toDouble()
         val damping = 1.0 - ratio * ratio
         var total = 0f
         for (index in 0 until DELAY_COUNT) {
@@ -141,13 +240,18 @@ class AutoMixReverb2(
         wetPercent: Float,
         gainDb: Float,
         outputGain: Float = 1f,
+        randomize: Boolean = true,
     ) {
-        prepare(minimumDelay, maximumDelay, seed)
+        prepare(minimumDelay, maximumDelay, seed, randomize)
         decay(lowDecay, highDecay, outputGain)
         normalizedWetGain = wetGain
         mix(wetPercent, gainDb, normalizedWetGain)
+        hasAppliedDecay = true
+        appliedLowDecay = lowDecay
+        appliedHighDecay = highDecay
         initialized = true
         generation = 0
+        dynamicGeneration = 0
     }
 
     /**
@@ -175,6 +279,7 @@ class AutoMixReverb2(
         highDecay: Float,
         wetPercent: Float,
         gainDb: Float,
+        randomize: Boolean = true,
     ): Boolean {
         if (frames < 0) return false
         if (bypass) {
@@ -185,19 +290,94 @@ class AutoMixReverb2(
             return true
         }
         if (!initialized) {
-            prepare(minimumDelay, maximumDelay, seed)
+            prepare(minimumDelay, maximumDelay, seed, randomize)
             decay(lowDecay, highDecay, 1f)
             normalizedWetGain = wetGain
+            hasAppliedDecay = true
+            appliedLowDecay = lowDecay
+            appliedHighDecay = highDecay
             this.generation = generation
             initialized = true
         } else if (this.generation != generation) {
             decay(lowDecay, highDecay, 1f)
             normalizedWetGain = wetGain
+            hasAppliedDecay = true
+            appliedLowDecay = lowDecay
+            appliedHighDecay = highDecay
             this.generation = generation
         }
         mix(wetPercent, gainDb, normalizedWetGain)
         render(left, right, leftOut, rightOut, frames)
         return true
+    }
+
+    /**
+     * Dynamic target block entry (update_dynamic_sample + reverb_stereo_process):
+     *  - min/max/randomize change: configureDelayLines rebuilds the rings, clears
+     *    the state and marks the block uninitialized, then the render re-prepares
+     *    it with the new lengths and decay;
+     *  - low/high decay change (lengths unchanged): bump the generation and
+     *    re-derive feedback gains while keeping the ring history;
+     *  - wet/gain change: [mix] only, every block;
+     *  - bypass is not part of the Smart/AUX paths and is not offered here.
+     */
+    fun processDynamicBlock(
+        left: FloatArray,
+        right: FloatArray,
+        leftOut: FloatArray,
+        rightOut: FloatArray,
+        frames: Int,
+        minimumDelay: Float,
+        maximumDelay: Float,
+        randomize: Boolean,
+        lowDecay: Float,
+        highDecay: Float,
+        wetPercent: Float,
+        gainDb: Float,
+    ): Boolean {
+        if (frames < 0) return false
+        prepareDynamic(
+            minimumDelay, maximumDelay, randomize,
+            lowDecay, highDecay, wetPercent, gainDb,
+        )
+        render(left, right, leftOut, rightOut, frames)
+        return true
+    }
+
+    /**
+     * Applies dynamic reverb parameters without rendering (for streaming,
+     * one-frame-at-a-time callers): configureDelayLines on length/randomize
+     * changes, decay regeneration on decay changes, and [mix] every call.
+     * Call [renderFrame]/[render] afterwards.
+     */
+    fun prepareDynamic(
+        minimumDelay: Float,
+        maximumDelay: Float,
+        randomize: Boolean,
+        lowDecay: Float,
+        highDecay: Float,
+        wetPercent: Float,
+        gainDb: Float,
+    ) {
+        val delaysChanged = configureDelayLines(minimumDelay, maximumDelay, randomize)
+        val decayChanged = !hasAppliedDecay ||
+            lowDecay != appliedLowDecay || highDecay != appliedHighDecay
+        if (delaysChanged || decayChanged) dynamicGeneration++
+        appliedLowDecay = lowDecay
+        appliedHighDecay = highDecay
+        hasAppliedDecay = true
+        if (!initialized) {
+            reset()
+            decay(lowDecay, highDecay, 1f)
+            normalizedWetGain = wetGain
+            generation = dynamicGeneration
+            initialized = true
+        } else if (generation != dynamicGeneration) {
+            decay(lowDecay, highDecay, 1f)
+            normalizedWetGain = wetGain
+            generation = dynamicGeneration
+        }
+        mix(wetPercent, gainDb, normalizedWetGain)
     }
 
     /**
@@ -277,9 +457,14 @@ class AutoMixReverb2(
         for (index in 0 until DELAY_COUNT) {
             val writeIndex = writeFrames[index] and masks[index]
             writeFrames[index]++
-            rings[index][writeIndex] = excitation + lanes[index]
+            val writeValue = excitation + lanes[index]
+            rings[index][writeIndex] = if (clampRingWrite) clampAudio(writeValue) else writeValue
         }
     }
+
+    /** TahoeDsp27.clampAudio: non-finite -> 0, otherwise clamp to [-4, 4]. */
+    private fun clampAudio(value: Float): Float =
+        if (!value.isFinite()) 0f else maxOf(-4f, minOf(4f, value))
 
     /**
      * Re-derives decay and mix in place without dropping the ring history (the C
@@ -289,6 +474,9 @@ class AutoMixReverb2(
         decay(lowDecay, highDecay, 1f)
         normalizedWetGain = wetGain
         mix(wetPercent, gainDb, normalizedWetGain)
+        hasAppliedDecay = true
+        appliedLowDecay = lowDecay
+        appliedHighDecay = highDecay
     }
 
     companion object {
@@ -296,6 +484,13 @@ class AutoMixReverb2(
 
         private const val RANDOM_MAX = 2147483647.0
         private const val DARWIN_SEED = 123459876
+
+        /** Target AppleReverb2 configureDelayLines fixed seed (state[0] = 1). */
+        const val FIXED_SEED: Int = 1
+
+        /** Target AppleReverb2 default ring range (seconds). */
+        const val DEFAULT_MINIMUM_DELAY: Float = 0.008f
+        const val DEFAULT_MAXIMUM_DELAY: Float = 0.05f
 
         /** CoreAudio's next-prime ring length helper. */
         fun nextPrime(frames: Int): Int {
@@ -346,6 +541,7 @@ class AutoMixReverb2(
             minimum: Float,
             maximum: Float,
             draws: IntArray,
+            randomize: Boolean = true,
         ) {
             val spacing = (maximum / minimum).toDouble().pow(1.0 / 15.0)
             out[0] = nextPrime(Math.fma(rate, minimum.toDouble(), 0.5).toInt())
@@ -353,7 +549,11 @@ class AutoMixReverb2(
             var seconds = minimum.toDouble()
             for (index in 1 until 15) {
                 seconds *= spacing
-                val jitter = (draws[index - 1] / RANDOM_MAX - 0.5) * 0.8
+                val jitter = if (randomize) {
+                    (draws[index - 1] / RANDOM_MAX - 0.5) * 0.8
+                } else {
+                    0.0
+                }
                 val adjusted = (seconds * spacing.pow(jitter)).toFloat().toDouble()
                 out[index] = nextPrime(Math.fma(rate, adjusted, 0.5).toInt())
             }

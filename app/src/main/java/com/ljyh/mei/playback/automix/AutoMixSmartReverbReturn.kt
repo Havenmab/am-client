@@ -15,6 +15,12 @@ data class AutoMixSmartReverbDefaults(
     val seed: Float = 1.0f,
     val sendGain: Float = 1.0f,
     val returnGain: Float = 0.0f,
+    /**
+     * Target AppleReverb2.randomize boolean (fx_reverb_randomize_reflections >= 0.5 for
+     * AUX_REVERB). true uses the fixed seed-1 Darwin jitter; false uses zero jitter.
+     * [seed] is the smart catalogue seed (1) and is not used as a randomize seed.
+     */
+    val randomize: Boolean = true,
 )
 
 /** One sampled parameter set for the smart reverb return (AmAppleSmartReverbSample). */
@@ -40,18 +46,26 @@ data class AutoMixSmartReverbSample(
  * same HP2/LP2 pair over the *input* to form the dry path and multiplies the
  * send by an automation ramp; both are supported here: [process] filters the
  * input into dry, and the send gain is either the sample's constant or a
- * callback of song time (the native ramp evaluation itself is not ported).
+ * callback of song time.
+ *
+ * Smart 33/44 dynamic sampling (update_dynamic_sample): min/max delay or
+ * randomize changes rebuild and reset the rings; decay changes re-derive the
+ * feedback gains while keeping the ring history; wet/gain updates every block.
+ * AppleReverb2 is also the target REMIX_FX/AUX_REVERB reverb (not
+ * CPlatinumVerb); [processAuxFrame]/[processAuxBlock] cover the AUX wet-only
+ * branch (AUReverb2 output at its wetPercent -> HP2 10 Hz -> LP2 22 kHz, with
+ * no wet recovery and no extra dry addition).
  */
-class AutoMixSmartReverbReturn(val sampleRate: Double) {
-    private val reverb = AutoMixReverb2(sampleRate)
+class AutoMixSmartReverbReturn(
+    val sampleRate: Double,
+    /** Target branch: true clamps ring writes [-4, 4] (AppleReverb2 AUX/REMIX); false is Smart C. */
+    val clampRingWrite: Boolean = false,
+) {
+    private val reverb = AutoMixReverb2(sampleRate, clampRingWrite = clampRingWrite)
     private val coefficients: Array<DoubleArray> = arrayOf(
         AutoMixStyle8Filter.coefficients(AutoMixFilterKind.HIGHPASS, 10.0f, 0.0f, sampleRate),
         AutoMixStyle8Filter.coefficients(AutoMixFilterKind.LOWPASS, 22000.0f, 0.0f, sampleRate),
     )
-    private var appliedLowDecay = Float.NaN
-    private var appliedHighDecay = Float.NaN
-    private var appliedWetPercent = Float.NaN
-    private var appliedGainDb = Float.NaN
     private val frameReverb = FloatArray(2)
     private val frameScratch = FloatArray(16)
     private val frameInput = FloatArray(1)
@@ -60,6 +74,9 @@ class AutoMixSmartReverbReturn(val sampleRate: Double) {
     private val inputOutputHistory = Array(2) { Array(2) { DoubleArray(2) } }
     private val returnHistory = Array(2) { Array(2) { DoubleArray(2) } }
     private val returnOutputHistory = Array(2) { Array(2) { DoubleArray(2) } }
+    // AUX_REVERB wet-only path (TahoeDsp27 L528-537) keeps its own HP2/LP2 memory.
+    private val auxFilterHistory = Array(2) { Array(2) { DoubleArray(2) } }
+    private val auxFilterOutputHistory = Array(2) { Array(2) { DoubleArray(2) } }
 
     /** The underlying AUReverb2 (ring lengths etc. are visible for diagnostics). */
     val reverbDelayFrames: IntArray get() = reverb.ringFrames
@@ -95,17 +112,15 @@ class AutoMixSmartReverbReturn(val sampleRate: Double) {
         frames: Int,
     ): Boolean {
         val defaults = sample.reverb
-        val ok = reverb.processBlock(
+        val ok = reverb.processDynamicBlock(
             left = sendLeft,
             right = sendRight,
             leftOut = outputLeft,
             rightOut = outputRight,
             frames = frames,
-            bypass = false,
-            generation = 0,
             minimumDelay = defaults.minimumDelay,
             maximumDelay = defaults.maximumDelay,
-            seed = defaults.seed.toInt(),
+            randomize = defaults.randomize,
             lowDecay = defaults.lowDecay,
             highDecay = defaults.highDecay,
             wetPercent = defaults.wetPercent,
@@ -173,26 +188,15 @@ class AutoMixSmartReverbReturn(val sampleRate: Double) {
     ) {
         require(out.size >= 2) { "processReturnFrame needs two output slots" }
         val defaults = sample.reverb
-        if (!reverb.isInitialized) {
-            reverb.initialize(
-                defaults.minimumDelay, defaults.maximumDelay, defaults.seed.toInt(),
-                defaults.lowDecay, defaults.highDecay, defaults.wetPercent, defaults.gainDb,
-            )
-            appliedLowDecay = defaults.lowDecay
-            appliedHighDecay = defaults.highDecay
-            appliedWetPercent = defaults.wetPercent
-            appliedGainDb = defaults.gainDb
-        } else if (defaults.lowDecay != appliedLowDecay || defaults.highDecay != appliedHighDecay) {
-            reverb.update(defaults.lowDecay, defaults.highDecay, defaults.wetPercent, defaults.gainDb)
-            appliedLowDecay = defaults.lowDecay
-            appliedHighDecay = defaults.highDecay
-            appliedWetPercent = defaults.wetPercent
-            appliedGainDb = defaults.gainDb
-        } else if (defaults.wetPercent != appliedWetPercent || defaults.gainDb != appliedGainDb) {
-            reverb.mix(defaults.wetPercent, defaults.gainDb)
-            appliedWetPercent = defaults.wetPercent
-            appliedGainDb = defaults.gainDb
-        }
+        reverb.prepareDynamic(
+            minimumDelay = defaults.minimumDelay,
+            maximumDelay = defaults.maximumDelay,
+            randomize = defaults.randomize,
+            lowDecay = defaults.lowDecay,
+            highDecay = defaults.highDecay,
+            wetPercent = defaults.wetPercent,
+            gainDb = defaults.gainDb,
+        )
         reverb.renderFrame(sendLeft, sendRight, frameReverb, frameScratch)
         val wetFraction = defaults.wetPercent * 0.01f
         for (channel in 0 until 2) {
@@ -216,12 +220,87 @@ class AutoMixSmartReverbReturn(val sampleRate: Double) {
         }
     }
 
-    /** Clears the filter histories (the reverb itself is reset by [reverbResetter]). */
+    /**
+     * AUX_REVERB wet-only frame (TahoeDsp27 L528-537): AppleReverb2.processSample(input) ->
+     * HP2 10 Hz -> LP2 22 kHz -> out. The target AUX path has NO wet recovery and NO extra dry
+     * addition (the main mixer applies dryGain/wetGain outside); unlike the Smart return stage,
+     * wetPercent 0 emits the HP2/LP2-filtered AUReverb2 dry output rather than zero.
+     * Ring writes are clamped when this instance was built with clampRingWrite = true.
+     */
+    fun processAuxFrame(
+        sample: AutoMixSmartReverbSample,
+        inputLeft: Float,
+        inputRight: Float,
+        out: FloatArray,
+    ) {
+        require(out.size >= 2) { "processAuxFrame needs two output slots" }
+        val defaults = sample.reverb
+        reverb.prepareDynamic(
+            minimumDelay = defaults.minimumDelay,
+            maximumDelay = defaults.maximumDelay,
+            randomize = defaults.randomize,
+            lowDecay = defaults.lowDecay,
+            highDecay = defaults.highDecay,
+            wetPercent = defaults.wetPercent,
+            gainDb = defaults.gainDb,
+        )
+        reverb.renderFrame(inputLeft, inputRight, frameReverb, frameScratch)
+        out[0] = filterAuxChannel(0, frameReverb[0])
+        out[1] = filterAuxChannel(1, frameReverb[1])
+    }
+
+    /** Block form of [processAuxFrame] (same state/coefficients, frames = 1 equivalent). */
+    fun processAuxBlock(
+        sample: AutoMixSmartReverbSample,
+        inputLeft: FloatArray,
+        inputRight: FloatArray,
+        outputLeft: FloatArray,
+        outputRight: FloatArray,
+        frames: Int,
+    ): Boolean {
+        if (frames < 0) return false
+        val defaults = sample.reverb
+        if (!reverb.processDynamicBlock(
+                left = inputLeft,
+                right = inputRight,
+                leftOut = outputLeft,
+                rightOut = outputRight,
+                frames = frames,
+                minimumDelay = defaults.minimumDelay,
+                maximumDelay = defaults.maximumDelay,
+                randomize = defaults.randomize,
+                lowDecay = defaults.lowDecay,
+                highDecay = defaults.highDecay,
+                wetPercent = defaults.wetPercent,
+                gainDb = defaults.gainDb,
+            )
+        ) return false
+        filterChannel(frames, outputLeft, outputLeft, auxFilterHistory, auxFilterOutputHistory, channel = 0)
+        filterChannel(frames, outputRight, outputRight, auxFilterHistory, auxFilterOutputHistory, channel = 1)
+        return true
+    }
+
+    private fun filterAuxChannel(channel: Int, input: Float): Float {
+        frameInput[0] = input
+        AutoMixStyle8Filter.process(
+            1, frameInput, 1, frameOutput, 1,
+            coefficients[0], auxFilterHistory[0][channel], auxFilterOutputHistory[0][channel],
+        )
+        AutoMixStyle8Filter.process(
+            1, frameOutput, 1, frameInput, 1,
+            coefficients[1], auxFilterHistory[1][channel], auxFilterOutputHistory[1][channel],
+        )
+        return frameInput[0]
+    }
+
+    /** Clears the Smart and AUX filter histories (the reverb itself is reset by [reset]). */
     fun resetFilters() {
         inputHistory.forEach { section -> section.forEach { it.fill(0.0) } }
         inputOutputHistory.forEach { section -> section.forEach { it.fill(0.0) } }
         returnHistory.forEach { section -> section.forEach { it.fill(0.0) } }
         returnOutputHistory.forEach { section -> section.forEach { it.fill(0.0) } }
+        auxFilterHistory.forEach { section -> section.forEach { it.fill(0.0) } }
+        auxFilterOutputHistory.forEach { section -> section.forEach { it.fill(0.0) } }
     }
 
     /** Resets the AUReverb2 rings and cursors as well. */

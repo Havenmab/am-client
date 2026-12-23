@@ -325,6 +325,19 @@ data class AutoMixLaneEffect(
     val hasDelay: Boolean get() = delayDryWet != null || delayTime != null || delayFeedback != null
 
     val hasReverb: Boolean get() = reverbOn != null || reverbSend != null || reverbWet != null
+
+    /**
+     * Target TahoeDsp27 hasWetBranch = hasAuxDelay || hasAuxReverb || hasParam("fx_mixer_wet"):
+     * any AUX_DELAY / AUX_REVERB parameter or the fx_mixer_wet track opens the wet branch even
+     * while its current gain is 0.
+     */
+    val hasWetBranch: Boolean
+        get() = wetGain != null || delayDryWet != null || delayTime != null ||
+            delayFeedback != null || delayLowPassHz != null ||
+            auxReverbDryWet != null || auxReverbSeconds != null ||
+            auxReverbHighDecaySeconds != null || auxReverbMinDelaySeconds != null ||
+            auxReverbMaxDelaySeconds != null || auxReverbRandomize != null ||
+            auxReverbGainDb != null
 }
 
 /** Both lanes' send/delay automation for one transition. */
@@ -358,10 +371,12 @@ internal fun autoMixEffectAt(
         sendGain = value(lane.sendGain, 1f),
         // Every fallback below is the 27.2.1 DSPGraph default (DSPGraph.dspg) / TahoeDsp27 eval
         // fallback, not zero: DLdw 0, DLdt 1, DLfb 50, DLlf 2500, RXvw 1, RXvt 1, RXfr 1, RXfm 1,
-        // RXff 0, RXfd 0, RXfc 0, RXgr 1, RXgd 1, RXpr 1, RXpm 1, RVdw 0, RVlf 1. The clamp ranges
-        // are the engine's AutomationEffectParameter.valueRange (see the table in the repo notes):
-        // DLfb +-99.9 (feedback may be negative), DLdt 0.0001..2.01, DLlf 10..22050,
-        // RXvt 1..200, RVlf/RVhf 0.001..20, RVmi/RVma 0.0001..1, RVrr 1..1000, RVga -20..20.01.
+        // RXff 0, RXfd 0, RXfc 0, RXgr 1, RXgd 1, RXpr 1, RXpm 1, RVdw 0, RVlf 1, RVhf .5, RVmi
+        // .008, RVma .05, RVga 0. The clamp ranges follow TahoeDsp27.processSubBlock: DLfb +-99.9
+        // (feedback may be negative), DLdt 0.0001..2.01, DLlf 10..22050, RXvt 0.2..20 (L328),
+        // RVlf/RVhf 0.1..20 (L363-364), RVmi/RVma 0.0001..1 (L359-360), RVga -24..24 (L366).
+        // RVrr (fx_reverb_randomize_reflections) is NOT clamped: target L361 treats it as the
+        // boolean threshold >= 0.5 with a fixed seed 1, not as a seed/index.
         delayDryWet = (value(lane.delayDryWet, 0f) / 100f).coerceIn(0f, 1f),
         delaySeconds = value(lane.delayTime, 1f).coerceIn(0.0001f, 2f),
         delayFeedback = (value(lane.delayFeedback, 50f) / 100f).coerceIn(-0.999f, 0.999f),
@@ -370,7 +385,7 @@ internal fun autoMixEffectAt(
         reverbSend = value(lane.reverbSend, 0f).coerceIn(0f, 1f),
         reverbDry = value(lane.reverbDry, 1f).coerceIn(0f, 1f),
         reverbWet = value(lane.reverbWet, 1f).coerceIn(0f, 1f),
-        reverbSeconds = value(lane.reverbTime, 1f).coerceIn(1f, 200f),
+        reverbSeconds = value(lane.reverbTime, 1f).coerceIn(0.2f, 20f),
         flangerOn = value(lane.flangerOn, 0f) >= 0.5f,
         flangerRate = value(lane.flangerRate, 1f).coerceIn(0f, 15f),
         flangerDepth = value(lane.flangerDepth, 0f).coerceIn(0f, 1f),
@@ -397,14 +412,17 @@ internal fun autoMixEffectAt(
         peakEqGainDb = value(lane.peakEqGainDb, 0f),
         peakEqBandwidthOctaves = value(lane.peakEqBandwidthOctaves, 2f),
         auxReverbDryWet = (value(lane.auxReverbDryWet, 0f) / 100f).coerceIn(0f, 1f),
-        auxReverbSeconds = value(lane.auxReverbSeconds, 1f).coerceIn(0.001f, 20f),
-        auxReverbHighDecay = value(lane.auxReverbHighDecaySeconds, 0.5f).coerceIn(0.001f, 20f),
+        auxReverbSeconds = value(lane.auxReverbSeconds, 1f).coerceIn(0.1f, 20f),
+        auxReverbHighDecay = value(lane.auxReverbHighDecaySeconds, 0.5f).coerceIn(0.1f, 20f),
         auxReverbMinDelay = auxMinDelay,
         auxReverbMaxDelay = auxMaxDelay,
-        auxReverbRandomize = value(lane.auxReverbRandomize, 1f).coerceIn(1f, 1000f),
-        auxReverbGainDb = value(lane.auxReverbGainDb, 1f).coerceIn(-20f, 20.01f),
+        // TahoeDsp27 L361: raw eval, mapped to the boolean randomize threshold in AutoMixEffects.
+        auxReverbRandomize = value(lane.auxReverbRandomize, 1f),
+        // TahoeDsp27 L366: clamp(-24, 24), default 0.0 dB (not 1).
+        auxReverbGainDb = value(lane.auxReverbGainDb, 0f).coerceIn(-24f, 24f),
         inputGain = value(lane.playerGain, 1f).coerceIn(0f, 1f),
         lfoPhaseSync = value(lane.lfoPhaseSync, 0f) >= 0.5f,
+        wetBranchEnabled = lane.hasWetBranch,
     )
 }
 

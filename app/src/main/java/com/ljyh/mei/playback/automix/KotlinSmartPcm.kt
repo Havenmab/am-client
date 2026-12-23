@@ -26,10 +26,18 @@ interface SmartPcmEffect {
  * outgoing region. The engine renders 128-frame blocks on the song clock and, after effectEnd,
  * emits the natural reverb tail for 6.5 s (max decay 6 s + 0.5 s safety margin).
  *
+ * Target smoke.c confirms these are zero-length steps at the outgoing region start, not ramps:
+ * at 17.499 the sample still has minimumDelay .008 / wet 0 / return 0; at 17.5 it is high 6 /
+ * low 5 / min .9 / wet 100 / send 0 / return 1 (the automation table stores first=.001 etc., but
+ * the audible block at start+1e-6 uses the step's end values). Only send_gain ramps: .375 at
+ * start+1 s and .75 at start+2 s. The reverb therefore keeps the fixed post-step parameter set
+ * below; the send ramp is evaluated in the block render.
+ *
  * The reverb/return math is shared with [AutoMixSmartReverbReturn], the port of
  * `smart_reverb_return.c`; this class adds the target's dynamic send ramp, effect boundaries and
- * post-EOF tail drain. It is not a byte-for-byte port of the target's delay-line storage; all PCM
- * stays on the audio thread and uses preallocated 128-frame buffers.
+ * post-EOF tail drain. The Smart C path has no ring-write clamp (clampRingWrite = false) and no
+ * randomize knob (fixed seed-1 jitter). All PCM stays on the audio thread and uses preallocated
+ * 128-frame buffers.
  */
 class KotlinSmartPcm(
     style: Int,
@@ -69,6 +77,12 @@ class KotlinSmartPcm(
     private var tailEntered = false
     private var tailFinished = false
 
+    /** Diagnostic: the fixed Smart 33/44 post-step reverb parameters. */
+    val currentReverbSample: AutoMixSmartReverbSample get() = sample
+
+    /** Diagnostic: current ring lengths in frames (target min .9 / max .05 at the sample rate). */
+    val reverbDelayFrames: IntArray get() = reverb.reverbDelayFrames
+
     // 128-frame block scratch: input/dry/send/output are planar stereo.
     private val inputLeft = FloatArray(BLOCK_FRAMES)
     private val inputRight = FloatArray(BLOCK_FRAMES)
@@ -90,6 +104,19 @@ class KotlinSmartPcm(
     override fun tailEndFrame(): Long = tailEndFrameValue
     override fun processedThroughFrame(): Long = nextEffectFrame
     override fun tailFinished(): Boolean = tailFinished
+
+    /**
+     * Target Smart 33/44 send automation: linear 0 -> 0.75 from the outgoing region start
+     * over min(2 s, region length) (smart_automations send row ramp_end at offset 2.0 s,
+     * clamped to the effect window). 0 at the start, 0.375 at +1 s, 0.75 at +2 s.
+     */
+    internal fun sendGainAt(songTime: Double): Float {
+        val sendEnd = min(regionStart + SEND_RAMP_SECONDS, regionEnd)
+        return AppleAutomationRamp.value(
+            0.0, SEND_GAIN_END,
+            regionStart, sendEnd, AppleAutomationRamp.LINEAR, songTime,
+        ).toFloat()
+    }
 
     override fun reset() {
         reverb.reset()
@@ -129,7 +156,6 @@ class KotlinSmartPcm(
                 ) return false
             } else {
                 decode(pcm, offset + (position - first).toInt() * 2 * sampleBytes, count, sampleBytes)
-                val sendEnd = min(regionStart + SEND_RAMP_SECONDS, regionEnd)
                 if (!reverb.process(
                         sample = sample,
                         inputLeft = inputLeft,
@@ -138,12 +164,7 @@ class KotlinSmartPcm(
                         outputRight = outRight,
                         frames = count,
                         songTime = time,
-                        sendGainAt = { t ->
-                            AppleAutomationRamp.value(
-                                0.0, SEND_GAIN_END,
-                                regionStart, sendEnd, AppleAutomationRamp.LINEAR, t,
-                            ).toFloat()
-                        },
+                        sendGainAt = { t -> sendGainAt(t) },
                         dryLeftOut = dryLeft,
                         dryRightOut = dryRight,
                     )

@@ -2,6 +2,8 @@ package com.ljyh.mei.playback
 
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
+import com.ljyh.mei.playback.automix.AutoMixFilterKind
+import com.ljyh.mei.playback.automix.AutoMixStyle8Filter
 import dev.amautomix.automix.scheduler.AutomationPoint
 import dev.amautomix.automix.scheduler.LaneTrack
 import java.nio.ByteBuffer
@@ -104,8 +106,8 @@ class AutoMixEffectTest {
         assertEquals(0.5f, end.auxReverbHighDecay, 1e-4f) // RVhf
         assertEquals(0.008f, end.auxReverbMinDelay, 1e-5f) // RVmi
         assertEquals(0.05f, end.auxReverbMaxDelay, 1e-5f) // RVma
-        assertEquals(1f, end.auxReverbRandomize, 1e-4f) // RVrr
-        assertEquals(1f, end.auxReverbGainDb, 1e-4f) // RVga
+        assertEquals(1f, end.auxReverbRandomize, 1e-4f) // RVrr raw (boolean threshold in DSP)
+        assertEquals(0f, end.auxReverbGainDb, 1e-4f) // RVga default 0.0 dB (TahoeDsp27 L366)
     }
 
     @Test
@@ -135,7 +137,7 @@ class AutoMixEffectTest {
         assertEquals(6f, end.auxReverbHighDecay, 1e-3f) // RVhf (not 0.5 * RVlf)
         assertEquals(0.01f, end.auxReverbMinDelay, 1e-4f) // RVmi
         assertEquals(0.03f, end.auxReverbMaxDelay, 1e-4f) // RVma
-        assertEquals(333f, end.auxReverbRandomize, 1e-3f) // RVrr
+        assertEquals(333f, end.auxReverbRandomize, 1e-3f) // RVrr raw; >= 0.5 -> randomize true, seed1
         assertEquals(1f, end.auxReverbGainDb, 1e-4f) // RVga
 
         // A minimum delay above the default maximum keeps maximumDelay > minimumDelay (AUReverb2).
@@ -555,18 +557,20 @@ class AutoMixEffectTest {
         )
         val output = FloatArray(20_000) { index -> dsp.process(if (index == 0) 1f else 0f, 0) }
 
-        // The AUX branch is AutoMixSmartReverbReturn now: the dry delay mix stays in the wet branch
-        // and the filtered AUReverb2 return is added on top, so frame 0 is the send/delay sample
-        // and the tail arrives after the shortest ring (389 frames at 48 kHz).
-        assertEquals(1f, output[0], 1e-4f)
+        // TahoeDsp27 L528-537 wet-only AUX branch: AUReverb2 output (wetPercent 100 -> wet only,
+        // which is 0 on the first frame) -> HP2 10Hz/LP2 22kHz -> wetGain; the main dry path is
+        // not added here. The tail arrives after the shortest ring (389 frames at 48 kHz).
+        assertEquals(0f, output[0], 1e-4f)
         var energy = 0.0
         for (index in 1_200 until 6_000) energy += output[index] * output[index].toDouble()
         assertTrue("aux reverb wet energy " + energy, energy > 1e-4)
     }
 
     @Test
-    fun auxReverbDryWetZeroLeavesTheWetBranchWithoutAReturn() {
-        // fx_reverb_dry_wet = 0 feeds AUReverb2's wet_percent 0 (reverb off, return stage emits dry).
+    fun auxReverbDryWetZeroStillAppliesTheWetBranchHp2Lp2() {
+        // TahoeDsp27 L334/L528-537: the wet branch always runs HP2 10 Hz -> LP2 22 kHz before
+        // fx_mixer_wet. At fx_reverb_dry_wet = 0 AUReverb2 is a passthrough (out = send), so the
+        // output is exactly the HP2/LP2-filtered send/delay signal, with no reverb tail added.
         val dsp = AutoMixEffectDsp()
         dsp.configure(sampleRate, 1)
         dsp.apply(
@@ -581,10 +585,23 @@ class AutoMixEffectTest {
         )
         val output = FloatArray(20_000) { index -> dsp.process(if (index == 0) 1f else 0f, 0) }
 
-        assertEquals(1f, output[0], 1e-4f)
-        var energy = 0.0
-        for (index in 1_200 until 6_000) energy += output[index] * output[index].toDouble()
-        assertTrue("no reverb when dry_wet is 0: " + energy, energy < 1e-6)
+        val hp = AutoMixStyle8Filter.Section(
+            AutoMixStyle8Filter.coefficients(
+                AutoMixFilterKind.HIGHPASS, 10f, 0f, sampleRate.toDouble(),
+            ),
+        )
+        val lp = AutoMixStyle8Filter.Section(
+            AutoMixStyle8Filter.coefficients(
+                AutoMixFilterKind.LOWPASS, 22000f, 0f, sampleRate.toDouble(),
+            ),
+        )
+        val frame = FloatArray(1)
+        for (index in output.indices) {
+            frame[0] = if (index == 0) 1f else 0f
+            hp.processInPlace(frame, 1)
+            lp.processInPlace(frame, 1)
+            assertEquals("HP2/LP2 wet branch frame " + index, frame[0], output[index], 1e-6f)
+        }
     }
 
     @Test
