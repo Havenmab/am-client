@@ -34,7 +34,12 @@ data class PlannedTransition(
     val recipeBars: Int,
     val matchedBars: Int,
     val outgoingBpm: Double,
-    val incomingBpm: Double
+    val incomingBpm: Double,
+    /**
+     * CORE27's ScheduleAdmission result for this exact prepared pair (ramps + aligned 26B131
+     * schedule). Null for CORE26 / fallback transitions and for fixtures without a style catalog.
+     */
+    val scheduleAdmission: ScheduleAdmission.Result? = null,
 ) : WeightedCandidate {
     val endpointDifference: Double get() = outgoing.endSec - incoming.endSec
 }

@@ -40,11 +40,14 @@ import dev.amautomix.automix.planner.PlannerInput
 import dev.amautomix.automix.planner.PlannedTransition
 import dev.amautomix.automix.planner.Candidate
 import dev.amautomix.automix.planner.RecipeBars
+import dev.amautomix.automix.planner.ScheduleAdmission
 import dev.amautomix.automix.planner.SmartCrossFadePlanner
 import dev.amautomix.automix.planner.StrategyFamily
 import timber.log.Timber
 import dev.amautomix.automix.planner.TimeSpan
 import dev.amautomix.automix.scheduler.ClockOrigin
+import dev.amautomix.automix.scheduler.LaneExpander
+import dev.amautomix.automix.scheduler.ResolvedRamp
 import dev.amautomix.automix.scheduler.RateSchedule
 import dev.amautomix.automix.render.DspParameter
 import dev.amautomix.automix.render.DualLaneMixPoint
@@ -1157,13 +1160,25 @@ object CupertinoAutoMixBridge {
         val incomingStartMs = (decision.incoming.startSec * 1_000).toLong()
         val outgoingSpan = decision.outgoing.endSec - decision.outgoing.startSec
         // Target beat-matched styles carry explicit TIME_STRETCHING ts_rate endpoints in the
-        // catalog (8/9/12/15..20: outgoing 1->2, incoming 2->1). Prefer those exact endpoints for
-        // the audio lanes and the plan's reported rates; tempoRideRates remains the fallback for
-        // styles without a TIME_STRETCHING instruction (Smart 3/4/33/44).
+        // catalog (8/9/12/15..20: outgoing 1->2, incoming 2->1) and admission validates them.
+        // CORE27 additionally admits an alignedBeatSchedule27 step table. Its actual clock is
+        // driven by outExitRate = outSpan / inSpan (TahoeStepSchedule.java:190-207), so the plan's
+        // reported rates and controller fallback must come from the admitted schedule steps, not
+        // blindly from the catalog endpoints. CORE26 / fallback / undecided fixtures keep the
+        // catalog endpoints via rateLane; tempoRideRates is only the no-TIME_STRETCHING fallback.
         val styleOutRate = style?.let { RateSchedule.ratePlacement(it, true) }
         val styleInRate = style?.let { RateSchedule.ratePlacement(it, false) }
-        val outExitRate = (styleOutRate?.rateEndValue ?: rates.first).coerceIn(MIN_RATE, MAX_RATE)
-        val incomingStartRate = (styleInRate?.rateStartValue ?: rates.second).coerceIn(MIN_RATE, MAX_RATE)
+        val scheduledLanes = rateLanesFromAdmission(decision.scheduleAdmission)
+        val outExitRate = (
+            scheduledLanes?.first?.steps?.lastOrNull()?.rate?.toDouble()
+                ?: styleOutRate?.rateEndValue
+                ?: rates.first
+            ).coerceIn(MIN_RATE, MAX_RATE)
+        val incomingStartRate = (
+            scheduledLanes?.second?.steps?.firstOrNull()?.rate?.toDouble()
+                ?: styleInRate?.rateStartValue
+                ?: rates.second
+            ).coerceIn(MIN_RATE, MAX_RATE)
         val styleRender = style?.let { def ->
             styleRender(
                 def,
@@ -1177,10 +1192,13 @@ object CupertinoAutoMixBridge {
             )
         }
         val ramp = style?.let { tsRampWindow(it, decision.outgoing.startSec, decision.outgoing.endSec, outExitRate) } ?: (0f to 1f)
-        // Native rate schedule per lane: the beat-matched rates over the style's rate window
-        // (song time). The controller samples the step table at each deck's content position.
-        val outgoingRateLane = rateLane(style, true, decision.outgoing.startSec, decision.outgoing.endSec, 1.0, outExitRate)
-        val incomingRateLane = rateLane(style, false, decision.incoming.startSec, decision.incoming.endSec, incomingStartRate, 1.0)
+        // Native rate schedule per lane: the admitted target step table when available, otherwise
+        // the catalog rate ramp. The controller samples the step table at each deck's content
+        // position.
+        val outgoingRateLane = scheduledLanes?.first
+            ?: rateLane(style, true, decision.outgoing.startSec, decision.outgoing.endSec, 1.0, outExitRate)
+        val incomingRateLane = scheduledLanes?.second
+            ?: rateLane(style, false, decision.incoming.startSec, decision.incoming.endSec, incomingStartRate, 1.0)
         return CupertinoAutoMixDecision(
             plan = SmartAutoMixPlan(
                 outgoingStartMs = outgoingStartMs,
@@ -1411,6 +1429,43 @@ object CupertinoAutoMixBridge {
             steps.add(AutoMixRateStep(from, to, ((to - from) / stretched).toFloat()))
         }
         return AutoMixRateLane(ramp.songStart, ramp.songEnd, ramp.startRate, ramp.endRate, steps)
+    }
+
+    /**
+     * Converts CORE27's admitted target schedule into the controller's song-time rate lanes.
+     * Each target ScheduleStep already carries the song span, stretched span and transition
+     * bounds from alignedBeatSchedule27; the controller samples the rate at the deck's content
+     * position. The lane envelope (ramp window and 1->2 / 2->1 endpoints) comes from the same
+     * ResolvedRamp used by the admission, so the step table and the fallback law cannot drift.
+     */
+    private fun rateLanesFromAdmission(
+        admission: ScheduleAdmission.Result?
+    ): Pair<AutoMixRateLane, AutoMixRateLane>? {
+        val schedule = admission?.schedule ?: return null
+        val outgoing = scheduleLane(schedule.outgoing, LaneExpander.timeStretchRamp(admission.outgoingRamps))
+            ?: return null
+        val incoming = scheduleLane(schedule.incoming, LaneExpander.timeStretchRamp(admission.incomingRamps))
+            ?: return null
+        return outgoing to incoming
+    }
+
+    private fun scheduleLane(
+        steps: List<ScheduleAdmission.Step>,
+        ramp: ResolvedRamp?,
+    ): AutoMixRateLane? {
+        if (ramp == null || steps.isEmpty()) return null
+        val mapped = ArrayList<AutoMixRateStep>(steps.size)
+        for (step in steps) {
+            val rate = step.rate
+            if (!(step.songEnd > step.songStart) || !rate.isFinite() || !(rate > 0.0)) return null
+            mapped.add(AutoMixRateStep(step.songStart, step.songEnd, rate.toFloat()))
+        }
+        // Actual schedule endpoints: for equal spans alignedBeatSchedule27 runs both lanes at 1x
+        // even though the catalog ts_rate endpoints (validated during admission) are 1->2/2->1.
+        return AutoMixRateLane(
+            ramp.startSec, ramp.endSec,
+            mapped.first().rate.toDouble(), mapped.last().rate.toDouble(), mapped,
+        )
     }
 
     internal fun tsRampWindow(

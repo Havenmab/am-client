@@ -438,6 +438,7 @@ class AutoMixPlanner(
                             // feasibility. A missing style definition leaves the ramp part
                             // undecided and keeps the numeric-only result, preserving fixtures
                             // built on StyleCatalog.EMPTY.
+                            var pairAdmission: ScheduleAdmission.Result? = null
                             if (core == PlannerCore.CORE27) {
                                 val admission = ScheduleAdmission.scheduleRecipe(
                                     family = family,
@@ -452,6 +453,7 @@ class AutoMixPlanner(
                                     rejectedSchedule++
                                     continue
                                 }
+                                pairAdmission = admission
                             }
                             // TahoePlanner27.scoreStyle27 / TahoeVocalActivity.leading: leading vocals
                             // are evaluated per incoming candidate (four events before its first beat),
@@ -521,7 +523,8 @@ class AutoMixPlanner(
                                     } else outgoingBpm,
                                     incomingBpm = if (core == PlannerCore.CORE26) {
                                         TempoMap.candidateBpm(input.incoming, effectiveIncoming.startSec)
-                                    } else incomingBpm
+                                    } else incomingBpm,
+                                    scheduleAdmission = pairAdmission,
                                 )
                             }
                         }

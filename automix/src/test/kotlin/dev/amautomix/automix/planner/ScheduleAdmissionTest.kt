@@ -340,14 +340,57 @@ class ScheduleAdmissionTest {
         val loaded = catalog!!
         val input = danceInput()
 
-        val withRamps = AutoMixPlanner(loaded).evaluate(input)
-            .map { it.styleId }.toSet()
+        val withRampsWinners = AutoMixPlanner(loaded).evaluate(input)
+        val withRamps = withRampsWinners.map { it.styleId }.toSet()
         val numericOnly = AutoMixPlanner(StyleCatalog.EMPTY).evaluate(input)
             .map { it.styleId }.toSet()
         // The shipped 8/9/12/17/19 ramps all schedule for this fixture, so ramp admission
         // does not drop styles that the previous numeric-only planner admitted.
         assertTrue(withRamps.isNotEmpty())
         assertEquals(numericOnly, withRamps)
+
+        // The winner carries the exact ScheduleAdmission result (ramps + aligned schedule) so
+        // the bridge can build its rate lane from it instead of rebuilding a 0.5 s grid.
+        val nine = withRampsWinners.first { it.styleId == 9 }
+        val admission = nine.scheduleAdmission
+        assertNotNull(admission)
+        assertEquals(ScheduleAdmission.Outcome.ADMITTED, admission!!.outcome)
+        val schedule = admission.schedule
+        assertNotNull(schedule)
+        schedule!!
+        assertTrue(schedule.outgoing.isNotEmpty())
+        assertTrue(schedule.incoming.isNotEmpty())
+        assertEquals(nine.outgoing.startSec, schedule.outgoing.first().songStart, tolerance)
+        assertEquals(nine.outgoing.endSec, schedule.outgoing.last().songEnd, tolerance)
+        assertEquals(nine.incoming.startSec, schedule.incoming.first().songStart, tolerance)
+        assertEquals(nine.incoming.endSec, schedule.incoming.last().songEnd, tolerance)
+        val outRate = admission.outgoingRamps.single {
+            it.instructionName == "TIME_STRETCHING" && it.parameterId == "ts_rate"
+        }
+        val inRate = admission.incomingRamps.single {
+            it.instructionName == "TIME_STRETCHING" && it.parameterId == "ts_rate"
+        }
+        assertEquals(1.0, outRate.startValue)
+        assertEquals(2.0, outRate.endValue)
+        assertEquals(2.0, inRate.startValue)
+        assertEquals(1.0, inRate.endValue)
+        // alignedBeatSchedule27 validates the catalog 1->2 / 2->1 ramps, then drives the actual
+        // clock with outExitRate = outSpan / inSpan (TahoeStepSchedule.java:190-207). For this
+        // equal-span fixture both lanes therefore run at 1x; the ratio case is covered by the
+        // schedule admission unit tests above.
+        val outExitRate = (nine.outgoing.endSec - nine.outgoing.startSec) /
+            (nine.incoming.endSec - nine.incoming.startSec)
+        assertEquals(1.0, schedule.outgoing.first().rate, 1e-6)
+        assertEquals(outExitRate, schedule.outgoing.last().rate, 1e-6)
+        assertEquals(1.0 / outExitRate, schedule.incoming.first().rate, 1e-6)
+        assertEquals(1.0, schedule.incoming.last().rate, 1e-6)
+
+        // With an empty catalog the ramp/schedule half is undecided; the numeric-only result is
+        // kept and no schedule may be fabricated.
+        val numericNine = AutoMixPlanner(StyleCatalog.EMPTY).evaluate(input).first { it.styleId == 9 }
+        val numericAdmission = numericNine.scheduleAdmission!!
+        assertEquals(ScheduleAdmission.Outcome.UNDECIDED, numericAdmission.outcome)
+        assertNull(numericAdmission.schedule)
 
         val styleEight = loaded.byId(8)!!
         val brokenOutgoing = styleEight.outgoing.map { instruction ->
