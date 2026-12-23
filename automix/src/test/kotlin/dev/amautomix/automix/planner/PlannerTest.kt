@@ -342,9 +342,10 @@ class PlannerTest {
         assertTrue(kept.isNotEmpty())
         assertEquals(planner.generateCandidates(makeSong(), StrategyFamily.BEAT_MATCHED_DANCE, 16), kept)
 
-        // a hole in the beat grid (missing beats around 60..110 s) breaks the 0.031 s interval
-        // tolerance inside every outgoing window, so the native grid drops all of them
-        val holes = setOf(60.0, 70.0, 80.0, 90.0, 100.0, 110.0)
+        // A hole in the beat-event grid (not merely a missing beat at a bar, whose bar event
+        // remains in the target full event stream) breaks the 0.031 s interval tolerance inside
+        // every outgoing window, so the native grid drops all of them.
+        val holes = setOf(60.5, 70.5, 80.5, 90.5, 100.5, 110.5)
         val holey = stable.copy(beats = stable.beats.filter { beat -> holes.none { kotlin.math.abs(beat.time - it) < 1e-9 } })
         assertTrue(planner.nativeCandidates(holey, StrategyFamily.BEAT_MATCHED_DANCE, false, 120.0).isEmpty())
 

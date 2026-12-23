@@ -7,6 +7,12 @@ import dev.amautomix.automix.model.LoudnessModel
 import dev.amautomix.automix.model.TempoMap
 import dev.amautomix.automix.model.TransitionInfo
 import dev.amautomix.automix.events.toFlexSequence
+import dev.amautomix.automix.native.NativeBeatPoint
+import dev.amautomix.automix.native.NativeDownbeat
+import dev.amautomix.automix.native.NativeStableBeatRange
+import dev.amautomix.automix.native.buildCandidateRanges
+import dev.amautomix.automix.native.incomingEndDownbeats
+import dev.amautomix.automix.native.outgoingEndDownbeats
 import dev.amautomix.automix.model.VocalActivityRegion
 
 /**
@@ -569,8 +575,64 @@ class AutoMixPlanner(
         // minimumOutgoingStart and incoming ends use maximumIncomingEnd, for both cores. Only
         // the 27 lastSection families use the 0.4/0.6 windows (lastSection* below).
         val bounds = SongTimingBounds.fromPlanningDuration(durationSeconds)
-        return if (incoming) sectionEndCandidates(info, downbeats, bounds.maximumIncomingEnd)
-        else phraseGridEndCandidates(info, downbeats, bounds.minimumOutgoingStart)
+        return genericCandidates(info, incoming, bounds)
+    }
+
+    /**
+     * Generic (non-lastSection) target candidates through the exact Kotlin port of
+     * am_apple_outgoing/incoming_end_downbeats + am_apple_build_candidate_ranges. This replaces
+     * the bar-index approximations with full event ordinals while keeping the bridge's
+     * beatStabilityMap as the stable-range source.
+     */
+    private fun genericCandidates(
+        info: TransitionInfo,
+        incoming: Boolean,
+        bounds: SongTimingBounds
+    ): List<Candidate> {
+        val sequence = info.toFlexSequence()
+        val downbeats = sequence.downbeats
+        if (downbeats.size < 2) return emptyList()
+        val nativeDownbeats = downbeats.map {
+            NativeDownbeat(
+                NativeBeatPoint(it.eventOrdinal.toLong(), it.time),
+                it.barIndex.toLong(),
+            )
+        }
+        val nativeBeats = sequence.beatPoints.map {
+            NativeBeatPoint(it.ordinal.toLong(), it.seconds)
+        }
+        val stable = ArrayList<NativeStableBeatRange>()
+        for (range in info.beatStabilityMap) {
+            val first = downbeats.indexOfFirst { it.time >= range.startTime - EPSILON }
+            val last = downbeats.indexOfLast { it.time <= range.endTime + EPSILON }
+            if (first < 0 || last < first) continue
+            stable.add(NativeStableBeatRange(nativeDownbeats[first], nativeDownbeats[last].barIndex))
+        }
+        if (stable.isEmpty()) return emptyList()
+        val ends = if (incoming) {
+            val sections = ArrayList<NativeDownbeat>()
+            for (index in downbeats.indices) {
+                if (downbeats[index].sectionBoundary) sections.add(nativeDownbeats[index])
+            }
+            incomingEndDownbeats(
+                sections, bounds.maximumIncomingEnd, LOOKBACK_BARS.toLong()
+            ) ?: return emptyList()
+        } else {
+            val phraseIndex = targetPhraseBar(info.downbeatList)
+            val phraseBar = nativeDownbeats.getOrNull(phraseIndex)?.barIndex ?: 0L
+            outgoingEndDownbeats(
+                phraseBar, nativeDownbeats, bounds.minimumOutgoingStart
+            ) ?: return emptyList()
+        }
+        val ranges = buildCandidateRanges(
+            ends, LOOKBACK_BARS.toLong(), nativeDownbeats, stable, nativeBeats
+        ) ?: return emptyList()
+        return ranges.mapNotNull { range ->
+            val first = downbeats.indexOfFirst { it.eventOrdinal == range.start.beat.ordinal.toInt() }
+            val last = downbeats.indexOfFirst { it.eventOrdinal == range.end.beat.ordinal.toInt() }
+            if (first < 0 || last < 0) null
+            else Candidate(first, last, range.start.beat.seconds, range.end.beat.seconds)
+        }
     }
 
     /** Target TahoeFlexEvent.firstPhraseDownbeat + TahoeDuration.candidatePhraseBar. */

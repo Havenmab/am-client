@@ -137,7 +137,7 @@
 ### 8.3 仍待完成/已知边界
 
 - **SmartPcm Kotlin fallback**：已实现 `KotlinSmartPcm`（`app/src/main/java/com/ljyh/mei/playback/automix/KotlinSmartPcm.kt`），无 `.so` 时由 `AutoMixSmartPcmProcessor` 使用；参数来自 beta34 表提取（33/44 的 high/low decay、delay、wet、send 2 s ramp、return），活动窗 + 6.5 s 自然尾音。它不等同于 native delay-line 存储的逐字节移植；native 库存在时仍优先 native。
-- **native 参考实现尚未替换所有调用点**：`NativeTempoMath` 已独立验证；现有 planner 仍使用 `TempoMap`/`AutoMixPlanner` 的对应实现，需要逐步把 candidate 生成/tempo spans/mean 解析切到该实现并做差分测试。
+- **native candidate 路径已接线**：`AutoMixPlanner.genericCandidates` 现在直接调用 `NativeTempoMath` 的 outgoing/incoming end downbeat 与 `buildCandidateRanges`（完整事件 ordinal + stable suffix + interval gate）；lastSection 仍走 26B131 的自有 grid。`TempoMap` 的 candidate mean/start BPM 仍保留时间/bar 实现，尚未整体切到 `NativeBeatSpan`。
 - **F10 已确认**：beta34 `TransitionDiagnostics.probeLoudnessRegions` 的 JADX fallback 反编译显示，policy 路径在 nonSilent 与 rhythmic 都有限时取 `max(nonSilent, rhythmic)`，当前实现正确；`stylingRegionsAt` 的 nonSilent-only 只是 timeline/diagnostic 路径，不是 policy 输入。
 - **F11 已补**：`SmartCrossFadePlanner.structureEvents` 现在把 `tempoSegments` 的内部边界作为 scale-2 事件（section scale 3 优先、segment 覆盖同时间 bar），`incomingRhythmicStart` 可在没有 bar 的 segment boundary 上取锚点；segment 时间仍来自 bridge 的 Apple bpmBeginning/bpmEnding 分段，而不是 Apple 私有 videoEvents，这是剩余输入模型近似。
 - **F8 非 4/4 剩余的 scale-1/2/3 划分、F9 的 incoming asset duration、F6 的完整 `resolveLane`/`alignedBeatSchedule27` 检查**：数值门已实现，调度器/ramp 可执行性仍需后续接入。
