@@ -29,6 +29,7 @@ import dev.amautomix.automix.model.TonalityTonic
 import dev.amautomix.automix.model.TransitionInfo
 import dev.amautomix.automix.model.VocalActivityRegion
 import dev.amautomix.automix.model.flexSectionIntervals
+import dev.amautomix.automix.model.flexTempoSegments
 import dev.amautomix.automix.model.snapSectionsToPhraseGrid
 import dev.amautomix.automix.model.snappedFlexDownbeats
 import dev.amautomix.automix.planner.AutoMixPlanner
@@ -732,6 +733,18 @@ object CupertinoAutoMixBridge {
         val beats = beatsMs.mapIndexed { index, ms -> Beat(time = ms / 1000.0, index = index) }
         val bpm = if (appleGrid) apple!!.bpm else track.analysis.bpm
         val modelPhrases = structure?.phrases.orEmpty().filter { it.isFinite() && it >= 0.0 }
+        // Target tempo segments come from consecutive non-short flex events. Only fall back to
+        // the bpmBeginning/bpmEnding two-segment approximation when no real flex data exists.
+        val resolvedTempoSegments = if (flexMarkers.isNotEmpty()) {
+            flexTempoSegments(flexMarkers).orEmpty()
+        } else {
+            tempoSegments(apple, durationSeconds, bpm)
+        }
+        val resolvedStability = if (flexMarkers.isNotEmpty()) {
+            resolvedTempoSegments.map { StableRange(startTime = it.startTime, endTime = it.endTime) }
+        } else {
+            beatStabilityMap(apple, durationSeconds, bpm)
+        }
         return TransitionInfo(
             beats = beats,
             downbeats = downbeats,
@@ -747,8 +760,8 @@ object CupertinoAutoMixBridge {
             averageTempo = bpm,
             beatsPerBar = beatsPerBarOf(beatsMs, barsMs),
             expectedStereoDuration = durationSeconds,
-            tempoSegments = tempoSegments(apple, durationSeconds, bpm),
-            beatStabilityMap = beatStabilityMap(apple, durationSeconds, bpm),
+            tempoSegments = resolvedTempoSegments,
+            beatStabilityMap = resolvedStability,
             flexEvents = flexMarkers,
         )
     }
