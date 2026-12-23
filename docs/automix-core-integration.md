@@ -68,7 +68,19 @@
 - **beta34 Smart**：incoming trend 的 falling 分界为 -6 dB（与 beta34 DEX 对照）；强一致上升返回 consistency bit，允许选 3/33。
 - **25G83 效果表对照**：从 beta34 的 `libam_apple_schedule.so` 表读出 8/9/12 的 effect 行，确认与 `TransitionStyles.json` 的 LP/HP/gain/rate 定义一致；当前 26 核心复用这些 JSON 表有原生对照依据。
 
-## 6. 构建与验证
+## 6. AUNewTimePitch 接入尝试（2026-12-23）
+
+本轮把之前未接线的 `AutoMixTimePitch.kt`（AUNewTimePitch 的 Kotlin 直译）接入了 Media3 的音频处理器链：
+
+- 新增 `AutoMixTimePitchAudioProcessor`：支持 PCM 16-bit / Float、单声道 / 立体声；按 target `TahoePcmStream.windowFrames` 的采样率档位（512/1024/2048/4096/8192）选择窗长；用当前 `PlaybackParameters.speed` 驱动 `AutoMixTimePitch`，并实现 `getMediaDuration` / `getDurationAfterProcessorApplied` 的倍率映射。
+- 新增 `AutoMixAudioProcessorChain`：按 `DefaultAudioSink.DefaultAudioProcessorChain` 的顺序保留 EQ、`AutoMixEffectProcessor`、karaoke、silence skipping，把最后的 Sonic 换成 Apple pitch；`applyPlaybackParameters` 只把 rate 交给这条链。
+- `MusicService` 在普通输出路径关闭 AudioTrack playback parameters，改用该链，避免 AudioTrack/Sonic 与 Apple pitch 双重变速；USB bit-perfect 保持原来的 Media3/Sonic 链不变。
+- 按 target `TahoePcmProcessor` / `TahoePitchWarmup` 补了 7/8 窗口历史预热、预热 replay 丢弃、首次非 1 倍速才启动、启动后在 rate=1 继续走透明 overlap-add 而不是直接旁路（避免交接时跳过约 40 ms 音频）。
+- 不支持的多声道/非 16-bit/float 格式直接旁路，不会因为音频格式让播放失败。
+
+仍保留的差异：Smart 33/44 的 `TahoeSmartPcm` 原生 reverb 尾音（以及目标在 transition 结束后继续渲染 tail 的时长/释放逻辑）尚未接入；当前仍由 JSON `AUX_REVERB` + 现有 `AutoMixSmartReverbReturn` 完成，并在过渡结束时停止 outgoing deck。该差异主要影响 33/44 的尾音长度与断尾，不影响选曲/风格/起点决策。
+
+## 7. 构建与验证
 
 - `:automix:testDebugUnitTest`（`-Pglasmio.source=false`）：161 tests, 0 failures；包含 25G83/26B131 评分与 PlannerCore 选择、29 个 Smart 用例。
 - App 侧新增/更新 `CupertinoAutoMixCoreTest`（无 genre 的 26 核心、26 最高分、27 的 current+10.5 门、Smart 决策与增益）、`CupertinoAutoMixBridgeTest`（未知 genre 不再造 family）、`AutoMixDecisionTest`（Cupertino 不再用定时 fallback）。本机 1.8 GiB 内存上 App 全量 Kotlin 编译 30 分钟未完成，故 App 编译与 release-test APK 由 GitHub Actions 验证。

@@ -30,6 +30,8 @@ import androidx.media3.common.Player.EVENT_POSITION_DISCONTINUITY
 import androidx.media3.common.Player.EVENT_TIMELINE_CHANGED
 import androidx.media3.common.Timeline
 import androidx.media3.common.audio.SonicAudioProcessor
+import com.ljyh.mei.playback.automix.AutoMixAudioProcessorChain
+import com.ljyh.mei.playback.automix.AutoMixTimePitchAudioProcessor
 import androidx.media3.common.util.StuckPlayerException
 import androidx.media3.common.util.UnstableApi
 import com.ljyh.mei.source.api.*
@@ -1943,28 +1945,42 @@ class MusicService : MediaLibraryService(),
                     .build()
             } else ModeAudioSink(createAudioOutputProvider(audioOutputMode, deckSlot)) { provider ->
                 val mode = (provider as ProfileAudioOutputProvider).mode
+                val usbBitPerfect = mode == AudioOutputMode.UsbBitPerfect
+                val audioProcessors: Array<androidx.media3.common.audio.AudioProcessor> =
+                    if (usbBitPerfect) emptyArray()
+                    else arrayOf(
+                        TenBandEqualizerProcessor(equalizerConfigurationState),
+                        // AutoMixFilterProcessor is not inserted any more (task-38): the main
+                        // LP/HP and remix Filter A/B run inside AutoMixEffectProcessor at
+                        // their native nodes (after the repeater / after the remix section),
+                        // keeping Gain1 -> AURemixFX -> main filters in one circuit.
+                        AutoMixEffectProcessor(autoMixEffectStates[deckSlot], autoMixFilterStates[deckSlot]),
+                        karaokeProcessor,
+                    )
+                val silenceSkipping = SilenceSkippingAudioProcessor(2_000_000, 0.01f, 2_000_000, 0, 256)
+                // And-Mix time-stretches with Apple's AUNewTimePitch. Use the ported pitch
+                // processor on the normal output path and disable AudioTrack's own playback
+                // parameters so the rate reaches exactly one time-stretch implementation.  USB
+                // bit-perfect keeps the untouched Media3/Sonic chain (out of AutoMix scope).
+                val chain = if (usbBitPerfect) {
+                    DefaultAudioSink.DefaultAudioProcessorChain(
+                        audioProcessors,
+                        silenceSkipping,
+                        SonicAudioProcessor(),
+                    )
+                } else {
+                    AutoMixAudioProcessorChain(
+                        audioProcessors,
+                        silenceSkipping,
+                        AutoMixTimePitchAudioProcessor(),
+                    )
+                }
                 val fallback = DefaultAudioSink.Builder(this@MusicService)
                     .setAudioOutputProvider(beatMeter.wrap(provider))
                     .setEnableFloatOutput(enableFloatOutput)
-                    // AutoMix continuously changes tempo. Keep its PCM pipeline continuous
-                    // with AudioTrack playback parameters; native providers use Sonic.
-                    .setEnableAudioOutputPlaybackParameters(true)
-                    .setAudioProcessorChain(
-                        DefaultAudioSink.DefaultAudioProcessorChain(
-                            if (mode == AudioOutputMode.UsbBitPerfect) emptyArray()
-                            else arrayOf(
-                                TenBandEqualizerProcessor(equalizerConfigurationState),
-                                // AutoMixFilterProcessor is not inserted any more (task-38): the main
-                                // LP/HP and remix Filter A/B run inside AutoMixEffectProcessor at
-                                // their native nodes (after the repeater / after the remix section),
-                                // keeping Gain1 -> AURemixFX -> main filters in one circuit.
-                                AutoMixEffectProcessor(autoMixEffectStates[deckSlot], autoMixFilterStates[deckSlot]),
-                                karaokeProcessor,
-                            ),
-                            SilenceSkippingAudioProcessor(2_000_000, 0.01f, 2_000_000, 0, 256),
-                            SonicAudioProcessor(),
-                        ),
-                    ).build()
+                    .setEnableAudioOutputPlaybackParameters(usbBitPerfect)
+                    .setAudioProcessorChain(chain)
+                    .build()
                 if (mode == AudioOutputMode.UsbBitPerfect) {
                     UsbBitPerfectAudioSink(this@MusicService, usbAudioOutput, fallback)
                 } else fallback
