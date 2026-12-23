@@ -706,9 +706,9 @@ class AutoMixReverbParityTest {
             assertEquals("wet=0 left frame " + index, filter.process(0, 1f), output[0], 1e-6f)
             assertEquals("wet=0 right frame " + index, filter.process(1, 1f), output[1], 1e-6f)
         }
-        // The 10 Hz high-pass removes the DC after its ~16 ms settling; the un-gated path would
-        // still emit 1.0.
-        assertTrue("HP2 must remove wet=0 DC, got " + output[0], abs(output[0]) < 0.01f)
+        // The per-frame comparison above is the exact parity check. After 100 ms the 10 Hz high-pass
+        // has attenuated the DC drive strongly but not to zero (and the output must not remain 1.0).
+        assertTrue("HP2 must attenuate wet=0 DC, got " + output[0], abs(output[0]) < 0.1f)
     }
 
     @Test

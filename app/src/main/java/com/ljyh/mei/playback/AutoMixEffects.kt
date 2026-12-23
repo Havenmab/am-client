@@ -508,7 +508,8 @@ internal class AutoMixEffectDsp {
         // Direct AutoMixEffectSettings callers that do not set wetBranchEnabled keep the old
         // auxReverbDryWet gate; production lanes set the flag from hasWetBranch so AUX_DELAY-only
         // styles and wet=0 AUX_REVERB ticks still run the HP2/LP2 wet branch.
-        auxReverbActive = newSettings.wetBranchEnabled || newSettings.auxReverbDryWet > BYPASS_EPSILON
+        auxReverbActive = newSettings.wetBranchEnabled ||
+            (newSettings.wetGain > BYPASS_EPSILON && newSettings.auxReverbDryWet > BYPASS_EPSILON)
         auxSample = if (auxReverbActive) buildAuxSample(newSettings) else null
     }
 
