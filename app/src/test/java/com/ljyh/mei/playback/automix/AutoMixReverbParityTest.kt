@@ -4,8 +4,8 @@ import com.ljyh.mei.playback.AutoMixEffectDsp
 import com.ljyh.mei.playback.AutoMixEffectSettings
 import com.ljyh.mei.playback.AutoMixLaneEffect
 import com.ljyh.mei.playback.AutoMixStyleEffects
-import com.ljyh.mei.playback.AutomationPoint
-import com.ljyh.mei.playback.LaneTrack
+import dev.amautomix.automix.scheduler.AutomationPoint
+import dev.amautomix.automix.scheduler.LaneTrack
 import com.ljyh.mei.playback.autoMixEffectAt
 import java.nio.ByteBuffer
 import java.nio.ByteOrder

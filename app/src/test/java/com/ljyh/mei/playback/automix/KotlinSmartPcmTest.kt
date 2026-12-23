@@ -36,7 +36,7 @@ class KotlinSmartPcmTest {
             activePeak = maxOf(activePeak, kotlin.math.abs(active.getShort().toInt()))
             active.getShort()
         }
-        assertTrue(activePeak > 0, "active window must not be silent")
+        assertTrue("active window must not be silent", activePeak > 0)
 
         // Drain the 6.5 s tail with zero excitation. The reverb state must emit non-zero audio.
         val tail = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder())
@@ -55,7 +55,7 @@ class KotlinSmartPcmTest {
             }
             position += count
         }
-        assertTrue(tailPeak > 0, "reverb tail must contain audio")
+        assertTrue("reverb tail must contain audio", tailPeak > 0)
         assertTrue(engine.tailFinished())
         assertEquals(engine.tailEndFrame(), engine.processedThroughFrame())
     }
