@@ -290,6 +290,8 @@ class RateScheduleTest {
         assertEquals(1.0, outgoing.effectEnd.relative, tolerance)
         assertEquals(0.0, outgoing.rateStart.relative, tolerance)
         assertEquals(0.75, outgoing.rateEnd.relative, tolerance)
+        assertEquals(1.0, outgoing.rateStartValue ?: Double.NaN, tolerance)
+        assertEquals(2.0, outgoing.rateEndValue ?: Double.NaN, tolerance)
         assertNull(RateSchedule.ratePlacement(null, outgoing = true))
         assertNull(RateSchedule.ratePlacement(style.copy(outgoing = emptyList()), outgoing = true))
     }

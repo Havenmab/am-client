@@ -1156,10 +1156,14 @@ object CupertinoAutoMixBridge {
         val outgoingStartMs = (decision.outgoing.startSec * 1_000).toLong()
         val incomingStartMs = (decision.incoming.startSec * 1_000).toLong()
         val outgoingSpan = decision.outgoing.endSec - decision.outgoing.startSec
-        // Tempo ride from am_apple_beat_matched_rates (see tempoRideRates): the outgoing runs
-        // 1x -> outgoingEndRate and the incoming starts at incomingStartRate and settles at 1x.
-        val outExitRate = rates.first.coerceIn(MIN_RATE, MAX_RATE)
-        val incomingStartRate = rates.second.coerceIn(MIN_RATE, MAX_RATE)
+        // Target beat-matched styles carry explicit TIME_STRETCHING ts_rate endpoints in the
+        // catalog (8/9/12/15..20: outgoing 1->2, incoming 2->1). Prefer those exact endpoints for
+        // the audio lanes and the plan's reported rates; tempoRideRates remains the fallback for
+        // styles without a TIME_STRETCHING instruction (Smart 3/4/33/44).
+        val styleOutRate = style?.let { RateSchedule.ratePlacement(it, true) }
+        val styleInRate = style?.let { RateSchedule.ratePlacement(it, false) }
+        val outExitRate = (styleOutRate?.rateEndValue ?: rates.first).coerceIn(MIN_RATE, MAX_RATE)
+        val incomingStartRate = (styleInRate?.rateStartValue ?: rates.second).coerceIn(MIN_RATE, MAX_RATE)
         val styleRender = style?.let { def ->
             styleRender(
                 def,
@@ -1388,8 +1392,11 @@ object CupertinoAutoMixBridge {
         endRate: Double,
     ): AutoMixRateLane? {
         val placement = RateSchedule.ratePlacement(style, outgoing) ?: return null
-        val ramp = RateSchedule.resolveStyleRateRamp(placement, regionStartSec, regionEndSec, startRate, endRate)
-            ?: return null
+        val ramp = RateSchedule.resolveStyleRateRamp(
+            placement, regionStartSec, regionEndSec,
+            placement.rateStartValue ?: startRate,
+            placement.rateEndValue ?: endRate,
+        ) ?: return null
         val anchors = RateSchedule.prepareLaneAnchors(
             listOf(regionStartSec, ramp.songStart, ramp.songEnd, regionEndSec)
         ) ?: return null

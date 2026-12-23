@@ -200,4 +200,5 @@ Vocal map 方面，公开 `audio-analysis` 已返回 35 个 `vocalActivity` 区�
 - **TempoMap**：新增真实 `flexEvents` 下的 event tempo span 计算（`NativeBeatSpan`/`NativeTempo.candidateMeanBpm`）；`candidateMeanBpm`/`firstBpm`/`candidateBpm` 的回退链与无 flex 旧 fixture 兼容。
 - **完整 schedule**：新增 `planner/ScheduleAdmission.kt`，从 `TransitionStyles.json` / `LaneExpander` 解析 target ramps，做 numeric + ramp + aligned schedule 可行性；`AutoMixPlanner` 的 CORE27 调用它；`StyleCatalog.EMPTY`/event span 缺失时保留 numeric-only（UNDECIDED）。
 - **测试**：`:automix:testDebugUnitTest` 225 tests, 0 failures（25 suites）；`ScheduleAdmissionTest` 8/8、`FlexSectionSnappingTest` 8/8、`TempoMapTest` 8/8。
+- **Style audio rate endpoints**：`RatePlacement` 现在携带 catalog 的 `ts_rate` start/end 值；bridge 的 `toDecision`/`rateLane` 对 8/9/12/15..20 直接使用 style 的 `1→2` / `2→1` 端点（不再是 generic `beatMatchedRates` 的 `outExitRate` 覆盖），Smart 3/4/33/44 等没有 `TIME_STRETCHING` 的风格才回退到 generic rate。这修复了 style 9 的 rate lane 与 target 的明显差异。
 - **验证缺口**：无物理设备，因此真实 flexml fetch、token 选择、KotlinSmartPcm 尾音和 Smart 决策仍只有单测/离线 harness/CI 编译级验证。

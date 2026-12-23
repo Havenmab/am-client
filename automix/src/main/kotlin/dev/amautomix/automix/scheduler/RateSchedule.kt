@@ -44,7 +44,10 @@ data class RatePlacement(
     val effectStart: RelativeTime,
     val effectEnd: RelativeTime,
     val rateStart: RelativeTime,
-    val rateEnd: RelativeTime
+    val rateEnd: RelativeTime,
+    /** The style's ts_rate endpoint values (e.g. 1->2 outgoing, 2->1 incoming); null on old fixtures. */
+    val rateStartValue: Double? = null,
+    val rateEndValue: Double? = null,
 )
 
 data class ClockOrigin(val song: Double, val stretchedSong: Double, val transition: Double)
@@ -117,7 +120,9 @@ object RateSchedule {
             effectStart = instruction.placement.start,
             effectEnd = instruction.placement.end,
             rateStart = automation.startTime,
-            rateEnd = automation.endTime
+            rateEnd = automation.endTime,
+            rateStartValue = automation.startValue.defaultValue,
+            rateEndValue = automation.endValue.defaultValue,
         )
     }
 
