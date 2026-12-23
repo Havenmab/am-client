@@ -148,6 +148,28 @@ class AutoMixEffectState {
      */
     @Volatile private var writtenContentUs: Long = C.TIME_UNSET
 
+    /**
+     * Song-time tempo schedule for the pitch processor on this deck (target RateSchedule +
+     * 0.5 s steps). The controller publishes it at transition begin and updates the fallback rate
+     * every 20 ms; clearing it returns the deck to the plain PlaybackParameters speed.
+     */
+    @Volatile var pitchRateLane: AutoMixRateLane? = null
+    @Volatile var pitchFallbackRate: Float = 1f
+
+    fun publishPitchPlan(lane: AutoMixRateLane?, fallbackRate: Float) {
+        pitchRateLane = lane
+        pitchFallbackRate = fallbackRate
+    }
+
+    fun updatePitchFallback(rate: Float) {
+        pitchFallbackRate = rate
+    }
+
+    fun clearPitchPlan() {
+        pitchRateLane = null
+        pitchFallbackRate = 1f
+    }
+
     fun publishWrittenContent(contentUs: Long) {
         writtenContentUs = contentUs
     }

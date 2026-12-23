@@ -11,6 +11,7 @@ import com.ljyh.mei.playback.BeatNetTrackAnalysis
 import com.ljyh.mei.playback.SmartAutoMixPlan
 import com.ljyh.mei.source.apple.web.AppleAudioAnalysis
 import dev.amautomix.automix.catalog.StyleCatalog
+import dev.amautomix.diagnostics.TahoeSmartPcm
 import dev.amautomix.automix.catalog.StyleDef
 import dev.amautomix.automix.model.Beat
 import dev.amautomix.automix.model.Downbeat
@@ -419,7 +420,7 @@ object CupertinoAutoMixBridge {
                 styleFilters = render?.filters,
                 rateRampStart = 0f,
                 rateRampEnd = 1f,
-                styleEffects = render?.effects,
+                styleEffects = smartStyleEffects(smart.styleId, render?.effects),
                 outgoingRateLane = null,
                 incomingRateLane = null,
             ),
@@ -1089,6 +1090,13 @@ object CupertinoAutoMixBridge {
         return 60.0 / (if (safe > 120.0) safe * 0.5 else safe)
     }
 
+    /**
+     * Smart 33/44 are handled by the native TahoeSmartPcm processor when its library is available;
+     * keep the JSON AUX_REVERB only as the no-native fallback (tests, unsupported ABIs).
+     */
+    private fun smartStyleEffects(styleId: Int, effects: AutoMixStyleEffects?): AutoMixStyleEffects? =
+        if ((styleId == 33 || styleId == 44) && TahoeSmartPcm.NATIVE_AVAILABLE) null else effects
+
     private fun toDecision(
         decision: PlannedTransition,
         style: StyleDef?,
@@ -1137,7 +1145,7 @@ object CupertinoAutoMixBridge {
                 styleFilters = styleRender?.filters,
                 rateRampStart = ramp.first,
                 rateRampEnd = ramp.second,
-                styleEffects = styleRender?.effects,
+                styleEffects = smartStyleEffects(decision.styleId, styleRender?.effects),
                 outgoingRateLane = outgoingRateLane,
                 incomingRateLane = incomingRateLane,
             ),

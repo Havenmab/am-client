@@ -6,6 +6,8 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.AudioProcessorChain
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
+import com.ljyh.mei.playback.AutoMixEffectState
+import com.ljyh.mei.playback.autoMixTempoRate
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -29,7 +31,10 @@ import kotlin.math.min
  * hand to its processor chain.
  */
 @OptIn(UnstableApi::class)
-class AutoMixTimePitchAudioProcessor : AudioProcessor {
+class AutoMixTimePitchAudioProcessor(
+    /** Same per-deck state the effect processor uses; supplies the song-time rate plan. */
+    private val state: AutoMixEffectState? = null,
+) : AudioProcessor {
     private var sampleRate = 0
     private var channelCount = 0
     private var encoding = C.ENCODING_INVALID
@@ -48,6 +53,9 @@ class AutoMixTimePitchAudioProcessor : AudioProcessor {
     private var historyFrames = 0
     private var primingDropFrames = 0L
     private var passthroughOnly = false
+    private var streamContentOffsetUs = C.TIME_UNSET
+    private var inputFramesSinceFlush = 0L
+    private var lastRate = 1.0
 
     /** Last rate applied by the sink; exposed for the chain's duration mapping/diagnostics. */
     val currentSpeed: Float get() = speed
@@ -100,6 +108,9 @@ class AutoMixTimePitchAudioProcessor : AudioProcessor {
         history = ByteArray(0)
         historyFrames = 0
         primingDropFrames = 0L
+        streamContentOffsetUs = C.TIME_UNSET
+        inputFramesSinceFlush = 0L
+        lastRate = 1.0
         return inputAudioFormat
     }
 
@@ -108,8 +119,10 @@ class AutoMixTimePitchAudioProcessor : AudioProcessor {
     override fun queueInput(inputBuffer: ByteBuffer) {
         if (!inputBuffer.hasRemaining()) return
         inputBuffer.order(ByteOrder.nativeOrder())
+        val inputFrames = inputBuffer.remaining() / frameBytes
         if (passthroughOnly) {
             appendRaw(inputBuffer)
+            inputFramesSinceFlush += inputFrames
             return
         }
         // Before the first non-unity speed the processor is a strict pass-through. Once the pitch
@@ -120,6 +133,7 @@ class AutoMixTimePitchAudioProcessor : AudioProcessor {
             if (abs(speed - 1f) < 1e-4f) {
                 rememberHistory(inputBuffer)
                 appendRaw(inputBuffer)
+                inputFramesSinceFlush += inputFrames
                 return
             }
             val prefixFrames = windowLength * 7 / 8
@@ -128,6 +142,7 @@ class AutoMixTimePitchAudioProcessor : AudioProcessor {
                 // available; pass this block through and keep accumulating history.
                 rememberHistory(inputBuffer)
                 appendRaw(inputBuffer)
+                inputFramesSinceFlush += inputFrames
                 return
             }
         }
@@ -136,7 +151,7 @@ class AutoMixTimePitchAudioProcessor : AudioProcessor {
             channelCount = channelCount,
             windowLength = windowLength,
         ).also {
-            prime(it)
+            prime(it, rateAt(inputFramesSinceFlush))
             engine = it
         }
         val frames = inputBuffer.remaining() / frameBytes
@@ -149,16 +164,17 @@ class AutoMixTimePitchAudioProcessor : AudioProcessor {
                 val samples = ShortArray(frames * channelCount)
                 inputBuffer.asShortBuffer().get(samples)
                 inputBuffer.position(inputBuffer.position() + frames * frameBytes)
-                feed(target, samples, frames)
+                feed(target, samples, frames, inputFramesSinceFlush, inputFrames)
             }
             C.ENCODING_PCM_FLOAT -> {
                 val samples = FloatArray(frames * channelCount)
                 inputBuffer.asFloatBuffer().get(samples)
                 inputBuffer.position(inputBuffer.position() + frames * frameBytes)
-                feed(target, samples, frames)
+                feed(target, samples, frames, inputFramesSinceFlush, inputFrames)
             }
         }
         if (inputBuffer.hasRemaining()) appendRaw(inputBuffer)
+        inputFramesSinceFlush += inputFrames
     }
 
     override fun queueEndOfStream() {
@@ -166,7 +182,7 @@ class AutoMixTimePitchAudioProcessor : AudioProcessor {
         val target = engine
         if (target != null) {
             target.finish()
-            pump(target)
+            pump(target, rateAt(inputFramesSinceFlush))
         }
     }
 
@@ -182,6 +198,11 @@ class AutoMixTimePitchAudioProcessor : AudioProcessor {
 
     override fun isEnded(): Boolean = inputEnded && output.size() == 0
 
+    override fun flush(streamMetadata: AudioProcessor.StreamMetadata) {
+        flush()
+        streamContentOffsetUs = streamMetadata.positionOffsetUs
+    }
+
     override fun flush() {
         engine = null
         inputEnded = false
@@ -189,6 +210,9 @@ class AutoMixTimePitchAudioProcessor : AudioProcessor {
         history = ByteArray(0)
         historyFrames = 0
         primingDropFrames = 0L
+        streamContentOffsetUs = C.TIME_UNSET
+        inputFramesSinceFlush = 0L
+        lastRate = 1.0
     }
 
     override fun reset() {
@@ -236,7 +260,7 @@ class AutoMixTimePitchAudioProcessor : AudioProcessor {
     }
 
     /** Primes a newly created engine with the pass-through history and marks its replay for drop. */
-    private fun prime(target: AutoMixTimePitch) {
+    private fun prime(target: AutoMixTimePitch, rate: Double) {
         val bytes = history
         history = ByteArray(0)
         historyFrames = 0
@@ -254,7 +278,7 @@ class AutoMixTimePitchAudioProcessor : AudioProcessor {
             target.queue(samples, frames)
         }
         if (accepted > 0) {
-            primingDropFrames = Math.round(accepted.toDouble() / speed.toDouble())
+            primingDropFrames = Math.round(accepted.toDouble() / rate.coerceAtLeast(0.2))
         }
     }
 
@@ -262,19 +286,23 @@ class AutoMixTimePitchAudioProcessor : AudioProcessor {
         target: AutoMixTimePitch,
         samples: ShortArray,
         frames: Int,
+        startFrame: Long,
+        totalInputFrames: Int,
     ) {
-        // Kept small enough to fit the engine's 2-window input ring and output ring.
-        val chunkFrames = min(frames, 1024)
+        // Target updates the rate on 512-frame hops; sample our per-deck rate plan with the same
+        // granularity so a ts_rate ramp is smooth instead of stepping once per Media3 buffer.
+        val chunkFrames = min(frames, 512)
         var offset = 0
         while (offset < frames) {
             val want = min(frames - offset, chunkFrames)
+            val chunkRate = rateAt(startFrame + offset)
             val chunk = samples.copyOfRange(
                 offset * channelCount, (offset + want) * channelCount
             )
             val accepted = target.queue(chunk, want)
             if (accepted == 0) {
-                pump(target)
-                pump(target)
+                pump(target, chunkRate)
+                pump(target, chunkRate)
                 if (target.outputPublishedFrames > target.outputReadFrames) continue
                 // The engine should always make room after two drains. Avoid an infinite loop if
                 // an unsupported format reached this point; the remaining input would otherwise
@@ -282,9 +310,9 @@ class AutoMixTimePitchAudioProcessor : AudioProcessor {
                 break
             }
             offset += accepted
-            pump(target)
+            pump(target, chunkRate)
         }
-        pump(target)
+        pump(target, rateAt(startFrame + frames))
     }
 
     /** Floats use the float variant; both variants share the pump loop. */
@@ -292,32 +320,36 @@ class AutoMixTimePitchAudioProcessor : AudioProcessor {
         target: AutoMixTimePitch,
         samples: FloatArray,
         frames: Int,
+        startFrame: Long,
+        totalInputFrames: Int,
     ) {
-        val chunkFrames = min(frames, 1024)
+        val chunkFrames = min(frames, 512)
         var offset = 0
         while (offset < frames) {
             val want = min(frames - offset, chunkFrames)
+            val chunkRate = rateAt(startFrame + offset)
             val chunk = samples.copyOfRange(
                 offset * channelCount, (offset + want) * channelCount
             )
             val accepted = target.queueFloat(chunk, want)
             if (accepted == 0) {
-                pump(target)
-                pump(target)
+                pump(target, chunkRate)
+                pump(target, chunkRate)
                 if (target.outputPublishedFrames > target.outputReadFrames) continue
                 break
             }
             offset += accepted
-            pump(target)
+            pump(target, chunkRate)
         }
-        pump(target)
+        pump(target, rateAt(startFrame + frames))
     }
 
     /** Runs hops and drains every available output frame into [output]. */
-    private fun pump(target: AutoMixTimePitch) {
+    private fun pump(target: AutoMixTimePitch, rate: Double = speed.toDouble()) {
+        lastRate = rate
         var guard = 0
         while (guard++ < 100_000) {
-            val consumed = target.process(speed.toDouble())
+            val consumed = target.process(rate)
             val drained = drain(target)
             if (consumed == 0 && drained == 0) break
         }
@@ -351,6 +383,27 @@ class AutoMixTimePitchAudioProcessor : AudioProcessor {
             }
         }
         return total
+    }
+
+    /** Song position (seconds) of a source frame since the last flush. */
+    private fun songSeconds(frame: Long): Double {
+        val offset = if (streamContentOffsetUs == C.TIME_UNSET) 0.0 else streamContentOffsetUs / 1_000_000.0
+        return offset + frame.toDouble() / sampleRate.toDouble()
+    }
+
+    /** Rate at an input frame: the deck's RateSchedule when published, else PlaybackParameters. */
+    private fun rateAt(frame: Long): Double {
+        if (sampleRate <= 0) return speed.toDouble()
+        val song = songSeconds(frame)
+        val lane = state?.pitchRateLane
+        val hasLane = lane != null && lane.steps.isNotEmpty()
+        val fallback = if (hasLane) (state?.pitchFallbackRate ?: speed) else speed
+        val rate = if (hasLane) {
+            autoMixTempoRate(lane, song, fallback)
+        } else {
+            fallback
+        }
+        return if (rate.isFinite() && rate > 0.2f && rate < 5f) rate.toDouble() else speed.toDouble()
     }
 
     /** TahoePcmStream.windowFrames: 512/1024/2048/4096/8192 by sample-rate band. */
@@ -388,8 +441,13 @@ class AutoMixAudioProcessorChain(
     private val processors: Array<AudioProcessor>,
     private val silenceSkipping: SilenceSkippingAudioProcessor,
     private val pitch: AutoMixTimePitchAudioProcessor,
+    private val smartPcm: AutoMixSmartPcmProcessor? = null,
 ) : AudioProcessorChain {
-    private val all: Array<AudioProcessor> = processors + silenceSkipping + pitch
+    private val all: Array<AudioProcessor> = if (smartPcm == null) {
+        processors + silenceSkipping + pitch
+    } else {
+        processors + silenceSkipping + pitch + smartPcm
+    }
 
     override fun getAudioProcessors(): Array<AudioProcessor> = all
 

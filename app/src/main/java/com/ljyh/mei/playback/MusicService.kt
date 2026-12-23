@@ -31,6 +31,8 @@ import androidx.media3.common.Player.EVENT_TIMELINE_CHANGED
 import androidx.media3.common.Timeline
 import androidx.media3.common.audio.SonicAudioProcessor
 import com.ljyh.mei.playback.automix.AutoMixAudioProcessorChain
+import com.ljyh.mei.playback.automix.AutoMixSmartPcmProcessor
+import com.ljyh.mei.playback.automix.AutoMixSmartState
 import com.ljyh.mei.playback.automix.AutoMixTimePitchAudioProcessor
 import androidx.media3.common.util.StuckPlayerException
 import androidx.media3.common.util.UnstableApi
@@ -205,6 +207,7 @@ class MusicService : MediaLibraryService(),
 
     /** Per-deck AutoMix send/delay states (AUX_DELAY lanes of the chosen style); one per deck slot. */
     private val autoMixEffectStates = listOf(AutoMixEffectState(), AutoMixEffectState())
+    private val autoMixSmartStates = listOf(AutoMixSmartState(), AutoMixSmartState())
 
     private fun createKaraokeProcessor(deckSlot: Int): KaraokeVocalProcessor =
         karaokeProcessors[deckSlot] ?: KaraokeVocalProcessor(
@@ -494,6 +497,7 @@ class MusicService : MediaLibraryService(),
             streaming = { appleStreaming.streamDataSource(verbose = false) },
             autoMixFilters = autoMixFilterStates,
             autoMixEffects = autoMixEffectStates,
+            autoMixSmart = autoMixSmartStates,
         )
         // 唱歌开着的时候自动混音必须停（关掉唱歌会自动恢复，不改用户的设置）。
         autoMixController.setKaraokeActive(KaraokeRuntimeState.snapshot().enabled)
@@ -1972,7 +1976,8 @@ class MusicService : MediaLibraryService(),
                     AutoMixAudioProcessorChain(
                         audioProcessors,
                         silenceSkipping,
-                        AutoMixTimePitchAudioProcessor(),
+                        AutoMixTimePitchAudioProcessor(autoMixEffectStates[deckSlot]),
+                        AutoMixSmartPcmProcessor(autoMixSmartStates[deckSlot]),
                     )
                 }
                 val fallback = DefaultAudioSink.Builder(this@MusicService)

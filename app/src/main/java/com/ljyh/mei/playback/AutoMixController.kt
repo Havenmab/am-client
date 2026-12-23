@@ -22,6 +22,8 @@ import com.ljyh.mei.constants.AudioOutputMode
 import com.ljyh.mei.constants.AudioOutputModeKey
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.data.model.metadata
+import com.ljyh.mei.playback.automix.AutoMixSmartState
+import dev.amautomix.diagnostics.TahoeSmartPcm
 import com.ljyh.mei.playback.automix.CupertinoAutoMixBridge
 import com.ljyh.mei.playback.automix.CupertinoAutoMixDecision
 import com.ljyh.mei.playback.automix.CupertinoTrack
@@ -107,6 +109,8 @@ class AutoMixController internal constructor(
     private val autoMixFilters: List<AutoMixFilterState>? = null,
     /** Per-deck AutoMix send/delay states, indexed by deck slot; null when unavailable. */
     private val autoMixEffects: List<AutoMixEffectState>? = null,
+    /** Per-deck native Smart 33/44 effect states, indexed by deck slot. */
+    private val autoMixSmart: List<AutoMixSmartState>? = null,
 ) : Player.Listener {
     private data class ActiveTransition(
         val outgoingDeck: ExoPlayer,
@@ -133,6 +137,7 @@ class AutoMixController internal constructor(
         val rateRampEnd: Float = 1f,
         val outgoingRateLane: AutoMixRateLane? = null,
         val incomingRateLane: AutoMixRateLane? = null,
+        val styleId: Int? = null,
         var wantsPlayback: Boolean,
         var lastProgress: Float = 0f,
     )
@@ -152,6 +157,11 @@ class AutoMixController internal constructor(
 
     private var configuration = AutoMixRuntimeConfiguration()
 
+    /** Outgoing deck kept alive for the native Smart 33/44 reverb tail. */
+    private var smartTailDeck: ExoPlayer? = null
+    private var smartTailSlot: Int = -1
+    private var smartTailJob: Job? = null
+
     /**
      * 唱歌（人声分离）是否正在启用。启用期间自动混音整条链路停摆：
      * 预取待机 deck、智能分析、监视循环都不再跑，已经在进行的过渡会被取消。
@@ -160,6 +170,10 @@ class AutoMixController internal constructor(
     private var preparedMediaId: String? = null
     private var preparedTargetIndex = C.INDEX_UNSET
     private var preparedIncomingStartMs = 0L
+    private var preparedPreRollSongMs = 0L
+    private var preparedPreRollWallMs = 0L
+    private var incomingPreRollStarted = false
+    private var preRollJob: Job? = null
     /** In-flight structure prefetches by media id, so a track is scanned once and early. */
     private val structurePrefetchJobs = HashMap<String, Job>()
     /**
@@ -423,6 +437,7 @@ class AutoMixController internal constructor(
         force: Boolean = false,
         isScheduledRetry: Boolean = false,
     ) {
+        if (smartTailDeck != null) return
         if (released || !effectiveEnabled || isTransitioning) {
             if (!isTransitioning) clearStandby(resetRetry = true)
             return
@@ -493,6 +508,7 @@ class AutoMixController internal constructor(
             ?.incomingStartMs
             ?.coerceAtLeast(0L)
             ?: 0L
+        val (preRollSongMs, preRollWallMs) = incomingPreRoll(matchedPlan)
         val standby = player.standbyDeck
         // The paused standby deck already renders its PCM through the AutoMix processors, so the
         // DSP state written here is baked into that pre-buffer. Without the incoming lane's
@@ -506,6 +522,7 @@ class AutoMixController internal constructor(
         )
         if (!force && preparedMediaId == nextItem.mediaId &&
             preparedTargetIndex == nextIndex && preparedIncomingStartMs == incomingStartMs &&
+            preparedPreRollSongMs == preRollSongMs && preparedPreRollWallMs == preRollWallMs &&
             !startStateChanged &&
             standby.mediaItemCount == player.mediaItemCount && standby.playbackState != Player.STATE_IDLE
         ) {
@@ -543,12 +560,16 @@ class AutoMixController internal constructor(
         standby.repeatMode = player.repeatMode
         standby.playlistMetadata = player.playlistMetadata
         standby.trackSelectionParameters = player.trackSelectionParameters
-        standby.setMediaItems(items, nextIndex, incomingStartMs)
+        val prepareStartMs = (incomingStartMs - preRollSongMs).coerceAtLeast(0L)
+        standby.setMediaItems(items, nextIndex, prepareStartMs)
         standby.setShuffleOrder(player.activeDeck.shuffleOrder)
         standby.shuffleModeEnabled = player.shuffleModeEnabled
         preparedMediaId = nextItem.mediaId
         preparedTargetIndex = nextIndex
         preparedIncomingStartMs = incomingStartMs
+        preparedPreRollSongMs = preRollSongMs
+        preparedPreRollWallMs = preRollWallMs
+        incomingPreRollStarted = false
         standby.prepare()
     }
 
@@ -562,6 +583,7 @@ class AutoMixController internal constructor(
             ensureSmartPlan(duration)
         }
         val plan = smartPlan
+        maybeStartIncomingPreRoll(plan, duration, remaining)
         // A plan owns its outgoing start: the beat-matched winner, and also the A1 fallback
         // candidate (constant-power cross-fade or dead-air/gapless) when the beat-matched
         // families declined. The fixed-duration fallbacks stand in only while the analysis has
@@ -870,6 +892,62 @@ class AutoMixController internal constructor(
         }
     }
 
+    /**
+     * Target TahoePreRoll: the incoming deck is prepared one pitch window earlier in song time and
+     * started muted one output window / initialRate before the outgoing planned start. The pitch
+     * processor then enters the transition with a full history instead of its first ~85 ms at unity.
+     * The window is the 48 kHz target window (4096 frames); other rates differ by < 8 ms.
+     */
+    private fun incomingPreRoll(plan: SmartAutoMixPlan?): Pair<Long, Long> {
+        if (plan == null) return 0L to 0L
+        val rate = plan.incomingStartRate.toDouble().coerceAtLeast(0.1)
+        val hasIncomingRate = kotlin.math.abs(plan.incomingStartRate - 1f) >= 1e-3f ||
+            plan.incomingRateLane?.steps?.isNotEmpty() == true
+        if (!hasIncomingRate) return 0L to 0L
+        val windowMs = 4096.0 / 48_000.0 * 1_000.0
+        if (plan.incomingStartMs < windowMs) return 0L to 0L
+        return windowMs.toLong() to (windowMs / rate).toLong()
+    }
+
+    private fun maybeStartIncomingPreRoll(plan: SmartAutoMixPlan?, durationMs: Long, remainingMs: Long) {
+        if (plan == null || preparedMediaId == null || incomingPreRollStarted) return
+        val wallMs = preparedPreRollWallMs
+        if (wallMs <= 0L) return
+        if (remainingMs <= durationMs - plan.outgoingStartMs) {
+            startIncomingPreRoll(plan)
+            return
+        }
+        if (preRollJob?.isActive == true) return
+        // A 40 ms monitor is too coarse for an 85 ms pre-roll. This short-lived poll starts the
+        // standby when the planned outgoing start is exactly one pre-roll away.
+        preRollJob = scope.launch {
+            while (isActive && !incomingPreRollStarted && smartPlan === plan && preparedMediaId != null) {
+                val untilStart = plan.outgoingStartMs - player.currentPosition
+                if (untilStart <= wallMs) {
+                    startIncomingPreRoll(plan)
+                    break
+                }
+                delay((untilStart - wallMs).coerceIn(1L, 20L))
+            }
+        }
+    }
+
+    private fun startIncomingPreRoll(plan: SmartAutoMixPlan) {
+        if (incomingPreRollStarted) return
+        val standby = player.standbyDeck
+        if (standby.mediaItemCount == 0 || standby.playbackState != Player.STATE_READY) return
+        if (!standby.playWhenReady) {
+            standby.volume = 0f
+            standby.playbackParameters = PlaybackParameters(plan.incomingStartRate)
+            standby.playWhenReady = true
+            incomingPreRollStarted = true
+            Timber.tag(TAG).d(
+                "incoming pre-roll: mediaId=" + preparedMediaId + " songMs=" + preparedPreRollSongMs +
+                    " wallMs=" + preparedPreRollWallMs + " rate=" + plan.incomingStartRate,
+            )
+        }
+    }
+
     private fun standbyReadyForTransition(plan: SmartAutoMixPlan?): Boolean {
         val targetId = preparedMediaId ?: return false
         val targetPosition = plan?.incomingStartMs ?: 0L
@@ -917,7 +995,8 @@ class AutoMixController internal constructor(
             incomingEntryId = incoming.currentMediaItem?.queueEntryId,
             incomingTargetIndex = targetIndex,
             outgoingStartPositionMs = outgoing.currentPosition.coerceAtLeast(0L),
-            incomingStartPositionMs = incoming.currentPosition.coerceAtLeast(0L),
+            incomingStartPositionMs = plan?.incomingStartMs?.coerceAtLeast(0L)
+                ?: incoming.currentPosition.coerceAtLeast(0L),
             durationMs = durationMs,
             incomingSpanMs = plan?.incomingSpanMs ?: 0L,
             fadeCurve = configuration.fadeCurve,
@@ -932,6 +1011,7 @@ class AutoMixController internal constructor(
             rateRampEnd = plan?.rateRampEnd ?: 1f,
             outgoingRateLane = plan?.outgoingRateLane,
             incomingRateLane = plan?.incomingRateLane,
+            styleId = plan?.styleId,
             wantsPlayback = wantsPlayback,
         )
         if (targetIndex == outgoing.currentMediaItemIndex) {
@@ -942,7 +1022,30 @@ class AutoMixController internal constructor(
                     " durationMs=" + transition.durationMs,
             )
         }
+        preRollJob?.cancel()
+        preRollJob = null
         activeTransition = transition
+        // The pitch processor samples the same song-time RateSchedule as the controller, at
+        // 512-frame hops. Publish both lanes before the first non-unity speed reaches the sink.
+        autoMixEffects?.getOrNull(outgoingSlot)?.publishPitchPlan(transition.outgoingRateLane, 1f)
+        autoMixEffects?.getOrNull(incomingSlot)?.publishPitchPlan(transition.incomingRateLane, 1f)
+        val smartStyle = plan?.styleId
+        val smartPlan = plan
+        if (TahoeSmartPcm.NATIVE_AVAILABLE && smartPlan != null &&
+            (smartStyle == 33 || smartStyle == 44)
+        ) {
+            val outgoingStartSec = smartPlan.outgoingStartMs / 1_000.0
+            val outgoingEndSec = outgoingStartSec + smartPlan.durationMs / 1_000.0
+            val incomingStartSec = smartPlan.incomingStartMs / 1_000.0
+            val incomingSpanSec = (if (smartPlan.incomingSpanMs > 0L) smartPlan.incomingSpanMs else smartPlan.durationMs) / 1_000.0
+            autoMixSmart?.getOrNull(outgoingSlot)?.activate(
+                smartStyle, outgoingStartSec, outgoingEndSec,
+                incomingStartSec, incomingStartSec + incomingSpanSec,
+            )
+        } else {
+            autoMixSmart?.getOrNull(outgoingSlot)?.clear()
+        }
+        autoMixSmart?.getOrNull(incomingSlot)?.clear()
         outgoing.setPauseAtEndOfMediaItems(true)
         outgoing.volume = 1f
         outgoing.playbackParameters = PlaybackParameters.DEFAULT
@@ -1005,22 +1108,20 @@ class AutoMixController internal constructor(
                 // missing (legacy planner plans) or the position leaves the table.
                 val outgoingPositionSec = outgoingPositionMs / 1000.0
                 val incomingPositionSec = incomingPositionMs / 1000.0
-                updateTempo(
-                    transition.outgoingDeck,
-                    autoMixTempoRate(
-                        transition.outgoingRateLane,
-                        outgoingPositionSec,
-                        autoMixTempoPlaybackRate(progress, 1f, transition.outgoingEndRate, transition.rateRampStart, transition.rateRampEnd),
-                    ),
+                val outgoingRate = autoMixTempoRate(
+                    transition.outgoingRateLane,
+                    outgoingPositionSec,
+                    autoMixTempoPlaybackRate(progress, 1f, transition.outgoingEndRate, transition.rateRampStart, transition.rateRampEnd),
                 )
-                updateTempo(
-                    transition.incomingDeck,
-                    autoMixTempoRate(
-                        transition.incomingRateLane,
-                        incomingPositionSec,
-                        autoMixTempoPlaybackRate(progress, transition.incomingStartRate, 1f, transition.rateRampStart, transition.rateRampEnd),
-                    ),
+                val incomingRate = autoMixTempoRate(
+                    transition.incomingRateLane,
+                    incomingPositionSec,
+                    autoMixTempoPlaybackRate(progress, transition.incomingStartRate, 1f, transition.rateRampStart, transition.rateRampEnd),
                 )
+                updateTempo(transition.outgoingDeck, outgoingRate)
+                updateTempo(transition.incomingDeck, incomingRate)
+                autoMixEffects?.getOrNull(transition.outgoingSlot)?.updatePitchFallback(outgoingRate)
+                autoMixEffects?.getOrNull(transition.incomingSlot)?.updatePitchFallback(incomingRate)
                 // Filters/effects are baked into the PCM the decks are about to play, while the
                 // gain envelope is applied to deck.volume at playback time. On this device the
                 // AudioTrack buffer is 1.6 s, so the DSP state must be sampled at each deck's
@@ -1102,6 +1203,10 @@ class AutoMixController internal constructor(
         }
     }
 
+    private fun clearPitchPlans() {
+        autoMixEffects?.forEach { it.clearPitchPlan() }
+    }
+
     private fun resetAutoMixFilters() {
         autoMixFilters?.forEach { it.reset() }
         autoMixEffects?.forEach { it.reset() }
@@ -1110,6 +1215,10 @@ class AutoMixController internal constructor(
 
     private fun finishTransition(wantsPlayback: Boolean) {
         val transition = activeTransition ?: return
+        preRollJob?.cancel()
+        preRollJob = null
+        incomingPreRollStarted = false
+        clearPitchPlans()
         resetAutoMixFilters()
         if (player.activeDeck !== transition.outgoingDeck ||
             player.standbyDeck !== transition.incomingDeck ||
@@ -1143,6 +1252,49 @@ class AutoMixController internal constructor(
         }
         _status.value = _status.value.copy(active = false, progress = 1f, styleName = null)
         _mixTracks.value = _mixTracks.value?.copy(completed = true)
+        val smartTail = transition.styleId != null &&
+            (transition.styleId == 33 || transition.styleId == 44) &&
+            autoMixSmart?.getOrNull(transition.outgoingSlot)?.active == true &&
+            wantsPlayback
+        if (smartTail) {
+            // The native SmartPcm effect emits its 5-6 s reverb tail after the outgoing PCM ends.
+            // Keep the old deck (now standby) playing until the processor reports tailFinished,
+            // and do not prepare the next song on that deck until then.
+            oldActive.setPauseAtEndOfMediaItems(false)
+            oldActive.playWhenReady = wantsPlayback
+            oldActive.volume = 1f
+            smartTailDeck = oldActive
+            smartTailSlot = transition.outgoingSlot
+            smartTailJob?.cancel()
+            smartTailJob = scope.launch {
+                val deadline = SystemClock.elapsedRealtime() + SMART_TAIL_HOLD_MS
+                while (isActive && smartTailDeck === oldActive) {
+                    val state = autoMixSmart?.getOrNull(transition.outgoingSlot)
+                    if (state == null || state.tailFinished ||
+                        SystemClock.elapsedRealtime() >= deadline
+                    ) break
+                    delay(50)
+                }
+                if (smartTailDeck === oldActive) {
+                    oldActive.stop()
+                    oldActive.clearMediaItems()
+                    oldActive.playWhenReady = false
+                    oldActive.volume = 0f
+                    oldActive.playbackParameters = PlaybackParameters.DEFAULT
+                    oldActive.setPauseAtEndOfMediaItems(false)
+                    autoMixSmart?.getOrNull(transition.outgoingSlot)?.clear()
+                    smartTailDeck = null
+                    smartTailSlot = -1
+                    smartTailJob = null
+                    clearPreparedState(resetRetry = true)
+                    prepareNext(force = true)
+                }
+            }
+            clearPreparedState(resetRetry = true)
+            return
+        }
+        autoMixSmart?.getOrNull(transition.outgoingSlot)?.clear()
+        autoMixSmart?.getOrNull(transition.incomingSlot)?.clear()
         oldActive.stop()
         oldActive.clearMediaItems()
         oldActive.volume = 0f
@@ -1155,7 +1307,12 @@ class AutoMixController internal constructor(
     private fun cancelTransition(prepareAfterCancel: Boolean, smoothRecovery: Boolean = false) {
         endPauseRecovery.cancel()
         stopRecovery()
+        preRollJob?.cancel()
+        preRollJob = null
+        incomingPreRollStarted = false
+        clearPitchPlans()
         resetAutoMixFilters()
+        autoMixSmart?.forEach { it.clear() }
         val transition = activeTransition
         transitionJob?.cancel()
         transitionJob = null
@@ -1237,11 +1394,19 @@ class AutoMixController internal constructor(
         standby.volume = 0f
         standby.playbackParameters = PlaybackParameters.DEFAULT
         standby.setPauseAtEndOfMediaItems(false)
+        preparedPreRollSongMs = 0L
+        preparedPreRollWallMs = 0L
+        incomingPreRollStarted = false
         clearPreparedState(resetRetry)
     }
 
     private fun clearPreparedState(resetRetry: Boolean) {
+        preRollJob?.cancel()
+        preRollJob = null
         analysisTask.cancelPending()
+        incomingPreRollStarted = false
+        preparedPreRollSongMs = 0L
+        preparedPreRollWallMs = 0L
         preparedMediaId = null
         _upcoming.value = null
         preparedTargetIndex = C.INDEX_UNSET
@@ -1307,6 +1472,7 @@ class AutoMixController internal constructor(
         private const val TAG = "AutoMix"
         private const val ENVELOPE_INTERVAL_MS = 20L
         private const val SHORT_FALLBACK_DURATION_MS = 3_000L
+        private const val SMART_TAIL_HOLD_MS = 8_000L
         private const val SMART_ANALYSIS_WINDOW_MS = 60_000L
         private const val STRUCTURE_TIMEOUT_MS = 15_000L
         private const val STRUCTURE_PREFETCH_TIMEOUT_MS = 120_000L

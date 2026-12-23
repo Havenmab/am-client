@@ -170,6 +170,13 @@ The referenced revision shipped no LICENSE/COPYING/NOTICE file; the upstream aut
 all rights. This port requires the upstream authors' permission; confirm the permission
 before redistributing a build that contains it; see docs/automix-and-mix-feasibility.md.
 
+And-Mix native SmartPcm binary (optional, NOT in this repository)
+`libam_apple_schedule.so` is extracted from an And-Mix APK (user-supplied
+`And-Mix-0.6.0-beta34.apk`). It is not committed; `app/src/main/jniLibs/` is git-ignored. A
+local/private build may stage it with `scripts/stage-andmix-native.sh`; CI may stage it from the
+optional `ANDMIX_NATIVE_B64` secret. Redistributing an APK that contains this binary requires
+the And-Mix authors' permission; without the library the app uses the JSON AUX_REVERB fallback.
+
 ---
 
 kissfft (app/src/main/cpp/sing/kissfft/)
