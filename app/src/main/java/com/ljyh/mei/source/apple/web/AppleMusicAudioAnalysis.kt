@@ -42,6 +42,8 @@ data class AppleAudioAnalysis(
      * optional flexml endpoint answered. Empty means callers must use the beats/bars fallback.
      */
     val flexEvents: List<AppleFlexEvent> = emptyList(),
+    /** Host AudioAnalysis.loudnessCurve (Float[] values), available with extend=loudnessCurve. */
+    val loudnessCurve: List<Double> = emptyList(),
 )
 
 /** One decoded flexml-analysis videoEvents marker. */
@@ -85,8 +87,11 @@ class AppleMusicAudioAnalysisSource @Inject constructor(
             ?: return null
         cache[id]?.let { return it }
         if (missing.contains(id)) return null
-        val base = fetch("/v1/catalog/%s/songs/%s/audio-analysis".format(http.storefront(), id), id)
-            ?.children("data")?.firstOrNull()?.child("attributes")?.let(::parse)
+        val base = fetch(
+            "/v1/catalog/%s/songs/%s/audio-analysis".format(http.storefront(), id),
+            id,
+            mapOf("extend" to "loudnessCurve"),
+        )?.children("data")?.firstOrNull()?.child("attributes")?.let(::parse)
         if (base == null) {
             if (missing.size >= MAX_CACHED) missing.clear()
             missing += id
@@ -155,8 +160,11 @@ class AppleMusicAudioAnalysisSource @Inject constructor(
         val storefront = http.storefront()
         val result = LinkedHashMap<String, AppleAudioAnalysis>()
         for (chunk in ids.chunked(IDS_PER_REQUEST)) {
-            val body = fetch("/v1/catalog/%s/audio-analysis".format(storefront), chunk.first())
-                ?: continue
+            val body = fetch(
+                "/v1/catalog/%s/audio-analysis".format(storefront),
+                chunk.first(),
+                mapOf("extend" to "loudnessCurve"),
+            ) ?: continue
             for (row in body.children("data")) {
                 val id = row.text("id") ?: continue
                 val analysis = row.child("attributes")?.let(::parse) ?: continue
@@ -209,11 +217,17 @@ class AppleMusicAudioAnalysisSource @Inject constructor(
             keyEnding = keyOf("ending"),
             loudnessBeginning = attributes.child("loudness")?.child("beginning")?.doubleNumber("value"),
             loudnessEnding = attributes.child("loudness")?.child("ending")?.doubleNumber("value"),
-            vocalActivity = attributes.children("vocalActivity").mapNotNull { row ->
+            vocalActivity = (
+                attributes.children("vocalActivity") + attributes.children("vocalActivities")
+            ).mapNotNull { row ->
                 val start = row.wholeNumber("startInMilliseconds") ?: return@mapNotNull null
                 val end = row.wholeNumber("endInMilliseconds") ?: return@mapNotNull null
                 AppleVocalRegion(start, end, row.text("strength"))
             }.sortedBy(AppleVocalRegion::startMs),
+            loudnessCurve = attributes.child("loudnessCurve")?.get("value").arrayOrNull()
+                ?.mapNotNull { element ->
+                    element.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asDouble
+                }.orEmpty(),
         )
     }
 

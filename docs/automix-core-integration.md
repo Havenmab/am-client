@@ -159,6 +159,7 @@
   - 单曲：`/v1/catalog/{storefront}/songs/{id}/flexml-analysis`
   - 或集合请求 `include=flexml-analysis`（target 还带 `extend=supportsSmartTransitions`、`ids=...`）。
 - 可复现探针：`scripts/probe-apple-flexml.py 1685653199`（运行时从 music.apple.com 页面 JS 取 developer JWT，不保存 token）。
+- 官方 APK 的 `AudioAnalysis` 模型还包含 `loudnessCurve`；公开接口默认不返回，需 `?extend=loudnessCurve`。实测该曲返回 370 个 Float 值；`audio-analysis` 默认响应只有 `loudness` 的 main/beginning/ending 标量。
 - 用 **music.apple.com 页面 JS 里的 developer JWT** + `Origin: https://music.apple.com`、`Referer`、`x-apple-renewal: true` 实测：
   - `GET /v1/catalog/us/songs/1685653199/audio-analysis` → 200；
   - `GET /v1/catalog/us/songs/1685653199/flexml-analysis` → 200，约 3.6 KB；
@@ -168,12 +169,25 @@
 ### 9.3 本轮接入
 
 - `AppleMusicAudioAnalysis` 增加 `flexEvents: List<AppleFlexEvent>`（time/scale/amplitude）；`AppleMusicAudioAnalysisSource.analysis` 在拿到 audio-analysis 后再抓 flexml，解析失败/无资源时保持空。
+- `AppleMusicAudioAnalysisSource` 请求 `audio-analysis?extend=loudnessCurve` 并解析 `loudnessCurve.value`；bridge 的 `songLoudnessSamples` 优先用官方曲线（按 `LoudnessModel.samplingFrequency(count, catalogDuration)` 映射），没有时才回退结构扫描/BeatNet。
 - Bridge 把 `AppleFlexEvent` 映射为 `FlexMarker` 放进 `TransitionInfo.flexEvents`。
 - `FlexEvents` 优先直接用真实 scale 0/1/2/3 流构造 eventOrdinal/nonShortOrdinal/downbeat；`TransitionInfo.downbeatList` 也从真实非短事件派生，保证 candidate/trim/style-12 的 bar 域一致。
 - `SmartCrossFadePlanner.structureEvents` 优先用真实 flex 流，`incomingRhythmicStart` 因此能使用真实 scale-2 boundary；只有无 flex 数据时才用 tempoSegments 近似。
 - 同时修正了 developer token 选择：JS bundle 中首个 JWT 是 `AMPWebPlay` 播放器 token，直接请求 amp-api 会 401；现在优先选择 issuer 不是 `AMPWebPlay` 的 developer token。
 
-### 9.4 边界
+### 9.4 官方 loudnessCurve
+
+官方 APK 的 `com.apple.android.music.mediaapi.models.AudioAnalysis` 模型和 `audioanalysis.attributes.LoudnessCurve` 说明宿主存在完整的 `loudnessCurve`。实测调用：
+
+```text
+GET /v1/catalog/us/songs/1685653199/audio-analysis?extend=loudnessCurve
+```
+
+返回 `attributes.loudnessCurve.value` 共 370 个 float，正好与 `beatsInMilliseconds` 数量一致；不传 `extend` 时该字段缺失。target 的宿主 loudness map 正是从 `AudioAnalysis.getLoudnessCurve().getValue()` 取得；本轮已把这条曲线接入 app 的 `songLoudnessSamples` 首选路径，消除了之前“本地结构扫描 loudness 与宿主曲线不同”的主要差异。
+
+Vocal map 方面，公开 `audio-analysis` 已返回 35 个 `vocalActivity` 区间；官方 APK 的 `AudioAnalysis` 同时支持 `vocalActivity`/`vocalActivities`，target 以 `startInMilliseconds`/`endInMilliseconds`/`strength` 解码为 0..4。本轮 app 已同时解析复数和单数字段，走公开接口时与宿主同源；只有无该字段/非 Apple catalog 曲目时才回退 instrument map。
+
+### 9.5 边界
 
 - 只有当歌曲的 flexml 资源存在且请求成功时才使用真实事件；否则仍回退现有重建。
 - 尚未在物理设备上验证 app 内实际抓取；但相同 token/header 的 curl 请求已拿到 200 和 payload，且 target 源码的 endpoint 构造与此一致。

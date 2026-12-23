@@ -1053,6 +1053,21 @@ object CupertinoAutoMixBridge {
      * from the same curve.
      */
     private fun songLoudnessSamples(track: CupertinoTrack): List<LoudnessSample>? {
+        // The official host AudioAnalysis carries a full loudnessCurve (Float[]). It is exposed by
+        // audio-analysis?extend=loudnessCurve and is the target's host loudness map; prefer it over
+        // our local structure/BeatNet reconstruction.
+        val official = track.apple?.loudnessCurve.orEmpty()
+        if (official.isNotEmpty()) {
+            if (official.any { !it.isFinite() }) return null
+            val frequency = LoudnessModel.samplingFrequency(
+                official.size, track.durationMs / 1_000.0
+            )
+            if (frequency != null && frequency > 0.0) {
+                return official.mapIndexed { index, level ->
+                    LoudnessSample(level, index / frequency)
+                }
+            }
+        }
         val window = loudnessSamples(track)
         val full = track.structure?.loudness?.takeIf { it.isNotEmpty() }
         if (full != null && full.any { !it.value.isFinite() }) return null

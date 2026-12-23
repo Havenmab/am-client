@@ -71,7 +71,11 @@ def main() -> None:
     song = sys.argv[1] if len(sys.argv) > 1 else "1685653199"
     storefront = sys.argv[2] if len(sys.argv) > 2 else "us"
     token = developer_token(storefront)
-    audio = get_json(f"/v1/catalog/{storefront}/songs/{song}/audio-analysis", token)
+    # The host model's full loudness curve is not returned by default; the official app model
+    # exposes it through the extend query.
+    audio = get_json(
+        f"/v1/catalog/{storefront}/songs/{song}/audio-analysis?extend=loudnessCurve", token
+    )
     flex = get_json(f"/v1/catalog/{storefront}/songs/{song}/flexml-analysis", token)
 
     print("audio-analysis fields:", sorted(audio["data"][0]["attributes"]))
@@ -79,6 +83,9 @@ def main() -> None:
     print("  beats/beatsInMilliseconds:", len(beats.get("beatsInMilliseconds", [])))
     print("  beats/barsInMilliseconds:", len(beats.get("barsInMilliseconds", [])))
     print("  bpm:", audio["data"][0]["attributes"].get("bpm"))
+    curve = audio["data"][0]["attributes"].get("loudnessCurve", {}).get("value", [])
+    print("  loudnessCurve samples:", len(curve), "first:", curve[:5])
+    print("  vocalActivity intervals:", len(audio["data"][0]["attributes"].get("vocalActivity", [])))
 
     flex_resource = flex["data"][0]
     attrs = flex_resource["attributes"]
