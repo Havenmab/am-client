@@ -23,7 +23,12 @@ data class TransitionInfo(
     val expectedStereoDuration: Double = 0.0,
     val expectedSpatialDuration: Double = 0.0,
     val endOffsetInMilliseconds: Double = 0.0,
-    val tempoSegments: List<TempoSegment> = emptyList()
+    val tempoSegments: List<TempoSegment> = emptyList(),
+    /**
+     * Real Apple flexml-analysis videoEvents, when the caller fetched them. Preferred over the
+     * beats/bars/sections reconstruction by FlexEvents and Smart's rhythmic-start scan.
+     */
+    val flexEvents: List<FlexMarker> = emptyList()
 ) {
     /**
      * Song duration in seconds, preferring the stereo asset duration and
@@ -48,6 +53,16 @@ data class TransitionInfo(
      */
     val downbeatList: List<Downbeat>
         get() {
+            // Real flexml videoEvents are the authoritative bar/segment/section stream. Their
+            // non-short events define barIndex and section flags; using them here keeps every
+            // candidate/trim/style-12 index in the same bar domain as FlexEvents.
+            if (flexEvents.isNotEmpty()) {
+                return flexEvents.filter { it.scale >= 1 }
+                    .sortedBy { it.time }
+                    .mapIndexed { index, marker ->
+                        Downbeat(marker.time, index, sectionBoundary = marker.scale == 3)
+                    }
+            }
             if (downbeats.isNotEmpty()) return downbeats.sortedBy { it.time }
             return beats.filter { it.isDownbeat }
                 .sortedBy { it.time }

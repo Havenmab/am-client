@@ -99,7 +99,7 @@
 
 ## 7. 构建与验证
 
-- `:automix:testDebugUnitTest`（`-Pglasmio.source=false`）：200 tests, 0 failures；包含 25G83/26B131 评分、bar-span BPM、PlannerCore 选择、29 个 Smart 用例、4 个 Flex event 用例，以及 `NativeTempoMath` 的 26 个 C-oracle 对照用例。
+- `:automix:testDebugUnitTest`（`-Pglasmio.source=false`）：201 tests, 0 failures；包含 25G83/26B131 评分、bar-span BPM、PlannerCore 选择、29 个 Smart 用例、5 个 Flex event 用例，以及 `NativeTempoMath` 的 26 个 C-oracle 对照用例。
 - App 侧新增/更新 `CupertinoAutoMixCoreTest`（无 genre 的 26 核心、26 最高分、27 的 current+10.5 门、Smart 决策与增益）、`CupertinoAutoMixBridgeTest`（未知 genre 不再造 family）、`AutoMixDecisionTest`（Cupertino 不再用定时 fallback）。本机 1.8 GiB 内存上 App 全量 Kotlin 编译 30 分钟未完成，故 App 编译与 release-test APK 由 GitHub Actions 验证。
 - 环境：本机补装 Android SDK 37.2 / NDK 27.1 / CMake 3.22.1；Gradle 冷启动首次约十余分钟。App 级测试结果见最终提交说明。
 
@@ -139,5 +139,40 @@
 - **SmartPcm Kotlin fallback**：已实现 `KotlinSmartPcm`（`app/src/main/java/com/ljyh/mei/playback/automix/KotlinSmartPcm.kt`），无 `.so` 时由 `AutoMixSmartPcmProcessor` 使用；参数来自 beta34 表提取（33/44 的 high/low decay、delay、wet、send 2 s ramp、return），活动窗 + 6.5 s 自然尾音。它不等同于 native delay-line 存储的逐字节移植；native 库存在时仍优先 native。
 - **native candidate 路径已接线**：`AutoMixPlanner.genericCandidates` 现在直接调用 `NativeTempoMath` 的 outgoing/incoming end downbeat 与 `buildCandidateRanges`（完整事件 ordinal + stable suffix + interval gate）；lastSection 仍走 26B131 的自有 grid。`TempoMap` 的 candidate mean/start BPM 仍保留时间/bar 实现，尚未整体切到 `NativeBeatSpan`。
 - **F10 已确认**：beta34 `TransitionDiagnostics.probeLoudnessRegions` 的 JADX fallback 反编译显示，policy 路径在 nonSilent 与 rhythmic 都有限时取 `max(nonSilent, rhythmic)`，当前实现正确；`stylingRegionsAt` 的 nonSilent-only 只是 timeline/diagnostic 路径，不是 policy 输入。
-- **F11 已补**：`SmartCrossFadePlanner.structureEvents` 现在把 `tempoSegments` 的内部边界作为 scale-2 事件（section scale 3 优先、segment 覆盖同时间 bar），`incomingRhythmicStart` 可在没有 bar 的 segment boundary 上取锚点；segment 时间仍来自 bridge 的 Apple bpmBeginning/bpmEnding 分段，而不是 Apple 私有 videoEvents，这是剩余输入模型近似。
+- **F11 已从近似升级为真实输入（可用时）**：`flexml-analysis` 的真实 `videoEvents` 现在由 `AppleMusicAudioAnalysisSource` 单独抓取并解析，`AppleFlexEvent` → `FlexMarker` → `TransitionInfo.flexEvents`；`FlexEvents` 和 `SmartCrossFadePlanner.structureEvents` 优先使用真实 scale 0/1/2/3 事件，`TransitionInfo.downbeatList` 也以真实非短事件为 bar 域。只有歌曲/网络没有 flexml 数据时才退回 scale-2 的 tempoSegments 近似。
 - **F8 非 4/4 剩余的 scale-1/2/3 划分、F9 的 incoming asset duration、F6 的完整 `resolveLane`/`alignedBeatSchedule27` 检查**：数值门已实现，调度器/ramp 可执行性仍需后续接入。
+
+## 9. Apple Music `flexml-analysis` 研究（2026-12-23）
+
+### 9.1 官方 APK 里有什么
+
+- 检查 `/home/havenmab/DSH-Workspace/applemusic/Apple-Music-7.0.3-1626.apks` 的 `base.apk`：
+  - 有 `com.apple.android.music.mediaapi.models.AudioAnalysis`、`audioanalysis.attributes.Beats` 等模型和 `audio-analysis` 资源；
+  - 没有 `flexml`/`videoEvents` 字符串，`AudioAnalysis` 模型也没有事件分数。
+- 这与 target 的注释一致：Android 官方 app 的 `AudioAnalysis` 只携带 beats/bars 等字段，flexml 的 `videoEvents` 是另一个 catalog 资源；target 通过 hook 官方 app 的 OkHttp 客户端、复用请求头与 storefront 参数，主动发出 flexml 请求。
+
+### 9.2 端点与 payload
+
+- 官方 app 的音频分析 URL 形如 `/v1/catalog/{storefront}/songs/{id}/audio-analysis`。
+- flexml 资源可直接请求：
+  - 单曲：`/v1/catalog/{storefront}/songs/{id}/flexml-analysis`
+  - 或集合请求 `include=flexml-analysis`（target 还带 `extend=supportsSmartTransitions`、`ids=...`）。
+- 用 **music.apple.com 页面 JS 里的 developer JWT** + `Origin: https://music.apple.com`、`Referer`、`x-apple-renewal: true` 实测：
+  - `GET /v1/catalog/us/songs/1685653199/audio-analysis` → 200；
+  - `GET /v1/catalog/us/songs/1685653199/flexml-analysis` → 200，约 3.6 KB；
+  - `data[0].type = flexml-analysis`，`attributes.videoEvents` 有等长的 `timeInSeconds`/`score`（该曲 370 个）；样例 scores 以 `200,875,200,...,699,...,400,...,899` 出现，确实编码 beat/bar/segment/section。
+- 这说明 F11 所说的 scale-2/3 真实时间并非只能通过 Apple Music 私有模型获得，公开 catalog endpoint 可以取到；target 走 hook 只是因为它在官方 app 进程里复用客户端的 OkHttp 实例与鉴权。
+
+### 9.3 本轮接入
+
+- `AppleMusicAudioAnalysis` 增加 `flexEvents: List<AppleFlexEvent>`（time/scale/amplitude）；`AppleMusicAudioAnalysisSource.analysis` 在拿到 audio-analysis 后再抓 flexml，解析失败/无资源时保持空。
+- Bridge 把 `AppleFlexEvent` 映射为 `FlexMarker` 放进 `TransitionInfo.flexEvents`。
+- `FlexEvents` 优先直接用真实 scale 0/1/2/3 流构造 eventOrdinal/nonShortOrdinal/downbeat；`TransitionInfo.downbeatList` 也从真实非短事件派生，保证 candidate/trim/style-12 的 bar 域一致。
+- `SmartCrossFadePlanner.structureEvents` 优先用真实 flex 流，`incomingRhythmicStart` 因此能使用真实 scale-2 boundary；只有无 flex 数据时才用 tempoSegments 近似。
+- 同时修正了 developer token 选择：JS bundle 中首个 JWT 是 `AMPWebPlay` 播放器 token，直接请求 amp-api 会 401；现在优先选择 issuer 不是 `AMPWebPlay` 的 developer token。
+
+### 9.4 边界
+
+- 只有当歌曲的 flexml 资源存在且请求成功时才使用真实事件；否则仍回退现有重建。
+- 尚未在物理设备上验证 app 内实际抓取；但相同 token/header 的 curl 请求已拿到 200 和 payload，且 target 源码的 endpoint 构造与此一致。
+- `FlexEvents` 使用真实事件后，桥接层仍会保留基于 beats/bars/sections 的旧字段供其他模块使用；这些字段与真实事件可能不完全一致，后续可继续统一。

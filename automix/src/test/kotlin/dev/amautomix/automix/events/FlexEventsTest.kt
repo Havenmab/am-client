@@ -2,11 +2,14 @@ package dev.amautomix.automix.events
 
 import dev.amautomix.automix.model.Beat
 import dev.amautomix.automix.model.Downbeat
+import dev.amautomix.automix.model.FlexMarker
 import dev.amautomix.automix.model.Section
 import dev.amautomix.automix.model.TempoSegment
 import dev.amautomix.automix.model.TransitionInfo
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class FlexEventsTest {
@@ -66,6 +69,26 @@ class FlexEventsTest {
         assertEquals(0, stable.firstNonShortOrdinal)
         assertEquals(60, stable.lastNonShortOrdinal)
         assertEquals(240, seq.tempoSegments.single().endBeatExclusive)
+    }
+
+    @Test
+    fun realFlexMarkersBecomeTargetEventOrdinals() {
+        val markers = listOf(
+            FlexMarker(0.0, 3), FlexMarker(0.5, 0), FlexMarker(1.0, 0), FlexMarker(1.5, 0),
+            FlexMarker(2.0, 1), FlexMarker(2.5, 0), FlexMarker(3.0, 0), FlexMarker(3.5, 0),
+            FlexMarker(4.0, 3),
+        )
+        val seq = TransitionInfo(flexEvents = markers).toFlexSequence()
+        assertEquals(9, seq.events.size)
+        assertEquals(FlexEvent(0.0, 3, 0, 0), seq.events[0])
+        assertEquals(FlexEvent(0.5, 0, 1, -1), seq.events[1])
+        assertEquals(3, seq.downbeats.size)
+        assertEquals(4, seq.downbeats[1].eventOrdinal)
+        assertEquals(1, seq.downbeats[1].nonShortOrdinal)
+        assertTrue(seq.downbeats[0].sectionBoundary)
+        assertFalse(seq.downbeats[1].sectionBoundary)
+        assertTrue(seq.downbeats[2].sectionBoundary)
+        assertEquals(0, seq.firstPhraseDownbeatNonShort)
     }
 
     @Test

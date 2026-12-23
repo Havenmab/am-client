@@ -127,8 +127,16 @@ class AppleMusicDeveloperToken @Inject constructor(
         )
     }
 
-    private fun firstToken(source: String): String? = JWT.find(source)?.value
-        ?.takeIf { candidate -> candidate.length >= MIN_TOKEN_LENGTH && TOKEN_SHAPE.matches(candidate) }
+    private fun firstToken(source: String): String? {
+        val candidates = JWT.findAll(source).map { it.value }
+            .filter { it.length >= MIN_TOKEN_LENGTH && TOKEN_SHAPE.matches(it) }
+            .toList()
+        // The web page bundle carries several JWTs; the first is the short-lived AMPWebPlay
+        // player token, which amp-api rejects with 401. Prefer the first non-player (developer)
+        // token, falling back to the original order when no issuer can be decoded.
+        return candidates.firstOrNull { jwtIssuer(it) != PLAYER_TOKEN_ISSUER }
+            ?: candidates.firstOrNull()
+    }
 
     /**
      * The page names one entry bundle. Apple has already renamed it once (`index-legacy~hash.js` became
@@ -209,24 +217,28 @@ class AppleMusicDeveloperToken @Inject constructor(
      * is treated as short lived instead of being trusted for the rest of the day.
      */
     private fun jwtExpiryMs(token: String): Long? {
+        val claims = jwtClaims(token) ?: return null
+        val exp = claims.get("exp")?.takeIf { it.isJsonPrimitive }?.asLong ?: return null
+        val expiresAt = exp * 1000L
+        val now = System.currentTimeMillis()
+        return expiresAt.takeIf { it > now && it < now + MAX_TTL_MS }
+    }
+
+    private fun jwtIssuer(token: String): String? =
+        jwtClaims(token)?.get("iss")?.takeIf { it.isJsonPrimitive }?.asString
+
+    private fun jwtClaims(token: String): com.google.gson.JsonObject? {
         val payload = token.split('.').getOrNull(1) ?: return null
         val json = try {
             String(Base64.getUrlDecoder().decode(payload), Charsets.UTF_8)
         } catch (error: IllegalArgumentException) {
             return null
         }
-        val exp = parseExpirySeconds(json) ?: return null
-        val expiresAt = exp * 1000L
-        val now = System.currentTimeMillis()
-        return expiresAt.takeIf { it > now && it < now + MAX_TTL_MS }
-    }
-
-    /** Gson throws for a payload field that is not a number, which simply means "no expiry". */
-    private fun parseExpirySeconds(json: String): Long? = try {
-        JsonParser.parseString(json).takeIf { it.isJsonObject }?.asJsonObject
-            ?.get("exp")?.takeIf { it.isJsonPrimitive }?.asLong
-    } catch (error: RuntimeException) {
-        null
+        return try {
+            JsonParser.parseString(json).takeIf { it.isJsonObject }?.asJsonObject
+        } catch (error: RuntimeException) {
+            null
+        }
     }
 
     private suspend fun readStored(): CachedToken? = try {
@@ -288,3 +300,5 @@ private val SCRIPT_PATHS = listOf(
 private val JWT = Regex("eyJ[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{20,}")
 private val TOKEN_SHAPE = Regex("eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")
 private const val MIN_TOKEN_LENGTH = 100
+/** The web player token's issuer; amp-api expects the separate developer JWT. */
+private const val PLAYER_TOKEN_ISSUER = "AMPWebPlay"

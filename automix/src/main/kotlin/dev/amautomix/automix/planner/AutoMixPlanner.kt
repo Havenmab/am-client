@@ -6,6 +6,7 @@ import dev.amautomix.automix.model.LoudnessSample
 import dev.amautomix.automix.model.LoudnessModel
 import dev.amautomix.automix.model.TempoMap
 import dev.amautomix.automix.model.TransitionInfo
+import dev.amautomix.automix.events.firstPhraseDownbeat
 import dev.amautomix.automix.events.toFlexSequence
 import dev.amautomix.automix.native.NativeBeatPoint
 import dev.amautomix.automix.native.NativeDownbeat
@@ -618,8 +619,9 @@ class AutoMixPlanner(
                 sections, bounds.maximumIncomingEnd, LOOKBACK_BARS.toLong()
             ) ?: return emptyList()
         } else {
-            val phraseIndex = targetPhraseBar(info.downbeatList)
-            val phraseBar = nativeDownbeats.getOrNull(phraseIndex)?.barIndex ?: 0L
+            // Real flexml events carry their own snapped section boundaries; fall back to bar 0
+            // when no phrase anchor exists (TahoeDuration.candidatePhraseBar).
+            val phraseBar = firstPhraseDownbeat(downbeats)?.barIndex?.toLong() ?: 0L
             outgoingEndDownbeats(
                 phraseBar, nativeDownbeats, bounds.minimumOutgoingStart
             ) ?: return emptyList()

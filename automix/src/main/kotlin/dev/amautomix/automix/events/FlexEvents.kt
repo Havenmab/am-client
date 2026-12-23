@@ -62,46 +62,67 @@ data class FlexSequence(
 private const val EPS = 1e-9
 
 fun TransitionInfo.toFlexSequence(): FlexSequence {
-    val bars = downbeatList.sortedBy { it.time }
-    // Use exact downbeat times as the bar clock. Rounding to microseconds avoids duplicate
-    // beat/downbeat entries caused by ms -> s conversion in the host bridge.
-    val barTimes = LinkedHashMap<Long, Downbeat>()
-    for (bar in bars) {
-        val key = (bar.time * 1_000_000.0).toLong()
-        barTimes.putIfAbsent(key, bar)
-    }
-    val beatTimes = beats.sortedBy { it.time }
-    val times = sortedSetOf<Long>()
-    for (bar in bars) times.add((bar.time * 1_000_000.0).toLong())
-    for (beat in beatTimes) {
-        val key = (beat.time * 1_000_000.0).toLong()
-        if (!barTimes.containsKey(key)) times.add(key)
-    }
-
-    val events = ArrayList<FlexEvent>(times.size)
-    val downbeats = ArrayList<FlexDownbeat>(bars.size)
-    val beatPoints = ArrayList<FlexBeatPoint>(times.size)
+    val events = ArrayList<FlexEvent>()
+    val downbeats = ArrayList<FlexDownbeat>()
+    val beatPoints = ArrayList<FlexBeatPoint>()
     var nonShort = -1
-    for ((eventOrdinal, key) in times.withIndex()) {
-        val time = key / 1_000_000.0
-        val bar = barTimes[key]
-        if (bar != null) {
-            nonShort++
-            val scale = if (bar.sectionBoundary) 3 else 1
-            events.add(FlexEvent(time, scale, eventOrdinal, nonShort))
-            downbeats.add(
-                FlexDownbeat(
-                    eventOrdinal = eventOrdinal,
-                    nonShortOrdinal = nonShort,
-                    time = time,
-                    barIndex = nonShort,
-                    sectionBoundary = bar.sectionBoundary,
+    if (flexEvents.isNotEmpty()) {
+        // Real Apple flexml-analysis videoEvents: keep the decoded score order and map every
+        // marker directly. scale 0 is a beat; scale >= 1 is non-short (bar/segment/section).
+        for ((eventOrdinal, marker) in flexEvents.sortedBy { it.time }.withIndex()) {
+            val scale = marker.scale.coerceIn(0, 3)
+            if (scale != 0) {
+                nonShort++
+                events.add(FlexEvent(marker.time, scale, eventOrdinal, nonShort))
+                downbeats.add(
+                    FlexDownbeat(
+                        eventOrdinal = eventOrdinal,
+                        nonShortOrdinal = nonShort,
+                        time = marker.time,
+                        barIndex = nonShort,
+                        sectionBoundary = scale == 3,
+                    )
                 )
-            )
-        } else {
-            events.add(FlexEvent(time, 0, eventOrdinal, -1))
+            } else {
+                events.add(FlexEvent(marker.time, 0, eventOrdinal, -1))
+            }
+            beatPoints.add(FlexBeatPoint(eventOrdinal, marker.time))
         }
-        beatPoints.add(FlexBeatPoint(eventOrdinal, time))
+    } else {
+        // Reconstruction for callers without the flexml payload: merge unique beat/bar times.
+        val bars = downbeatList.sortedBy { it.time }
+        val barTimes = LinkedHashMap<Long, Downbeat>()
+        for (bar in bars) {
+            val key = (bar.time * 1_000_000.0).toLong()
+            barTimes.putIfAbsent(key, bar)
+        }
+        val times = sortedSetOf<Long>()
+        for (bar in bars) times.add((bar.time * 1_000_000.0).toLong())
+        for (beat in beats) {
+            val key = (beat.time * 1_000_000.0).toLong()
+            if (!barTimes.containsKey(key)) times.add(key)
+        }
+        for ((eventOrdinal, key) in times.withIndex()) {
+            val time = key / 1_000_000.0
+            val bar = barTimes[key]
+            if (bar != null) {
+                nonShort++
+                val scale = if (bar.sectionBoundary) 3 else 1
+                events.add(FlexEvent(time, scale, eventOrdinal, nonShort))
+                downbeats.add(
+                    FlexDownbeat(
+                        eventOrdinal = eventOrdinal,
+                        nonShortOrdinal = nonShort,
+                        time = time,
+                        barIndex = nonShort,
+                        sectionBoundary = bar.sectionBoundary,
+                    )
+                )
+            } else {
+                events.add(FlexEvent(time, 0, eventOrdinal, -1))
+            }
+            beatPoints.add(FlexBeatPoint(eventOrdinal, time))
+        }
     }
 
     val firstPhrase = firstPhraseDownbeat(downbeats)

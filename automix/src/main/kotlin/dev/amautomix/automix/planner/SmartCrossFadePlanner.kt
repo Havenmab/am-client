@@ -535,6 +535,10 @@ object SmartCrossFadePlanner {
      * is not added twice.
      */
     private fun structureEvents(info: TransitionInfo): List<StructureEvent> {
+        if (info.flexEvents.isNotEmpty()) {
+            // Real Apple videoEvents: scale 2 segment and scale 3 section markers are exact.
+            return info.flexEvents.sortedBy { it.time }.map { StructureEvent(it.time, it.scale) }
+        }
         val events = ArrayList<StructureEvent>()
         val sectionBoundaries = HashSet<Double>()
         for (section in info.sections) {

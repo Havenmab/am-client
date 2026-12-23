@@ -66,3 +66,17 @@ data class StableRange(
 
     fun contains(timeSec: Double): Boolean = timeSec >= startTime && timeSec <= endTime
 }
+
+/**
+ * One event from Apple Music's flexml-analysis `videoEvents` stream.
+ *
+ * scale 0 = beat/sub-beat, 1 = bar, 2 = tempo segment, 3 = raw section. The target maps
+ * a score of 200..899 with an even hundreds digit to [scale] and (score % 100) / 100 to
+ * [amplitude]. This is the real event input the planner's event-ordinal logic expects;
+ * when it is absent the bridge falls back to the beats/bars/structure reconstruction.
+ */
+data class FlexMarker(
+    val time: Double,
+    val scale: Int,
+    val amplitude: Double = 0.0,
+)

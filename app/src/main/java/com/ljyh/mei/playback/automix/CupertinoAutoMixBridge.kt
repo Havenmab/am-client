@@ -14,6 +14,7 @@ import dev.amautomix.automix.catalog.StyleCatalog
 import dev.amautomix.automix.catalog.StyleDef
 import dev.amautomix.automix.model.Beat
 import dev.amautomix.automix.model.Downbeat
+import dev.amautomix.automix.model.FlexMarker
 import dev.amautomix.automix.model.LoudnessModel
 import dev.amautomix.automix.model.LoudnessSample
 import dev.amautomix.automix.model.Phrase
@@ -717,6 +718,9 @@ object CupertinoAutoMixBridge {
             expectedStereoDuration = durationSeconds,
             tempoSegments = tempoSegments(apple, durationSeconds, bpm),
             beatStabilityMap = beatStabilityMap(apple, durationSeconds, bpm),
+            flexEvents = apple?.flexEvents.orEmpty().map {
+                FlexMarker(it.time, it.scale, it.amplitude)
+            },
         )
     }
 

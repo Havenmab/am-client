@@ -37,6 +37,18 @@ data class AppleAudioAnalysis(
     val loudnessEnding: Double? = null,
     /** Vocal-activity regions; Apple publishes these alongside the beat grid. */
     val vocalActivity: List<AppleVocalRegion> = emptyList(),
+    /**
+     * Real flexml-analysis videoEvents (scale 0 beat, 1 bar, 2 segment, 3 section), when the
+     * optional flexml endpoint answered. Empty means callers must use the beats/bars fallback.
+     */
+    val flexEvents: List<AppleFlexEvent> = emptyList(),
+)
+
+/** One decoded flexml-analysis videoEvents marker. */
+data class AppleFlexEvent(
+    val time: Double,
+    val scale: Int,
+    val amplitude: Double = 0.0,
 )
 
 /** One vocal-activity region from Apple's analysis (times in ms, strength bucket as published). */
@@ -73,12 +85,24 @@ class AppleMusicAudioAnalysisSource @Inject constructor(
             ?: return null
         cache[id]?.let { return it }
         if (missing.contains(id)) return null
-        val analysis = fetch("/v1/catalog/%s/songs/%s/audio-analysis".format(http.storefront(), id), id)
+        val base = fetch("/v1/catalog/%s/songs/%s/audio-analysis".format(http.storefront(), id), id)
             ?.children("data")?.firstOrNull()?.child("attributes")?.let(::parse)
-        if (analysis == null) {
+        if (base == null) {
             if (missing.size >= MAX_CACHED) missing.clear()
             missing += id
-        } else {
+        }
+        var analysis = base
+        if (base != null && base.flexEvents.isEmpty()) {
+            // flexml is a separate catalog resource; the app's audio-analysis model does not
+            // contain its event scores. It is public catalog data and answers with the same
+            // developer token; a miss leaves the beats/bars/structure fallback in place.
+            val flex = fetch(
+                "/v1/catalog/%s/songs/%s/flexml-analysis".format(http.storefront(), id),
+                id + ":flexml",
+            )
+            if (flex != null) analysis = base.copy(flexEvents = parseFlexEvents(flex))
+        }
+        if (analysis != null) {
             if (cache.size >= MAX_CACHED) cache.clear()
             cache[id] = analysis
         }
@@ -233,3 +257,28 @@ class AppleMusicAudioAnalysisSource @Inject constructor(
         )
     }
 }
+
+/** Decodes flexml-analysis videoEvents; invalid score/time entries are skipped like the target. */
+internal fun parseFlexEvents(body: JsonObject): List<AppleFlexEvent> {
+    val resource = body.children("data").firstOrNull { it.text("type") == "flexml-analysis" }
+        ?: return emptyList()
+    val video = resource.child("attributes")?.child("videoEvents") ?: return emptyList()
+    val times = video.get("timeInSeconds").arrayOrNull() ?: return emptyList()
+    val scores = video.get("score").arrayOrNull() ?: return emptyList()
+    val count = minOf(times.size(), scores.size())
+    val result = ArrayList<AppleFlexEvent>(count)
+    for (index in 0 until count) {
+        val timeElement = times.get(index)
+        val scoreElement = scores.get(index)
+        if (!timeElement.isJsonPrimitive || !timeElement.asJsonPrimitive.isNumber) continue
+        if (!scoreElement.isJsonPrimitive || !scoreElement.asJsonPrimitive.isNumber) continue
+        val time = timeElement.asDouble
+        val score = scoreElement.asLong
+        if (!time.isFinite() || score < 200L || score >= 900L || (score / 100L) % 2L != 0L) continue
+        val scale = ((score / 100L - 2L) / 2L).toInt()
+        val amplitude = (score % 100L) / 100.0
+        result.add(AppleFlexEvent(time, scale, amplitude))
+    }
+    return result
+}
+
