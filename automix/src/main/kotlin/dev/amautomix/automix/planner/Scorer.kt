@@ -107,6 +107,9 @@ class Scorer(
         trailingLoudnessRatio: Double?,
         endpointDifference: Double,
         tonalityTag: Int,
+        // 25G83 style 9 uses the broader TahoeMusicalInput.eligibleWith predicate; other
+        // tonality-gated styles still use the key compatibility gate.
+        musicEligible: Boolean = tonality.isCompatible(tonalityTag),
         tempoCompatible: Boolean = true,
         matchedBars: Int? = null,
         // 0x2c0b71200: vocal activity crossing (both songs vocal at an aligned beat)
@@ -125,7 +128,9 @@ class Scorer(
             1.0
         }
         val vocals = if (leadingVocals) 0.75 else 1.0
-        if (styleId in tonalityGatedStyles && !tonality.isCompatible(tonalityTag)) {
+        if (styleId == 9) {
+            if (!musicEligible) return 0.0
+        } else if (styleId in tonalityGatedStyles && !tonality.isCompatible(tonalityTag)) {
             return 0.0 // tonality factor 0/1 (style 17 branch in 0x2c0b69f1c)
         }
         val tempo = if (tempoCompatible) 1.0 else 0.0
@@ -165,7 +170,9 @@ class Scorer(
         // 26B131 smart_40m.log: style 9 (BM - Filter expansion) and style 17
         // (Dance - Repeater) require compatible tonalities; incompatible or
         // unavailable tonality scores 0.0.
-        if (styleId in CORE27_TONALITY_GATED_STYLES && !tonality.isCompatible(tonalityTag)) {
+        // TahoePlanner27.scoreStyle27 uses the raw tag comparison (tag <= 0), not the
+        // injectable TonalityGate used by the 25G83 path.
+        if (styleId in CORE27_TONALITY_GATED_STYLES && tonalityTag <= 0) {
             return 0.0
         }
         val loudness = if (trailingLoudnessRatio != null && trailingLoudnessRatio.isFinite()) {

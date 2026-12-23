@@ -96,8 +96,19 @@ object LoudnessModel {
     fun isFadeRateSignificant(slope: Double): Boolean = kotlin.math.abs(slope) >= MAX_FADE_RATE
 
     /** leadingVocals: some significant region starts at or before [referenceTime]. */
-    fun leadingVocals(regions: List<VocalActivityRegion>, referenceTime: Double): Boolean =
-        regions.any { it.isSignificant && it.start <= referenceTime }
+    /**
+     * am_apple_significant_leading_vocals: strongest strength among intervals starting at or
+     * before the reference time; true iff strongest >= 3 and != 5. Strength 5 is a veto, not a
+     * significant vocal (the old any-significant predicate got both wrong).
+     */
+    fun leadingVocals(regions: List<VocalActivityRegion>, referenceTime: Double): Boolean {
+        var strongest = 0
+        for (region in regions) {
+            if (referenceTime < region.start || region.end < 0.0) continue
+            if (region.strength > strongest) strongest = region.strength
+        }
+        return strongest >= 3 && strongest != 5
+    }
 
     // ---- round-3 additions (dig-loudness.md §12) ----
 

@@ -33,6 +33,20 @@ class TempoMapTest {
     }
 
     @Test
+    fun stableRangeBpmWinsWhenTheTempoMapIsPublished() {
+        // The bridge publishes beatStabilityMap 1:1 with tempoSegments; target candidateTempos
+        // resolves the stable range containing the candidate anchor, not the local bar span.
+        val tabulated = variable.copy(
+            beatStabilityMap = listOf(StableRange(0.0, 7.0)),
+            tempoSegments = listOf(TempoSegment(0.0, 7.0, 130.0)),
+        )
+        assertEquals(130.0, TempoMap.candidateBpm(tabulated, 4.5), 1e-9)
+        assertEquals(130.0, TempoMap.firstBpm(tabulated), 1e-9)
+        // Candidate mean still averages the fully-contained bar spans.
+        assertEquals((120.0 + 160.0) / 2.0, TempoMap.candidateMeanBpm(tabulated, 2.0, 5.5), 1e-9)
+    }
+
+    @Test
     fun candidateBpmUsesTheBarSpanAtTheCandidateStart() {
         assertEquals(120.0, TempoMap.candidateBpm(variable, 0.0), 1e-9)
         assertEquals(120.0, TempoMap.candidateBpm(variable, 2.5), 1e-9)

@@ -56,6 +56,13 @@ object TempoMap {
 
     /** Target leadBpm: the first tempo segment's BPM, or the analysis average when absent. */
     fun firstBpm(info: TransitionInfo): Double {
+        // TahoeFlexEvent's first stable range is the first tempo segment; its BPM is the
+        // leadBpm fallback used before the per-candidate tempo map resolves an anchor.
+        val ranges = info.beatStabilityMap
+        if (ranges.isNotEmpty() && ranges.size == info.tempoSegments.size) {
+            val segment = info.tempoSegments.firstOrNull()
+            if (segment != null && segment.bpm > 0.0 && segment.bpm.isFinite()) return segment.bpm
+        }
         barTempoSpans(info).firstOrNull()?.let { return it.bpm }
         for (segment in info.tempoSegments) {
             if (segment.bpm > 0.0 && segment.bpm.isFinite()) return segment.bpm
@@ -94,6 +101,21 @@ object TempoMap {
      * the candidate anchor; our bar span with the same start is the substitute.
      */
     fun candidateBpm(info: TransitionInfo, atSec: Double): Double {
+        // Target TahoeDuration.candidateTempos pairs TahoeFlexEvent stable ranges with tempo
+        // segments; candidateBpm returns the segment BPM of the stable range containing the
+        // candidate anchor. Our bridge builds beatStabilityMap 1:1 from tempoSegments.
+        val ranges = info.beatStabilityMap
+        if (ranges.isNotEmpty() && ranges.size == info.tempoSegments.size) {
+            val index = ranges.indexOfFirst {
+                atSec >= it.startTime - 1e-9 && atSec <= it.endTime + 1e-9
+            }
+            if (index >= 0) {
+                val bpm = info.tempoSegments[index].bpm
+                if (bpm > 0.0 && bpm.isFinite()) return bpm
+            }
+        }
+        // No stable-range map (unit fixtures/legacy callers): fall back to the local bar span
+        // before the raw two-segment Apple average.
         for (span in barTempoSpans(info)) {
             if (atSec >= span.start - 1e-9 && atSec < span.end + 1e-9) return span.bpm
         }
@@ -101,8 +123,6 @@ object TempoMap {
             if (!(segment.bpm > 0.0) || !segment.bpm.isFinite()) continue
             if (atSec >= segment.startTime - 1e-9 && atSec < segment.endTime + 1e-9) return segment.bpm
         }
-        // Target candidateTempos.at may be 0; the planner then falls back to candidateMeanBpm
-        // and finally the song's first BPM. Returning 0 lets that chain run.
         return 0.0
     }
 

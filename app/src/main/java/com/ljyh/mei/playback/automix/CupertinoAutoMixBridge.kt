@@ -65,6 +65,8 @@ data class CupertinoTrack(
     val genreIds: Set<Int>,
     val durationMs: Long,
     val windowStartMs: Long,
+    /** Observed media/asset duration when different from the catalog planning duration. */
+    val observedAssetDurationMs: Long? = null,
     /** Phrase / section boundaries from the StructuralFeatures model, when it has ran. */
     val structure: AutoMixStructure? = null,
     /**
@@ -246,6 +248,12 @@ object CupertinoAutoMixBridge {
             outgoingGenres = outgoing.genreIds,
             incomingGenres = incoming.genreIds,
             tonalityTag = tonalityTag(outgoing.apple, incoming.apple),
+            leadMelodicness = outgoing.apple?.melodicness,
+            followMelodicness = incoming.apple?.melodicness,
+            leadMusicKnown = outgoing.apple != null,
+            followMusicKnown = incoming.apple != null,
+            leadVocalMapKnown = outgoing.apple != null || instrumentOf(outgoing) != null,
+            followVocalMapKnown = incoming.apple != null || instrumentOf(incoming) != null,
             leadingVocals = leadingVocals(incoming, incomingInfo),
             leadVocals = vocalRegions(outgoing),
             followVocals = vocalRegions(incoming),
@@ -372,6 +380,7 @@ object CupertinoAutoMixBridge {
             incomingDurationSeconds = incoming.durationMs / 1_000.0,
             currentOutgoingPositionSeconds = currentOutgoingPositionMs?.let { it / 1_000.0 },
             lateToEarly = true,
+            observedOutgoingDurationSeconds = outgoing.observedAssetDurationMs?.let { it / 1_000.0 },
         )
         if (smart == null) {
             Timber.tag(TAG).d("cupertino smart decline: " + inputSummary(outgoing, incoming))
@@ -864,8 +873,18 @@ object CupertinoAutoMixBridge {
     }
 
     private fun tempoSegments(apple: AppleAudioAnalysis?, durationSeconds: Double, bpm: Double): List<TempoSegment> {
-        val beginning = apple?.bpmBeginning?.takeIf { it > 0.0 } ?: return emptyList()
-        val ending = apple?.bpmEnding?.takeIf { it > 0.0 } ?: return emptyList()
+        // Target always has a tempo segment map. Local/BeatNet tracks have no Apple bpm snapshots;
+        // synthesize one full-song segment from the analysis BPM so the target stable-range
+        // contract (empty ranges => no candidates) still has a real range.
+        val beginning = apple?.bpmBeginning?.takeIf { it > 0.0 }
+        val ending = apple?.bpmEnding?.takeIf { it > 0.0 }
+        if (beginning == null || ending == null) {
+            return if (bpm > 0.0 && bpm.isFinite() && durationSeconds > 0.0) {
+                listOf(TempoSegment(0.0, durationSeconds, bpm))
+            } else {
+                emptyList()
+            }
+        }
         if (abs(beginning - ending) < 0.5) return listOf(TempoSegment(0.0, durationSeconds, bpm))
         val middle = durationSeconds * 0.5
         return listOf(
@@ -1005,9 +1024,13 @@ object CupertinoAutoMixBridge {
     private fun loudnessSamples(track: CupertinoTrack): List<LoudnessSample>? {
         val signals = track.analysis.signals ?: return null
         val windowSeconds = track.windowStartMs / 1000.0
-        return signals.loudnessDb.mapIndexed { index, value ->
+        val samples = signals.loudnessDb.mapIndexed { index, value ->
             LoudnessSample(value.toDouble(), windowSeconds + index / SIGNAL_FRAMES_PER_SECOND)
-        }.takeIf { it.isNotEmpty() }
+        }.takeIf { it.isNotEmpty() } ?: return null
+        // TahoeDuration.buildLoudnessMap returns null when any input sample is non-finite; the
+        // whole map is then treated as absent (gate skips, trailing ratio factor is 1).
+        if (samples.any { !it.value.isFinite() }) return null
+        return samples
     }
 
     /**
@@ -1021,7 +1044,9 @@ object CupertinoAutoMixBridge {
      */
     private fun songLoudnessSamples(track: CupertinoTrack): List<LoudnessSample>? {
         val window = loudnessSamples(track)
-        val full = track.structure?.loudness?.takeIf { it.isNotEmpty() } ?: return window
+        val full = track.structure?.loudness?.takeIf { it.isNotEmpty() }
+        if (full != null && full.any { !it.value.isFinite() }) return null
+        if (full == null) return window
         if (window == null) return full
         val fullEnd = full.last().songTime
         val tail = window.filter { it.songTime > fullEnd + 1e-9 }
@@ -1057,9 +1082,8 @@ object CupertinoAutoMixBridge {
                 endSec: Double
             ): Boolean {
                 val samples = outgoingSamples ?: return true
-                // The BeatNet curve only covers its 32 s window; regions outside the window have
-                // no loudness data, so they pass like a missing map does natively.
-                if (samples.none { it.songTime >= startSec && it.songTime <= endSec }) return true
+                // Target evaluateOutgoingLoudnessGate: a non-null map with no sample in the
+                // candidate region fails (it is not a missing map).
                 return LoudnessModel.outgoingLoudnessGate(samples, startSec, endSec)
             }
         }

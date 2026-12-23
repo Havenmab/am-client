@@ -207,4 +207,20 @@ class ScorerTest {
         // contrast: CORE26 style 19 still applies the tempo factor in the score
         assertEquals(0.0, scorer.score(19, false, 0.1, 0.0, 1, tempoCompatible = false), tolerance)
     }
+
+    @Test
+    fun styleNineAcceptsMelodicnessEligibilityWhenTheKeyGateFails() {
+        // 25G83 TahoeMusicalInput.eligibleWith: compatible key OR melodicness outside [0.25,1].
+        // The raw tag is 0 (incompatible/missing), but the planner supplied musicEligible=true.
+        assertEquals(15.0, scorer.score(9, false, 1.0, 0.0, 0, musicEligible = true), tolerance)
+        assertEquals(0.0, scorer.score(9, false, 1.0, 0.0, 0, musicEligible = false), tolerance)
+    }
+
+    @Test
+    fun core27IgnoresTheInjectableTonalityGateAndUsesTheRawTag() {
+        val permissive = Scorer(TonalityGate { true }, core = PlannerCore.CORE27)
+        assertEquals(0.0, permissive.score(9, false, 1.0, 0.0, 0), tolerance)
+        assertEquals(0.0, permissive.score(17, false, 1.0, 0.0, 0), tolerance)
+        assertEquals(50.0, permissive.score(9, false, 1.0, 0.0, 1), tolerance)
+    }
 }

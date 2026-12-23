@@ -650,6 +650,7 @@ class AutoMixController internal constructor(
                 genreIds = outgoingGenres,
                 durationMs = outgoingPlanningMs,
                 windowStartMs = outgoingWindowStartMs,
+                observedAssetDurationMs = outgoingDurationMs,
                 structure = outgoingStructure,
             ),
             incoming = CupertinoTrack(
@@ -658,6 +659,7 @@ class AutoMixController internal constructor(
                 genreIds = incomingGenres,
                 durationMs = incomingPlanningMs,
                 windowStartMs = 0L,
+                observedAssetDurationMs = incomingDurationMs,
                 structure = incomingStructure,
             ),
             catalog = catalog,

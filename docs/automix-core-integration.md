@@ -99,6 +99,44 @@
 
 ## 7. 构建与验证
 
-- `:automix:testDebugUnitTest`（`-Pglasmio.source=false`）：165 tests, 0 failures；包含 25G83/26B131 评分、bar-span BPM、PlannerCore 选择与 29 个 Smart 用例。
+- `:automix:testDebugUnitTest`（`-Pglasmio.source=false`）：200 tests, 0 failures；包含 25G83/26B131 评分、bar-span BPM、PlannerCore 选择、29 个 Smart 用例、4 个 Flex event 用例，以及 `NativeTempoMath` 的 26 个 C-oracle 对照用例。
 - App 侧新增/更新 `CupertinoAutoMixCoreTest`（无 genre 的 26 核心、26 最高分、27 的 current+10.5 门、Smart 决策与增益）、`CupertinoAutoMixBridgeTest`（未知 genre 不再造 family）、`AutoMixDecisionTest`（Cupertino 不再用定时 fallback）。本机 1.8 GiB 内存上 App 全量 Kotlin 编译 30 分钟未完成，故 App 编译与 release-test APK 由 GitHub Actions 验证。
 - 环境：本机补装 Android SDK 37.2 / NDK 27.1 / CMake 3.22.1；Gradle 冷启动首次约十余分钟。App 级测试结果见最终提交说明。
+
+## 8. 2026-12-23 成对移植与反编译表（当前进展）
+
+这一轮按“Java 规划层 + native 数值层成对移植”的顺序推进，`.so` 只作为仓库外的 oracle，不在仓库中分发。
+
+### 8.1 已完成的 oracle/数据恢复
+
+- 原生 `.so`（beta34，sha256 `6c050fd1…`）中的生成表已静态提取，见 `agent-notes/andmix-tables.md`（不提交）和可复用脚本 `scripts/extract-andmix-tables.py`：
+  - `beat_effects`：style 6/8/9/12 的行数 2/5/6/5；
+  - `style8_effects`：5 行，与 beat_effects style 8 字节一致；
+  - `smart_reverb_defaults`：7 个 float 默认值；
+  - `smart_automations`：14 行，style 33/4/44 的 automation 表；
+  - `rate_styles`：style 6–12 的 rate/effect 窗口；
+  - fallback/gapless 的 gain 默认值（由访问函数反汇编重建，中等置信度）。
+- 生成表的数值可由 ELF 的 `.rodata` / `.data.rel.ro` 与 `R_AARCH64_RELATIVE` relocation 恢复；生成代码（Apple 派生汇编、缺失的 build 脚本）不能还原成原 header，但可按函数反汇编重写、用 `.so` 做对照。
+- 25G83 的 style 8/9/12 effect 表与 `TransitionStyles.json` 的 LP/HP/gain/rate 定义一致；Smart 尾音长度公式 `max(decay)+0.5 s`（上限 8 s）也已从 native 函数确认。
+
+### 8.2 规划层已落地（2026-12-23）
+
+- **native 纯 Kotlin 参考实现**：新增 `automix/src/main/kotlin/dev/amautomix/automix/native/NativeTempoMath.kt`，逐函数移植 `tempo_relationship.c` 的 candidate/candidate-mean/tempo relationship/nearest multiplier/candidate range/stable suffix/interval check/style score；26 个 oracle 测试通过（C 探针输出对照：`120/90` tight/expanded=252，`120/60` nearest=2，候选 `[24..40]…[44..60]`、incoming `[0..8]/[0..16]`）。
+- **event ordinal 模型**：新增 `events/FlexEvents.kt`，把 beat/downbeat 流还原成 target 的 scale-0/1/3 事件、`eventOrdinal`、`nonShortOrdinal`、bar index、`firstPhraseDownbeat` 与 stable range；这是 style 12 的 32/16/8 事件位移、`prepareBeatPair` 的 event span、leading vocal 的 `firstBeat-4` 的基础。
+- **移除旧网格救援**：native 候选为空时不再用 `fallbackCandidates` 补；target 会跳过该 family。
+- **稳定范围 fail-closed**：`beatStabilityMap` 为空时不再保留 nominal window；桥接层对本地/BeatNet 曲目合成整首稳定段，Apple grid 仍按素材的 tempo segments。
+- **25G83 style 12**：`baseIncoming` 改为 prepared/truncated incoming，再按 32/16/8 个完整事件位移；`prepareBeatPair` 的 incoming trim 改为完整事件 ordinal，并保留“落到 scale-0 就拒绝”的语义。
+- **25G83 tempo tags**：style 8/9/12 的 `leadBpm/baseBpm/followBpm` 改为 trimmed outgoing / prepared incoming / executed incoming 三个真正锚点，缺失按 target 拒绝，不再用 mean fallback。
+- **style 9 eligibility**：新增 `leadMelodicness/followMelodicness`、music/vocal map resolved 标志；`eligibleWith = 兼容 key 或 melodicness 在 [0.25,1.0] 之外`；bridge 传入 Apple melodicness 并区分 Apple/instrument map。
+- **leading vocals**：目标最强票语义（strength 5 是否决）、`followVocals` 为空时不再用 pair-level 回退、候选起点改为事件流 `firstBeat-4` 且要求非 scale 0。
+- **loudness**：`buildLoudnessMap` 有任意非有限样本时整张 map 视为 null；空 region 在非空 map 上不再通过；`trailingLoudnessRatio` 只在 target 的 vocal-map 前提下计算（core26：vocal map known；core27：followVocals 非空）。
+- **26B131 schedule admission**：新增 beta34 的 `scheduleRecipe` 数值门（relationship、out/in bar 数、scaledIn/out ratio、非 HipHop/Pop 要求相等），不满足的候选不再替换 `bestForStyle`。
+- **26B131 Smart placement**：`SmartCrossFadePlanner.plan` 增加 `observedOutgoingDurationSeconds`；区域构建/裁剪仍用 catalog duration，placement 用 observed asset duration；asset 已知而当前位置未知时按 UNKNOWN→拒绝，asset 未知时不检查 placement。`CupertinoTrack.observedAssetDurationMs` 由 controller 的解析媒体时长填入。
+- **26B131 其他**：core27 tone gate 改用 raw `tonalityTag <= 0`；候选/placement 比较去除多余 epsilon；mean multiplier 在 mean 不可用时回退 candidate start BPM。
+
+### 8.3 仍待完成/已知边界
+
+- **完整 SmartPcm Kotlin 替代**：当前没有 `.so` 时 Smart 33/44 仍走 JSON AUX_REVERB（无 native tail）；`TahoeSmartPcm`/`smart_reverb_return` 的纯 Kotlin 状态与尾音尚未接入。
+- **native 参考实现尚未替换所有调用点**：`NativeTempoMath` 已独立验证；现有 planner 仍使用 `TempoMap`/`AutoMixPlanner` 的对应实现，需要逐步把 candidate 生成/tempo spans/mean 解析切到该实现并做差分测试。
+- **F10/F11**：Smart `incomingStart` 的 `max(nonSilent, rhythmic)` vs `nonSilent` 仍是 beta34 日志未确认项；`incomingRhythmicStart` 缺 scale-2 segment 事件，当前用 bar/section 事件重建。
+- **F8 非 4/4 剩余的 scale-1/2/3 划分、F9 的 incoming asset duration、F6 的完整 `resolveLane`/`alignedBeatSchedule27` 检查**：数值门已实现，调度器/ramp 可执行性仍需后续接入。

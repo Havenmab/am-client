@@ -486,11 +486,12 @@ class SmartCrossFadePlannerTest {
         fun decide(position: Double?): Int? = SmartCrossFadePlanner.plan(
             outgoingTrack(), longTailOutgoing(), 50.0,
             incomingTrack(), risingIncoming(), 20.0,
-            currentOutgoingPositionSeconds = position
+            currentOutgoingPositionSeconds = position,
+            observedOutgoingDurationSeconds = 50.0
         )?.styleId
 
-        // Unknown position (null) is allowed for the planner; 40 s is the region start.
-        assertEquals(3, decide(null))
+        // A known asset duration with an unknown position is UNKNOWN, not ALLOWED.
+        assertNull(decide(null))
         assertEquals(3, decide(0.0))
         assertEquals(3, decide(39.0))
         assertEquals(3, decide(40.0))

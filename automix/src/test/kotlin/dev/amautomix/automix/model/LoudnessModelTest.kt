@@ -49,6 +49,18 @@ class LoudnessModelTest {
         )
         assertTrue(LoudnessModel.leadingVocals(regions, 1.5))
         assertFalse(LoudnessModel.leadingVocals(regions, 0.5))
+
+        // strongest vote wins: a later strength-5 veto beats an earlier strength-3 region.
+        val vetoed = listOf(
+            VocalActivityRegion(0.0, 2.0, 3),
+            VocalActivityRegion(0.0, 2.0, 5),
+        )
+        assertFalse(LoudnessModel.leadingVocals(vetoed, 1.5))
+        val strongest = listOf(
+            VocalActivityRegion(0.0, 1.0, 2),
+            VocalActivityRegion(0.5, 2.0, 4),
+        )
+        assertTrue(LoudnessModel.leadingVocals(strongest, 1.5))
     }
 
     @Test

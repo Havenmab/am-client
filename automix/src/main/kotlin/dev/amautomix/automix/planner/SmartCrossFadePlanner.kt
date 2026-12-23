@@ -124,13 +124,12 @@ object SmartCrossFadePlanner {
      * loudness, no sections, no falling outgoing trend, a region shorter than 2 s or longer than
      * the incoming remainder, invalid/too-late placement, or no positive score.
      *
-     * Durations are the caller's planning/catalog durations (the reference's leadMs/followMs);
-     * the target's separate observed-asset duration projection is not modelled, so
-     * [outgoingDurationSeconds] serves both region clamping and placement. With
-     * [currentOutgoingPositionSeconds] == null the placement is treated as UNKNOWN and allowed (as
-     * the local decision does); when a position is passed, only [AfterPlacement.ALLOWED] produces a
-     * decision. [lateToEarly] is forwarded to [scoreCandidates]; the target module always passes
-     * true, and false only drops the endpoint term.
+     * Durations are the caller's planning/catalog durations (the reference's leadMs/followMs),
+     * used for region clamping and scoring. The target validates placement against a separately
+     * observed asset duration when one is known ([observedOutgoingDurationSeconds]); when it is
+     * null SmartRequest.withCandidate accepts the candidate without a placement check. A known
+     * asset duration with an unknown current position yields UNKNOWN, which is not ALLOWED and
+     * therefore rejects the candidate. [lateToEarly] is forwarded to [scoreCandidates].
      */
     fun plan(
         outgoing: TransitionInfo,
@@ -140,7 +139,8 @@ object SmartCrossFadePlanner {
         incomingLoudness: List<LoudnessSample>,
         incomingDurationSeconds: Double,
         currentOutgoingPositionSeconds: Double? = null,
-        lateToEarly: Boolean = true
+        lateToEarly: Boolean = true,
+        observedOutgoingDurationSeconds: Double? = null
     ): SmartCrossFadeDecision? {
         // probeLoudnessRegions rejects a pair without catalog durations before reading any map.
         if (!outgoingDurationSeconds.isFinite() || !(outgoingDurationSeconds > 0.0)) return null
@@ -240,13 +240,16 @@ object SmartCrossFadePlanner {
             lastSectionEnd
         )
 
-        // SmartRequest.withCandidate only stores the candidate when the observed position is
-        // ALLOWED; an unknown position (null here) is allowed by this planner's contract.
-        if (currentOutgoingPositionSeconds != null &&
-            outgoingAfterPlacement(truncated, currentOutgoingPositionSeconds, outgoingDurationSeconds) !=
-            AfterPlacement.ALLOWED
-        ) {
-            return null
+        // SmartRequest.withCandidate validates only when the observed asset duration is known.
+        // With a known asset duration, an unknown current position is UNKNOWN (not ALLOWED) and
+        // the candidate is rejected; with a null asset duration the candidate is accepted.
+        if (observedOutgoingDurationSeconds != null) {
+            if (outgoingAfterPlacement(
+                    truncated, currentOutgoingPositionSeconds, observedOutgoingDurationSeconds
+                ) != AfterPlacement.ALLOWED
+            ) {
+                return null
+            }
         }
 
         val scores = scoreCandidates(

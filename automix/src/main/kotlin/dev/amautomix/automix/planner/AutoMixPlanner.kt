@@ -6,6 +6,7 @@ import dev.amautomix.automix.model.LoudnessSample
 import dev.amautomix.automix.model.LoudnessModel
 import dev.amautomix.automix.model.TempoMap
 import dev.amautomix.automix.model.TransitionInfo
+import dev.amautomix.automix.events.toFlexSequence
 import dev.amautomix.automix.model.VocalActivityRegion
 
 /**
@@ -21,6 +22,16 @@ data class PlannerInput(
     val outgoingGenres: Set<Int> = emptySet(),
     val incomingGenres: Set<Int> = emptySet(),
     val tonalityTag: Int = 0,
+    // 25G83 style 9 eligibility (TahoeMusicalInput.eligibleWith): a compatible tonality OR a
+    // melodicness outside the inclusive [0.25, 1.0] band. Null melodicness never qualifies.
+    val leadMelodicness: Double? = null,
+    val followMelodicness: Double? = null,
+    // Target style 9 requires both musical inputs and both vocal maps resolved. Defaults keep
+    // pure planner fixtures working; the bridge supplies the actual analysis presence.
+    val leadMusicKnown: Boolean = true,
+    val followMusicKnown: Boolean = true,
+    val leadVocalMapKnown: Boolean = true,
+    val followVocalMapKnown: Boolean = true,
     val leadingVocals: Boolean = false,
     val trailingLoudnessRatio: Double? = null,
     val outgoingPlanningSeconds: Double? = null,
@@ -188,19 +199,14 @@ class AutoMixPlanner(
                 !StrategyFamily.matches(family, input.outgoingGenres, input.incomingGenres)
             ) continue
             matchedFamilies += if (core == PlannerCore.CORE27 && ignoreGenreGate) family.key + "(ungated)" else family.key
-            // Native grids for both sides; only when both are available do they replace the
-            // old grid, so outgoing and incoming can never come from different models.
-            val nativeOutgoing = nativeCandidates(input.outgoing, family, false, outgoingDuration)
-            val nativeIncoming = nativeCandidates(input.incoming, family, true, incomingDuration)
-            val useNative = nativeOutgoing.isNotEmpty() && nativeIncoming.isNotEmpty()
+            // Target rankPreparedBeatRecipes returns immediately when either native candidate
+            // grid is empty; it does not substitute an old anchor+recipe grid.
+            val outgoingCandidates = nativeCandidates(input.outgoing, family, false, outgoingDuration)
+            val incomingCandidates = nativeCandidates(input.incoming, family, true, incomingDuration)
             for (styleId in family.styleIds) {
                 val styleDef = catalog.byId(styleId)
                 val styleName = styleDef?.name ?: ("style-" + styleId)
                 val recipeBars = RecipeBars.forStyle(styleId, catalog, core)
-                val outgoingCandidates = if (useNative) nativeOutgoing
-                    else fallbackCandidates(input.outgoing, family, recipeBars, false)
-                val incomingCandidates = if (useNative) nativeIncoming
-                    else fallbackCandidates(input.incoming, family, recipeBars, true)
                 if (outgoingCandidates.isEmpty() || incomingCandidates.isEmpty()) {
                     diagnostics?.add(
                         "style=" + styleId + " " + family.key + " no-candidates out=" +
@@ -212,6 +218,7 @@ class AutoMixPlanner(
                 var rejectedStability = 0
                 var rejectedTempo = 0
                 var rejectedTrim = 0
+                var rejectedSchedule = 0
                 var rejectedPlacement = 0
                 var rejectedLoudness = 0
                 var rejectedBars = 0
@@ -251,8 +258,12 @@ class AutoMixPlanner(
                         val incomingBpm = if (incomingStartBpm > 0.0) incomingStartBpm else incomingMeanBpm
                         // Native meanTempoMultiplier chooses exactly one relationship from the
                         // candidate mean BPMs; it does not try all three multipliers.
+                        // TahoePlanner27: meanTempoMultiplier receives the candidate mean when
+                        // available, otherwise the candidate-start/song BPM fallback.
+                        val outForMultiplier = if (outgoingMeanBpm > 0.0) outgoingMeanBpm else outgoingBpm
+                        val inForMultiplier = if (incomingMeanBpm > 0.0) incomingMeanBpm else incomingBpm
                         val nearest = tempoCompatibility.nearestMultiplier(
-                            outgoingMeanBpm, incomingMeanBpm
+                            outForMultiplier, inForMultiplier
                         )
                         if (nearest < 0) {
                             rejectedTempo++
@@ -298,10 +309,29 @@ class AutoMixPlanner(
                                 continue
                             }
                             var effectiveOutgoing = trimmedOutgoing
+                            // 25G83 style 12 shifts the prepared/truncated incoming (baseIncoming);
+                            // 26B131 style 12 shifts the raw incoming candidate. Keep the target
+                            // distinction; both still require prepareBeatPair to succeed.
+                            val preparedIncoming = trimIncoming(
+                                effectiveOutgoing, incoming, relationshipIndex,
+                                input.outgoing, input.incoming
+                            )
+                            if (preparedIncoming == null) {
+                                rejectedTrim++
+                                continue
+                            }
                             var effectiveIncoming = if (styleId == 12) {
-                                styleTwelveIncoming(effectiveOutgoing, incoming, relationshipIndex, input.incoming)
+                                if (core == PlannerCore.CORE26) {
+                                    // 25G83 shifts full event ordinals by 32/16/8 from the prepared
+                                    // (truncated) incoming; 26B131 uses the barRange shift below.
+                                    styleTwelveIncomingEvents(
+                                        preparedIncoming, relationshipIndex, input.incoming
+                                    )
+                                } else {
+                                    styleTwelveIncoming(effectiveOutgoing, incoming, relationshipIndex, input.incoming)
+                                }
                             } else {
-                                trimIncoming(effectiveOutgoing, incoming, relationshipIndex, input.outgoing, input.incoming)
+                                preparedIncoming
                             }
                             if (effectiveIncoming == null) {
                                 rejectedTrim++
@@ -326,26 +356,26 @@ class AutoMixPlanner(
                                 }
                                 effectiveIncoming = shifted
                             }
-                            // 25G83 recipe tempo tags: style 8/9 require a tight relationship on
-                            // the executed (trimmed/scaled) incoming; style 12 requires a tight
-                            // before-tag on the raw candidate and an expanded after-tag on the
-                            // scaled incoming (TahoeBeatRecipeScoring.styleTwelveAfterTag).
+                            // 25G83 anchors (TransitionDiagnostics:4574-4588): leadBpm is the
+                            // trimmed outgoing, baseBpm the prepared/truncated incoming, followBpm
+                            // the executed (style-12 shifted) incoming. Missing anchors offer 0;
+                            // there is no mean-BPM substitute for the tags.
                             if (core == PlannerCore.CORE26) {
-                                val scaledStartBpm = TempoMap.candidateBpm(
-                                    input.incoming, effectiveIncoming.startSec
-                                )
-                                val scaledBpm = if (scaledStartBpm > 0.0) scaledStartBpm
-                                else TempoMap.candidateMeanBpm(
-                                    input.incoming, effectiveIncoming.startSec, effectiveIncoming.endSec
-                                )
+                                val leadBpm = TempoMap.candidateBpm(input.outgoing, effectiveOutgoing.startSec)
+                                val baseBpm = TempoMap.candidateBpm(input.incoming, preparedIncoming.startSec)
+                                val followBpm = TempoMap.candidateBpm(input.incoming, effectiveIncoming.startSec)
+                                if (!(leadBpm > 0.0 && baseBpm > 0.0 && followBpm > 0.0)) {
+                                    rejectedTempo++
+                                    continue
+                                }
                                 val tightBefore = tempoCompatibility.relationshipTag(
-                                    outgoingBpm, incomingBpm, TempoGateMode.TIGHT
+                                    leadBpm, baseBpm, TempoGateMode.TIGHT
                                 )
                                 val tightAfter = tempoCompatibility.relationshipTag(
-                                    outgoingBpm, scaledBpm, TempoGateMode.TIGHT
+                                    leadBpm, followBpm, TempoGateMode.TIGHT
                                 )
                                 val expandedAfter = tempoCompatibility.relationshipTag(
-                                    outgoingBpm, scaledBpm, TempoGateMode.EXPANDED
+                                    leadBpm, followBpm, TempoGateMode.EXPANDED
                                 )
                                 val recipeTempoOk = if (styleId == 12) {
                                     tightBefore > 251 && expandedAfter <= 251
@@ -387,6 +417,16 @@ class AutoMixPlanner(
                                 rejectedBars++
                                 continue
                             }
+                            // TahoePlanner27.scheduleRecipe (beta34): numeric admission before a
+                            // candidate may replace bestForStyle. Non-HipHop/Pop families require
+                            // scaled incoming bars == outgoing bars; HipHop/Pop require only
+                            // scaledInBars <= outBars and a ratio >= 1e-4.
+                            if (core == PlannerCore.CORE27 &&
+                                !scheduleRecipeAdmits(family, effectiveOutgoing, effectiveIncoming, relationshipIndex)
+                            ) {
+                                rejectedSchedule++
+                                continue
+                            }
                             // TahoePlanner27.scoreStyle27 / TahoeVocalActivity.leading: leading vocals
                             // are evaluated per incoming candidate (four events before its first beat),
                             // not once for the whole song; the pair-level flag stands in without a
@@ -399,12 +439,24 @@ class AutoMixPlanner(
                             } else {
                                 false
                             }
-                            val loudnessRatio = loudness.trailingLoudnessRatio(
-                                incoming = input.incoming,
-                                startSec = effectiveIncoming.startSec,
-                                endSec = effectiveIncoming.endSec,
-                                leadingVocals = leadingVocals
-                            ) ?: input.trailingLoudnessRatio
+                            // 26B131 scoreStyle27 passes hasVocals = followVocals non-empty; 25G83
+                            // passes pending.vocals() != null. Without that precondition native
+                            // trailingLoudnessRatio returns unavailable (factor 1.0).
+                            val hasLoudnessVocals = if (core == PlannerCore.CORE27) {
+                                input.followVocals.isNotEmpty()
+                            } else {
+                                input.followVocalMapKnown
+                            }
+                            val loudnessRatio = if (!hasLoudnessVocals) {
+                                null
+                            } else {
+                                loudness.trailingLoudnessRatio(
+                                    incoming = input.incoming,
+                                    startSec = effectiveIncoming.startSec,
+                                    endSec = effectiveIncoming.endSec,
+                                    leadingVocals = leadingVocals
+                                )
+                            } ?: input.trailingLoudnessRatio
                             // 25G83 TahoeDuration.style8BarCount(executed, multiplier): the bar
                             // count is taken from the already-prepared/scaled incoming region with
                             // the relationship applied once. (The old extra scaledCandidate here
@@ -418,6 +470,7 @@ class AutoMixPlanner(
                                 trailingLoudnessRatio = loudnessRatio,
                                 endpointDifference = effectiveOutgoing.endSec - effectiveIncoming.endSec,
                                 tonalityTag = input.tonalityTag,
+                                musicEligible = style9Eligible(input),
                                 matchedBars = matchedBars,
                                 crossing = crossing,
                                 barCount = bars.barCount
@@ -437,8 +490,12 @@ class AutoMixPlanner(
                                     relationship = multiplier,
                                     recipeBars = recipeBars,
                                     matchedBars = matchedBars,
-                                    outgoingBpm = outgoingBpm,
-                                    incomingBpm = incomingBpm
+                                    outgoingBpm = if (core == PlannerCore.CORE26) {
+                                        TempoMap.candidateBpm(input.outgoing, effectiveOutgoing.startSec)
+                                    } else outgoingBpm,
+                                    incomingBpm = if (core == PlannerCore.CORE26) {
+                                        TempoMap.candidateBpm(input.incoming, effectiveIncoming.startSec)
+                                    } else incomingBpm
                                 )
                             }
                         }
@@ -448,7 +505,7 @@ class AutoMixPlanner(
                 diagnostics?.add(
                     "style=" + styleId + " " + family.key + " stability=" + rejectedStability +
                         " tempo=" + rejectedTempo + " trim=" + rejectedTrim +
-                        " place=" + rejectedPlacement + " loud=" + rejectedLoudness +
+                        " schedule=" + rejectedSchedule + " place=" + rejectedPlacement + " loud=" + rejectedLoudness +
                         " bars=" + rejectedBars + " score=" + rejectedScore +
                         " best=" + (best != null) + " core=" + core.name,
                 )
@@ -488,9 +545,10 @@ class AutoMixPlanner(
         recipeBars: Int,
         incoming: Boolean = false
     ): List<Candidate> {
-        val native = nativeCandidates(info, family, incoming, info.planningDurationSeconds)
-        if (native.isNotEmpty()) return native
-        return fallbackCandidates(info, family, recipeBars, incoming)
+        // Target TahoeDuration.candidates returns an empty list when the grid/stability cannot
+        // produce candidates; the planner skips that family instead of inventing windows from
+        // another grid. The bridge supplies the stable map; fixtures must do the same.
+        return nativeCandidates(info, family, incoming, info.planningDurationSeconds)
     }
 
     /** Native candidate windows for one side; empty when the structure cannot supply them. */
@@ -515,19 +573,39 @@ class AutoMixPlanner(
         else phraseGridEndCandidates(info, downbeats, bounds.minimumOutgoingStart)
     }
 
+    /** Target TahoeFlexEvent.firstPhraseDownbeat + TahoeDuration.candidatePhraseBar. */
+    private fun targetPhraseBar(downbeats: List<Downbeat>): Int {
+        var firstBoundary = -1
+        var previousBoundary = -1
+        for (index in downbeats.indices) {
+            if (!downbeats[index].sectionBoundary) continue
+            if (firstBoundary < 0) firstBoundary = index
+            if (previousBoundary >= 0 && (index - previousBoundary) % 4 == 0) {
+                firstBoundary = previousBoundary
+                break
+            }
+            previousBoundary = index
+        }
+        if (firstBoundary < 0) return 0
+        val target = downbeats[firstBoundary].barIndex % 4
+        // Target selects the downbeat whose nonShortOrdinal == firstBoundary.nonShortOrdinal % 4.
+        return downbeats.indices.firstOrNull { downbeats[it].barIndex == target } ?: 0
+    }
+
     /** am_apple_outgoing_end_downbeats: later bars, same four-bar phase, time >= earliest. */
     private fun phraseGridEndCandidates(
         info: TransitionInfo,
         downbeats: List<Downbeat>,
         earliest: Double
     ): List<Candidate> {
-        val phraseStart = info.firstPhraseStartTime ?: return emptyList()
-        val phraseIndex = downbeats.indexOfFirst { it.time >= phraseStart - EPSILON }
-        if (phraseIndex < 0) return emptyList()
+        // Target candidatePhraseBar: firstPhraseDownbeat is built from snapped section-boundary
+        // downbeats (first boundary of the first 4-bar-spaced section pair), and falls back to
+        // bar 0 when no phrase can be found. It never uses TransitionInfo.phrases.
+        val phraseIndex = targetPhraseBar(downbeats)
         val ends = downbeats.indices.filter { end ->
             end > phraseIndex &&
                 (end and 3) == (phraseIndex and 3) &&
-                downbeats[end].time >= earliest - EPSILON
+                downbeats[end].time >= earliest
         }
         return candidateRanges(info, downbeats, ends)
     }
@@ -545,7 +623,7 @@ class AutoMixPlanner(
         var first = true
         for (end in downbeats.indices) {
             if (!downbeats[end].sectionBoundary) continue
-            if (downbeats[end].time > latest + EPSILON) continue
+            if (downbeats[end].time > latest) continue
             val discard = first && end < LOOKBACK_BARS
             first = false
             if (discard) continue
@@ -561,7 +639,7 @@ class AutoMixPlanner(
         val phase = lastSection and 3
         val earliest = durationSeconds * 0.4
         val ends = downbeats.indices.filter { end ->
-            (end and 3) == phase && downbeats[end].time >= earliest - EPSILON
+            (end and 3) == phase && downbeats[end].time >= earliest
         }
         return candidateRanges(null, downbeats, ends)
     }
@@ -620,7 +698,8 @@ class AutoMixPlanner(
         end: Int
     ): Int? {
         val ranges = info.beatStabilityMap
-        if (ranges.isEmpty()) return start // no stability map: keep the nominal window
+        // Target TahoeDuration.candidates returns no candidates when stability ranges are empty.
+        if (ranges.isEmpty()) return null
         val startBar = downbeats[start].barIndex
         val endBar = downbeats[end].barIndex
         for (range in ranges) {
@@ -727,20 +806,34 @@ class AutoMixPlanner(
         return if (index >= 0) index else 0
     }
 
+    /** TahoeMusicalInput.eligibleWith: compatible key OR melodicness outside [0.25, 1.0]. */
+    private fun style9Eligible(input: PlannerInput): Boolean {
+        if (!input.leadMusicKnown || !input.followMusicKnown) return false
+        if (!input.leadVocalMapKnown || !input.followVocalMapKnown) return false
+        return input.tonalityTag > 0 ||
+            melodicnessOutside(input.leadMelodicness) ||
+            melodicnessOutside(input.followMelodicness)
+    }
+
+    private fun melodicnessOutside(value: Double?): Boolean =
+        value != null && (value < 0.25 || value > 1.0)
+
     /**
-     * TahoePlanner27.scoreStyle27: event = incoming.firstBeat() - 4, leadingVocals =
-     * followEvents[event].scale() != 0 && TahoeVocalActivity.leading(vocalMap, time(event)).
-     * Without event ordinals this uses the fourth beat before the candidate start (one bar at
-     * 4/4); a candidate starting inside the first four beats cannot have a leading vocal. Falls
-     * back to the pair-level flag when the analysis carries no vocal intervals.
+     * TahoePlanner27.scoreStyle27: event = incoming.firstBeat() - 4 in the FULL event stream,
+     * leadingVocals = followEvents[event].scale() != 0 && vocalCount > 0 &&
+     * TahoeVocalActivity.leading(vocalMap, time(event)). No vocal map means false; there is no
+     * pair-level fallback. The candidate's bar index maps to the event ordinal of its downbeat.
      */
     private fun leadingVocalsFor(input: PlannerInput, incoming: Candidate): Boolean {
         val regions = input.followVocals
-        if (regions.isEmpty()) return input.leadingVocals
-        val beats = input.incoming.beats
-        val firstBeat = beats.indexOfFirst { it.time >= incoming.startSec - EPSILON }
-        if (firstBeat < 4) return false
-        return LoudnessModel.leadingVocals(regions, beats[firstBeat - 4].time)
+        if (regions.isEmpty()) return false
+        val sequence = input.incoming.toFlexSequence()
+        val downbeat = sequence.downbeats.getOrNull(incoming.firstIndex) ?: return false
+        val eventOrdinal = downbeat.eventOrdinal - 4
+        if (eventOrdinal < 0) return false
+        val event = sequence.events.getOrNull(eventOrdinal) ?: return false
+        if (event.scale == 0) return false
+        return LoudnessModel.leadingVocals(regions, event.time)
     }
 
     /**
@@ -836,24 +929,67 @@ class AutoMixPlanner(
         outgoingInfo: TransitionInfo,
         incomingInfo: TransitionInfo = outgoingInfo
     ): Candidate? {
-        // Each side uses its own beatsPerBar (now derived from the analysis, not hardcoded 4), so
-        // songs in different meters convert event spans correctly.
-        val outBeatsPerBar = outgoingInfo.beatsPerBar.coerceAtLeast(1)
-        val inBeatsPerBar = incomingInfo.beatsPerBar.coerceAtLeast(1)
-        val outEvents = outgoing.bars * outBeatsPerBar
+        // TahoeDuration.prepareBeatPair (b9db4): spans are FULL event ordinals. The outgoing
+        // window's event span is scaled by the relationship; the incoming starts at the event
+        // that many ordinals before its end. If that exact event is a scale-0 beat, target
+        // returns null rather than snapping to the next downbeat.
+        val outSeq = outgoingInfo.toFlexSequence()
+        val inSeq = incomingInfo.toFlexSequence()
+        val outFirst = outSeq.downbeats.getOrNull(outgoing.firstIndex)?.eventOrdinal ?: return null
+        val outLast = outSeq.downbeats.getOrNull(outgoing.lastIndex)?.eventOrdinal ?: return null
+        val inFirst = inSeq.downbeats.getOrNull(incoming.firstIndex)?.eventOrdinal ?: return null
+        val inLast = inSeq.downbeats.getOrNull(incoming.lastIndex)?.eventOrdinal ?: return null
+        val span = outLast - outFirst
+        if (span < 0) return null
         val requested = when (relationshipIndex) {
-            0 -> outEvents * 2
-            2 -> outEvents / 2
-            else -> outEvents
+            0 -> span * 2
+            2 -> span / 2
+            else -> span
         }
-        val requestedBars = requested / inBeatsPerBar
-        val keep = minOf(incoming.bars, requestedBars)
-        if (keep <= 0) return null
-        val first = incoming.lastIndex - keep
-        if (first < incoming.firstIndex) return null
-        val downbeats = incomingInfo.downbeatList
-        if (first < 0 || first >= downbeats.size) return null
-        return incoming.copy(firstIndex = first, startSec = downbeats[first].time)
+        val available = inLast - inFirst
+        if (available < 0) return null
+        val first = inLast - minOf(available, requested)
+        if (first < 0 || first >= inSeq.events.size) return null
+        // am_apple_prepare: the first event must be non-short; a scale-0 landing is a rejection.
+        val event = inSeq.events[first]
+        if (event.scale == 0) return null
+        val firstBar = inSeq.downbeats.indexOfFirst { it.eventOrdinal == first }
+        if (firstBar < 0) return null
+        val downbeat = inSeq.downbeats[firstBar]
+        return incoming.copy(firstIndex = firstBar, startSec = downbeat.time)
+    }
+
+    /**
+     * 25G83 TahoeDuration.styleTwelveIncoming: add 32/16/8 FULL event ordinals to the prepared
+     * incoming and require both resulting events to be non-short. Returns the matching candidate
+     * with the new non-short ordinals. (26B131's version shifts bars; see styleTwelveIncoming.)
+     */
+    internal fun styleTwelveIncomingEvents(
+        incoming: Candidate,
+        relationshipIndex: Int,
+        info: TransitionInfo
+    ): Candidate? {
+        val seq = info.toFlexSequence()
+        val firstBar = seq.downbeats.getOrNull(incoming.firstIndex) ?: return null
+        val lastBar = seq.downbeats.getOrNull(incoming.lastIndex) ?: return null
+        val shift = when (relationshipIndex) {
+            0 -> 32
+            2 -> 8
+            else -> 16
+        }
+        val first = firstBar.eventOrdinal + shift
+        val last = lastBar.eventOrdinal + shift
+        if (first < 0 || last < first || last >= seq.events.size) return null
+        if (seq.events[first].scale == 0 || seq.events[last].scale == 0) return null
+        val newFirst = seq.downbeats.indexOfFirst { it.eventOrdinal == first }
+        val newLast = seq.downbeats.indexOfFirst { it.eventOrdinal == last }
+        if (newFirst < 0 || newLast < 0) return null
+        return Candidate(
+            firstIndex = newFirst,
+            lastIndex = newLast,
+            startSec = seq.events[first].time,
+            endSec = seq.events[last].time
+        )
     }
 
     /** TahoePlanner27.styleTwelveIncoming: style 12's own shifted span. */
@@ -899,6 +1035,29 @@ class AutoMixPlanner(
         }
 
     /** TahoeDuration.matchedBarCount: integer scaling (half -> /2, double -> *2), min with outgoing. */
+    /** TahoePlanner27.scheduleRecipe's numeric admission (beta34 equality delta). */
+    private fun scheduleRecipeAdmits(
+        family: StrategyFamily,
+        outgoing: Candidate,
+        incoming: Candidate,
+        relationshipIndex: Int
+    ): Boolean {
+        val outBars = outgoing.bars
+        val inBars = incoming.bars
+        val scaledInBars = when (relationshipIndex) {
+            0 -> inBars / 2
+            2 -> inBars * 2
+            else -> inBars
+        }
+        if (outBars <= 0) return false
+        if (scaledInBars.toDouble() / outBars < 1e-4) return false
+        if (scaledInBars > outBars) return false
+        val looseFamily = family == StrategyFamily.BEAT_MATCHED_HIPHOP ||
+            family == StrategyFamily.BEAT_MATCHED_POP
+        if (!looseFamily && scaledInBars != outBars) return false
+        return true
+    }
+
     private fun matchedBars(outgoing: Candidate, incoming: Candidate, multiplier: Double): Int {
         val follow = when {
             multiplier < 1.0 -> incoming.bars / 2
@@ -952,7 +1111,7 @@ class AutoMixPlanner(
         if (!fitsSpan(incomingDuration, incomingMaximum, incoming)) return false
         if (!fitsSpan(incomingDuration, preferredMaximum, incoming)) return false
         if (outgoing.startSec < input.minOutgoingStart - 1e-9) return false
-        if (incoming.startSec < -1e-9) return false
+        if (incoming.startSec < 0.0) return false
         if (incomingDuration.isFinite() && incoming.endSec > incomingDuration + 1e-9) return false
         return true
     }
@@ -971,16 +1130,16 @@ class AutoMixPlanner(
             input.minOutgoingStart,
             outgoingBounds.minimumOutgoingStart
         )
-        if (outgoing.startSec < minimumStart - 1e-9) return false
-        if (outgoing.endSec < outgoingBounds.minimumOutgoingEnd - 1e-9) return false
-        if (outgoing.endSec > outgoingDuration + 1e-9) return false
+        if (outgoing.startSec < minimumStart) return false
+        if (outgoing.endSec < outgoingBounds.minimumOutgoingEnd) return false
+        if (outgoing.endSec > outgoingDuration) return false
         if (incoming.startSec < -1e-9) return false
         val maximumEnd = minOf(
             incomingDuration,
             incomingBounds.maximumIncomingEnd,
             config.maximumIncomingEnd
         )
-        return incoming.endSec <= maximumEnd + 1e-9
+        return incoming.endSec <= maximumEnd
     }
 
     private fun planningDuration(info: TransitionInfo, override: Double?): Double {

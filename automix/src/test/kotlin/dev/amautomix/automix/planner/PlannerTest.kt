@@ -44,7 +44,8 @@ class PlannerTest {
             averageTempo = bpm,
             beatsPerBar = 4,
             expectedStereoDuration = durationSeconds,
-            tempoSegments = listOf(TempoSegment(0.0, durationSeconds, bpm))
+            tempoSegments = listOf(TempoSegment(0.0, durationSeconds, bpm)),
+            beatStabilityMap = listOf(StableRange(0.0, durationSeconds))
         )
     }
 
@@ -158,7 +159,10 @@ class PlannerTest {
             ): Double = 0.5
         }
         val planner = AutoMixPlanner(StyleCatalog.EMPTY, loudness = provider)
-        val winner = planner.evaluate(danceInput()).first { it.styleId == 17 }
+        // 26B131 trailingLoudnessRatio is only defined when the follow vocal map is non-empty.
+        val winner = planner.evaluate(
+            danceInput().copy(followVocals = listOf(VocalActivityRegion(0.0, 1.0, 3)))
+        ).first { it.styleId == 17 }
         val expected = 75.0 * 0.5 + 0.001 * winner.endpointDifference
         assertEquals(expected, winner.score, tolerance)
     }
@@ -220,18 +224,22 @@ class PlannerTest {
     }
 
     @Test
-    fun missingSectionStructureFallsBackToTheOldGrid() {
+    fun missingSectionStructureYieldsNoIncomingCandidates() {
         val planner = AutoMixPlanner(StyleCatalog.EMPTY)
-        val sections = makeSong().downbeatList.map { it.copy(sectionBoundary = false) }.let { list ->
-            // no section boundaries at all: the native incoming grid has no end to work with
-            list
-        }
+        val sections = makeSong().downbeatList.map { it.copy(sectionBoundary = false) }
         val song = makeSong().copy(downbeats = sections)
         assertTrue(planner.nativeCandidates(song, StrategyFamily.BEAT_MATCHED_DANCE, true, 120.0).isEmpty())
-        // the old anchor grid still produces candidates so the pair can plan
-        val fallback = planner.generateCandidates(song, StrategyFamily.BEAT_MATCHED_DANCE, 16, incoming = true)
-        assertTrue(fallback.isNotEmpty())
-        assertTrue(fallback.any { it.lastIndex - it.firstIndex == 16 })
+        // Target has no fallback grid: an empty native grid skips the family.
+        assertTrue(planner.generateCandidates(song, StrategyFamily.BEAT_MATCHED_DANCE, 16, incoming = true).isEmpty())
+    }
+
+    @Test
+    fun missingStabilityMapYieldsNoCandidates() {
+        val planner = AutoMixPlanner(StyleCatalog.EMPTY)
+        val song = makeSong().copy(beatStabilityMap = emptyList())
+        assertTrue(planner.generateCandidates(song, StrategyFamily.BEAT_MATCHED_DANCE, 16).isEmpty())
+        // Last-section grids do not consult stable ranges.
+        assertTrue(planner.generateCandidates(song, StrategyFamily.BEAT_MATCHED_HIPHOP, 4).isNotEmpty())
     }
 
     @Test
@@ -361,6 +369,18 @@ class PlannerTest {
     }
 
     @Test
+    fun core26StyleNineUsesMelodicnessEligibilityWhenTonalityIsUnavailable() {
+        val planner = AutoMixPlanner(StyleCatalog.EMPTY, core = PlannerCore.CORE26)
+        val incompatible = danceInput(tonalityTag = 0)
+        assertTrue(planner.evaluate(incompatible).none { it.styleId == 9 })
+        // melodicness outside the inclusive [0.25, 1.0] band makes eligibleWith true.
+        assertTrue(planner.evaluate(incompatible.copy(leadMelodicness = 1.5)).any { it.styleId == 9 })
+        assertTrue(planner.evaluate(incompatible.copy(followMelodicness = 0.2)).any { it.styleId == 9 })
+        // inside the band does not rescue an incompatible key
+        assertTrue(planner.evaluate(incompatible.copy(leadMelodicness = 0.5, followMelodicness = 0.5)).none { it.styleId == 9 })
+    }
+
+    @Test
     fun leadingVocalsAreEvaluatedAtTheIncomingCandidateStart() {
         val seen = ArrayList<Pair<Double, Boolean>>()
         val recorder = object : LoudnessProvider {
@@ -383,11 +403,11 @@ class PlannerTest {
         assertTrue(seen.any { it.first < 1e-9 })
         assertTrue(seen.filter { it.first < 1e-9 }.all { !it.second })
 
-        // without a vocal map the pair-level flag is used unchanged
+        // target: no vocal map means no leading vocal; the pair-level flag is not a fallback
         seen.clear()
         AutoMixPlanner(StyleCatalog.EMPTY, loudness = recorder)
             .evaluate(danceInput().copy(leadingVocals = true))
-        assertTrue(seen.isNotEmpty() && seen.all { it.second })
+        assertTrue(seen.isEmpty() || seen.none { it.second })
     }
 
     // ---- planner cores: CORE26 = macOS 25G83, CORE27 = macOS 26B131 (default) ----
@@ -454,9 +474,10 @@ class PlannerTest {
         val winner = winners.single()
         assertEquals(StrategyFamily.BEAT_MATCHED_FILTERED_CROSSFADE, winner.family)
         assertEquals(16, winner.recipeBars) // 25G83 style 12 recipe = 16 bars
-        // 25G83 style 12: base 10 * matched_bars(16) > 7 + 0.001 * (120 - 40)
-        assertEquals(10.08, winner.score, tolerance)
-        assertEquals(80.0, winner.endpointDifference, tolerance)
+        // 25G83 style 12: base [0..8] prepared, shifted 16 event ordinals to [4..12] (end 24 s).
+        // base 10 * matched_bars(8) > 7 + 0.001 * (120 - 24)
+        assertEquals(10.096, winner.score, tolerance)
+        assertEquals(96.0, winner.endpointDifference, tolerance)
     }
 
     @Test
@@ -482,12 +503,14 @@ class PlannerTest {
     fun core27ScoresDancePairWith26B131Table() {
         val byStyle = AutoMixPlanner(StyleCatalog.EMPTY).evaluate(danceInput()).associateBy { it.styleId }
         // no loudness provider / vocal map: loudness ratio 1, leading vocals false.
-        // Every style picks the 120 s outgoing end against the 16 s [0, 8] incoming window (endpoint 104).
-        assertEquals(75.104, byStyle.getValue(17).score, tolerance) // 75 * 1 + 0.001 * 104
+        // beta34 scheduleRecipe equality: style 17 (recipe 16) rejects the 8-bar incoming, so
+        // it uses [0,16] (end 32 s, endpoint 88); style 19 and styles 8/9 have 8-bar recipes and
+        // keep [0,8] (endpoint 104).
+        assertEquals(75.088, byStyle.getValue(17).score, tolerance) // 75 * 1 + 0.001 * 88
         assertEquals(17.104, byStyle.getValue(19).score, tolerance) // 17 * 1 + 0.001 * 104
         assertEquals(20.104, byStyle.getValue(8).score, tolerance)  // 20 * 1 * 1 + 0.001 * 104
         assertEquals(50.104, byStyle.getValue(9).score, tolerance)  // 50 * 1 * 1 + 0.001 * 104
-        assertTrue(byStyle.values.all { it.endpointDifference == 104.0 })
+        assertTrue(byStyle.values.all { it.endpointDifference == if (it.styleId == 17) 88.0 else 104.0 })
         // style 12 needs the tight-incompatible / expanded-compatible tempo gate
         assertEquals(4, byStyle.size)
     }
@@ -517,11 +540,12 @@ class PlannerTest {
         ).evaluate(danceInput()).single()
         assertEquals(12, twelve26.styleId)
         assertEquals(12, twelve27.styleId)
-        // 25G83 style 12: base 10 * matched_bars(16) > 7 + 0.08
-        assertEquals(10.08, twelve26.score, tolerance)
-        // 26B131 style 12: base 20 + 0.08
+        // 25G83 style 12 shifts the prepared [0..8] base by 16 events to [4..12] (end 24 s):
+        // base 10 * matched_bars(8) > 7 + 0.096
+        assertEquals(10.096, twelve26.score, tolerance)
+        // 26B131 style 12 uses the barRange shift from raw incoming: end 40 s, +0.08
         assertEquals(20.08, twelve27.score, tolerance)
-        assertEquals(10.0, twelve27.score - twelve26.score, tolerance)
+        assertEquals(9.984, twelve27.score - twelve26.score, tolerance)
     }
 
     @Test

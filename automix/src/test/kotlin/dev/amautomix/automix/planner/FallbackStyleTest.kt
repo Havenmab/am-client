@@ -6,6 +6,7 @@ import dev.amautomix.automix.model.Downbeat
 import dev.amautomix.automix.model.LoudnessSample
 import dev.amautomix.automix.model.Phrase
 import dev.amautomix.automix.model.Section
+import dev.amautomix.automix.model.StableRange
 import dev.amautomix.automix.model.TempoSegment
 import dev.amautomix.automix.model.TransitionInfo
 import kotlin.math.sqrt
@@ -260,7 +261,8 @@ class FallbackStyleTest {
             averageTempo = bpm,
             beatsPerBar = 4,
             expectedStereoDuration = durationSeconds,
-            tempoSegments = listOf(TempoSegment(0.0, durationSeconds, bpm))
+            tempoSegments = listOf(TempoSegment(0.0, durationSeconds, bpm)),
+            beatStabilityMap = listOf(StableRange(0.0, durationSeconds))
         )
     }
 
