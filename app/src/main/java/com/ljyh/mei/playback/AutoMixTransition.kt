@@ -67,6 +67,7 @@ data class BeatNetPairAnalysis(val outgoing: BeatNetTrackAnalysis, val incoming:
 data class SmartAutoMixPlan(
     val outgoingStartMs: Long,
     val incomingStartMs: Long,
+    /** Transition duration: wall-clock target schedule duration when admitted, else outgoing song span. */
     val durationMs: Long,
     /**
      * The incoming lane's own song-time region length (incomingEnd - incomingStart), 0 when the
@@ -99,21 +100,41 @@ data class SmartAutoMixPlan(
     /** The style's SEND_MIXER / AUX_DELAY chain, when that lane uses a delay (see autoMixEffectAt). */
     val styleEffects: AutoMixStyleEffects? = null,
     /**
-     * Native per-lane rate schedule (song-time ramp + 0.5 s step table, from RateSchedule).
-     * When present the controller samples it at each deck's content position; null keeps the
-     * progress-driven linear ramp above (legacy planner plans / styles without ts_rate).
+     * Native per-lane rate schedule (target alignedBeatSchedule27 step table when admitted, else
+     * the RateSchedule 0.5 s fallback). When present the controller samples it at each deck's
+     * content position; null keeps the progress-driven linear ramp above (legacy planner plans /
+     * styles without ts_rate).
      */
     val outgoingRateLane: AutoMixRateLane? = null,
     val incomingRateLane: AutoMixRateLane? = null,
+    /**
+     * The outgoing lane's own song-time region length. 0 keeps the old behavior of using
+     * [durationMs] (legacy/fallback plans). For a target alignedBeatSchedule27 transition,
+     * [durationMs] is the wall-clock transition duration while this remains the song span used
+     * for style gain/filter progress.
+     */
+    val outgoingSpanMs: Long = 0L,
 )
 
-/** One song-time step of the native rate schedule (RateSchedule.packSteps / playbackRate). */
-data class AutoMixRateStep(val songStartSec: Double, val songEndSec: Double, val rate: Float)
+/**
+ * One song-time step of the native rate schedule (RateSchedule.packSteps / playbackRate).
+ * [transitionStartSec]/[transitionEndSec] are filled for steps taken from target
+ * alignedBeatSchedule27 (wall-clock transition seconds); NaN on the legacy 0.5 s rate-lane
+ * fallback, where progress keeps using the linear ramp formula.
+ */
+data class AutoMixRateStep(
+    val songStartSec: Double,
+    val songEndSec: Double,
+    val rate: Float,
+    val transitionStartSec: Double = Double.NaN,
+    val transitionEndSec: Double = Double.NaN,
+)
 
 /**
- * One lane of the native rate schedule: am_apple_resolve_style_rate_ramp's ramp in song time
+ * One lane of the native rate schedule: the resolved style ramp window in song time
  * (startRate before [songStartSec], endRate after [songEndSec], linear between) plus its step
- * table sampled on the 0.5 s grid. Rate values come from am_apple_beat_matched_rates.
+ * table. Target CORE27 lanes carry alignedBeatSchedule27 steps (0.2 s preferred boundaries and
+ * transition bounds); the CORE26/fallback lane uses the 0.5 s RateSchedule grid.
  */
 data class AutoMixRateLane(
     val songStartSec: Double,

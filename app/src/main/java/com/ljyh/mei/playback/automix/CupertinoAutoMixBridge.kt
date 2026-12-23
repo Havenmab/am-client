@@ -1159,6 +1159,7 @@ object CupertinoAutoMixBridge {
         val outgoingStartMs = (decision.outgoing.startSec * 1_000).toLong()
         val incomingStartMs = (decision.incoming.startSec * 1_000).toLong()
         val outgoingSpan = decision.outgoing.endSec - decision.outgoing.startSec
+        val incomingSpan = (decision.incoming.endSec - decision.incoming.startSec).coerceAtLeast(0.0)
         // Target beat-matched styles carry explicit TIME_STRETCHING ts_rate endpoints in the
         // catalog (8/9/12/15..20: outgoing 1->2, incoming 2->1) and admission validates them.
         // CORE27 additionally admits an alignedBeatSchedule27 step table. Its actual clock is
@@ -1192,6 +1193,16 @@ object CupertinoAutoMixBridge {
             )
         }
         val ramp = style?.let { tsRampWindow(it, decision.outgoing.startSec, decision.outgoing.endSec, outExitRate) } ?: (0f to 1f)
+        // CORE27 target wall-clock transition duration from alignedBeatSchedule27. It differs
+        // from the outgoing song span whenever the rate ramp is non-unity (e.g. 1->2 over 16 s
+        // takes 16*ln(2) = 11.09 s). Legacy/CORE26 plans keep the song span as the duration.
+        val scheduledDurationMs = if (scheduledLanes != null) {
+            decision.scheduleAdmission?.schedule?.durationSeconds
+                ?.takeIf { it.isFinite() && it > 0.0 }
+                ?.let { (it * 1_000.0).roundToLong() }
+        } else {
+            null
+        }
         // Native rate schedule per lane: the admitted target step table when available, otherwise
         // the catalog rate ramp. The controller samples the step table at each deck's content
         // position.
@@ -1203,10 +1214,11 @@ object CupertinoAutoMixBridge {
             plan = SmartAutoMixPlan(
                 outgoingStartMs = outgoingStartMs,
                 incomingStartMs = incomingStartMs,
-                durationMs = (outgoingSpan * 1_000).toLong(),
-                // The style automation on the incoming lane is anchored in its own song-time
-                // region; its span may be shorter than the outgoing region (styles 16/20).
-                incomingSpanMs = ((decision.incoming.endSec - decision.incoming.startSec).coerceAtLeast(0.0) * 1_000.0).roundToLong(),
+                // Wall-clock transition duration (target aligned schedule when available).
+                durationMs = scheduledDurationMs ?: (outgoingSpan * 1_000.0).roundToLong(),
+                // Song-time spans for style gain/filter/DSP progress, independent of the wall clock.
+                outgoingSpanMs = (outgoingSpan * 1_000.0).roundToLong(),
+                incomingSpanMs = (incomingSpan * 1_000.0).roundToLong(),
                 outgoingEndRate = outExitRate.toFloat(),
                 incomingStartRate = incomingStartRate.toFloat(),
                 confidence = decision.score,
@@ -1458,7 +1470,13 @@ object CupertinoAutoMixBridge {
         for (step in steps) {
             val rate = step.rate
             if (!(step.songEnd > step.songStart) || !rate.isFinite() || !(rate > 0.0)) return null
-            mapped.add(AutoMixRateStep(step.songStart, step.songEnd, rate.toFloat()))
+            mapped.add(
+                AutoMixRateStep(
+                    step.songStart, step.songEnd, rate.toFloat(),
+                    transitionStartSec = step.transitionStart,
+                    transitionEndSec = step.transitionEnd,
+                )
+            )
         }
         // Actual schedule endpoints: for equal spans alignedBeatSchedule27 runs both lanes at 1x
         // even though the catalog ts_rate endpoints (validated during admission) are 1->2/2->1.

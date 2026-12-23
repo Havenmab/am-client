@@ -199,7 +199,17 @@ class ScheduleAdmissionTest {
         assertEquals(ScheduleAdmission.Outcome.ADMITTED, relationship.outcome)
         assertEquals(8, relationship.scaledIncomingBars)
         // outExitRate = 16 s / 8 s = 2; clock ramp 1->2 across 16 s.
-        assertEquals(16.0 * ln(2.0), relationship.schedule!!.durationSeconds, tolerance)
+        val schedule = relationship.schedule!!
+        assertEquals(16.0 * ln(2.0), schedule.durationSeconds, tolerance)
+        assertEquals(0.0, schedule.outgoing.first().transitionStart, tolerance)
+        assertEquals(schedule.durationSeconds, schedule.outgoing.last().transitionEnd, tolerance)
+        assertEquals(0.0, schedule.incoming.first().transitionStart, tolerance)
+        assertEquals(schedule.durationSeconds, schedule.incoming.last().transitionEnd, tolerance)
+        // The final step may end a fraction before the ramp endpoint because the 0.2 s boundary
+        // ends at the region end; allow one small step's rate rounding.
+        assertEquals(2.0, schedule.outgoing.last().rate, 0.02)
+        assertEquals(0.5, schedule.incoming.first().rate, 0.02)
+        assertEquals(1.0, schedule.incoming.last().rate, 0.02)
     }
 
     @Test

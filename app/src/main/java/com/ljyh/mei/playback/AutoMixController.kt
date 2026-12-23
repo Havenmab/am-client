@@ -124,6 +124,8 @@ class AutoMixController internal constructor(
         val durationMs: Long,
         /** The incoming lane's own song-time region length; 0 keeps progress-based sampling. */
         val incomingSpanMs: Long = 0L,
+        /** The outgoing lane's song-time region; 0 keeps [durationMs] for legacy plans. */
+        val outgoingSpanMs: Long = 0L,
         val fadeCurve: AutoMixFadeCurve,
         val outgoingEndRate: Float,
         val incomingStartRate: Float,
@@ -985,6 +987,7 @@ class AutoMixController internal constructor(
             configuration.durationMs
         }
         val durationMs = autoMixTransitionDurationMs(plan?.durationMs, fallbackDurationMs)
+        val outgoingSpanMs = plan?.outgoingSpanMs?.takeIf { it > 0L } ?: durationMs
         val wantsPlayback = player.playWhenReady
         endPauseRecovery.cancel()
         val transition = ActiveTransition(
@@ -999,6 +1002,7 @@ class AutoMixController internal constructor(
             incomingStartPositionMs = plan?.incomingStartMs?.coerceAtLeast(0L)
                 ?: incoming.currentPosition.coerceAtLeast(0L),
             durationMs = durationMs,
+            outgoingSpanMs = outgoingSpanMs,
             incomingSpanMs = plan?.incomingSpanMs ?: 0L,
             fadeCurve = configuration.fadeCurve,
             outgoingEndRate = plan?.outgoingEndRate ?: 1f,
@@ -1065,27 +1069,48 @@ class AutoMixController internal constructor(
         )
         transitionJob = scope.launch {
             while (isActive && activeTransition === transition) {
-                val progress = autoMixTransitionProgress(
-                    lastProgress = transition.lastProgress,
-                    outgoingPositionMs = transition.outgoingDeck.currentPosition,
-                    incomingPositionMs = transition.incomingDeck.currentPosition,
-                    outgoingStartPositionMs = transition.outgoingStartPositionMs,
-                    incomingStartPositionMs = transition.incomingStartPositionMs,
-                    durationMs = transition.durationMs,
-                    outgoingEndRate = transition.outgoingEndRate,
-                    incomingStartRate = transition.incomingStartRate,
-                    rateRampStart = transition.rateRampStart,
-                    rateRampEnd = transition.rateRampEnd,
-                )
-                transition.lastProgress = progress
                 val outgoingPositionMs = transition.outgoingDeck.currentPosition
                 val incomingPositionMs = transition.incomingDeck.currentPosition
+                val outgoingPositionSec = outgoingPositionMs / 1000.0
+                val incomingPositionSec = incomingPositionMs / 1000.0
+                // Target alignedBeatSchedule27: map each deck's content position to the
+                // schedule's wall-clock transition seconds and take the shared progress. The
+                // legacy linear formula remains for lanes without target transition bounds.
+                val outgoingTransitionSec = autoMixRateLaneTransitionSec(
+                    transition.outgoingRateLane, outgoingPositionSec
+                )
+                val incomingTransitionSec = autoMixRateLaneTransitionSec(
+                    transition.incomingRateLane, incomingPositionSec
+                )
+                val progress = if (outgoingTransitionSec != null && incomingTransitionSec != null &&
+                    transition.durationMs > 0L
+                ) {
+                    max(
+                        transition.lastProgress,
+                        (min(outgoingTransitionSec, incomingTransitionSec) /
+                            (transition.durationMs / 1_000.0)).toFloat(),
+                    ).coerceIn(0f, 1f)
+                } else {
+                    autoMixTransitionProgress(
+                        lastProgress = transition.lastProgress,
+                        outgoingPositionMs = outgoingPositionMs,
+                        incomingPositionMs = incomingPositionMs,
+                        outgoingStartPositionMs = transition.outgoingStartPositionMs,
+                        incomingStartPositionMs = transition.incomingStartPositionMs,
+                        durationMs = transition.durationMs,
+                        outgoingEndRate = transition.outgoingEndRate,
+                        incomingStartRate = transition.incomingStartRate,
+                        rateRampStart = transition.rateRampStart,
+                        rateRampEnd = transition.rateRampEnd,
+                    )
+                }
+                transition.lastProgress = progress
                 // The style automation is anchored in each lane's own song-time region
                 // (TahoeDsp27 samples its ramps at song seconds), not in the outgoing region's
                 // transition clock: a shorter incoming region (styles 16/20) reaches its gain and
                 // filter endpoints earlier, as it does natively. Equal regions equal progress.
                 val outgoingLaneProgress = autoMixLaneProgress(
-                    outgoingPositionMs, transition.outgoingStartPositionMs, transition.durationMs, progress,
+                    outgoingPositionMs, transition.outgoingStartPositionMs, transition.outgoingSpanMs, progress,
                 )
                 val incomingLaneProgress = autoMixLaneProgress(
                     incomingPositionMs, transition.incomingStartPositionMs, transition.incomingSpanMs, progress,
@@ -1105,8 +1130,6 @@ class AutoMixController internal constructor(
                 // Native rate schedule (RateSchedule step table) sampled at each deck's content
                 // position; the progress-driven linear ramp stays as the fallback when the lane is
                 // missing (legacy planner plans) or the position leaves the table.
-                val outgoingPositionSec = outgoingPositionMs / 1000.0
-                val incomingPositionSec = incomingPositionMs / 1000.0
                 val outgoingRate = autoMixTempoRate(
                     transition.outgoingRateLane,
                     outgoingPositionSec,
@@ -1129,7 +1152,7 @@ class AutoMixController internal constructor(
                     transition,
                     transition.outgoingSlot,
                     transition.outgoingStartPositionMs,
-                    transition.durationMs,
+                    transition.outgoingSpanMs,
                     outgoingLaneProgress,
                 )
                 val incomingDspProgress = autoMixDspProgress(
@@ -1748,6 +1771,32 @@ internal fun autoMixTempoRate(
         songPositionSec >= it.songStartSec - 1e-9 && songPositionSec < it.songEndSec - 1e-9
     } ?: return fallback
     return if (step.rate.isFinite() && step.rate > 0f) step.rate else fallback
+}
+
+/**
+ * Maps a deck's song-time content position to wall-clock transition seconds using the target
+ * alignedBeatSchedule27 step bounds. Returns null for the legacy 0.5 s rate-lane fallback (whose
+ * steps carry no transition bounds), so callers keep [autoMixTransitionProgress].
+ */
+internal fun autoMixRateLaneTransitionSec(
+    lane: AutoMixRateLane?,
+    songPositionSec: Double,
+): Double? {
+    if (lane == null || lane.steps.isEmpty() || !songPositionSec.isFinite()) return null
+    val first = lane.steps.first()
+    val last = lane.steps.last()
+    if (!first.transitionStartSec.isFinite() || !last.transitionEndSec.isFinite()) return null
+    if (songPositionSec <= first.songStartSec) return first.transitionStartSec
+    for (step in lane.steps) {
+        if (!step.transitionStartSec.isFinite() || !step.transitionEndSec.isFinite()) return null
+        if (songPositionSec < step.songEndSec - 1e-9) {
+            val span = step.songEndSec - step.songStartSec
+            if (!(span > 0.0)) return step.transitionStartSec
+            val u = ((songPositionSec - step.songStartSec) / span).coerceIn(0.0, 1.0)
+            return step.transitionStartSec + (step.transitionEndSec - step.transitionStartSec) * u
+        }
+    }
+    return last.transitionEndSec
 }
 
 /**
