@@ -46,9 +46,10 @@ class AutoMixSmartState {
 }
 
 /**
- * Applies And-Mix's native `TahoeSmartPcm` to one deck and synthesizes the outgoing reverb tail
- * after the input ends. This is the native Smart 33/44 path; the JSON AUX_REVERB chain is omitted
- * when [TahoeSmartPcm.NATIVE_AVAILABLE], otherwise this processor is a pass-through.
+ * Applies the And-Mix Smart 33/44 outgoing reverb to one deck and synthesizes its tail after the
+ * input ends. It uses the native `TahoeSmartPcm` when available, otherwise the pure-Kotlin
+ * [KotlinSmartPcm] fallback (same extracted parameters; 6.5 s tail). The Smart styles are handled
+ * here in both cases, so the bridge no longer runs the JSON AUX_REVERB chain for 33/44.
  *
  * Audio-processor order: it sits after the pitch processor. Smart 33/44 carry no tempo ramp, so
  * the echo of the target's DSP→pitch order is irrelevant; putting it last also lets it drain the
@@ -65,7 +66,7 @@ class AutoMixSmartPcmProcessor(
     private var sampleBytes = 0
     private var frameBytes = 0
     private var supported = false
-    private var smart: TahoeSmartPcm? = null
+    private var smart: SmartPcmEffect? = null
     private var engineGeneration = -1L
     private var processedFrames = 0L
     private var streamContentOffsetUs = C.TIME_UNSET
@@ -82,7 +83,7 @@ class AutoMixSmartPcmProcessor(
             else -> 0
         }
         frameBytes = inputAudioFormat.bytesPerFrame
-        supported = TahoeSmartPcm.NATIVE_AVAILABLE && channelCount == 2 && sampleBytes != 0
+        supported = channelCount == 2 && sampleBytes != 0
         smart = null
         engineGeneration = -1L
         processedFrames = 0L
@@ -212,27 +213,50 @@ class AutoMixSmartPcmProcessor(
         supported = false
     }
 
-    private fun ensureEffect(): TahoeSmartPcm? {
+    private fun ensureEffect(): SmartPcmEffect? {
         val current = smart
         if (current != null && engineGeneration == state.generation) return current
         if (!state.active) return null
-        return try {
-            TahoeSmartPcm(
-                state.style,
-                sampleRate,
-                state.outgoingStartSec,
-                state.outgoingEndSec,
-                state.incomingStartSec,
-                state.incomingEndSec,
-            ).also {
-                smart = it
-                engineGeneration = state.generation
+        val created = try {
+            if (TahoeSmartPcm.NATIVE_AVAILABLE) {
+                NativeSmartPcm(
+                    TahoeSmartPcm(
+                        state.style,
+                        sampleRate,
+                        state.outgoingStartSec,
+                        state.outgoingEndSec,
+                        state.incomingStartSec,
+                        state.incomingEndSec,
+                    )
+                )
+            } else {
+                KotlinSmartPcm(
+                    state.style,
+                    sampleRate,
+                    state.outgoingStartSec,
+                    state.outgoingEndSec,
+                    state.incomingStartSec,
+                    state.incomingEndSec,
+                )
             }
         } catch (_: Throwable) {
-            smart = null
-            engineGeneration = -1L
             null
         }
+        smart = created
+        engineGeneration = if (created == null) -1L else state.generation
+        return created
+    }
+
+    /** Adapts the JNI wrapper to the shared SmartPcmEffect surface. */
+    private class NativeSmartPcm(private val native: TahoeSmartPcm) : SmartPcmEffect {
+        override fun process(pcm: ByteBuffer, frames: Int, sampleBytes: Int, songFrame: Long): Boolean =
+            native.process(pcm, frames, sampleBytes, songFrame)
+
+        override fun processedThroughFrame(): Long = native.processedThroughFrame()
+        override fun startFrame(): Long = native.startFrame()
+        override fun tailEndFrame(): Long = native.tailEndFrame()
+        override fun tailFinished(): Boolean = native.tailFinished()
+        override fun reset() = native.reset()
     }
 
     private fun frameAt(processed: Long): Long {

@@ -82,7 +82,7 @@
 
 - 新增 `dev.amautomix.diagnostics.TahoeSmartPcm` JNI 包装和 `AutoMixSmartPcmProcessor`：对 outgoing 使用 And-Mix 的原生 `TahoeSmartPcm`，在出入 `effectEndFrame` 后由原生状态生成 5–6 s 的 reverb tail；输入结束后由 processor 继续 `getOutput` 排空尾音。
 - `AutoMixController` 在 Smart 33/44 时把 outgoing 的 style/regions 交给该 processor；`finishTransition` 不立即停掉 outgoing deck，而是保留它直到 `tailFinished`（最多 8 s 兜底），期间不准备下一首；尾音结束后再 stop/clear/prepare。
-- 有原生库时，Smart 33/44 的 JSON `AUX_REVERB` 不再重复执行（bridge 在 `TahoeSmartPcm.NATIVE_AVAILABLE` 时返回 `styleEffects=null`）；没有原生库时自动回退到旧的 JSON reverb（无 native tail）。
+- Smart 33/44 现在始终由 `AutoMixSmartPcmProcessor` 处理 outgoing 33/44 reverb 与尾音：有 native 库时使用 `TahoeSmartPcm`，没有时使用纯 Kotlin `KotlinSmartPcm`（同一组从 beta34 `.so` 提取的参数：high decay 6 s、low decay 5 s、min delay 0.9 s、max 0.05 s、wet 100%、send 0→0.75/2 s、return 1，尾音 6.5 s）。bridge 对 33/44 返回 `styleEffects=null`，JSON AUX_REVERB 不再重复执行。
 
 **二进制不入库**：`libam_apple_schedule.so` 是从用户提供的 `And-Mix-0.6.0-beta34.apk` 中提取的第三方二进制，And-Mix 没有 LICENSE，仓库又是 public；`app/src/main/jniLibs/` 本来就由 `.gitignore` 排除。当前树和分支历史都不包含该 `.so`。
 
@@ -136,7 +136,7 @@
 
 ### 8.3 仍待完成/已知边界
 
-- **完整 SmartPcm Kotlin 替代**：当前没有 `.so` 时 Smart 33/44 仍走 JSON AUX_REVERB（无 native tail）；`TahoeSmartPcm`/`smart_reverb_return` 的纯 Kotlin 状态与尾音尚未接入。
+- **SmartPcm Kotlin fallback**：已实现 `KotlinSmartPcm`（`app/src/main/java/com/ljyh/mei/playback/automix/KotlinSmartPcm.kt`），无 `.so` 时由 `AutoMixSmartPcmProcessor` 使用；参数来自 beta34 表提取（33/44 的 high/low decay、delay、wet、send 2 s ramp、return），活动窗 + 6.5 s 自然尾音。它不等同于 native delay-line 存储的逐字节移植；native 库存在时仍优先 native。
 - **native 参考实现尚未替换所有调用点**：`NativeTempoMath` 已独立验证；现有 planner 仍使用 `TempoMap`/`AutoMixPlanner` 的对应实现，需要逐步把 candidate 生成/tempo spans/mean 解析切到该实现并做差分测试。
 - **F10/F11**：Smart `incomingStart` 的 `max(nonSilent, rhythmic)` vs `nonSilent` 仍是 beta34 日志未确认项；`incomingRhythmicStart` 缺 scale-2 segment 事件，当前用 bar/section 事件重建。
 - **F8 非 4/4 剩余的 scale-1/2/3 划分、F9 的 incoming asset duration、F6 的完整 `resolveLane`/`alignedBeatSchedule27` 检查**：数值门已实现，调度器/ramp 可执行性仍需后续接入。

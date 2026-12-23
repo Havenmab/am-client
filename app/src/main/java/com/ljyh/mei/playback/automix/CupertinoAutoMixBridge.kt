@@ -11,7 +11,6 @@ import com.ljyh.mei.playback.BeatNetTrackAnalysis
 import com.ljyh.mei.playback.SmartAutoMixPlan
 import com.ljyh.mei.source.apple.web.AppleAudioAnalysis
 import dev.amautomix.automix.catalog.StyleCatalog
-import dev.amautomix.diagnostics.TahoeSmartPcm
 import dev.amautomix.automix.catalog.StyleDef
 import dev.amautomix.automix.model.Beat
 import dev.amautomix.automix.model.Downbeat
@@ -1115,11 +1114,11 @@ object CupertinoAutoMixBridge {
     }
 
     /**
-     * Smart 33/44 are handled by the native TahoeSmartPcm processor when its library is available;
-     * keep the JSON AUX_REVERB only as the no-native fallback (tests, unsupported ABIs).
+     * Smart 33/44 are handled by AutoMixSmartPcmProcessor (native TahoeSmartPcm or the pure-Kotlin
+     * fallback), so the JSON AUX_REVERB chain must not run a second time for those styles.
      */
     private fun smartStyleEffects(styleId: Int, effects: AutoMixStyleEffects?): AutoMixStyleEffects? =
-        if ((styleId == 33 || styleId == 44) && TahoeSmartPcm.NATIVE_AVAILABLE) null else effects
+        if (styleId == 33 || styleId == 44) null else effects
 
     private fun toDecision(
         decision: PlannedTransition,

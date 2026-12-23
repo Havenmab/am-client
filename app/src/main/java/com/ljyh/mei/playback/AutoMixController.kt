@@ -23,7 +23,6 @@ import com.ljyh.mei.constants.AudioOutputModeKey
 import com.ljyh.mei.data.model.MediaMetadata
 import com.ljyh.mei.data.model.metadata
 import com.ljyh.mei.playback.automix.AutoMixSmartState
-import dev.amautomix.diagnostics.TahoeSmartPcm
 import com.ljyh.mei.playback.automix.CupertinoAutoMixBridge
 import com.ljyh.mei.playback.automix.CupertinoAutoMixDecision
 import com.ljyh.mei.playback.automix.CupertinoTrack
@@ -1033,9 +1032,7 @@ class AutoMixController internal constructor(
         autoMixEffects?.getOrNull(incomingSlot)?.publishPitchPlan(transition.incomingRateLane, 1f)
         val smartStyle = plan?.styleId
         val smartPlan = plan
-        if (TahoeSmartPcm.NATIVE_AVAILABLE && smartPlan != null &&
-            (smartStyle == 33 || smartStyle == 44)
-        ) {
+        if (smartPlan != null && (smartStyle == 33 || smartStyle == 44)) {
             val outgoingStartSec = smartPlan.outgoingStartMs / 1_000.0
             val outgoingEndSec = outgoingStartSec + smartPlan.durationMs / 1_000.0
             val incomingStartSec = smartPlan.incomingStartMs / 1_000.0
@@ -1259,7 +1256,7 @@ class AutoMixController internal constructor(
             autoMixSmart?.getOrNull(transition.outgoingSlot)?.active == true &&
             wantsPlayback
         if (smartTail) {
-            // The native SmartPcm effect emits its 5-6 s reverb tail after the outgoing PCM ends.
+            // SmartPcm (native or Kotlin fallback) emits its 5-6 s reverb tail after the outgoing PCM ends.
             // Keep the old deck (now standby) playing until the processor reports tailFinished,
             // and do not prepare the next song on that deck until then.
             oldActive.setPauseAtEndOfMediaItems(false)
