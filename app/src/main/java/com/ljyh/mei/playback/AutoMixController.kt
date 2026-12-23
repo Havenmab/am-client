@@ -108,7 +108,7 @@ class AutoMixController internal constructor(
     private val autoMixFilters: List<AutoMixFilterState>? = null,
     /** Per-deck AutoMix send/delay states, indexed by deck slot; null when unavailable. */
     private val autoMixEffects: List<AutoMixEffectState>? = null,
-    /** Per-deck native Smart 33/44 effect states, indexed by deck slot. */
+    /** Per-deck Smart 33/44 effect states, indexed by deck slot. */
     private val autoMixSmart: List<AutoMixSmartState>? = null,
 ) : Player.Listener {
     private data class ActiveTransition(
@@ -156,7 +156,7 @@ class AutoMixController internal constructor(
 
     private var configuration = AutoMixRuntimeConfiguration()
 
-    /** Outgoing deck kept alive for the native Smart 33/44 reverb tail. */
+    /** Outgoing deck kept alive for the Smart 33/44 reverb tail. */
     private var smartTailDeck: ExoPlayer? = null
     private var smartTailSlot: Int = -1
     private var smartTailJob: Job? = null
@@ -1256,7 +1256,7 @@ class AutoMixController internal constructor(
             autoMixSmart?.getOrNull(transition.outgoingSlot)?.active == true &&
             wantsPlayback
         if (smartTail) {
-            // SmartPcm (native or Kotlin fallback) emits its 5-6 s reverb tail after the outgoing PCM ends.
+            // SmartPcm (KotlinSmartPcm) emits its 5-6 s reverb tail after the outgoing PCM ends.
             // Keep the old deck (now standby) playing until the processor reports tailFinished,
             // and do not prepare the next song on that deck until then.
             oldActive.setPauseAtEndOfMediaItems(false)

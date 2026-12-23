@@ -66,22 +66,6 @@ jobs:
       - name: Stage the Cadence engine libraries
         run: scripts/fetch-cadence-native.sh
 
-      # Optional: the And-Mix native SmartPcm library is not distributed in this repository. If
-      # the repository owner has the upstream authors' permission, store the base64 of the
-      # APK-extracted libam_apple_schedule.so in the ANDMIX_NATIVE_B64 secret. Without it the
-      # build succeeds and Smart 33/44 uses the JSON AUX_REVERB fallback (no native tail).
-      - name: Stage And-Mix native SmartPcm (optional, user-supplied)
-        env:
-          ANDMIX_NATIVE_B64: ${{ secrets.ANDMIX_NATIVE_B64 }}
-        run: |
-          if [ -n "$ANDMIX_NATIVE_B64" ]; then
-            mkdir -p app/src/main/jniLibs/arm64-v8a
-            printf '%s' "$ANDMIX_NATIVE_B64" | base64 -d > app/src/main/jniLibs/arm64-v8a/libam_apple_schedule.so
-            stat -c 'staged And-Mix native SmartPcm: %s bytes' app/src/main/jniLibs/arm64-v8a/libam_apple_schedule.so
-          else
-            echo "ANDMIX_NATIVE_B64 not set: Smart 33/44 uses JSON AUX_REVERB fallback"
-          fi
-
       # 正式签名：keystore 与口令只存在仓库 secret 里（这是公开仓库，keystore 不能提交）。
       # 没有 secret 时退回 debug key，仅用于体积/性能对比。
       - name: Stage the release keystore

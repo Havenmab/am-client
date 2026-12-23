@@ -78,28 +78,24 @@
 - 按 target `TahoePcmProcessor` / `TahoePitchWarmup` 补了 7/8 窗口历史预热、预热 replay 丢弃、首次非 1 倍速才启动、启动后在 rate=1 继续走透明 overlap-add 而不是直接旁路（避免交接时跳过约 40 ms 音频）。
 - 不支持的多声道/非 16-bit/float 格式直接旁路，不会因为音频格式让播放失败。
 
-### 6.1 原生 Smart 33/44 与尾音（可选二进制）
+### 6.1 Smart 33/44 与尾音（纯 Kotlin）
 
-- 新增 `dev.amautomix.diagnostics.TahoeSmartPcm` JNI 包装和 `AutoMixSmartPcmProcessor`：对 outgoing 使用 And-Mix 的原生 `TahoeSmartPcm`，在出入 `effectEndFrame` 后由原生状态生成 5–6 s 的 reverb tail；输入结束后由 processor 继续 `getOutput` 排空尾音。
+- Smart 33/44 始终由 `AutoMixSmartPcmProcessor` 处理 outgoing 33/44 reverb 与尾音，实现为 `KotlinSmartPcm`：使用从 beta34 `.so` 表提取的参数（high decay 6 s、low decay 5 s、min delay 0.9 s、max 0.05 s、wet 100%、send 0→0.75/2 s、return 1，尾音 6.5 s），不依赖任何运行时 `.so`。
 - `AutoMixController` 在 Smart 33/44 时把 outgoing 的 style/regions 交给该 processor；`finishTransition` 不立即停掉 outgoing deck，而是保留它直到 `tailFinished`（最多 8 s 兜底），期间不准备下一首；尾音结束后再 stop/clear/prepare。
-- Smart 33/44 现在始终由 `AutoMixSmartPcmProcessor` 处理 outgoing 33/44 reverb 与尾音：有 native 库时使用 `TahoeSmartPcm`，没有时使用纯 Kotlin `KotlinSmartPcm`（同一组从 beta34 `.so` 提取的参数：high decay 6 s、low decay 5 s、min delay 0.9 s、max 0.05 s、wet 100%、send 0→0.75/2 s、return 1，尾音 6.5 s）。bridge 对 33/44 返回 `styleEffects=null`，JSON AUX_REVERB 不再重复执行。
+- bridge 对 33/44 返回 `styleEffects=null`，JSON AUX_REVERB 不再重复执行。
 
-**二进制不入库**：`libam_apple_schedule.so` 是从用户提供的 `And-Mix-0.6.0-beta34.apk` 中提取的第三方二进制，And-Mix 没有 LICENSE，仓库又是 public；`app/src/main/jniLibs/` 本来就由 `.gitignore` 排除。当前树和分支历史都不包含该 `.so`。
-
-- 本地/私有构建：`scripts/stage-andmix-native.sh /path/to/And-Mix-0.6.0-beta34.apk`，把 `.so` 放到被忽略的 `app/src/main/jniLibs/arm64-v8a/`，再构建。
-- CI：设置仓库 secret `ANDMIX_NATIVE_B64`（APK 提取的 `.so` 的 base64）后，Build / Release-test 会临时写入；没有 secret 的 CI 构建会自动走 JSON fallback，不包含 native tail。
-- 公开分发该二进制前，必须先取得 And-Mix 上游作者的授权；详见 `THIRD_PARTY_NOTICES`。
+**不再携带/加载 native `.so`**：`libam_apple_schedule.so` 仅作为仓库外的研究 oracle；`TahoeSmartPcm` JNI 包装、`ANDMIX_NATIVE_B64` CI staging 和 `scripts/stage-andmix-native.sh` 已移除，`app/src/main/jniLibs/` 仍保持 ignore。公开构建和 Release-test 都只使用 KotlinSmartPcm。
 
 ### 6.2 incoming 预滚与 512-frame tempo
 
 - incoming 预滚：按 target `TahoePreRoll` 把 incoming 提前一个窗长 seek，静音起播；预滚时长 = 窗长 / `incomingStartRate`，由独立的 1–20 ms 定时器在 outgoing 计划起点前触发，避免 40 ms 主监控的误差。
 - tempo：`AutoMixTimePitchAudioProcessor` 现在读取每 deck 的 `AutoMixRateLane`（controller 在 transition 开始时发布，20 ms 更新 fallback），以 512-frame hop 计算每个输入块的 song-time rate；输出位于 rate plan 窗口内时按 `autoMixTempoRate` 取样，否则回退到控制器算出的 rate。
 
-仍保留的近似：预滚使用 48 kHz 窗长（4096），44.1 kHz 时目标窗长同为 4096 但也按 48 kHz 秒数计算，可能有 <8 ms 偏差；native tail 的停止兜底为 8 s；incoming 预滚不改变目标计划起点，而依赖定时器和 target 的因果补偿思路近似。
+仍保留的近似：预滚使用 48 kHz 窗长（4096），44.1 kHz 时目标窗长同为 4096 但也按 48 kHz 秒数计算，可能有 <8 ms 偏差；Smart 尾音停止兜底为 8 s；incoming 预滚不改变目标计划起点，而依赖定时器和 target 的因果补偿思路近似。
 
 ## 7. 构建与验证
 
-- `:automix:testDebugUnitTest`（`-Pglasmio.source=false`）：201 tests, 0 failures；包含 25G83/26B131 评分、bar-span BPM、PlannerCore 选择、29 个 Smart 用例、5 个 Flex event 用例，以及 `NativeTempoMath` 的 26 个 C-oracle 对照用例。
+- `:automix:testDebugUnitTest`（`-Pglasmio.source=false`）：222 tests, 0 failures；包含 25G83/26B131 评分、bar-span BPM、PlannerCore 选择、Smart 用例、Flex event/section-snapping 用例、TempoMap event-span 用例、ScheduleAdmission 用例，以及 `NativeTempoMath` 的 26 个 C-oracle 对照用例。
 - App 侧新增/更新 `CupertinoAutoMixCoreTest`（无 genre 的 26 核心、26 最高分、27 的 current+10.5 门、Smart 决策与增益）、`CupertinoAutoMixBridgeTest`（未知 genre 不再造 family）、`AutoMixDecisionTest`（Cupertino 不再用定时 fallback）。本机 1.8 GiB 内存上 App 全量 Kotlin 编译 30 分钟未完成，故 App 编译与 release-test APK 由 GitHub Actions 验证。
 - 环境：本机补装 Android SDK 37.2 / NDK 27.1 / CMake 3.22.1；Gradle 冷启动首次约十余分钟。App 级测试结果见最终提交说明。
 
@@ -136,11 +132,14 @@
 
 ### 8.3 仍待完成/已知边界
 
-- **SmartPcm Kotlin fallback**：已实现 `KotlinSmartPcm`（`app/src/main/java/com/ljyh/mei/playback/automix/KotlinSmartPcm.kt`），无 `.so` 时由 `AutoMixSmartPcmProcessor` 使用；参数来自 beta34 表提取（33/44 的 high/low decay、delay、wet、send 2 s ramp、return），活动窗 + 6.5 s 自然尾音。它不等同于 native delay-line 存储的逐字节移植；native 库存在时仍优先 native。
-- **native candidate 路径已接线**：`AutoMixPlanner.genericCandidates` 现在直接调用 `NativeTempoMath` 的 outgoing/incoming end downbeat 与 `buildCandidateRanges`（完整事件 ordinal + stable suffix + interval gate）；lastSection 仍走 26B131 的自有 grid。`TempoMap` 的 candidate mean/start BPM 仍保留时间/bar 实现，尚未整体切到 `NativeBeatSpan`。
+- **SmartPcm Kotlin 实现**：`KotlinSmartPcm`（`app/src/main/java/com/ljyh/mei/playback/automix/KotlinSmartPcm.kt`）是唯一运行时实现；参数来自 beta34 表提取（33/44 的 high/low decay、delay、wet、send 2 s ramp、return），活动窗 + 6.5 s 自然尾音。它不等同于 native delay-line 存储的逐字节移植；native `.so` 仅保留为研究对照，不再加载。
+- **native candidate 路径已接线**：`AutoMixPlanner.genericCandidates` 直接调用 `NativeTempoMath` 的 outgoing/incoming end downbeat 与 `buildCandidateRanges`（完整事件 ordinal + stable suffix + interval gate）；lastSection 仍走 26B131 的自有 grid。
+- **TempoMap event-span 已接线**：`candidateMeanBpm` 在有真实 `flexEvents` 时按连续非短事件的 full event ordinal span 构造 `NativeBeatSpan`，调用 `NativeTempo.candidateMeanBpm`；`candidateBpm`/`firstBpm` 在无稳定段时也回退到真实 flex span；无 flex 时保留 bar/segment 回退。
 - **F10 已确认**：beta34 `TransitionDiagnostics.probeLoudnessRegions` 的 JADX fallback 反编译显示，policy 路径在 nonSilent 与 rhythmic 都有限时取 `max(nonSilent, rhythmic)`，当前实现正确；`stylingRegionsAt` 的 nonSilent-only 只是 timeline/diagnostic 路径，不是 policy 输入。
 - **F11 已从近似升级为真实输入（可用时）**：`flexml-analysis` 的真实 `videoEvents` 现在由 `AppleMusicAudioAnalysisSource` 单独抓取并解析，`AppleFlexEvent` → `FlexMarker` → `TransitionInfo.flexEvents`；`FlexEvents` 和 `SmartCrossFadePlanner.structureEvents` 优先使用真实 scale 0/1/2/3 事件，`TransitionInfo.downbeatList` 也以真实非短事件为 bar 域。只有歌曲/网络没有 flexml 数据时才退回 scale-2 的 tempoSegments 近似。
-- **F8 非 4/4 剩余的 scale-1/2/3 划分、F9 的 incoming asset duration、F6 的完整 `resolveLane`/`alignedBeatSchedule27` 检查**：数值门已实现，调度器/ramp 可执行性仍需后续接入。
+- **完整 schedule/ramp admission 已实现**：`ScheduleAdmission` 现在包含 target numeric gate、`resolveLaneRamps`（使用与 target 逐字节一致的 `TransitionStyles.json` 和 `LaneExpander`）、`TIME_STRETCHING/ts_rate` 端点/曲线/窗口兼容性，以及 `alignedBeatSchedule27` 的 step grid/capacity/positive-rate 检查；`StyleCatalog.EMPTY` 或事件 span 不可得时保持 UNDECIDED 以兼容旧 fixture。
+- **真实 flex section 已 snap**：`FlexSectionSnapping` 实现 target `snapSectionsToPhraseGrid`（1e-9 tie 取舍、严格递增去重），`FlexEvents`/`TransitionInfo.downbeatList`/bridge 都使用同一 snapped 视图；`sections` 使用 raw scale-3 区间（target songStructure，无尾段），Smart 仍用 raw scale-3 做 rhythmic-start。
+- **剩余近似**：尚未在物理设备上跑；KotlinSmartPcm 仍是行为级；`entryPoints/exitPoints` 未进入 planner；flexml 是无文档接口，失败时回退旧重建。
 
 ## 9. Apple Music `flexml-analysis` 研究（2026-12-23）
 
@@ -157,6 +156,7 @@
 - flexml 资源可直接请求：
   - 单曲：`/v1/catalog/{storefront}/songs/{id}/flexml-analysis`
   - 或集合请求 `include=flexml-analysis`（target 还带 `extend=supportsSmartTransitions`、`ids=...`）。
+- 可复现探针：`scripts/probe-apple-flexml.py 1685653199`（运行时从 music.apple.com 页面 JS 取 developer JWT，不保存 token）。
 - 用 **music.apple.com 页面 JS 里的 developer JWT** + `Origin: https://music.apple.com`、`Referer`、`x-apple-renewal: true` 实测：
   - `GET /v1/catalog/us/songs/1685653199/audio-analysis` → 200；
   - `GET /v1/catalog/us/songs/1685653199/flexml-analysis` → 200，约 3.6 KB；
@@ -176,3 +176,12 @@
 - 只有当歌曲的 flexml 资源存在且请求成功时才使用真实事件；否则仍回退现有重建。
 - 尚未在物理设备上验证 app 内实际抓取；但相同 token/header 的 curl 请求已拿到 200 和 payload，且 target 源码的 endpoint 构造与此一致。
 - `FlexEvents` 使用真实事件后，桥接层仍会保留基于 beats/bars/sections 的旧字段供其他模块使用；这些字段与真实事件可能不完全一致，后续可继续统一。
+
+## 10. 第二轮收口（2026-12-23，native 移除 + 全套剩余项）
+
+- **移除 native SmartPcm 路径**：`TahoeSmartPcm` JNI 包装、`NativeSmartPcm` adapter、`ANDMIX_NATIVE_B64` CI secret staging、`scripts/stage-andmix-native.sh` 全部删除；`AutoMixSmartPcmProcessor` 永远使用 `KotlinSmartPcm`；`THIRD_PARTY_NOTICES` 明确 native binary 不提交、不 staging、不加载。
+- **真实 flex section snapping**：新增 `model/FlexSectionSnapping.kt`；`FlexEvents` 的 downbeat 视图和 `TransitionInfo.downbeatList` 使用共享 snapped view；`firstPhraseDownbeat` 在 snapped 视图上运行；bridge 的 `sections` 使用 raw scale-3 区间（无尾段），Smart 保持 raw；`Harumeku` fixture 的 raw `[0,9,19,...]` → snapped `[3,11,19,...]` 已有测试。
+- **TempoMap**：新增真实 `flexEvents` 下的 event tempo span 计算（`NativeBeatSpan`/`NativeTempo.candidateMeanBpm`）；`candidateMeanBpm`/`firstBpm`/`candidateBpm` 的回退链与无 flex 旧 fixture 兼容。
+- **完整 schedule**：新增 `planner/ScheduleAdmission.kt`，从 `TransitionStyles.json` / `LaneExpander` 解析 target ramps，做 numeric + ramp + aligned schedule 可行性；`AutoMixPlanner` 的 CORE27 调用它；`StyleCatalog.EMPTY`/event span 缺失时保留 numeric-only（UNDECIDED）。
+- **测试**：`:automix:testDebugUnitTest` 222 tests, 0 failures（25 suites）；`ScheduleAdmissionTest` 8/8、`FlexSectionSnappingTest` 8/8、`TempoMapTest` 8/8。
+- **验证缺口**：无物理设备，因此真实 flexml fetch、token 选择、KotlinSmartPcm 尾音和 Smart 决策仍只有单测/离线 harness/CI 编译级验证。

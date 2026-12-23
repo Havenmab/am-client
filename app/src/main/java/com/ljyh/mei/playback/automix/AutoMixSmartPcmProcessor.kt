@@ -3,7 +3,6 @@ package com.ljyh.mei.playback.automix
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
-import dev.amautomix.diagnostics.TahoeSmartPcm
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -47,13 +46,13 @@ class AutoMixSmartState {
 
 /**
  * Applies the And-Mix Smart 33/44 outgoing reverb to one deck and synthesizes its tail after the
- * input ends. It uses the native `TahoeSmartPcm` when available, otherwise the pure-Kotlin
- * [KotlinSmartPcm] fallback (same extracted parameters; 6.5 s tail). The Smart styles are handled
- * here in both cases, so the bridge no longer runs the JSON AUX_REVERB chain for 33/44.
+ * input ends. It always uses the pure-Kotlin [KotlinSmartPcm] engine (parameters extracted from
+ * the beta34 tables; 6.5 s tail). The Smart styles are handled here, so the bridge no longer runs
+ * the JSON AUX_REVERB chain for 33/44.
  *
  * Audio-processor order: it sits after the pitch processor. Smart 33/44 carry no tempo ramp, so
  * the echo of the target's DSP→pitch order is irrelevant; putting it last also lets it drain the
- * tail after every upstream processor has ended, exactly like TahoeAudioProcessor's
+ * tail after every upstream processor has ended, exactly like the target's
  * `drainSmartTailBlock`.
  */
 @OptIn(UnstableApi::class)
@@ -218,45 +217,20 @@ class AutoMixSmartPcmProcessor(
         if (current != null && engineGeneration == state.generation) return current
         if (!state.active) return null
         val created = try {
-            if (TahoeSmartPcm.NATIVE_AVAILABLE) {
-                NativeSmartPcm(
-                    TahoeSmartPcm(
-                        state.style,
-                        sampleRate,
-                        state.outgoingStartSec,
-                        state.outgoingEndSec,
-                        state.incomingStartSec,
-                        state.incomingEndSec,
-                    )
-                )
-            } else {
-                KotlinSmartPcm(
-                    state.style,
-                    sampleRate,
-                    state.outgoingStartSec,
-                    state.outgoingEndSec,
-                    state.incomingStartSec,
-                    state.incomingEndSec,
-                )
-            }
+            KotlinSmartPcm(
+                state.style,
+                sampleRate,
+                state.outgoingStartSec,
+                state.outgoingEndSec,
+                state.incomingStartSec,
+                state.incomingEndSec,
+            )
         } catch (_: Throwable) {
             null
         }
         smart = created
         engineGeneration = if (created == null) -1L else state.generation
         return created
-    }
-
-    /** Adapts the JNI wrapper to the shared SmartPcmEffect surface. */
-    private class NativeSmartPcm(private val native: TahoeSmartPcm) : SmartPcmEffect {
-        override fun process(pcm: ByteBuffer, frames: Int, sampleBytes: Int, songFrame: Long): Boolean =
-            native.process(pcm, frames, sampleBytes, songFrame)
-
-        override fun processedThroughFrame(): Long = native.processedThroughFrame()
-        override fun startFrame(): Long = native.startFrame()
-        override fun tailEndFrame(): Long = native.tailEndFrame()
-        override fun tailFinished(): Boolean = native.tailFinished()
-        override fun reset() = native.reset()
     }
 
     private fun frameAt(processed: Long): Long {

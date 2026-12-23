@@ -85,9 +85,13 @@ class FlexEventsTest {
         assertEquals(3, seq.downbeats.size)
         assertEquals(4, seq.downbeats[1].eventOrdinal)
         assertEquals(1, seq.downbeats[1].nonShortOrdinal)
+        // The raw scale-3 marker at bar 2 (event 8) stays raw in the event stream, but the phrase
+        // grid anchored at bar 0 contains only bar 0; the bar-2 candidate snaps onto bar 0 and is
+        // dropped by the strict dedupe. Only bar 0 is a snapped section boundary.
+        assertEquals(3, seq.events[8].scale)
         assertTrue(seq.downbeats[0].sectionBoundary)
         assertFalse(seq.downbeats[1].sectionBoundary)
-        assertTrue(seq.downbeats[2].sectionBoundary)
+        assertFalse(seq.downbeats[2].sectionBoundary)
         assertEquals(0, seq.firstPhraseDownbeatNonShort)
     }
 

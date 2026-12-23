@@ -28,6 +28,9 @@ import dev.amautomix.automix.model.TonalityTag
 import dev.amautomix.automix.model.TonalityTonic
 import dev.amautomix.automix.model.TransitionInfo
 import dev.amautomix.automix.model.VocalActivityRegion
+import dev.amautomix.automix.model.flexSectionIntervals
+import dev.amautomix.automix.model.snapSectionsToPhraseGrid
+import dev.amautomix.automix.model.snappedFlexDownbeats
 import dev.amautomix.automix.planner.AutoMixPlanner
 import dev.amautomix.automix.planner.FallbackGainRamp
 import dev.amautomix.automix.planner.LoudnessProvider
@@ -331,8 +334,19 @@ object CupertinoAutoMixBridge {
             ?: smartDecision(outgoing, incoming, catalog, currentOutgoingPositionMs)
             ?: fallbackDecision(outgoing, incoming, catalog)
 
-    /** Section intervals between consecutive markers (no final tail), as the Smart provider needs. */
+    /**
+     * Section intervals between consecutive markers (no final tail), as the Smart provider needs.
+     *
+     * With real flexml events this is the target TahoeFlexEvent.songStructure sections view:
+     * intervals between consecutive raw scale-3 markers. Keeping the raw path explicit matters
+     * because a two-marker stream has one valid section interval, which the starts-based
+     * fallback below would drop. Without real flex events the existing start-interval
+     * reconstruction is preserved.
+     */
     private fun smartSections(info: TransitionInfo): TransitionInfo {
+        if (info.flexEvents.isNotEmpty()) {
+            return info.copy(sections = flexSectionIntervals(info.flexEvents))
+        }
         val starts = info.sections.map { it.startTime }.filter { it.isFinite() }.distinct().sorted()
         if (starts.size < 2) return info.copy(sections = emptyList())
         val intervals = starts.zipWithNext().mapIndexed { index, (start, end) ->
@@ -682,28 +696,38 @@ object CupertinoAutoMixBridge {
     internal fun transitionInfo(track: CupertinoTrack): TransitionInfo {
         val durationSeconds = track.durationMs / 1000.0
         val apple = track.apple
+        val flexMarkers = apple?.flexEvents.orEmpty().map {
+            FlexMarker(it.time, it.scale, it.amplitude)
+        }
         val appleGrid = apple != null && apple.beatsMs.isNotEmpty()
         val beatsMs = (if (appleGrid) apple!!.beatsMs else track.analysis.beatsMs).toList()
-        if (beatsMs.isEmpty()) return TransitionInfo()
+        if (beatsMs.isEmpty() && flexMarkers.isEmpty()) return TransitionInfo()
         val barsMs = (if (appleGrid && apple!!.barsMs.isNotEmpty()) apple.barsMs else track.analysis.downbeatsMs).toList()
 
-        val sectionStarts = sectionStartBars(barsMs)
         val structure = track.structure
         val modelSections = structure?.sections.orEmpty().filter { it.isFinite() && it >= 0.0 }
-        val boundaryBars = if (modelSections.isNotEmpty()) {
-            // TahoeFlexEvent.snapSectionsToPhraseGrid: raw section markers snap to the nearest
-            // four-bar phrase-grid downbeat (tie goes to the later one) and are deduplicated;
-            // replaces the earlier "nearest downbeat within 1 s, drop otherwise" rule.
-            phraseGridBoundaryBars(barsMs, modelSections)
+        val downbeats = if (flexMarkers.isNotEmpty()) {
+            // Real flexml videoEvents: target TahoeFlexEvent.downbeats(events), the same snapped
+            // phrase-grid view TransitionInfo.downbeatList and FlexEvents expose. The raw
+            // flexEvents list stays untouched for Smart's incomingRhythmicStart scan.
+            snappedFlexDownbeats(flexMarkers)
         } else {
-            sectionStarts
-        }
-        val downbeats = barsMs.mapIndexed { index, ms ->
-            Downbeat(
-                time = ms / 1000.0,
-                barIndex = index,
-                sectionBoundary = boundaryBars.contains(index),
-            )
+            val sectionStarts = sectionStartBars(barsMs)
+            val boundaryBars = if (modelSections.isNotEmpty()) {
+                // TahoeFlexEvent.snapSectionsToPhraseGrid: raw section markers snap to the nearest
+                // four-bar phrase-grid downbeat (tie goes to the later one) and are deduplicated;
+                // replaces the earlier "nearest downbeat within 1 s, drop otherwise" rule.
+                phraseGridBoundaryBars(barsMs, modelSections)
+            } else {
+                sectionStarts
+            }
+            barsMs.mapIndexed { index, ms ->
+                Downbeat(
+                    time = ms / 1000.0,
+                    barIndex = index,
+                    sectionBoundary = boundaryBars.contains(index),
+                )
+            }
         }
         val beats = beatsMs.mapIndexed { index, ms -> Beat(time = ms / 1000.0, index = index) }
         val bpm = if (appleGrid) apple!!.bpm else track.analysis.bpm
@@ -712,15 +736,20 @@ object CupertinoAutoMixBridge {
             beats = beats,
             downbeats = downbeats,
             phrases = if (modelPhrases.isNotEmpty()) spansOf(modelPhrases, durationSeconds) { s, e, i -> Phrase(s, e, i) } else phrasesOf(barsMs, durationSeconds),
-            sections = if (modelSections.isNotEmpty()) spansOf(modelSections, durationSeconds) { s, e, i -> Section(s, e, i) } else sectionsOf(barsMs, durationSeconds),
+            // Target TahoeFlexEvent.songStructure.sections: intervals between consecutive raw
+            // scale-3 markers, no final tail. The model/derived spans remain the fallback when
+            // no real flexml payload is available.
+            sections = when {
+                flexMarkers.isNotEmpty() -> flexSectionIntervals(flexMarkers)
+                modelSections.isNotEmpty() -> spansOf(modelSections, durationSeconds) { s, e, i -> Section(s, e, i) }
+                else -> sectionsOf(barsMs, durationSeconds)
+            },
             averageTempo = bpm,
             beatsPerBar = beatsPerBarOf(beatsMs, barsMs),
             expectedStereoDuration = durationSeconds,
             tempoSegments = tempoSegments(apple, durationSeconds, bpm),
             beatStabilityMap = beatStabilityMap(apple, durationSeconds, bpm),
-            flexEvents = apple?.flexEvents.orEmpty().map {
-                FlexMarker(it.time, it.scale, it.amplitude)
-            },
+            flexEvents = flexMarkers,
         )
     }
 
@@ -755,9 +784,9 @@ object CupertinoAutoMixBridge {
 
     /**
      * TahoeFlexEvent.snapSectionsToPhraseGrid (25G83 0x27ecb56d0 / 26B131 0x2b5e8bae8) applied to
-     * the model's section times: first map each time to its nearest downbeat (our raw markers),
-     * then snap those to the four-bar phrase grid anchored at the first phrase downbeat, keeping
-     * strictly increasing downbeat indices.
+     * the model's section times when no real flexml payload exists: first project each time to its
+     * nearest downbeat (our raw marker approximation), then run the same shared phrase-grid snap
+     * as the real-flex path (anchor at firstPhraseDownbeat, 1e-9 tie rule, strict dedupe).
      */
     private fun phraseGridBoundaryBars(barsMs: List<Long>, sectionTimes: List<Double>): Set<Int> {
         if (barsMs.isEmpty() || sectionTimes.isEmpty()) return emptySet()
@@ -772,49 +801,14 @@ object CupertinoAutoMixBridge {
                 }
             }
             best
-        }.sorted().distinct()
-        val anchor = firstPhraseDownbeatBar(barsMs.size, rawBars) ?: return rawBars.toSet()
-        val grid = (0 until barsMs.size).filter { it >= anchor && (it - anchor) % 4 == 0 }
-        if (grid.isEmpty()) return rawBars.toSet()
-        val snapped = ArrayList<Int>()
-        for (raw in rawBars) {
-            val time = barsMs[raw]
-            var previous = -1
-            var next = -1
-            for (bar in grid) {
-                if (barsMs[bar] <= time) previous = bar
-                if (barsMs[bar] >= time) {
-                    next = bar
-                    break
-                }
-            }
-            val chosen = when {
-                previous < 0 -> next
-                next < 0 -> previous
-                (time - barsMs[previous]) < (barsMs[next] - time) - 1e-9 -> previous
-                else -> next
-            }
-            if (chosen >= 0 && (snapped.isEmpty() || chosen > snapped.last())) snapped.add(chosen)
+        }.toSet()
+        val rawDownbeats = barsMs.mapIndexed { index, ms ->
+            Downbeat(ms / 1000.0, index, sectionBoundary = rawBars.contains(index))
         }
-        return snapped.toSet()
-    }
-
-    /** TahoeFlexEvent.firstPhraseDownbeat: anchor bar of the four-bar phrase grid. */
-    private fun firstPhraseDownbeatBar(barCount: Int, rawBars: List<Int>): Int? {
-        if (rawBars.isEmpty()) return null
-        var anchor: Int? = null
-        var previous: Int? = null
-        for (bar in rawBars) {
-            if (anchor == null) anchor = bar
-            if (previous != null && (bar - previous) % 4 == 0) {
-                anchor = previous
-                break
-            }
-            previous = bar
-        }
-        val first = anchor ?: return null
-        val target = first % 4
-        return (0 until barCount).firstOrNull { it % 4 == target }
+        return snapSectionsToPhraseGrid(rawDownbeats)
+            .filter { it.sectionBoundary }
+            .map { it.barIndex }
+            .toSet()
     }
 
     private fun candidateSummary(candidates: List<Candidate>): String =
@@ -1118,8 +1112,8 @@ object CupertinoAutoMixBridge {
     }
 
     /**
-     * Smart 33/44 are handled by AutoMixSmartPcmProcessor (native TahoeSmartPcm or the pure-Kotlin
-     * fallback), so the JSON AUX_REVERB chain must not run a second time for those styles.
+     * Smart 33/44 are handled by AutoMixSmartPcmProcessor (pure-Kotlin KotlinSmartPcm), so the JSON
+     * AUX_REVERB chain must not run a second time for those styles.
      */
     private fun smartStyleEffects(styleId: Int, effects: AutoMixStyleEffects?): AutoMixStyleEffects? =
         if (styleId == 33 || styleId == 44) null else effects

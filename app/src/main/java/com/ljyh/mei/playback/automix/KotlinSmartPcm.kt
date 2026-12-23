@@ -5,8 +5,8 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
-/** Common surface used by [com.ljyh.mei.playback.automix.AutoMixSmartPcmProcessor] for the native
- * TahoeSmartPcm and the pure-Kotlin fallback. */
+/** Common surface used by [com.ljyh.mei.playback.automix.AutoMixSmartPcmProcessor] for the
+ * pure-Kotlin SmartPcm engine. */
 interface SmartPcmEffect {
     fun process(pcm: ByteBuffer, frames: Int, sampleBytes: Int, songFrame: Long): Boolean
     fun processedThroughFrame(): Long
@@ -17,7 +17,7 @@ interface SmartPcmEffect {
 }
 
 /**
- * Pure-Kotlin Smart 33/44 outgoing engine, used when `libam_apple_schedule.so` is not packaged.
+ * Pure-Kotlin Smart 33/44 outgoing engine, always used by `AutoMixSmartPcmProcessor`.
  *
  * The beta34 table extraction (agent-notes/andmix-tables.*, scripts/extract-andmix-tables.py) shows
  * that styles 33 and 44 use the same outgoing reverb parameters: high decay 6 s, low decay 5 s,
@@ -28,8 +28,8 @@ interface SmartPcmEffect {
  *
  * The reverb/return math is shared with [AutoMixSmartReverbReturn], the port of
  * `smart_reverb_return.c`; this class adds the target's dynamic send ramp, effect boundaries and
- * post-EOF tail drain. It is a fallback, not a byte-for-byte port of the target's delay-line
- * storage; all PCM stays on the audio thread and uses preallocated 128-frame buffers.
+ * post-EOF tail drain. It is not a byte-for-byte port of the target's delay-line storage; all PCM
+ * stays on the audio thread and uses preallocated 128-frame buffers.
  */
 class KotlinSmartPcm(
     style: Int,
@@ -44,7 +44,7 @@ class KotlinSmartPcm(
     private val regionEnd = max(outgoingEnd, regionStart)
     private val startFrameValue = ceil(regionStart * rate).toLong()
     private val endFrameValue = ceil(regionEnd * rate).toLong()
-    // max decay endpoint (6 s) + 0.5 s safety margin; capped at 8 s in the native helper.
+    // max decay endpoint (6 s) + 0.5 s safety margin; capped at 8 s.
     private val tailEndFrameValue = endFrameValue + ceil(6.5 * rate).toLong()
     private val dryOutgoing = style != 33 && style != 44
 

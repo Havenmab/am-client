@@ -195,6 +195,11 @@ class AutoMixPlanner(
         val incomingDuration = planningDuration(input.incoming, input.incomingPlanningSeconds)
         val winners = ArrayList<PlannedTransition>()
         val matchedFamilies = ArrayList<String>()
+        // Schedule admission needs the full event/downbeat view of both songs. Building it
+        // once per evaluate keeps the per-candidate check cheap while using the same target
+        // index domain as candidate generation (see ScheduleAdmission.SongView).
+        val outgoingSong = scheduleSongView(input.outgoing)
+        val incomingSong = scheduleSongView(input.incoming)
 
         // CORE26 (25G83) runs only the filtered cross-fade family (styles 8/9/12).
         // CORE27 (26B131) keeps every requested family (all four by default).
@@ -427,12 +432,26 @@ class AutoMixPlanner(
                             // TahoePlanner27.scheduleRecipe (beta34): numeric admission before a
                             // candidate may replace bestForStyle. Non-HipHop/Pop families require
                             // scaled incoming bars == outgoing bars; HipHop/Pop require only
-                            // scaledInBars <= outBars and a ratio >= 1e-4.
-                            if (core == PlannerCore.CORE27 &&
-                                !scheduleRecipeAdmits(family, effectiveOutgoing, effectiveIncoming, relationshipIndex)
-                            ) {
-                                rejectedSchedule++
-                                continue
+                            // scaledInBars <= outBars and a ratio >= 1e-4. The helper also applies
+                            // the target lane-ramp compatibility (TIME_STRETCHING/ts_rate 1->2 out,
+                            // 2->1 in, linear, aligned windows) and alignedBeatSchedule27
+                            // feasibility. A missing style definition leaves the ramp part
+                            // undecided and keeps the numeric-only result, preserving fixtures
+                            // built on StyleCatalog.EMPTY.
+                            if (core == PlannerCore.CORE27) {
+                                val admission = ScheduleAdmission.scheduleRecipe(
+                                    family = family,
+                                    style = styleDef,
+                                    outgoing = effectiveOutgoing,
+                                    incoming = effectiveIncoming,
+                                    relationshipIndex = relationshipIndex,
+                                    outgoingSong = outgoingSong,
+                                    incomingSong = incomingSong
+                                )
+                                if (admission.outcome == ScheduleAdmission.Outcome.REJECTED) {
+                                    rejectedSchedule++
+                                    continue
+                                }
                             }
                             // TahoePlanner27.scoreStyle27 / TahoeVocalActivity.leading: leading vocals
                             // are evaluated per incoming candidate (four events before its first beat),
@@ -1099,29 +1118,6 @@ class AutoMixPlanner(
         }
 
     /** TahoeDuration.matchedBarCount: integer scaling (half -> /2, double -> *2), min with outgoing. */
-    /** TahoePlanner27.scheduleRecipe's numeric admission (beta34 equality delta). */
-    private fun scheduleRecipeAdmits(
-        family: StrategyFamily,
-        outgoing: Candidate,
-        incoming: Candidate,
-        relationshipIndex: Int
-    ): Boolean {
-        val outBars = outgoing.bars
-        val inBars = incoming.bars
-        val scaledInBars = when (relationshipIndex) {
-            0 -> inBars / 2
-            2 -> inBars * 2
-            else -> inBars
-        }
-        if (outBars <= 0) return false
-        if (scaledInBars.toDouble() / outBars < 1e-4) return false
-        if (scaledInBars > outBars) return false
-        val looseFamily = family == StrategyFamily.BEAT_MATCHED_HIPHOP ||
-            family == StrategyFamily.BEAT_MATCHED_POP
-        if (!looseFamily && scaledInBars != outBars) return false
-        return true
-    }
-
     private fun matchedBars(outgoing: Candidate, incoming: Candidate, multiplier: Double): Int {
         val follow = when {
             multiplier < 1.0 -> incoming.bars / 2
@@ -1204,6 +1200,18 @@ class AutoMixPlanner(
             config.maximumIncomingEnd
         )
         return incoming.endSec <= maximumEnd
+    }
+
+    /**
+     * Target event view for schedule admission: downbeat song times and full event ordinals
+     * (the same sequence candidate generation uses in [nativeCandidates] / [trimIncoming]).
+     */
+    private fun scheduleSongView(info: TransitionInfo): ScheduleAdmission.SongView {
+        val downbeats = info.toFlexSequence().downbeats
+        return ScheduleAdmission.SongView(
+            downbeatTimes = downbeats.map { it.time },
+            eventOrdinals = downbeats.map { it.eventOrdinal.toLong() }
+        )
     }
 
     private fun planningDuration(info: TransitionInfo, override: Double?): Double {

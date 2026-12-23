@@ -27,6 +27,10 @@ data class TransitionInfo(
     /**
      * Real Apple flexml-analysis videoEvents, when the caller fetched them. Preferred over the
      * beats/bars/sections reconstruction by FlexEvents and Smart's rhythmic-start scan.
+     *
+     * Kept raw (scale 3 stays on the original section markers): Smart's incomingRhythmicStart
+     * scans these raw markers. [downbeatList] and FlexEvents expose the target phrase-grid
+     * snapped view derived from them.
      */
     val flexEvents: List<FlexMarker> = emptyList()
 ) {
@@ -54,14 +58,12 @@ data class TransitionInfo(
     val downbeatList: List<Downbeat>
         get() {
             // Real flexml videoEvents are the authoritative bar/segment/section stream. Their
-            // non-short events define barIndex and section flags; using them here keeps every
-            // candidate/trim/style-12 index in the same bar domain as FlexEvents.
+            // non-short events define barIndex, and raw scale-3 markers are snapped to the
+            // four-bar phrase grid exactly like FlexEvents (target TahoeFlexEvent.downbeats).
+            // Using the shared snapped view keeps every candidate/trim/style-12 index in the
+            // same bar domain as FlexEvents.downbeats.
             if (flexEvents.isNotEmpty()) {
-                return flexEvents.filter { it.scale >= 1 }
-                    .sortedBy { it.time }
-                    .mapIndexed { index, marker ->
-                        Downbeat(marker.time, index, sectionBoundary = marker.scale == 3)
-                    }
+                return snappedFlexDownbeats(flexEvents)
             }
             if (downbeats.isNotEmpty()) return downbeats.sortedBy { it.time }
             return beats.filter { it.isDownbeat }

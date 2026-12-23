@@ -3,15 +3,21 @@ package dev.amautomix.automix.events
 import dev.amautomix.automix.model.Downbeat
 import dev.amautomix.automix.model.TempoSegment
 import dev.amautomix.automix.model.TransitionInfo
+import dev.amautomix.automix.model.firstPhraseBar
+import dev.amautomix.automix.model.snapSectionsToPhraseGrid
 
 /**
  * Target TahoeFlexEvent view of a TransitionInfo.
  *
  * The target host supplies one `videoEvents` stream with scale 0 beats, scale 1 bars, scale 2
- * segment markers and scale 3 section markers. Our Apple web analysis exposes separate beat and
- * bar arrays and our structure model exposes sections, so the event list is reconstructed by
- * merging unique times: a time with a downbeat becomes scale 1 (or 3 when sectionBoundary),
- * otherwise a scale 0 beat. At a shared beat/downbeat time only the downbeat event is kept.
+ * segment markers and scale 3 section markers. When real flexml markers are present
+ * ([TransitionInfo.flexEvents]) their raw scales are kept in [FlexSequence.events], while
+ * [FlexSequence.downbeats] is the target `TahoeFlexEvent.downbeats` view: raw scale-3 markers
+ * are snapped onto the four-bar phrase grid and only the snapped bars carry sectionBoundary.
+ * The raw marker list stays untouched for Smart's incomingRhythmicStart scan. Without real
+ * markers the event list is reconstructed by merging unique times: a time with a downbeat
+ * becomes scale 1 (or 3 when sectionBoundary), otherwise a scale 0 beat. At a shared
+ * beat/downbeat time only the downbeat event is kept.
  *
  * eventOrdinal is the index in the full event stream; nonShortOrdinal is the index among
  * scale != 0 events. barIndex is the order of the non-short event, matching the target
@@ -25,6 +31,10 @@ data class FlexEvent(
     val nonShortOrdinal: Int,
 )
 
+/**
+ * One non-short downbeat. [sectionBoundary] is the target phrase-grid snapped flag when the
+ * sequence came from real flex markers; [FlexEvent.scale] still holds the raw marker scale.
+ */
 data class FlexDownbeat(
     val eventOrdinal: Int,
     val nonShortOrdinal: Int,
@@ -63,18 +73,19 @@ private const val EPS = 1e-9
 
 fun TransitionInfo.toFlexSequence(): FlexSequence {
     val events = ArrayList<FlexEvent>()
-    val downbeats = ArrayList<FlexDownbeat>()
+    val rawDownbeats = ArrayList<FlexDownbeat>()
     val beatPoints = ArrayList<FlexBeatPoint>()
     var nonShort = -1
     if (flexEvents.isNotEmpty()) {
-        // Real Apple flexml-analysis videoEvents: keep the decoded score order and map every
-        // marker directly. scale 0 is a beat; scale >= 1 is non-short (bar/segment/section).
+        // Real Apple flexml-analysis videoEvents: map every marker directly, preserving raw
+        // scales (scale 0 beat; 1 bar; 2 segment; 3 raw section marker). The snapped section
+        // view is applied to the downbeat list below, like TahoeFlexEvent.downbeats(events).
         for ((eventOrdinal, marker) in flexEvents.sortedBy { it.time }.withIndex()) {
             val scale = marker.scale.coerceIn(0, 3)
             if (scale != 0) {
                 nonShort++
                 events.add(FlexEvent(marker.time, scale, eventOrdinal, nonShort))
-                downbeats.add(
+                rawDownbeats.add(
                     FlexDownbeat(
                         eventOrdinal = eventOrdinal,
                         nonShortOrdinal = nonShort,
@@ -109,7 +120,7 @@ fun TransitionInfo.toFlexSequence(): FlexSequence {
                 nonShort++
                 val scale = if (bar.sectionBoundary) 3 else 1
                 events.add(FlexEvent(time, scale, eventOrdinal, nonShort))
-                downbeats.add(
+                rawDownbeats.add(
                     FlexDownbeat(
                         eventOrdinal = eventOrdinal,
                         nonShortOrdinal = nonShort,
@@ -125,6 +136,12 @@ fun TransitionInfo.toFlexSequence(): FlexSequence {
         }
     }
 
+    // Target TahoeFlexEvent.downbeats(events): with real flex markers the raw scale-3 section
+    // candidates are snapped onto the four-bar phrase grid and only the snapped bars carry
+    // sectionBoundary. Without real flex markers the bridge/downbeat grid is already the
+    // exposed view, so keep it untouched.
+    val downbeats = if (flexEvents.isNotEmpty()) snapFlexDownbeats(rawDownbeats) else rawDownbeats
+    // Target firstPhraseDownbeat runs over the snapped section-boundary downbeats.
     val firstPhrase = firstPhraseDownbeat(downbeats)
     val segments = tempoSegments.map { seg ->
         val firstOrdinal = eventOrdinalAtOrAfter(events, seg.startTime)
@@ -156,22 +173,28 @@ private fun eventOrdinalAtOrAfter(events: List<FlexEvent>, time: Double): Int {
     return if (found >= 0) found else events.size
 }
 
-/** Target TahoeFlexEvent.firstPhraseDownbeat, over the reconstructed downbeats. */
-fun firstPhraseDownbeat(downbeats: List<FlexDownbeat>): FlexDownbeat? {
-    var firstBoundary: FlexDownbeat? = null
-    var previousBoundary: FlexDownbeat? = null
-    for (bar in downbeats) {
-        if (!bar.sectionBoundary) continue
-        if (firstBoundary == null) firstBoundary = bar
-        if (previousBoundary != null &&
-            (bar.nonShortOrdinal - previousBoundary.nonShortOrdinal) % 4 == 0
-        ) {
-            firstBoundary = previousBoundary
-            break
-        }
-        previousBoundary = bar
+/**
+ * Target TahoeFlexEvent.snapSectionsToPhraseGrid over real-flex downbeats. The snapping math is
+ * shared with TransitionInfo.downbeatList (model.FlexSectionSnapping), so both views flag the
+ * same bars. Event ordinals and the raw scales in [FlexSequence.events] stay untouched.
+ */
+private fun snapFlexDownbeats(downbeats: List<FlexDownbeat>): List<FlexDownbeat> {
+    if (downbeats.isEmpty()) return downbeats
+    val snapped = snapSectionsToPhraseGrid(
+        downbeats.map { Downbeat(it.time, it.nonShortOrdinal, it.sectionBoundary) }
+    )
+    return downbeats.mapIndexed { index, bar ->
+        bar.copy(sectionBoundary = snapped[index].sectionBoundary)
     }
-    val first = firstBoundary ?: return null
-    val target = first.nonShortOrdinal % 4
-    return downbeats.firstOrNull { it.nonShortOrdinal == target }
+}
+
+/**
+ * Target TahoeFlexEvent.firstPhraseDownbeat. For real flex markers callers pass the snapped
+ * [FlexSequence.downbeats]; the shared bar helper implements the target scan over
+ * [FlexDownbeat.nonShortOrdinal] (which equals [FlexDownbeat.barIndex]).
+ */
+fun firstPhraseDownbeat(downbeats: List<FlexDownbeat>): FlexDownbeat? {
+    val bars = downbeats.map { Downbeat(it.time, it.nonShortOrdinal, it.sectionBoundary) }
+    val first = firstPhraseBar(bars) ?: return null
+    return downbeats.firstOrNull { it.nonShortOrdinal == first.barIndex }
 }
