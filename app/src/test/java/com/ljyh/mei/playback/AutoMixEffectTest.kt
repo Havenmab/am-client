@@ -575,6 +575,7 @@ class AutoMixEffectTest {
         dsp.configure(sampleRate, 1)
         dsp.apply(
             AutoMixEffectSettings(
+                wetBranchEnabled = true,
                 dryGain = 0f,
                 wetGain = 1f,
                 sendGain = 1f,

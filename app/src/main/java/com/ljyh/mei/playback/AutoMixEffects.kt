@@ -505,7 +505,10 @@ internal class AutoMixEffectDsp {
         // ALWAYS applies HP2 10 Hz / LP2 22 kHz before fx_mixer_wet. So this must not be gated by
         // auxReverbDryWet: styles with AUX_DELAY only (or a wet=0 tick) still get the wet-branch
         // filter, and an AUX_REVERB at wet=0 still feeds/filters the wet signal.
-        auxReverbActive = wetPathActive
+        // Direct AutoMixEffectSettings callers that do not set wetBranchEnabled keep the old
+        // auxReverbDryWet gate; production lanes set the flag from hasWetBranch so AUX_DELAY-only
+        // styles and wet=0 AUX_REVERB ticks still run the HP2/LP2 wet branch.
+        auxReverbActive = newSettings.wetBranchEnabled || newSettings.auxReverbDryWet > BYPASS_EPSILON
         auxSample = if (auxReverbActive) buildAuxSample(newSettings) else null
     }
 

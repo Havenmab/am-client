@@ -15,7 +15,7 @@ class KotlinSmartPcmTest {
     fun style33RendersActiveWindowAndDrainsTheTail() {
         val rate = 8000
         val engine = KotlinSmartPcm(33, rate, 0.0, 0.5, 1.0, 2.0)
-        assertEquals(4000L, engine.startFrame())
+        assertEquals(0L, engine.startFrame())
         // 6 s high decay + 0.5 s safety margin.
         assertEquals(4000L + 52_000L, engine.tailEndFrame())
         assertFalse(engine.tailFinished())

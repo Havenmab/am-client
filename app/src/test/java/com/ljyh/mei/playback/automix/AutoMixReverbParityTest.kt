@@ -681,6 +681,7 @@ class AutoMixReverbParityTest {
         // hp2/lp2 run before wetGain. With dryGain=0, wetGain=1, delayDryWet=0 the output must be
         // exactly the HP2(10 Hz)->LP2(22 kHz) filtered send, not the raw send.
         val settings = AutoMixEffectSettings(
+            wetBranchEnabled = true,
             dryGain = 0f,
             wetGain = 1f,
             sendGain = 1f,
