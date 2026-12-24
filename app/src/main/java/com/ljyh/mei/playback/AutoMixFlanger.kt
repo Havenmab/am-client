@@ -3,13 +3,12 @@ package com.ljyh.mei.playback
 import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.max
-import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
  * AURemixFX flanger, ported from And-Mix TahoeDsp27.java (26B131 AURemixFX, the line
  * "if (rxFlangeOn && rxFlangeMix > 0.001f ...)"):
- *  - the LFO is a beat-synced sine: index = round(remixfx_flanger_rate), period =
+ *  - the LFO is a beat-synced sine: index = (int) clamp(remixfx_flanger_rate, 0, 15), period =
  *    REMIX_LFO_BEATS[index] beats (LFO_BEATS: 64, 32, 16, 8, 4, 2, 4/3, 1, 2/3, 0.5, 1/3, 0.25,
  *    1/6, 0.125, 1/12, 0.0625 beats); the phase advances 2*pi / (periodBeats * beatFrames) per
  *    sample;
@@ -51,12 +50,10 @@ internal class AutoMixFlangerDsp {
         on: Boolean,
     ) {
         this.sampleRate = sampleRate
-        val index = rateIndex.roundToInt().coerceIn(0, REMIX_LFO_BEATS.size - 1)
-        val bpm = if (beatsPerMinute.isFinite() && beatsPerMinute > 20f && beatsPerMinute < 300f) {
-            beatsPerMinute.toDouble()
-        } else {
-            120.0
-        }
+        // TahoeDsp27 L282/L316: rxBpm clamps 30..260 and the rate index is a truncating
+        // (int) clamp(rate, 0, 15) (remixBeatsPerMinute / remixRateIndex in AutoMixRhythm.kt).
+        val index = remixRateIndex(rateIndex, REMIX_LFO_BEATS.size)
+        val bpm = remixBeatsPerMinute(beatsPerMinute)
         val beatFrames = 60.0 * sampleRate / bpm
         phaseIncrement = 2.0 * PI / (REMIX_LFO_BEATS[index] * beatFrames)
         this.depth = depth.coerceIn(0f, 1f)
@@ -80,23 +77,24 @@ internal class AutoMixFlangerDsp {
     }
 
     /** Processes one sample of [channel] at the shared LFO [phase] (radians, 0..2*pi). */
-    fun process(input: Float, channel: Int, phase: Float): Float {
+    fun process(input: Float, channel: Int, phase: Double): Float {
         if (!active || channelCount <= 0 || channel >= buffers.size) return input
         val buffer = buffers[channel]
-        val lfo = 0.5 + 0.5 * sin(phase.toDouble())
-        val baseMs = 0.6 + center * 4.5
-        val delayMs = baseMs + (lfo - 0.5) * depth * 3.5
-        var delaySamples = (delayMs * 0.001 * sampleRate).toFloat()
+        // TahoeDsp27 L454-457: Math.sin(flangerPhase) is double; lfo and the delay arithmetic are
+        // float. Keep the phase itself double so the LFO does not drift over a long transition.
+        val lfo = (0.5 + 0.5 * sin(phase)).toFloat()
+        val baseMs = 0.6f + center * 4.5f
+        var delaySamples = (baseMs + (lfo - 0.5f) * depth * 3.5f) * 0.001f * sampleRate
         delaySamples = delaySamples.coerceIn(1.0f, buffer.size - 3.0f)
         val delayed = readFractional(buffer, writeIndex, delaySamples)
         buffer[writeIndex] = clampAudio(input + delayed * feedback)
         return input * (1f - mix) + delayed * mix
     }
 
-    /** Advances the shared LFO phase; call once per frame. */
-    fun advance(phase: Float): Float {
-        val next = phase + phaseIncrement.toFloat()
-        return if (next >= 2.0f * PI.toFloat()) next - 2.0f * PI.toFloat() else next
+    /** Advances the shared LFO phase (double, TahoeDsp27 L469-470); call once per frame. */
+    fun advance(phase: Double): Double {
+        val next = phase + phaseIncrement
+        return if (next >= 2.0 * PI) next - 2.0 * PI else next
     }
 
     /** Advances the shared ring cursor; call once per frame after all channels wrote. */

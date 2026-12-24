@@ -22,9 +22,9 @@ import dev.amautomix.automix.model.Section
 import dev.amautomix.automix.model.StableRange
 import dev.amautomix.automix.model.TempoSegment
 import dev.amautomix.automix.model.Tonality
+import dev.amautomix.automix.model.TonalityCompatibility
 import dev.amautomix.automix.model.TonalityMode
 import dev.amautomix.automix.model.TonalityRules
-import dev.amautomix.automix.model.TonalityTag
 import dev.amautomix.automix.model.TonalityTonic
 import dev.amautomix.automix.model.TransitionInfo
 import dev.amautomix.automix.model.VocalActivityRegion
@@ -34,6 +34,7 @@ import dev.amautomix.automix.model.snapSectionsToPhraseGrid
 import dev.amautomix.automix.model.snappedFlexDownbeats
 import dev.amautomix.automix.planner.AutoMixPlanner
 import dev.amautomix.automix.planner.FallbackGainRamp
+import dev.amautomix.automix.planner.FallbackStyle
 import dev.amautomix.automix.planner.LoudnessProvider
 import dev.amautomix.automix.planner.PlannerCore
 import dev.amautomix.automix.planner.PlannerInput
@@ -55,9 +56,11 @@ import dev.amautomix.automix.render.LaneProgram
 import dev.amautomix.automix.render.PureDataRenderer
 import dev.amautomix.automix.render.RenderRequest
 import dev.amautomix.automix.render.TimeRegion
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToLong
-import kotlin.math.sqrt
+import kotlin.math.sin
 
 /**
  * One side of a planned transition: the beat analysis plus the Apple metadata the
@@ -189,16 +192,18 @@ object CupertinoAutoMixBridge {
     private const val DEAD_AIR_STYLE_NAME = "Gapless"
 
     // 25A354 lower-policy base scores (TahoeLowerPolicyScore): dead air outranks the plain fallback
-    // (25G83 outer order Beat -> Smart -> DeadAir -> Fallback); the endpoint term of that score is
-    // not applicable to a single candidate.
+    // (25G83 outer order Beat -> Smart -> DeadAir -> Fallback). The score is
+    // base + 0.001 * (leadEnd - followEnd) evaluated on the algorithm's own styling regions
+    // (TahoeLowerPolicyScore 5-14; TransitionDiagnostics 479-481 and 5442-5445).
     private const val FALLBACK_POLICY_SCORE = 1.0
     private const val DEAD_AIR_POLICY_SCORE = 2.0
+    private const val LOWER_POLICY_ENDPOINT_WEIGHT = 0.001
 
-    // A dead-air region shorter than the native gapless fade-out window (0.3 s, gapless_gain
-    // defaults) would only have a truncated outgoing fade, and the controller's minimum plan
-    // window is 0.3 s too; those pairs take the 2 s fallback cross-fade instead. Regions from
-    // 0.3 s up run at their real dead-air length (task-39).
-    private const val MIN_DEAD_AIR_SECONDS = 0.3
+    // Dead-air selection mirrors the target policy: any positive-length regions returned by
+    // am_apple_dead_air_regions are a valid DeadAir candidate and DeadAir precedes Fallback in
+    // the outer order (TahoeTransitionStrategy.OUTER_ORDER; TahoeTransitionPlans.deadAir only
+    // requires leadEnd > leadStart and followEnd > followStart). There is no 0.3 s minimum.
+    // (The app controller still floors every planned transition to 300 ms when executed.)
 
     /** Native render sampling period (LaneExpander.DEFAULT_SAMPLE_PERIOD_SECONDS). */
     private const val GAIN_SAMPLE_SECONDS = 0.02
@@ -336,7 +341,7 @@ object CupertinoAutoMixBridge {
     ): CupertinoAutoMixDecision? =
         plan(outgoing, incoming, catalog, core, currentOutgoingPositionMs)
             ?: smartDecision(outgoing, incoming, catalog, currentOutgoingPositionMs)
-            ?: fallbackDecision(outgoing, incoming, catalog)
+            ?: fallbackDecision(outgoing, incoming, catalog, currentOutgoingPositionMs)
 
     /**
      * Section intervals between consecutive markers (no final tail), as the Smart provider needs.
@@ -399,6 +404,7 @@ object CupertinoAutoMixBridge {
             currentOutgoingPositionSeconds = currentOutgoingPositionMs?.let { it / 1_000.0 },
             lateToEarly = true,
             observedOutgoingDurationSeconds = outgoing.observedAssetDurationMs?.let { it / 1_000.0 },
+            observedIncomingDurationSeconds = incoming.observedAssetDurationMs?.let { it / 1_000.0 },
         )
         if (smart == null) {
             Timber.tag(TAG).d("cupertino smart decline: " + inputSummary(outgoing, incoming))
@@ -467,9 +473,10 @@ object CupertinoAutoMixBridge {
     /**
      * Smart gain envelope. Tahoe's Smart path keeps the outgoing lane at unity for the whole
      * overlap (the outgoing only stops at the region end); style 3/33 also keeps incoming at unity,
-     * while style 4/44 rings the incoming in over the first 2 s with ease-out-0.5. A style gain
-     * envelope is always supplied so AutoMixController does not fall back to its equal-power
-     * crossfade for Smart plans.
+     * while style 4/44 rings the incoming in over the first 2 s with the target bridge's linear
+     * 0 -> 1 interpolation of the out_gain SmartAutomation. A style gain envelope is always
+     * supplied so AutoMixController does not fall back to its equal-power crossfade for Smart
+     * plans.
      */
     private fun smartStyleGains(styleId: Int, durationSeconds: Double): AutoMixStyleGains {
         val points = ArrayList<DualLaneMixPoint>()
@@ -485,8 +492,11 @@ object CupertinoAutoMixBridge {
 
     private fun smartIncomingGain(styleId: Int, elapsedSeconds: Double): Double {
         if (styleId != 4 && styleId != 44) return 1.0
-        val u = (elapsedSeconds / 2.0).coerceIn(0.0, 1.0)
-        return sqrt(u)
+        // Target TahoeNativeWindowBridge.gain (SMART, lane 1) interpolates the out_gain
+        // SmartAutomation linearly over its 2 s incoming window:
+        // clamp(first + (last - first) * x). The catalog curve tag 64 is not applied by the
+        // bridge; the ring-in is a linear 0 -> 1 ramp over 2 s.
+        return (elapsedSeconds / 2.0).coerceIn(0.0, 1.0)
     }
 
     /**
@@ -496,14 +506,22 @@ object CupertinoAutoMixBridge {
      *  - DeadAir/gapless (catalog style 0): when BOTH song loudness curves are present (the native
      *    DeadAir prerequisite is leadLoudness && followLoudness; whole-song curve from the
      *    structure scan when it ran, otherwise the BeatNet 50 fps window) and the dead-air regions
-     *    from FallbackStyle.deadAirRegions are at least [MIN_DEAD_AIR_SECONDS] long, the
-     *    transition runs over those regions: outgoing fades 1 -> 0 (tag 0) over the last 0.3 s of
-     *    dead air, incoming holds 1 (tag 64) for its first 0.3 s. The ordering below follows the
-     *    25G83 adapter's outer order Beat -> Smart -> DeadAir -> Fallback, so dead air wins when it
-     *    is usable; 27.2.1 only evidences the beat-matched / non-beat-matched / fallback tiers
-     *    (audit §8).
+     *    from FallbackStyle.deadAirRegions have positive length, the transition runs over those
+     *    regions: outgoing fades 1 -> 0 (tag 0) over the last 0.3 s of dead air (clamped to the
+     *    region), incoming holds 1 (tag 64) for its first 0.3 s. Target DeadAir precedes Fallback
+     *    and has no minimum region length (TahoeTransitionStrategy.OUTER_ORDER;
+     *    TahoeTransitionPlans.deadAir), so dead air wins whenever it yields positive regions.
      *  - Fallback cross-fade (catalog style 1): otherwise the last 2 s of the outgoing cross-fade
      *    with the first 2 s of the incoming (1 -> 0 tag 0 / 0 -> 1 tag 64 over the whole window).
+     *    Target fallbackCandidateDurations -> am_apple_fallback_duration sizes this candidate from
+     *    the observed asset duration when known, otherwise catalog; DeadAir regions keep the
+     *    catalog durations because probeLoudnessRegions passes leadMs/followMs.
+     *  - Placement: both lower algorithms are published through target candidateBounds
+     *    (TahoePolicyRequest): the observed outgoing asset duration (catalog fallback when absent)
+     *    must contain the current position, the region must not start before it, and the incoming
+     *    end must fit the observed incoming asset duration when that is known.
+     *  - Score: TahoeLowerPolicyScore = base (DeadAir 2.0, Fallback 1.0) + 0.001 * (leadEnd -
+     *    followEnd) on the algorithm's own regions.
      *
      * Mapping onto [SmartAutoMixPlan]: the regions become outgoingStartMs/incomingStartMs, the
      * outgoing region length becomes durationMs, and the FallbackStyle gain ramps become
@@ -516,68 +534,122 @@ object CupertinoAutoMixBridge {
         outgoing: CupertinoTrack,
         incoming: CupertinoTrack,
         catalog: StyleCatalog,
+        currentOutgoingPositionMs: Long? = null,
     ): CupertinoAutoMixDecision? {
-        val outgoingSeconds = outgoing.durationMs / 1000.0
-        val incomingSeconds = incoming.durationMs / 1000.0
-        // FallbackStyle.fallbackRegions requires both tracks >= 2 s; checking first also keeps us
-        // from building loudness curves for a pair that cannot transition.
-        if (!(outgoingSeconds >= 2.0 && incomingSeconds >= 2.0)) return null
+        val catalogOutgoingSeconds = outgoing.durationMs / 1000.0
+        val catalogIncomingSeconds = incoming.durationMs / 1000.0
+        val observedOutgoingSeconds = outgoing.observedAssetDurationMs
+            ?.takeIf { it > 0L }?.let { it / 1_000.0 }
+        val observedIncomingSeconds = incoming.observedAssetDurationMs
+            ?.takeIf { it > 0L }?.let { it / 1_000.0 }
+        // Target fallbackCandidateDurations -> am_apple_fallback_duration: observed asset when
+        // known and positive, else catalog. DeadAir keeps the catalog durations separately.
+        val outgoingSeconds = FallbackStyle.fallbackDuration(
+            catalogOutgoingSeconds, observedOutgoingSeconds ?: 0.0, observedOutgoingSeconds != null
+        )
+        val incomingSeconds = FallbackStyle.fallbackDuration(
+            catalogIncomingSeconds, observedIncomingSeconds ?: 0.0, observedIncomingSeconds != null
+        )
         val outgoingLoudness = songLoudnessSamples(outgoing)
         val incomingLoudness = songLoudnessSamples(incoming)
-        // Dead air is a pair property: feed the curves to fallbackPlan only when both sides have
-        // one, so its deadAir/gaplessGains fields stay null for one-sided loudness.
+        // Dead air is a pair property: both target loudness maps must be present. Target
+        // probeLoudnessRegions calls deadAirRegions(leadMap, leadMs, followMap, followMs) with the
+        // catalog milliseconds (not the observed asset durations), and DeadAir/Fallback are
+        // independent providers.
         val pairLoudness = !outgoingLoudness.isNullOrEmpty() && !incomingLoudness.isNullOrEmpty()
-        val planner = AutoMixPlanner(catalog = catalog)
-        val input = PlannerInput(
-            outgoing = TransitionInfo(expectedStereoDuration = outgoingSeconds),
-            incoming = TransitionInfo(expectedStereoDuration = incomingSeconds),
-        )
-        val fallback = planner.fallbackPlan(
-            input = input,
-            leadSeconds = outgoingSeconds,
-            followSeconds = incomingSeconds,
-            outgoingLoudness = if (pairLoudness) outgoingLoudness.orEmpty() else emptyList(),
-            incomingLoudness = if (pairLoudness) incomingLoudness.orEmpty() else emptyList(),
-        ) ?: return null
-        val deadAir = fallback.deadAir
-        val gapless = fallback.gaplessGains
+        val deadAir = if (pairLoudness &&
+            catalogOutgoingSeconds.isFinite() && catalogOutgoingSeconds > 0.0 &&
+            catalogIncomingSeconds.isFinite() && catalogIncomingSeconds > 0.0
+        ) {
+            FallbackStyle.deadAirRegions(
+                outgoingLoudness.orEmpty(), catalogOutgoingSeconds,
+                incomingLoudness.orEmpty(), catalogIncomingSeconds
+            )
+        } else {
+            null
+        }
+        val gapless = deadAir?.let { FallbackStyle.gaplessGainRamps(it) }
+        // TahoeTransitionPlans.deadAir accepts any positive regions; target DeadAir has no minimum
+        // length and precedes Fallback in OUTER_ORDER, so short dead-air regions still select it.
         val deadAirChoice = if (
             deadAir != null && gapless != null && gapless.size == 2 &&
-            deadAir.outgoing.end - deadAir.outgoing.start >= MIN_DEAD_AIR_SECONDS &&
-            deadAir.incoming.end - deadAir.incoming.start >= MIN_DEAD_AIR_SECONDS
+            deadAir.outgoing.end > deadAir.outgoing.start &&
+            deadAir.incoming.end > deadAir.incoming.start
         ) {
             deadAir to gapless
         } else {
             null
         }
-        val outgoingRegion: TimeSpan
-        val incomingRegion: TimeSpan
-        val ramps: List<FallbackGainRamp>
-        val styleId: Int
-        val styleName: String
-        val source: CupertinoAutoMixSource
-        val score: Double
-        if (deadAirChoice != null) {
-            val regions = deadAirChoice.first
-            outgoingRegion = regions.outgoing
-            incomingRegion = regions.incoming
-            ramps = deadAirChoice.second
-            styleId = DEAD_AIR_STYLE_ID
-            styleName = catalog.byId(DEAD_AIR_STYLE_ID)?.name ?: DEAD_AIR_STYLE_NAME
-            source = CupertinoAutoMixSource.FallbackDeadAir
-            score = DEAD_AIR_POLICY_SCORE
+        // Fallback cross-fade candidate: target fallbackCandidateDurations -> am_apple_fallback_duration
+        // (observed asset when known, else catalog) and fallbackRegions require both sides >= 2 s.
+        val planner = AutoMixPlanner(catalog = catalog)
+        val input = PlannerInput(
+            outgoing = TransitionInfo(expectedStereoDuration = catalogOutgoingSeconds),
+            incoming = TransitionInfo(expectedStereoDuration = catalogIncomingSeconds),
+        )
+        val fallback = if (outgoingSeconds >= 2.0 && incomingSeconds >= 2.0) {
+            planner.fallbackPlan(
+                input = input,
+                leadSeconds = outgoingSeconds,
+                followSeconds = incomingSeconds,
+            )
         } else {
-            outgoingRegion = fallback.regions.outgoing
-            incomingRegion = fallback.regions.incoming
-            ramps = fallback.crossfadeGains
-            styleId = FALLBACK_STYLE_ID
-            styleName = catalog.byId(FALLBACK_STYLE_ID)?.name ?: FALLBACK_STYLE_NAME
-            source = CupertinoAutoMixSource.FallbackCrossfade
-            score = FALLBACK_POLICY_SCORE
+            null
         }
+        // Target publishes DeadAir and Fallback as separate providers (publishPolicyCandidates
+        // filters each by candidateBounds). DeadAir wins by outer order when its own candidate is
+        // eligible; if its placement is INELIGIBLE, Fallback can still be selected.
+        val deadAirCandidate = if (deadAirChoice != null) {
+            val regions = deadAirChoice.first
+            LowerPolicyCandidate(
+                outgoingRegion = regions.outgoing,
+                incomingRegion = regions.incoming,
+                ramps = deadAirChoice.second,
+                styleId = DEAD_AIR_STYLE_ID,
+                styleName = catalog.byId(DEAD_AIR_STYLE_ID)?.name ?: DEAD_AIR_STYLE_NAME,
+                source = CupertinoAutoMixSource.FallbackDeadAir,
+                score = DEAD_AIR_POLICY_SCORE + LOWER_POLICY_ENDPOINT_WEIGHT *
+                    (regions.outgoing.end - regions.incoming.end),
+            )
+        } else {
+            null
+        }
+        val fallbackCandidate = if (fallback != null) {
+            LowerPolicyCandidate(
+                outgoingRegion = fallback.regions.outgoing,
+                incomingRegion = fallback.regions.incoming,
+                ramps = fallback.crossfadeGains,
+                styleId = FALLBACK_STYLE_ID,
+                styleName = catalog.byId(FALLBACK_STYLE_ID)?.name ?: FALLBACK_STYLE_NAME,
+                source = CupertinoAutoMixSource.FallbackCrossfade,
+                score = FALLBACK_POLICY_SCORE + LOWER_POLICY_ENDPOINT_WEIGHT *
+                    (fallback.regions.outgoing.end - fallback.regions.incoming.end),
+            )
+        } else {
+            null
+        }
+        val chosen = listOfNotNull(deadAirCandidate, fallbackCandidate).firstOrNull { candidate ->
+            candidate.ramps.size == 2 &&
+                candidate.outgoingRegion.end > candidate.outgoingRegion.start &&
+                candidate.incomingRegion.end > candidate.incomingRegion.start &&
+                lowerPolicyPlacementAllowed(
+                    outgoingRegion = candidate.outgoingRegion,
+                    incomingRegion = candidate.incomingRegion,
+                    currentOutgoingPositionMs = currentOutgoingPositionMs,
+                    catalogOutgoingSeconds = catalogOutgoingSeconds,
+                    observedOutgoingSeconds = observedOutgoingSeconds,
+                    observedIncomingSeconds = observedIncomingSeconds,
+                )
+        } ?: return null
+        val outgoingRegion = chosen.outgoingRegion
+        val incomingRegion = chosen.incomingRegion
+        val ramps = chosen.ramps
+        val styleId = chosen.styleId
+        val styleName = chosen.styleName
+        val source = chosen.source
+        val score = chosen.score
         val outgoingSpan = outgoingRegion.end - outgoingRegion.start
         val incomingSpan = incomingRegion.end - incomingRegion.start
-        if (ramps.size != 2 || !(outgoingSpan > 0.0) || !(incomingSpan > 0.0)) return null
         return CupertinoAutoMixDecision(
             plan = SmartAutoMixPlan(
                 // Round rather than truncate: the 50 fps song grid (0.02 s steps) is not exact
@@ -592,7 +664,7 @@ object CupertinoAutoMixBridge {
                 confidence = score,
                 styleId = styleId,
                 styleName = styleName,
-                styleGains = fallbackGains(outgoingRegion, incomingRegion, ramps[0], ramps[1]),
+                styleGains = lowerPolicyGains(styleId, outgoingRegion, incomingRegion, ramps),
                 styleFilters = null,
                 rateRampStart = 0f,
                 rateRampEnd = 1f,
@@ -613,41 +685,100 @@ object CupertinoAutoMixBridge {
         )
     }
 
+    /** One lower-policy candidate (DeadAir or Fallback) with its own regions, gains and score. */
+    private data class LowerPolicyCandidate(
+        val outgoingRegion: TimeSpan,
+        val incomingRegion: TimeSpan,
+        val ramps: List<FallbackGainRamp>,
+        val styleId: Int,
+        val styleName: String,
+        val source: CupertinoAutoMixSource,
+        val score: Double,
+    )
+
     /**
-     * The fallback/dead-air gain ramps as transition-relative [AutoMixStyleGains]: the outgoing
-     * ramp is evaluated at outgoingRegion.start + elapsed, the incoming ramp at
-     * incomingRegion.start + elapsed (both regions have the same length). Sampling at the native
-     * 0.02 s render period keeps the sqrt curve tags (0 / 64) rather than a two-point linear
-     * approximation; the final point always lands on the transition end.
+     * Target TahoePolicyRequest.candidateBounds for the lower (DeadAir/Fallback) algorithms:
+     * outgoingAfter validates the request (current inside the observed outgoing asset, catalog
+     * duration when no asset is known) and requires region start/end >= current; incomingInSong
+     * requires incomingEnd <= the observed incoming asset duration when that is known. The live
+     * controller always supplies a current position and observed asset durations. Pure bridge
+     * fixtures that provide neither a position nor an observed outgoing asset keep the legacy
+     * lower-tier behaviour (no placement request), while a known asset duration with an unknown
+     * position is UNKNOWN and rejected.
      */
-    private fun fallbackGains(
+    private fun lowerPolicyPlacementAllowed(
         outgoingRegion: TimeSpan,
         incomingRegion: TimeSpan,
-        outgoingRamp: FallbackGainRamp,
-        incomingRamp: FallbackGainRamp,
+        currentOutgoingPositionMs: Long?,
+        catalogOutgoingSeconds: Double,
+        observedOutgoingSeconds: Double?,
+        observedIncomingSeconds: Double?,
+    ): Boolean {
+        val placementDuration = observedOutgoingSeconds ?: catalogOutgoingSeconds
+        if (currentOutgoingPositionMs != null || observedOutgoingSeconds != null) {
+            if (currentOutgoingPositionMs == null) return false
+            val current = currentOutgoingPositionMs / 1_000.0
+            if (!(current >= 0.0 && current <= placementDuration)) return false
+            if (!(outgoingRegion.start >= current && outgoingRegion.end >= current)) return false
+        }
+        if (observedIncomingSeconds != null &&
+            !(incomingRegion.end <= observedIncomingSeconds)
+        ) {
+            return false
+        }
+        return true
+    }
+
+    /**
+     * The lower-policy gain envelope as transition-relative [AutoMixStyleGains], following the
+     * target playback gain provider (TahoeNativeWindowBridge.gain, stage2 L97-115) rather than
+     * only the raw gapless/fallback ramp values:
+     *  - FallbackCrossfade (style 1): target returns raw equal-power cos/sin over the outgoing
+     *    region window (angle = x * pi/2, lane 0 cos, lane 1 sin), not the sqrt tags of
+     *    am_apple_fallback_gain_ramps (those remain the FallbackStyle model, used by the native
+     *    fallbackGain helper).
+     *  - FallbackDeadAir (style 0): target TahoeTransitionPlans.deadAir converts the gapless
+     *    outgoing ramp (tag 0) and the constant incoming ramp into the shared linear GainRamp
+     *    (TahoeTransitionPlans.java:29-36), so the outgoing fade is linear 1 -> 0 over the gapless
+     *    window (last 0.3 s of the region, clamped by the placement) and the incoming holds 1.
+     * Sampling at the native 0.02 s render period keeps the curves without a two-point shortcut;
+     * the final point always lands on the transition end.
+     */
+    private fun lowerPolicyGains(
+        styleId: Int,
+        outgoingRegion: TimeSpan,
+        incomingRegion: TimeSpan,
+        ramps: List<FallbackGainRamp>,
     ): AutoMixStyleGains {
         val durationSeconds = outgoingRegion.end - outgoingRegion.start
+        val linearOutgoing = linearGainRamp(ramps[0])
+        val linearIncoming = linearGainRamp(ramps[1])
+        fun point(elapsed: Double): DualLaneMixPoint {
+            if (styleId == FALLBACK_STYLE_ID) {
+                val x = if (durationSeconds > 0.0) (elapsed / durationSeconds).coerceIn(0.0, 1.0) else 1.0
+                val angle = x * (PI / 2.0)
+                return DualLaneMixPoint(elapsed, cos(angle), sin(angle))
+            }
+            return DualLaneMixPoint(
+                timeSec = elapsed,
+                outgoingGain = linearOutgoing.value(outgoingRegion.start + elapsed).coerceIn(0.0, 1.0),
+                incomingGain = linearIncoming.value(incomingRegion.start + elapsed).coerceIn(0.0, 1.0),
+            )
+        }
         val points = ArrayList<DualLaneMixPoint>()
         var elapsed = 0.0
         while (elapsed < durationSeconds - 1e-9) {
-            points.add(fallbackGainPoint(elapsed, outgoingRegion, incomingRegion, outgoingRamp, incomingRamp))
+            points.add(point(elapsed))
             elapsed += GAIN_SAMPLE_SECONDS
         }
-        points.add(fallbackGainPoint(durationSeconds, outgoingRegion, incomingRegion, outgoingRamp, incomingRamp))
+        points.add(point(durationSeconds))
         return AutoMixStyleGains(points = points, usesOutgoing = true, usesIncoming = true)
     }
 
-    private fun fallbackGainPoint(
-        elapsed: Double,
-        outgoingRegion: TimeSpan,
-        incomingRegion: TimeSpan,
-        outgoingRamp: FallbackGainRamp,
-        incomingRamp: FallbackGainRamp,
-    ): DualLaneMixPoint = DualLaneMixPoint(
-        timeSec = elapsed,
-        outgoingGain = outgoingRamp.value(outgoingRegion.start + elapsed).coerceIn(0.0, 1.0),
-        incomingGain = incomingRamp.value(incomingRegion.start + elapsed).coerceIn(0.0, 1.0),
-    )
+    /** Tag 128 is Apple's linear automation curve (the tag-0/64 curves are dropped by target
+     *  TahoeTransitionPlans.gain, which models the shared plan GainRamp as linear). */
+    private fun linearGainRamp(ramp: FallbackGainRamp): FallbackGainRamp =
+        FallbackGainRamp(ramp.startValue, ramp.endValue, ramp.startTime, ramp.endTime, 128)
 
     /**
      * Tempo-ride rates, ported from am_apple_beat_matched_rates (tempo_relationship.c:309 and
@@ -907,16 +1038,40 @@ object CupertinoAutoMixBridge {
     }
 
     /**
-     * tonalityTag: > 0 compatible, 0 missing, < 0 incompatible (dig-tonality.md §4).
-     * melodicness insignificance is left false: its threshold is not resolved, so the
-     * strict relation (incompatible) applies.
+     * tonalityTag: > 0 eligible, 0 unresolved/missing music input, < 0 incompatible
+     * (dig-tonality.md §4; 26B131 TransitionDiagnostics 4907-4910).
+     *
+     * Target computes the tag from `TahoeMusicalInput.eligibleWith`:
+     *   `tag = leadMusic != null && followMusic != null
+     *          ? (eligibleWith ? 1 : -1) : 0`
+     * where `eligibleWith` is a non-incompatible key relationship OR melodicness outside the
+     * inclusive [0.25, 1.0] band on either side, and a missing key is the ABSENT tonality
+     * (relationship = incompatible) rather than an unresolved input. An unknown key string is
+     * an unreadable `TahoeMusicalInput` and yields 0.
      */
     internal fun tonalityTag(outgoing: AppleAudioAnalysis?, incoming: AppleAudioAnalysis?): Int {
-        val lead = tonalityOf(outgoing?.key) ?: return 0
-        val follow = tonalityOf(incoming?.key) ?: return 0
-        val relationship = TonalityRules.relationship(lead, follow)
-        return TonalityTag.gateValue(relationship, melodicnessInsignificant = false)
+        if (outgoing == null || incoming == null) return 0
+        val leadKey = outgoing.key
+        val followKey = incoming.key
+        val lead = tonalityOf(leadKey)
+        val follow = tonalityOf(followKey)
+        // Target TahoeMusicalInput.read returns null (unresolved -> tag 0) when a present key
+        // string cannot be parsed; a missing key string is ABSENT tonality, not unresolved.
+        if ((leadKey != null && lead == null) || (followKey != null && follow == null)) return 0
+        val relationship = if (lead == null || follow == null) {
+            TonalityCompatibility.INCOMPATIBLE
+        } else {
+            TonalityRules.relationship(lead, follow)
+        }
+        val eligible = relationship != TonalityCompatibility.INCOMPATIBLE ||
+            melodicnessOutside(outgoing.melodicness) ||
+            melodicnessOutside(incoming.melodicness)
+        return if (eligible) 1 else -1
     }
+
+    /** TahoeClassificationOverlap.styleNineEligibility: outside the inclusive [0.25, 1.0] band. */
+    private fun melodicnessOutside(value: Double?): Boolean =
+        value != null && (value < 0.25 || value > 1.0)
 
     internal fun tonalityOf(key: String?): Tonality? {
         val tokens = key?.replace('\u266f', '#')?.replace('\u266d', 'b')?.trim()?.split(Regex("\\s+"))

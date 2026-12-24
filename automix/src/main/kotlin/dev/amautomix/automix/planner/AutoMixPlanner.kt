@@ -131,24 +131,37 @@ class AutoMixPlanner(
      * (am_apple_dead_air_regions + am_apple_gapless_gain_ramps) when the two loudness curves are
      * supplied.
      *
-     * [leadSeconds]/[followSeconds] are the per-track durations (FallbackStyle.fallbackDuration
-     * over the catalog/observed durations); they default to the pair's planning durations.
-     * Returns null when a track is shorter than the 2 s fallback window (native rejects too).
+     * [leadSeconds]/[followSeconds] are the per-track durations for the dedicated fallback
+     * candidate (target `fallbackCandidateDurations` -> `am_apple_fallback_duration`
+     * = FallbackStyle.fallbackDuration: observed asset when known positive, else catalog); they
+     * default to the pair's planning durations. [deadAirLeadSeconds]/[deadAirFollowSeconds] are
+     * the separate catalog/planning durations used by the dead-air scan: target
+     * `probeLoudnessRegions` calls `deadAirRegions(leadMap, leadMs, followMap, followMs)` with the
+     * catalog milliseconds, not the observed asset durations. They default to the fallback
+     * durations. Both loudness maps are required for dead air because target
+     * `providerComplete = leadMap != null && followMap != null`. Returns null when a track is
+     * shorter than the 2 s fallback window (native rejects too).
      */
     fun fallbackPlan(
         input: PlannerInput,
         leadSeconds: Double? = null,
         followSeconds: Double? = null,
         outgoingLoudness: List<LoudnessSample> = emptyList(),
-        incomingLoudness: List<LoudnessSample> = emptyList()
+        incomingLoudness: List<LoudnessSample> = emptyList(),
+        deadAirLeadSeconds: Double? = null,
+        deadAirFollowSeconds: Double? = null
     ): FallbackPlan? {
         val lead = leadSeconds ?: input.outgoingPlanningSeconds ?: input.outgoing.planningDurationSeconds
         val follow = followSeconds ?: input.incomingPlanningSeconds ?: input.incoming.planningDurationSeconds
         if (!lead.isFinite() || lead <= 0.0 || !follow.isFinite() || follow <= 0.0) return null
         val regions = FallbackStyle.fallbackRegions(lead, follow) ?: return null
         val crossfade = FallbackStyle.fallbackGainRamps(lead, follow) ?: return null
-        val deadAir = if (outgoingLoudness.isNotEmpty()) {
-            FallbackStyle.deadAirRegions(outgoingLoudness, lead, incomingLoudness, follow)
+        val deadLead = deadAirLeadSeconds ?: lead
+        val deadFollow = deadAirFollowSeconds ?: follow
+        val deadAir = if (outgoingLoudness.isNotEmpty() && incomingLoudness.isNotEmpty() &&
+            deadLead.isFinite() && deadLead > 0.0 && deadFollow.isFinite() && deadFollow > 0.0
+        ) {
+            FallbackStyle.deadAirRegions(outgoingLoudness, deadLead, incomingLoudness, deadFollow)
         } else {
             null
         }

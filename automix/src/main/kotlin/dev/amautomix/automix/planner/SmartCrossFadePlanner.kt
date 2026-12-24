@@ -55,14 +55,23 @@ data class SmartCrossFadeDecision(
  * `TransitionTiming`, and `evaluateOutgoingLoudnessGate` (already ported as
  * [dev.amautomix.automix.model.LoudnessModel.outgoingLoudnessGate]).
  *
- * Approximation notes:
+ * Input-model and policy notes:
  *  - The 0.5/0.5 tail smoothing and the direction-change consistency test are marked in the
  *    reference as unverified local heuristics; they are kept exactly as written there.
- *  - TransitionInfo exposes sections, downbeats and beats but no scale-2 segment boundaries; the
- *    incoming rhythmic start is reconstructed from those fields (see [incomingRhythmicStart]).
- *  - The reference module flow keeps catalog and observed-asset durations apart for placement.
- *    This planner's [plan] takes one outgoing duration and uses it for both region clamping and
- *    placement.
+ *  - `incomingRhythmicStart` uses the real flexml scale-2/3 event stream when
+ *    [TransitionInfo.flexEvents] is present; only tracks without flexml data fall back to the
+ *    tempo-segment/bar reconstruction (see [incomingRhythmicStart]).
+ *  - Regions and side durations use the catalog/planning durations (target leadMs/followMs).
+ *    Placement uses the observed outgoing asset duration when known and falls back to the catalog
+ *    duration otherwise, matching target `assetProjection = assetDurationUs == null ?
+ *    catalogProjection : outgoingAfterPlacement(..., assetDurationUs)` (TransitionDiagnostics
+ *    5345-5349). When an observed incoming asset duration is supplied, `incomingEnd` must also fit
+ *    inside it (target `TahoePolicyRequest.incomingInSong`).
+ *  - `incomingStart` is `max(nonSilentStart, rhythmicStart)` when both are finite, matching the
+ *    policy path in `TransitionDiagnostics.probeLoudnessRegions` (stage2 lines 5285-5305; beta34
+ *    JADX fallback confirms the same max). `TahoeSmartCrossFade.stylingRegionsAt` is the
+ *    timeline/diagnostic fallback that only reads rhythmic when nonSilent is NaN; it is not the
+ *    policy input (F10 resolved, see agent-notes/style-planner.md).
  */
 object SmartCrossFadePlanner {
     /** Slope window used by [stableDurationBeforeFadeOut] (TahoeSmartCrossFade.WINDOW_SECONDS). */
@@ -126,11 +135,17 @@ object SmartCrossFadePlanner {
      * the incoming remainder, invalid/too-late placement, or no positive score.
      *
      * Durations are the caller's planning/catalog durations (the reference's leadMs/followMs),
-     * used for region clamping and scoring. The target validates placement against a separately
-     * observed asset duration when one is known ([observedOutgoingDurationSeconds]); when it is
-     * null SmartRequest.withCandidate accepts the candidate without a placement check. A known
-     * asset duration with an unknown current position yields UNKNOWN, which is not ALLOWED and
-     * therefore rejects the candidate. [lateToEarly] is forwarded to [scoreCandidates].
+     * used for region clamping and scoring. Placement mirrors the target arming gate:
+     * `assetProjection = assetDurationUs == null ? catalogProjection : outgoingAfterPlacement(...,
+     * assetDurationUs)` (stage2 TransitionDiagnostics 5345-5349), and Smart is armed only when that
+     * projection is ALLOWED (5424-5429, plus `SmartRequest.withCandidate`). A known current
+     * position is therefore validated against the observed asset duration when known and against
+     * the catalog duration otherwise. A missing current position is UNKNOWN (catalogProjection is
+     * UNKNOWN without an outgoingUs), and target providerComplete requires an ALLOWED projection
+     * (stage2 5367, 5412), so it rejects the candidate even when no observed asset duration is
+     * known. [observedIncomingDurationSeconds], when supplied, also requires
+     * `incomingEnd <= observed incoming duration` (target `TahoePolicyRequest.incomingInSong`).
+     * [lateToEarly] is forwarded to [scoreCandidates].
      */
     fun plan(
         outgoing: TransitionInfo,
@@ -141,7 +156,8 @@ object SmartCrossFadePlanner {
         incomingDurationSeconds: Double,
         currentOutgoingPositionSeconds: Double? = null,
         lateToEarly: Boolean = true,
-        observedOutgoingDurationSeconds: Double? = null
+        observedOutgoingDurationSeconds: Double? = null,
+        observedIncomingDurationSeconds: Double? = null
     ): SmartCrossFadeDecision? {
         // probeLoudnessRegions rejects a pair without catalog durations before reading any map.
         if (!outgoingDurationSeconds.isFinite() || !(outgoingDurationSeconds > 0.0)) return null
@@ -241,16 +257,27 @@ object SmartCrossFadePlanner {
             lastSectionEnd
         )
 
-        // SmartRequest.withCandidate validates only when the observed asset duration is known.
-        // With a known asset duration, an unknown current position is UNKNOWN (not ALLOWED) and
-        // the candidate is rejected; with a null asset duration the candidate is accepted.
-        if (observedOutgoingDurationSeconds != null) {
-            if (outgoingAfterPlacement(
-                    truncated, currentOutgoingPositionSeconds, observedOutgoingDurationSeconds
-                ) != AfterPlacement.ALLOWED
-            ) {
-                return null
-            }
+        // Target arming projection: assetProjection = assetDurationUs == null ? catalogProjection
+        // : outgoingAfterPlacement(..., assetDurationUs) (TransitionDiagnostics 5345-5349), and
+        // only ALLOWED arms Smart (5412). catalogProjection is UNKNOWN when outgoingUs is absent,
+        // and providerComplete requires assetProjection != UNKNOWN (5367); a missing current
+        // position therefore rejects the candidate whether or not an observed asset is known.
+        // A known position uses the observed asset duration when known, catalog otherwise.
+        if (currentOutgoingPositionSeconds == null) return null
+        val placementDuration = observedOutgoingDurationSeconds ?: outgoingDurationSeconds
+        if (outgoingAfterPlacement(
+                truncated, currentOutgoingPositionSeconds, placementDuration
+            ) != AfterPlacement.ALLOWED
+        ) {
+            return null
+        }
+        // Target TahoePolicyRequest.candidateBounds -> incomingInSong: the incoming region end must
+        // fit inside the observed asset duration. A missing observed incoming duration is UNKNOWN
+        // in the policy ledger; pure fixtures without asset information leave it unconstrained.
+        if (observedIncomingDurationSeconds != null &&
+            !(truncated.incomingEnd <= observedIncomingDurationSeconds)
+        ) {
+            return null
         }
 
         val scores = scoreCandidates(

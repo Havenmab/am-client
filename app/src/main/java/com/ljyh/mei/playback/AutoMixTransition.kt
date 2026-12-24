@@ -359,11 +359,15 @@ internal fun autoMixEffectAt(
     if (lane.isEmpty) return null
     val t = progress.coerceIn(0f, 1f) * effects.durationSeconds
     fun value(track: LaneTrack?, fallback: Float): Float = track?.valueAt(t)?.toFloat() ?: fallback
+    // TahoeDsp27.clamp(v, lo, hi): non-finite falls back to lo; max(lo, min(hi, v)) so a lower
+    // bound above hi (aux maxDelay = minDelay + .001 > 1) still yields the lower bound, like Java.
+    fun clampTarget(v: Float, lo: Float, hi: Float): Float =
+        if (!v.isFinite()) lo else maxOf(lo, minOf(hi, v))
     // AUReverb2 needs maximumDelay > minimumDelay; the engine's ranges overlap at 0.0001..1.
-    val auxMinDelay = value(lane.auxReverbMinDelaySeconds, 0.008f).coerceIn(0.0001f, 1f)
-    val auxMaxDelay = maxOf(
-        value(lane.auxReverbMaxDelaySeconds, 0.05f).coerceIn(0.0001f, 1f),
-        auxMinDelay + 0.001f,
+    val auxMinDelay = clampTarget(value(lane.auxReverbMinDelaySeconds, 0.008f), 0.0001f, 1f)
+    // TahoeDsp27 L360: clamp(raw, minDelay + 0.001, 1.0) (non-finite -> the lower bound).
+    val auxMaxDelay = clampTarget(
+        value(lane.auxReverbMaxDelaySeconds, 0.05f), auxMinDelay + 0.001f, 1f
     )
     return AutoMixEffectSettings(
         dryGain = value(lane.dryGain, 1f),
@@ -372,54 +376,56 @@ internal fun autoMixEffectAt(
         // Every fallback below is the 27.2.1 DSPGraph default (DSPGraph.dspg) / TahoeDsp27 eval
         // fallback, not zero: DLdw 0, DLdt 1, DLfb 50, DLlf 2500, RXvw 1, RXvt 1, RXfr 1, RXfm 1,
         // RXff 0, RXfd 0, RXfc 0, RXgr 1, RXgd 1, RXpr 1, RXpm 1, RVdw 0, RVlf 1, RVhf .5, RVmi
-        // .008, RVma .05, RVga 0. The clamp ranges follow TahoeDsp27.processSubBlock: DLfb +-99.9
-        // (feedback may be negative), DLdt 0.0001..2.01, DLlf 10..22050, RXvt 0.2..20 (L328),
-        // RVlf/RVhf 0.1..20 (L363-364), RVmi/RVma 0.0001..1 (L359-360), RVga -24..24 (L366).
-        // RVrr (fx_reverb_randomize_reflections) is NOT clamped: target L361 treats it as the
-        // boolean threshold >= 0.5 with a fixed seed 1, not as a seed/index.
-        delayDryWet = (value(lane.delayDryWet, 0f) / 100f).coerceIn(0f, 1f),
-        delaySeconds = value(lane.delayTime, 1f).coerceIn(0.0001f, 2f),
-        delayFeedback = (value(lane.delayFeedback, 50f) / 100f).coerceIn(-0.999f, 0.999f),
-        delayLowPassHz = value(lane.delayLowPassHz, 2500f).coerceIn(10f, 22050f),
+        // .008, RVma .05, RVga 0. The clamp ranges follow TahoeDsp27.processSubBlock: AUX delay
+        // (L351-356) target 0.01..2.2 s, feedback 0..0.92, LP 100..sr*0.45 (sr clamp applied in the
+        // DSP); RXvt 0.2..20 (L328), RXff/RXfd/RXfc -0.85..0.85/0..1/0..1, RVlf/RVhf 0.1..20
+        // (L363-364), RVmi/RVma 0.0001..1 (L359-360), RVga -24..24 (L366). RVrr
+        // (fx_reverb_randomize_reflections) is NOT clamped: target L361 treats it as the boolean
+        // threshold >= 0.5 with a fixed seed 1, not as a seed/index.
+        delayDryWet = clampTarget(value(lane.delayDryWet, 0f) / 100f, 0f, 1f),
+        delaySeconds = clampTarget(value(lane.delayTime, 1f), 0.01f, 2.2f),
+        delayFeedback = clampTarget(value(lane.delayFeedback, 50f) / 100f, 0f, 0.92f),
+        delayLowPassHz = clampTarget(value(lane.delayLowPassHz, 2500f), 100f, 22050f),
         reverbOn = value(lane.reverbOn, 0f) >= 0.5f,
-        reverbSend = value(lane.reverbSend, 0f).coerceIn(0f, 1f),
-        reverbDry = value(lane.reverbDry, 1f).coerceIn(0f, 1f),
-        reverbWet = value(lane.reverbWet, 1f).coerceIn(0f, 1f),
-        reverbSeconds = value(lane.reverbTime, 1f).coerceIn(0.2f, 20f),
+        reverbSend = clampTarget(value(lane.reverbSend, 0f), 0f, 1f),
+        reverbDry = clampTarget(value(lane.reverbDry, 1f), 0f, 1f),
+        reverbWet = clampTarget(value(lane.reverbWet, 1f), 0f, 1f),
+        reverbSeconds = clampTarget(value(lane.reverbTime, 1f), 0.2f, 20f),
         flangerOn = value(lane.flangerOn, 0f) >= 0.5f,
-        flangerRate = value(lane.flangerRate, 1f).coerceIn(0f, 15f),
-        flangerDepth = value(lane.flangerDepth, 0f).coerceIn(0f, 1f),
-        flangerFeedback = value(lane.flangerFeedback, 0f).coerceIn(0f, 0.95f),
-        flangerCenter = value(lane.flangerCenter, 0f).coerceIn(0f, 1f),
-        flangerMix = value(lane.flangerMix, 1f).coerceIn(0f, 1f),
+        flangerRate = clampTarget(value(lane.flangerRate, 1f), 0f, 15f),
+        flangerDepth = clampTarget(value(lane.flangerDepth, 0f), 0f, 1f),
+        flangerFeedback = clampTarget(value(lane.flangerFeedback, 0f), -0.85f, 0.85f),
+        flangerCenter = clampTarget(value(lane.flangerCenter, 0f), 0f, 1f),
+        flangerMix = clampTarget(value(lane.flangerMix, 1f), 0f, 1f),
         gaterOn = value(lane.gaterOn, 0f) >= 0.5f,
-        gaterRateHz = value(lane.gaterRate, 1f).coerceIn(0f, 15f),
-        gaterDepth = value(lane.gaterDepth, 1f).coerceIn(0f, 1f),
+        gaterRateHz = clampTarget(value(lane.gaterRate, 1f), 0f, 15f),
+        gaterDepth = clampTarget(value(lane.gaterDepth, 1f), 0f, 1f),
         // TahoeDsp27 eval fallback for the two noise parameters is 0.5 when the style omits them.
-        gaterNoiseLevel = value(lane.gaterNoiseLevel, 0.5f).coerceIn(0f, 1f),
-        gaterNoiseCutoff = value(lane.gaterNoiseCutoff, 0.5f).coerceIn(0f, 1f),
+        gaterNoiseLevel = clampTarget(value(lane.gaterNoiseLevel, 0.5f), 0f, 1f),
+        gaterNoiseCutoff = clampTarget(value(lane.gaterNoiseCutoff, 0.5f), 0f, 1f),
         repeaterOn = value(lane.repeaterOn, 0f) >= 0.5f,
-        repeaterRate = value(lane.repeaterRate, 1f).coerceIn(0f, 7f),
-        repeaterMix = value(lane.repeaterMix, 1f).coerceIn(0f, 1f),
-        beatsPerMinute = value(lane.beatsPerMinute, 120f),
+        repeaterRate = clampTarget(value(lane.repeaterRate, 1f), 0f, 7f),
+        repeaterMix = clampTarget(value(lane.repeaterMix, 1f), 0f, 1f),
+        // TahoeDsp27 L282: remixfx_beats_per_minute clamps 30..260, shared by gater/flanger/repeater.
+        beatsPerMinute = clampTarget(value(lane.beatsPerMinute, 120f), 30f, 260f),
         // TahoeDsp27 L322-325: on >= 0.5, rate 0..23, feedback 0..0.90, level 0..1.
         tapeDelayOn = value(lane.tapeDelayOn, 0f) >= 0.5f,
-        tapeDelayRate = value(lane.tapeDelayRate, 10f).coerceIn(0f, 23f),
-        tapeDelayFeedback = value(lane.tapeDelayFeedback, 0f).coerceIn(0f, 0.90f),
-        tapeDelayLevel = value(lane.tapeDelayLevel, 0f).coerceIn(0f, 1f),
+        tapeDelayRate = clampTarget(value(lane.tapeDelayRate, 10f), 0f, 23f),
+        tapeDelayFeedback = clampTarget(value(lane.tapeDelayFeedback, 0f), 0f, 0.90f),
+        tapeDelayLevel = clampTarget(value(lane.tapeDelayLevel, 0f), 0f, 1f),
         // TahoeDsp27 L239-244: Fcf1 2500 Hz, Fcg1 0 dB, Fbw1 2 octaves when the style omits them.
         peakEqHz = value(lane.peakEqHz, 2500f),
         peakEqGainDb = value(lane.peakEqGainDb, 0f),
         peakEqBandwidthOctaves = value(lane.peakEqBandwidthOctaves, 2f),
-        auxReverbDryWet = (value(lane.auxReverbDryWet, 0f) / 100f).coerceIn(0f, 1f),
-        auxReverbSeconds = value(lane.auxReverbSeconds, 1f).coerceIn(0.1f, 20f),
-        auxReverbHighDecay = value(lane.auxReverbHighDecaySeconds, 0.5f).coerceIn(0.1f, 20f),
+        auxReverbDryWet = clampTarget(value(lane.auxReverbDryWet, 0f) / 100f, 0f, 1f),
+        auxReverbSeconds = clampTarget(value(lane.auxReverbSeconds, 1f), 0.1f, 20f),
+        auxReverbHighDecay = clampTarget(value(lane.auxReverbHighDecaySeconds, 0.5f), 0.1f, 20f),
         auxReverbMinDelay = auxMinDelay,
         auxReverbMaxDelay = auxMaxDelay,
         // TahoeDsp27 L361: raw eval, mapped to the boolean randomize threshold in AutoMixEffects.
         auxReverbRandomize = value(lane.auxReverbRandomize, 1f),
         // TahoeDsp27 L366: clamp(-24, 24), default 0.0 dB (not 1).
-        auxReverbGainDb = value(lane.auxReverbGainDb, 0f).coerceIn(-24f, 24f),
+        auxReverbGainDb = clampTarget(value(lane.auxReverbGainDb, 0f), -24f, 24f),
         inputGain = value(lane.playerGain, 1f).coerceIn(0f, 1f),
         lfoPhaseSync = value(lane.lfoPhaseSync, 0f) >= 0.5f,
         wetBranchEnabled = lane.hasWetBranch,

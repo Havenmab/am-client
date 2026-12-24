@@ -158,8 +158,10 @@ class CupertinoAutoMixCoreTest {
         assertEquals(1.0f, decision.plan.outgoingEndRate, 1e-6f)
         assertEquals(1.0f, decision.plan.incomingStartRate, 1e-6f)
 
-        // Smart keeps the outgoing at unity and rings 4/44 in over 2 s (ease-out-0.5); it must not
-        // fall back to the controller's equal-power crossfade.
+        // Smart keeps the outgoing at unity and rings 4/44 in over 2 s. Target
+        // TahoeNativeWindowBridge.gain (SMART) interpolates the out_gain automation linearly, so
+        // the incoming gain is 0.5 at 1 s; it must not fall back to the controller's equal-power
+        // crossfade.
         val gains: AutoMixStyleGains = decision.plan.styleGains!!
         assertTrue(gains.usesOutgoing)
         assertTrue(gains.usesIncoming)
@@ -169,9 +171,9 @@ class CupertinoAutoMixCoreTest {
         val atTwo = gains.points.minByOrNull { kotlin.math.abs(it.timeSec - 2.0) }!!
         assertEquals(1.0, atTwo.outgoingGain, 1e-12)
         assertEquals(1.0, atTwo.incomingGain, 1e-12)
-        // The incoming gain at 1 s is sqrt(0.5) for ease-out-0.5.
+        // Target bridge linear interpolation: 0.5 at 1 s.
         val atOne = gains.points.minByOrNull { kotlin.math.abs(it.timeSec - 1.0) }!!
-        assertEquals(sqrt(0.5), atOne.incomingGain, 1e-12)
+        assertEquals(0.5, atOne.incomingGain, 1e-12)
         assertTrue(gains.points.all { it.outgoingGain == 1.0 })
     }
 

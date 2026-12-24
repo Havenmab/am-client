@@ -61,6 +61,36 @@ class SmartCrossFadePlannerTest {
     private fun incomingTrack(duration: Double = 20.0): TransitionInfo =
         track(duration, listOf(0.0 to 10.0, 10.0 to 20.0))
 
+    /**
+     * Target providerComplete requires a known current position: catalogProjection is UNKNOWN
+     * without outgoingUs and only an ALLOWED projection arms Smart (stage2 5345-5349, 5367,
+     * 5412). Tests that exercise region/score logic therefore pass a current position of 0 s
+     * (the target's natural late-to-early placement); placement tests override it explicitly.
+     */
+    private fun planForTest(
+        outgoing: TransitionInfo,
+        outgoingLoudness: List<LoudnessSample>,
+        outgoingDurationSeconds: Double,
+        incoming: TransitionInfo,
+        incomingLoudness: List<LoudnessSample>,
+        incomingDurationSeconds: Double,
+        currentOutgoingPositionSeconds: Double? = 0.0,
+        lateToEarly: Boolean = true,
+        observedOutgoingDurationSeconds: Double? = null,
+        observedIncomingDurationSeconds: Double? = null,
+    ): SmartCrossFadeDecision? = SmartCrossFadePlanner.plan(
+        outgoing = outgoing,
+        outgoingLoudness = outgoingLoudness,
+        outgoingDurationSeconds = outgoingDurationSeconds,
+        incoming = incoming,
+        incomingLoudness = incomingLoudness,
+        incomingDurationSeconds = incomingDurationSeconds,
+        currentOutgoingPositionSeconds = currentOutgoingPositionSeconds,
+        lateToEarly = lateToEarly,
+        observedOutgoingDurationSeconds = observedOutgoingDurationSeconds,
+        observedIncomingDurationSeconds = observedIncomingDurationSeconds,
+    )
+
     /** 50 s outgoing with a 10 s non-silent tail at -20 dB: falling trend, 10 s run, stable 0 s. */
     private fun longTailOutgoing(): List<LoudnessSample> =
         uniform(0.0, 39.0, 1.0, -10.0) + uniform(40.0, 50.0, 1.0, -20.0)
@@ -105,7 +135,7 @@ class SmartCrossFadePlannerTest {
 
     @Test
     fun aLongOutgoingTailAndIncomingTagZeroSelectStyle3() {
-        val decision = SmartCrossFadePlanner.plan(
+        val decision = planForTest(
             outgoing = outgoingTrack(),
             outgoingLoudness = longTailOutgoing(),
             outgoingDurationSeconds = 50.0,
@@ -124,7 +154,7 @@ class SmartCrossFadePlannerTest {
 
     @Test
     fun aShortOutgoingTailSelectsStyle33EvenWhenTheTrendStillFalls() {
-        val decision = SmartCrossFadePlanner.plan(
+        val decision = planForTest(
             outgoingTrack(), shortTailOutgoing(), 50.0,
             incomingTrack(), risingIncoming(), 20.0
         )!!
@@ -141,7 +171,7 @@ class SmartCrossFadePlannerTest {
 
     @Test
     fun aNonZeroIncomingTrendSelectsStyle4Or44ByTheOutgoingTailLength() {
-        val long = SmartCrossFadePlanner.plan(
+        val long = planForTest(
             outgoingTrack(), longTailOutgoing(), 50.0,
             incomingTrack(), neutralIncoming(), 20.0
         )!!
@@ -150,7 +180,7 @@ class SmartCrossFadePlannerTest {
         assertEquals(3.04, long.score, tolerance)
         assertEquals(SmartCrossFadeRegions(40.0, 50.0, 0.0, 10.0), long.regions)
 
-        val short = SmartCrossFadePlanner.plan(
+        val short = planForTest(
             outgoingTrack(), shortTailOutgoing(), 50.0,
             incomingTrack(), neutralIncoming(), 20.0
         )!!
@@ -160,7 +190,7 @@ class SmartCrossFadePlannerTest {
         assertEquals(SmartCrossFadeRegions(44.0, 50.0, 0.0, 6.0), short.regions)
 
         // A falling incoming tag is also non-zero -> 4 (the long outgoing tail wins).
-        val falling = SmartCrossFadePlanner.plan(
+        val falling = planForTest(
             outgoingTrack(), longTailOutgoing(), 50.0,
             incomingTrack(), fallingIncoming(), 20.0
         )!!
@@ -176,7 +206,7 @@ class SmartCrossFadePlannerTest {
         val outgoingLoudness = uniform(0.0, 39.0, 1.0, -10.0) +
             uniform(40.0, 45.0, 1.0, -20.0) +
             uniform(46.0, 50.0, 1.0, -60.0)
-        val decision = SmartCrossFadePlanner.plan(
+        val decision = planForTest(
             outgoingTrack(), outgoingLoudness, 50.0,
             incomingTrack(), risingIncoming(), 20.0
         )!!
@@ -215,11 +245,11 @@ class SmartCrossFadePlannerTest {
 
     @Test
     fun lateToEarlyFlagOnlyControlsTheEndpointTerm() {
-        val withEndpoint = SmartCrossFadePlanner.plan(
+        val withEndpoint = planForTest(
             outgoingTrack(), longTailOutgoing(), 50.0,
             incomingTrack(), risingIncoming(), 20.0
         )!!
-        val withoutEndpoint = SmartCrossFadePlanner.plan(
+        val withoutEndpoint = planForTest(
             outgoingTrack(), longTailOutgoing(), 50.0,
             incomingTrack(), risingIncoming(), 20.0,
             lateToEarly = false
@@ -232,7 +262,7 @@ class SmartCrossFadePlannerTest {
 
     @Test
     fun planSortsLoudnessSamplesBySongTime() {
-        val decision = SmartCrossFadePlanner.plan(
+        val decision = planForTest(
             outgoingTrack(), longTailOutgoing().reversed(), 50.0,
             incomingTrack(), risingIncoming().reversed(), 20.0
         )!!
@@ -483,7 +513,7 @@ class SmartCrossFadePlannerTest {
 
     @Test
     fun planRequiresAllowedPlacementWhenTheOutgoingPositionIsKnown() {
-        fun decide(position: Double?): Int? = SmartCrossFadePlanner.plan(
+        fun decide(position: Double?): Int? = planForTest(
             outgoingTrack(), longTailOutgoing(), 50.0,
             incomingTrack(), risingIncoming(), 20.0,
             currentOutgoingPositionSeconds = position,
@@ -501,6 +531,48 @@ class SmartCrossFadePlannerTest {
         assertNull(decide(50.001))
         assertNull(decide(-0.001))
         assertNull(decide(Double.NaN))
+    }
+
+    @Test
+    fun planFallsBackToCatalogDurationWhenTheObservedAssetIsMissing() {
+        // Target assetProjection = assetDurationUs == null ? catalogProjection : asset projection
+        // (TransitionDiagnostics 5345-5349); Smart is armed only when that projection is ALLOWED
+        // (5412). Region here is outgoing [40, 50], incoming [0, 10].
+        fun decide(position: Double?, observedAsset: Double?): Int? = planForTest(
+            outgoingTrack(), longTailOutgoing(), 50.0,
+            incomingTrack(), risingIncoming(), 20.0,
+            currentOutgoingPositionSeconds = position,
+            observedOutgoingDurationSeconds = observedAsset
+        )?.styleId
+
+        // No observed asset: the catalog duration (50 s) is the projection.
+        assertEquals(3, decide(0.0, null))
+        assertEquals(3, decide(39.0, null))
+        assertEquals(3, decide(40.0, null))
+        assertNull(decide(40.5, null))
+        assertNull(decide(null, null))
+
+        // An observed asset shorter than the catalog duration is the projection and caps the
+        // request validation: current 39.5 s is inside the catalog (50 s) but past the asset (39 s).
+        assertEquals(3, decide(39.0, 39.0))
+        assertNull(decide(39.1, 39.0))
+        // A known asset with an unknown current position is UNKNOWN, not ALLOWED.
+        assertNull(decide(null, 50.0))
+    }
+
+    @Test
+    fun planRequiresIncomingEndInsideTheObservedIncomingAsset() {
+        // Target TahoePolicyRequest.candidateBounds -> incomingInSong: incomingEnd <=
+        // incomingAssetDuration. The region's incoming end is 10 s.
+        fun decide(observedIncoming: Double?): Int? = planForTest(
+            outgoingTrack(), longTailOutgoing(), 50.0,
+            incomingTrack(), risingIncoming(), 20.0,
+            observedIncomingDurationSeconds = observedIncoming
+        )?.styleId
+
+        assertEquals(3, decide(null))
+        assertEquals(3, decide(10.0))
+        assertNull(decide(9.99))
     }
 
     // ---- stable duration, non-silent start and rhythmic start ----
@@ -535,7 +607,7 @@ class SmartCrossFadePlannerTest {
 
         // The stable prefix shifts the outgoing region start to 42.5 s; the non-silent run fades
         // too fast and is rejected, so the neutral incoming tag selects 44 (short tail).
-        val decision = SmartCrossFadePlanner.plan(
+        val decision = planForTest(
             outgoing = manyStableOutgoingTrack(),
             outgoingLoudness = outgoingLoudness,
             outgoingDurationSeconds = 45.5,
@@ -780,7 +852,7 @@ class SmartCrossFadePlannerTest {
             downbeats = listOf(15.0, 18.0),
             beats = listOf(17.0, 19.0)
         )
-        val decision = SmartCrossFadePlanner.plan(
+        val decision = planForTest(
             outgoingTrack(44.0), outgoingLoudness, 44.0,
             incomingInfo, uniform(0.0, 40.0, 1.0, -20.0), 40.0
         )!!
@@ -797,6 +869,13 @@ class SmartCrossFadePlannerTest {
 
     @Test
     fun planUsesTheLaterOfTheNonSilentAndRhythmicStarts() {
+        // F10 (resolved): the policy path TransitionDiagnostics.probeLoudnessRegions takes
+        // incomingStart = max(nonSilentStart, rhythmicStart) when both are finite (stage2
+        // TransitionDiagnostics.java:5285-5305); beta34 JADX fallback confirms the same max and emits
+        // incomingStartSeconds = Math.max(nonSilentStart, rhythmicStart)
+        // (TransitionDiagnostics.java:25932-26018). TahoeSmartCrossFade.stylingRegionsAt only falls
+        // back to rhythmic when nonSilent is NaN because its caller supplies the precomputed start;
+        // it is the timeline/diagnostic helper, not the policy input. Do not change this max.
         val incomingLoudness =
             uniform(0.0, 16.0, 1.0, -40.0) + uniform(17.0, 40.0, 1.0, -20.0)
         val incomingInfo = track(
@@ -805,7 +884,7 @@ class SmartCrossFadePlannerTest {
             downbeats = listOf(15.0, 18.0),
             beats = listOf(17.0, 19.0)
         )
-        val decision = SmartCrossFadePlanner.plan(
+        val decision = planForTest(
             outgoingTrack(), longTailOutgoing(), 50.0,
             incomingInfo, incomingLoudness, 40.0
         )!!
@@ -839,60 +918,60 @@ class SmartCrossFadePlannerTest {
         val inLoud = risingIncoming()
 
         assertNull(
-            SmartCrossFadePlanner.plan(
+            planForTest(
                 track(50.0, emptyList()), outLoud, 50.0, baseIncoming, inLoud, 20.0
             )
         )
         assertNull(
-            SmartCrossFadePlanner.plan(
+            planForTest(
                 baseOutgoing, outLoud, 50.0, track(20.0, emptyList()), inLoud, 20.0
             )
         )
         assertNull(
-            SmartCrossFadePlanner.plan(
+            planForTest(
                 baseOutgoing, emptyList(), 50.0, baseIncoming, inLoud, 20.0
             )
         )
         assertNull(
-            SmartCrossFadePlanner.plan(
+            planForTest(
                 baseOutgoing, outLoud, 50.0, baseIncoming, emptyList(), 20.0
             )
         )
         assertNull(
-            SmartCrossFadePlanner.plan(
+            planForTest(
                 baseOutgoing, outLoud, 0.0, baseIncoming, inLoud, 20.0
             )
         )
         assertNull(
-            SmartCrossFadePlanner.plan(
+            planForTest(
                 baseOutgoing, outLoud, -1.0, baseIncoming, inLoud, 20.0
             )
         )
         assertNull(
-            SmartCrossFadePlanner.plan(
+            planForTest(
                 baseOutgoing, outLoud, Double.NaN, baseIncoming, inLoud, 20.0
             )
         )
         assertNull(
-            SmartCrossFadePlanner.plan(
+            planForTest(
                 baseOutgoing, outLoud, 50.0, baseIncoming, inLoud, 0.0
             )
         )
         assertNull(
-            SmartCrossFadePlanner.plan(
+            planForTest(
                 baseOutgoing, outLoud, 50.0, baseIncoming, inLoud, Double.POSITIVE_INFINITY
             )
         )
 
         // Non-finite loudness is rejected as an unavailable map (TahoeDuration.loudnessMap).
         assertNull(
-            SmartCrossFadePlanner.plan(
+            planForTest(
                 baseOutgoing, outLoud + LoudnessSample(Double.NaN, 49.0), 50.0,
                 baseIncoming, inLoud, 20.0
             )
         )
         assertNull(
-            SmartCrossFadePlanner.plan(
+            planForTest(
                 baseOutgoing, outLoud, 50.0,
                 baseIncoming, inLoud + LoudnessSample(-20.0, Double.POSITIVE_INFINITY), 20.0
             )
@@ -900,7 +979,7 @@ class SmartCrossFadePlannerTest {
 
         // A reversed last outgoing section is malformed external metadata.
         assertNull(
-            SmartCrossFadePlanner.plan(
+            planForTest(
                 track(50.0, listOf(0.0 to 30.0, 40.0 to 30.0)), outLoud, 50.0,
                 baseIncoming, inLoud, 20.0
             )
@@ -911,7 +990,7 @@ class SmartCrossFadePlannerTest {
     fun planDeclinesWithoutAFallingOutgoingTrend() {
         // Flat outgoing: no 6 dB fall from the last section to its tail.
         assertNull(
-            SmartCrossFadePlanner.plan(
+            planForTest(
                 outgoingTrack(), uniform(0.0, 50.0, 1.0, -10.0), 50.0,
                 incomingTrack(), risingIncoming(), 20.0
             )
@@ -920,7 +999,7 @@ class SmartCrossFadePlannerTest {
         val shallowFall =
             uniform(0.0, 39.0, 1.0, -10.0) + uniform(40.0, 50.0, 1.0, -15.0)
         assertNull(
-            SmartCrossFadePlanner.plan(
+            planForTest(
                 outgoingTrack(), shallowFall, 50.0,
                 incomingTrack(), risingIncoming(), 20.0
             )
@@ -948,7 +1027,7 @@ class SmartCrossFadePlannerTest {
         )
         assertTrue(SmartCrossFadePlanner.incomingRhythmicStart(incomingInfo, 10.0).isNaN())
         assertNull(
-            SmartCrossFadePlanner.plan(
+            planForTest(
                 outgoingTrack(), longTailOutgoing(), 50.0,
                 incomingInfo, incomingLoudness, 20.0
             )
@@ -959,7 +1038,7 @@ class SmartCrossFadePlannerTest {
     fun planEnforcesTheTwoSecondRegionMinimum() {
         val sectionOutgoing = uniform(0.0, 39.5, 0.5, -10.0)
         val twoSeconds = sectionOutgoing + uniform(40.0, 42.0, 0.5, -60.0)
-        val decision = SmartCrossFadePlanner.plan(
+        val decision = planForTest(
             outgoingTrack(42.0), twoSeconds, 42.0,
             incomingTrack(), neutralIncoming(), 20.0
         )!!
@@ -970,7 +1049,7 @@ class SmartCrossFadePlannerTest {
 
         val tooShort = sectionOutgoing + uniform(40.0, 41.5, 0.5, -60.0)
         assertNull(
-            SmartCrossFadePlanner.plan(
+            planForTest(
                 outgoingTrack(41.5), tooShort, 41.5,
                 incomingTrack(), neutralIncoming(), 20.0
             )
@@ -980,7 +1059,7 @@ class SmartCrossFadePlannerTest {
     @Test
     fun planRequiresTheIncomingTrackToCoverTheOutgoingSpan() {
         // The outgoing span is 10 s from incoming start 0: exactly 10 s of incoming audio fits.
-        val decision = SmartCrossFadePlanner.plan(
+        val decision = planForTest(
             outgoingTrack(), longTailOutgoing(), 50.0,
             incomingTrack(), neutralIncoming(), 10.0
         )!!
@@ -989,7 +1068,7 @@ class SmartCrossFadePlannerTest {
 
         // 8 s of incoming audio cannot cover the 10 s outgoing span.
         assertNull(
-            SmartCrossFadePlanner.plan(
+            planForTest(
                 outgoingTrack(), longTailOutgoing(), 50.0,
                 incomingTrack(), neutralIncoming(), 8.0
             )
@@ -1025,7 +1104,7 @@ class SmartCrossFadePlannerTest {
             tolerance
         )
 
-        val decision = SmartCrossFadePlanner.plan(
+        val decision = planForTest(
             outgoingTrack(), longTailOutgoing(), 50.0,
             incomingInfo, incomingLoudness, 40.0
         )!!
@@ -1048,7 +1127,7 @@ class SmartCrossFadePlannerTest {
         ) + uniform(5000.0, 5010.0, 1.0, -20.0)
         val incomingInfo = track(5010.0, listOf(5000.0 to 5010.0))
         assertNull(
-            SmartCrossFadePlanner.plan(
+            planForTest(
                 outgoingTrack(42.0), outgoingLoudness, 42.0,
                 incomingInfo, incomingLoudness, 5010.0
             )

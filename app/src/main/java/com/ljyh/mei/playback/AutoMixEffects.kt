@@ -329,7 +329,9 @@ internal class AutoMixEffectDsp {
     private var sampleRate = 0
     private var channelCount = 0
     private var maxDelaySamples = 0
-    private var delaySamples = 0
+    private var delayTargetSeconds = 1f
+    private var delayTimeSmoothed = -1f
+    private var delayFeedback = 0.5f
     private var lowPassCoefficient = 1f
     private var writeCursor = 0
     private var buffer = FloatArray(0)
@@ -347,7 +349,7 @@ internal class AutoMixEffectDsp {
     private var wetPathActive = false
     private var reverbActive = false
     private var flangerActive = false
-    private var flangerPhase = 0f
+    private var flangerPhase = 0.0
     private var settings = AutoMixEffectSettings()
     private val flanger = AutoMixFlangerDsp()
     private val gater = AutoMixGaterDsp()
@@ -388,10 +390,14 @@ internal class AutoMixEffectDsp {
     fun configure(sampleRate: Int, channelCount: Int) {
         this.sampleRate = sampleRate
         this.channelCount = channelCount
-        maxDelaySamples = max(2, (sampleRate * MAX_DELAY_SECONDS).roundToInt())
+        // TahoeDsp27 L132: maxDelaySamples = max(2048, ceil(sampleRate * 2.5)).
+        maxDelaySamples = max(2048, ceil(sampleRate * 2.5).toInt())
         buffer = FloatArray(channelCount * maxDelaySamples)
         lowPassState = FloatArray(channelCount)
         writeCursor = 0
+        delayTargetSeconds = 1f
+        delayTimeSmoothed = -1f
+        delayFeedback = 0.5f
         maxTapeDelaySamples = max(2, ceil(sampleRate * 240.0 / MIN_REMIX_BPM).toInt() + 1)
         tapeDelayBuffer = FloatArray(0)
         tapeDelayLowPassState = FloatArray(channelCount)
@@ -407,7 +413,7 @@ internal class AutoMixEffectDsp {
         frameDelayedMix = FloatArray(frameSize)
         frameDry = FloatArray(frameSize)
         flanger.configure(sampleRate, channelCount)
-        flangerPhase = 0f
+        flangerPhase = 0.0
         gater.flush()
         repeater.configure(sampleRate, channelCount)
         filters.configure(sampleRate, channelCount)
@@ -428,9 +434,13 @@ internal class AutoMixEffectDsp {
     fun apply(newSettings: AutoMixEffectSettings) {
         settings = newSettings
         if (sampleRate <= 0) return
-        delaySamples = (newSettings.delaySeconds.coerceIn(MIN_DELAY_SECONDS, MAX_DELAY_SECONDS) * sampleRate)
-            .roundToInt().coerceIn(1, maxDelaySamples - 1)
-        val cutoff = newSettings.delayLowPassHz.coerceIn(20f, sampleRate * 0.45f)
+        // TahoeDsp27 L351-356: the AUX delay target clamps 0.01..2.2 s, feedback 0..0.92 and the
+        // LP cutoff 100 Hz..0.45*sr. The read time itself is smoothed per frame in processFrame.
+        delayTargetSeconds = clampTarget(
+            newSettings.delaySeconds, MIN_AUX_DELAY_SECONDS, MAX_AUX_DELAY_SECONDS
+        )
+        delayFeedback = clampTarget(newSettings.delayFeedback, 0f, MAX_AUX_DELAY_FEEDBACK)
+        val cutoff = clampTarget(newSettings.delayLowPassHz, MIN_AUX_DELAY_LP_HZ, sampleRate * 0.45f)
         lowPassCoefficient = (1.0 - exp(-2.0 * PI * cutoff / sampleRate)).toFloat()
         // Target TahoeDsp27 L334 hasWetBranch: run the send/delay + wet-branch stages whenever
         // the style activates them, even at wetGain 0, so their history advances before the wet
@@ -440,7 +450,8 @@ internal class AutoMixEffectDsp {
         // values; setParams is called then and the dry/wet pair still applies at send = 0.
         reverbActive = newSettings.reverbOn
         if (reverbActive) ensureReverb(newSettings.reverbSeconds)
-        flangerActive = newSettings.flangerOn && newSettings.flangerMix > BYPASS_EPSILON
+        // TahoeDsp27 L453: the flanger branch requires rxFlangeOn && rxFlangeMix > 0.001.
+        flangerActive = newSettings.flangerOn && newSettings.flangerMix > FLANGER_MIX_EPSILON
         // The rate fields are the AURemixFX LFO/repeater table indices (TahoeDsp27 LFO_BEATS /
         // REPEATER_BEATS), so the modulation periods follow remixfx_beats_per_minute.
         flanger.apply(
@@ -476,7 +487,9 @@ internal class AutoMixEffectDsp {
         } else {
             MIN_REMIX_BPM
         }
-        val tapeRateIndex = newSettings.tapeDelayRate.roundToInt().coerceIn(0, TAPE_DELAY_DIVISORS.size - 1)
+        // TahoeDsp27 L323: (int) clamp(rate, 0, 23), a truncating cast.
+        val tapeRateIndex = newSettings.tapeDelayRate
+            .coerceIn(0f, (TAPE_DELAY_DIVISORS.size - 1).toFloat()).toInt()
         val tapeBeats = 4.0 / TAPE_DELAY_DIVISORS[tapeRateIndex]
         val tapeBeatFrames = 60.0 * sampleRate / tapeBpm
         tapeDelaySamples = (tapeBeats * tapeBeatFrames).roundToInt().coerceIn(1, maxTapeDelaySamples - 1)
@@ -597,8 +610,11 @@ internal class AutoMixEffectDsp {
         buffer.fill(0f)
         lowPassState.fill(0f)
         writeCursor = 0
+        delayTargetSeconds = 1f
+        delayTimeSmoothed = -1f
+        delayFeedback = 0.5f
         flanger.flush()
-        flangerPhase = 0f
+        flangerPhase = 0.0
         gater.flush()
         repeater.flush()
         filters.flush()
@@ -623,13 +639,19 @@ internal class AutoMixEffectDsp {
             return
         }
         val active = settings
-        // remixfx_lfo_phase_sync (TahoeDsp27.processSubBlock): on the 0 -> 1 edge the gater and
-        // flanger LFO phases restart from zero so both lock to the song clock.
+        // TahoeDsp27 L111/L467-470: on a REMIX_FX lane the gater and flanger LFO phases advance on
+        // every frame even while both effects are switched off, so the phase at the style's
+        // switch-on step reflects the elapsed song time. The lane settings carry no instruction
+        // name, so infer REMIX_FX from the remix tracks the catalog styles emit; an AUX_DELAY /
+        // Smart / fallback lane leaves the phases untouched.
+        val remixFx = active.hasRemixFxSettings()
+        // remixfx_lfo_phase_sync (TahoeDsp27.processSubBlock L388-394): on the 0 -> 1 edge the
+        // gater and flanger LFO phases restart from zero so both lock to the song clock.
         val syncPositive = active.lfoPhaseSync
         if (syncPositive && !lfoSyncPositive) {
             gater.resetPhase()
             flanger.resetPhase()
-            flangerPhase = 0f
+            flangerPhase = 0.0
         }
         lfoSyncPositive = syncPositive
         // 1. channel-local AURemixFX in the native order (TahoeDsp27.processSubBlock L395-470):
@@ -640,12 +662,15 @@ internal class AutoMixEffectDsp {
             var value = inputs[channel] * active.inputGain
             value = repeater.process(value, channel)
             value = filters.processRemix(value, channel)
-            value = gater.process(value, channel, sampleRate, channel == channels - 1)
+            value = gater.process(value, channel)
             if (flangerActive) value = flanger.process(value, channel, flangerPhase)
             frameValues[channel] = value
         }
-        if (flangerActive) {
-            flanger.advanceWrite()
+        // The flanger ring cursor only moves while the flanger actually runs; the gater and
+        // flanger LFO phases advance on every REMIX_FX frame regardless (TahoeDsp27 L462-470).
+        if (flangerActive) flanger.advanceWrite()
+        if (remixFx) {
+            gater.advance()
             flangerPhase = flanger.advance(flangerPhase)
         }
         // 1b. REMIX_FX TapeDelay (TahoeDsp27 L471-485): after the flanger and before the reverb.
@@ -699,27 +724,36 @@ internal class AutoMixEffectDsp {
             frameValues[channel] = filters.processMain(frameValues[channel], channel)
         }
         // 3. dry, and the send/delay path when the wet path is open
-        var anyWet = false
         for (channel in 0 until channels) {
-            val value = frameValues[channel]
-            val dry = value * active.dryGain
-            frameDry[channel] = dry
-            if (!wetPathActive) continue
-            anyWet = true
-            val base = channel * maxDelaySamples
-            var readIndex = writeCursor - delaySamples
-            if (readIndex < 0) readIndex += maxDelaySamples
-            val delayed = buffer[base + readIndex]
-            val filtered = lowPassState[channel] + lowPassCoefficient * (delayed - lowPassState[channel])
-            lowPassState[channel] = filtered
-            val send = value * active.sendGain
-            buffer[base + writeCursor] = send + filtered * active.delayFeedback
-            frameDelayedMix[channel] = send * (1f - active.delayDryWet) + filtered * active.delayDryWet
+            frameDry[channel] = frameValues[channel] * active.dryGain
         }
-        if (!anyWet) {
+        if (!wetPathActive) {
             for (channel in 0 until channels) outputs[channel] = frameDry[channel]
             return
         }
+        // TahoeDsp27 L513-525: the AUX delay time is a 0.002 one-pole toward the block target
+        // (snapped on the first frame after configure/reset), the tap is a fractional read clamped
+        // to the buffer range and the feedback write is clampAudio'd.
+        if (delayTimeSmoothed < 0f) {
+            delayTimeSmoothed = delayTargetSeconds
+        } else {
+            delayTimeSmoothed += (delayTargetSeconds - delayTimeSmoothed) * AUX_DELAY_TIME_SMOOTHING
+        }
+        val delaySamples = clampTarget(
+            delayTimeSmoothed * sampleRate, 1f, (maxDelaySamples - 3).toFloat()
+        )
+        for (channel in 0 until channels) {
+            val value = frameValues[channel]
+            val base = channel * maxDelaySamples
+            val delayed = readFractional(buffer, base, maxDelaySamples, writeCursor, delaySamples)
+            val filtered = lowPassState[channel] + lowPassCoefficient * (delayed - lowPassState[channel])
+            lowPassState[channel] = filtered
+            val send = value * active.sendGain
+            buffer[base + writeCursor] = clampAudio(send + filtered * delayFeedback)
+            frameDelayedMix[channel] = send * (1f - active.delayDryWet) + filtered * active.delayDryWet
+        }
+        writeCursor += 1
+        if (writeCursor >= maxDelaySamples) writeCursor = 0
         // 4. AUX_REVERB in the wet branch, then the wet gain. TahoeDsp27 L528-537 is wet-only:
         //    AUReverb2 output (it already mixes send/wet by wetPercent) -> HP2 -> LP2 -> wetGain;
         //    no wet recovery and no added dry (the dry path is frameDry above).
@@ -745,8 +779,6 @@ internal class AutoMixEffectDsp {
                 outputs[channel] = frameDry[channel] + frameDelayedMix[channel] * active.wetGain
             }
         }
-        writeCursor += 1
-        if (writeCursor >= maxDelaySamples) writeCursor = 0
     }
 
     /**
@@ -762,6 +794,40 @@ internal class AutoMixEffectDsp {
         return monoOutput[0]
     }
 
+    /**
+     * Target hasRemixFx = hasInstruction("REMIX_FX") (TahoeDsp27 L111): the gater/flanger LFO
+     * phases advance on every frame of such a lane even while the effects are off. The lane
+     * settings carry the remix tracks as values, so REMIX_FX is inferred from the tracks the
+     * catalog emits (flanger/gater/repeater/reverb, beats-per-minute, or a non-default remix
+     * parameter). AUX_DELAY (15/16), Smart and fallback lanes stay at the default values and leave
+     * the phases untouched, matching the target's hasRemixFx gate. Direct DSP callers that switch
+     * a remix effect on or carry a remix parameter are treated as a REMIX_FX lane.
+     */
+    private fun AutoMixEffectSettings.hasRemixFxSettings(): Boolean =
+        lfoPhaseSync || gaterOn || flangerOn || repeaterOn || reverbOn ||
+            beatsPerMinute != DEFAULT_REMIX_BPM || flangerRate != 1f ||
+            flangerDepth != 0f || flangerFeedback != 0f || flangerCenter != 0f ||
+            flangerMix != 1f || gaterRateHz != 1f || gaterDepth != 1f ||
+            repeaterRate != 1f || repeaterMix != 1f ||
+            tapeDelayOn || tapeDelayRate != 10f || tapeDelayFeedback != 0f ||
+            tapeDelayLevel != 0f
+
+    /** TahoeDsp27.readFrac: linear interpolation between the two ring samples around the tap. */
+    private fun readFractional(
+        buffer: FloatArray,
+        base: Int,
+        length: Int,
+        writePos: Int,
+        delaySamples: Float,
+    ): Float {
+        var pos = writePos - delaySamples
+        while (pos < 0f) pos += length
+        val i0 = pos.toInt() % length
+        val i1 = (i0 + 1) % length
+        val fraction = pos - pos.toInt()
+        return buffer[base + i0] + (buffer[base + i1] - buffer[base + i0]) * fraction
+    }
+
     /** TahoeDsp27.clampAudio: clamp to [-4, 4] and replace non-finite values with 0. */
     private fun clampAudio(value: Float): Float =
         if (!value.isFinite()) 0f else max(-4f, min(4f, value))
@@ -774,9 +840,19 @@ internal class AutoMixEffectDsp {
         if (!value.isFinite()) lo else max(lo, min(hi, value))
 
     companion object {
-        const val MAX_DELAY_SECONDS: Float = 2f
-        const val MIN_DELAY_SECONDS: Float = 0.005f
+        /** TahoeDsp27 L132: AUX delay ring capacity = max(2048, ceil(sr * 2.5)). */
+        const val MAX_DELAY_SECONDS: Float = 2.5f
+        const val MIN_DELAY_SECONDS: Float = 0.01f
         const val BYPASS_EPSILON: Float = 0.0001f
+
+        /** TahoeDsp27 L351-356: AUX delay target/feedback/LP clamps and the L453 flanger mix gate. */
+        private const val MIN_AUX_DELAY_SECONDS: Float = 0.01f
+        private const val MAX_AUX_DELAY_SECONDS: Float = 2.2f
+        private const val MAX_AUX_DELAY_FEEDBACK: Float = 0.92f
+        private const val MIN_AUX_DELAY_LP_HZ: Float = 100f
+        private const val AUX_DELAY_TIME_SMOOTHING: Float = 0.002f
+        private const val FLANGER_MIX_EPSILON: Float = 0.001f
+        private const val DEFAULT_REMIX_BPM: Float = 120f
 
         /** TahoeDsp27 MIN_REMIX_BPM / remixfx_beats_per_minute clamp (30..260). */
         private const val MIN_REMIX_BPM: Double = 30.0
