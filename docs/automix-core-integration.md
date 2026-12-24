@@ -228,6 +228,7 @@ Target reference: `TahoeDsp27` / `TahoeSmartPcm` / `smart_reverb_return.c` / `re
 ### 12.2 规划 / 选择 / 评分 / fallback
 
 - CORE27 base：8/12 = 20、9 = 50、15/16/18/20 = 100；17 = 75×loudness、19 = 17×vocals（+0.001 endpoint），9/17 tonality 门控；15/16/18/20 的 shift、style 12 的 span/shift、matched-bars、schedule admission/rate lane/wall clock 均经 shipped-catalog 测试钉住（`StylePlannerParityTest`）。
+- 目标 DJB2 加权选择按 pair planning duration 的种子抽签（`selectWeighted`）：Apple 网格下 120/90 s 选 9、120/120 s 选 8、120/118 s 选 17；bridge 测试用 120/118 s 覆盖 style 17 的 REMIX_FX 映射，120/90 s 与 120/120 s 断言目标实际选中 style 9 / style 8 及其区域（不再假定 17 恒定胜出）。
 - Smart 3/4/33/44：F10 已 resolved（policy 路径 `max(nonSilent, rhythmic)`，beta34 JADX fallback 证据）；placement 缺失 current position → UNKNOWN → 不发布 Smart，observed asset 优先、否则 catalog；incoming observed asset 边界；`incomingTag`、5 s 分段、区域/截断/评分按 target。
 - Fallback 0/1：Fallback 候选用 observed asset duration，DeadAir 用 catalog duration；DeadAir 无 0.3 s 门槛且与 Fallback 各自过 candidateBounds；lower policy score 加 endpoint 项（1.118 / 2.11548）；DeadAir 被 placement 拒时回落 Fallback。
 - `tonalityTag` 按 `TahoeMusicalInput.eligibleWith`（missing key 为 absent/incompatible，melodicness 在 [0.25,1.0] 外可救 9/17；analysis 缺失或 key 不可解析 → 0）。
@@ -238,7 +239,7 @@ Target reference: `TahoeDsp27` / `TahoeSmartPcm` / `smart_reverb_return.c` / `re
 - AUX_DELAY：ring 容量 max(2048, ceil(sr*2.5))、0.01..2.2 s、feedback 0..0.92、LP 100..sr*0.45、0.002 时间平滑、readFrac 小数读、clampAudio 写回与首帧/复位 snap。
 - 播放增益曲线（TahoeNativeWindowBridge.gain）：Smart 4/44 ring-in 线性 0→1/2 s；fallback 1 为 raw equal-power cos/sin；DeadAir 0 outgoing 线性 fade（最后 0.3 s，clamp 到区域），incoming 恒 1；3/33 incoming 与所有 outgoing 恒 1。
 - 主 lane HP/LP：`hasHp/hasLp` 按 instruction 显式传递（`AutoMixFilterSettings.lowPassEnabled/highPassEnabled`），active 阈值按 target `(10, sr*0.4995)` / `(0, sr*0.4995)`；20 kHz LP（8/9/12/15/16）不再被旧的 19.5 kHz bypass 规则误判。
-- 其余映射：15/16 send/dry/wet/player_gain、delay 默认 1.0 s 与 dynamic/beat length 解析；17/18/19/20 repeater/gater/flanger/reverb/filter/lfo 参数与 on 时刻；`KotlinSmartPcm` 处理 Smart 33/44 的 reverb tail，不重复走 JSON AUX_REVERB。
+- 其余映射：15 的 `send_mixer_gain` 1→0/0.1 s、`fx_mixer_wet/dry` 位于 relative 0.5 的零长度 `RECEIVE_MIXER` placement（中点 step 0/1→1/0）；16 的 `fx_mixer_wet` 位于 relative 0 的零长度 placement（起始 step 到 1），`send_mixer_gain` 0→0.5/0.25，`player_gain` 在 0.25 从 1→0，`out_gain` 0.375..0.5；delay 默认 1.0 s 与 dynamic/beat length 解析；17/18/19/20 repeater/gater/flanger/reverb/filter/lfo 参数与 on 时刻；`KotlinSmartPcm` 处理 Smart 33/44 的 reverb tail，不重复走 JSON AUX_REVERB。
 
 ### 12.4 测试与 CI
 
@@ -247,8 +248,9 @@ Target reference: `TahoeDsp27` / `TahoeSmartPcm` / `smart_reverb_return.c` / `re
 - Build workflow 现在依次运行 `:automix:testDebugUnitTest`、reverb/routing/parity 测试、`StyleParityAuditTest`、`StyleEffectsParityTest`、`AutoMixEffectTest`、`AutoMixStyleGainsTest`、`CupertinoAutoMixBridgeTest`、`CupertinoAutoMixCoreTest`；本机 1.8 GiB 内存无法编译 app 测试，由 CI 运行。
 - 新增/更新文档：`agent-notes/style-audit.md`、`agent-notes/style-effects.md`、`agent-notes/style-planner.md`。
 
-### 12.5 记录
+### 12.5 验证记录
 
-- 20 ms controller/LaneTrack 更新节拍与 target 64-frame sub-block 参数评估之间的量化粒度差异由渲染层承担；step 边界测试以 on 前/后行为钉住，不改变选择、映射值或效果语义。
-- 物理设备试听仍需真机验证；本轮结论来自 target 源码/beta34 反编译、纯 Kotlin probe、automix 单测与 CI app 单测。
+- target 证据：beta33 源码（TahoePlanner27 / TahoeSmartCrossFade / TahoeStyleCatalog27 / TahoeDsp27 / TahoeNativeWindowBridge / TahoeTransitionPlans / TahoeTransitionStrategy / TahoePolicyRequest / TahoeDuration）与 beta34 反编译 + JADX probe。
+- 自动化：`:automix:testDebugUnitTest` 232 tests / 0 failures；GitHub Actions Build（run 51530197135，commit 0289b4d）运行 `:automix:testDebugUnitTest` 与 app 的 reverb/routing/style/effect/bridge/core 套件（StyleParityAuditTest 14 tests、StyleEffectsParityTest 8 tests 等）全部通过。
+- 运行环境：本机 1.8 GiB 仅跑纯 Kotlin 的 :automix 套件与 probe；app 单测与 APK 构建由 CI 完成。
 
