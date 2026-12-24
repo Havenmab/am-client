@@ -230,6 +230,10 @@ internal fun autoMixFilterAt(
         remixFilterBHz = remixCutoff(lane.remixFilterBOn, lane.remixFilterBCutoff),
         remixFilterBType = value(lane.remixFilterBType, 0f).let { kotlin.math.round(it).toInt() }.coerceIn(0, 2),
         remixFilterBResonance = value(lane.remixFilterBResonance, 0f),
+        // Target TahoeDsp27 hasHp/hasLp = hasInstruction("HI_PASS"/"LOW_PASS"): a lane track
+        // exists for every catalog filter instruction, so the track presence is the target flag.
+        lowPassEnabled = lane.lowPassHz != null,
+        highPassEnabled = lane.highPassHz != null,
     )
 }
 

@@ -63,6 +63,13 @@ data class AutoMixFilterSettings(
     val remixFilterBHz: Float = 0f,
     val remixFilterBType: Int = 0,
     val remixFilterBResonance: Float = 0f,
+    /**
+     * Target TahoeDsp27 L111 hasHp/hasLp: true when the lane carries a HI_PASS/LOW_PASS
+     * instruction. The style mapping sets these; null (direct settings / DSPGraph defaults)
+     * keeps the legacy bypass-threshold heuristic so default 22 kHz / 10 Hz stay bypassed.
+     */
+    val lowPassEnabled: Boolean? = null,
+    val highPassEnabled: Boolean? = null,
 ) {
     /** 1 = HP; type 2 (combined) starts as a low-pass, see [remixFilterShape]. */
     val remixFilterAHighPass: Boolean get() = remixFilterAType == 1
@@ -85,6 +92,8 @@ class AutoMixFilterState {
     @Volatile var remixFilterBHz: Float = 0f
     @Volatile var remixFilterBType: Int = 0
     @Volatile var remixFilterBResonance: Float = 0f
+    @Volatile var lowPassEnabled: Boolean? = null
+    @Volatile var highPassEnabled: Boolean? = null
 
     fun apply(settings: AutoMixFilterSettings) {
         lowPassHz = settings.lowPassHz
@@ -97,6 +106,8 @@ class AutoMixFilterState {
         remixFilterBHz = settings.remixFilterBHz
         remixFilterBType = settings.remixFilterBType
         remixFilterBResonance = settings.remixFilterBResonance
+        lowPassEnabled = settings.lowPassEnabled
+        highPassEnabled = settings.highPassEnabled
     }
 
     fun reset() = apply(AutoMixFilterSettings())
@@ -112,6 +123,8 @@ class AutoMixFilterState {
         remixFilterBHz = remixFilterBHz,
         remixFilterBType = remixFilterBType,
         remixFilterBResonance = remixFilterBResonance,
+        lowPassEnabled = lowPassEnabled,
+        highPassEnabled = highPassEnabled,
     )
 
     companion object {
@@ -346,10 +359,22 @@ internal class AutoMixFilterDsp {
         val wasHighPassActive = highPassActive
         val wasRemixFilterAActive = remixFilterAActive
         val wasRemixFilterBActive = remixFilterBActive
-        val maxCutoff = min(AutoMixFilterState.LOW_PASS_BYPASS_HZ, sampleRate * 0.45f)
-        lowPassActive = settings.lowPassHz < maxCutoff
-        highPassActive = settings.highPassHz > AutoMixFilterState.HIGH_PASS_BYPASS_HZ &&
-            settings.highPassHz < sampleRate * 0.45f
+        // Target TahoeDsp27 L248-265: with a HI_PASS/LOW_PASS instruction the main filter is
+        // active whenever the cutoff is inside (10 Hz, sr*0.4995) / (0, sr*0.4995). Direct
+        // settings without the instruction flags keep the legacy bypass-threshold heuristic so
+        // the DSPGraph defaults (22 kHz / 10 Hz) stay bypassed.
+        val targetMaxCutoff = sampleRate * 0.4995f
+        lowPassActive = when (settings.lowPassEnabled) {
+            true -> settings.lowPassHz > 0f && settings.lowPassHz < targetMaxCutoff
+            false -> false
+            else -> settings.lowPassHz < min(AutoMixFilterState.LOW_PASS_BYPASS_HZ, sampleRate * 0.45f)
+        }
+        highPassActive = when (settings.highPassEnabled) {
+            true -> settings.highPassHz > 10f && settings.highPassHz < targetMaxCutoff
+            false -> false
+            else -> settings.highPassHz > AutoMixFilterState.HIGH_PASS_BYPASS_HZ &&
+                settings.highPassHz < sampleRate * 0.45f
+        }
         // TahoeDsp27.configureRemixFilter: a low-pass is active below 19.5 kHz, a high-pass above
         // 22 Hz (the thresholds the native effect reports as enabled).
         val shapeA = remixFilterShapeOf(settings.remixFilterAType, settings.remixFilterAHz)

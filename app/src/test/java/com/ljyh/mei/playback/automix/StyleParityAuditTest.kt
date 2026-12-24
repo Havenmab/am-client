@@ -496,29 +496,31 @@ class StyleParityAuditTest {
             SmartCrossFadePlanner.AfterPlacement.UNKNOWN,
             SmartCrossFadePlanner.outgoingAfterPlacement(regions, null, 50.0),
         )
+        // Planner API takes song seconds (the target request carries outgoingUs; the bridge
+        // converts once at the boundary).
         assertEquals(
             SmartCrossFadePlanner.AfterPlacement.INVALID_REQUEST,
-            SmartCrossFadePlanner.outgoingAfterPlacement(regions, -1_000_000L, 50.0),
+            SmartCrossFadePlanner.outgoingAfterPlacement(regions, -1.0, 50.0),
         )
         assertEquals(
             SmartCrossFadePlanner.AfterPlacement.INVALID_REQUEST,
-            SmartCrossFadePlanner.outgoingAfterPlacement(regions, 50_000_001L, 50.0),
+            SmartCrossFadePlanner.outgoingAfterPlacement(regions, 50.000001, 50.0),
         )
         assertEquals(
             SmartCrossFadePlanner.AfterPlacement.NO_REGIONS,
-            SmartCrossFadePlanner.outgoingAfterPlacement(null, 5_000_000L, 50.0),
+            SmartCrossFadePlanner.outgoingAfterPlacement(null, 5.0, 50.0),
         )
         assertEquals(
             SmartCrossFadePlanner.AfterPlacement.ALLOWED,
-            SmartCrossFadePlanner.outgoingAfterPlacement(regions, 9_000_000L, 50.0),
+            SmartCrossFadePlanner.outgoingAfterPlacement(regions, 9.0, 50.0),
         )
         assertEquals(
             SmartCrossFadePlanner.AfterPlacement.ALLOWED,
-            SmartCrossFadePlanner.outgoingAfterPlacement(regions, 10_000_000L, 50.0),
+            SmartCrossFadePlanner.outgoingAfterPlacement(regions, 10.0, 50.0),
         )
         assertEquals(
             SmartCrossFadePlanner.AfterPlacement.TOO_EARLY,
-            SmartCrossFadePlanner.outgoingAfterPlacement(regions, 10_500_000L, 50.0),
+            SmartCrossFadePlanner.outgoingAfterPlacement(regions, 10.5, 50.0),
         )
     }
 

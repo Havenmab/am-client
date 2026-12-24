@@ -2,9 +2,13 @@ package com.ljyh.mei.playback.automix
 
 import com.ljyh.mei.playback.AutoMixEffectDsp
 import com.ljyh.mei.playback.AutoMixEffectSettings
+import com.ljyh.mei.playback.AutoMixFilterDsp
+import com.ljyh.mei.playback.AutoMixFilterSettings
 import com.ljyh.mei.playback.AutoMixLaneEffect
 import com.ljyh.mei.playback.AutoMixStyleEffects
+import com.ljyh.mei.playback.AutoMixStyleFilters
 import com.ljyh.mei.playback.autoMixEffectAt
+import com.ljyh.mei.playback.autoMixFilterAt
 import com.ljyh.mei.playback.remixBeatsPerMinute
 import com.ljyh.mei.playback.remixRateIndex
 import dev.amautomix.automix.catalog.StyleCatalog
@@ -338,6 +342,73 @@ class StyleEffectsParityTest {
         val flanged = FloatArray(220) { flangerDsp.process(1f, 0) }
         assertTrue("flanger tap must still be empty at +50: " + flanged[50], kotlin.math.abs(flanged[50]) < 0.01f)
         assertTrue("flanger tap after phase advance passes the step by +200: " + flanged[200], flanged[200] > 0.9f)
+    }
+
+    private fun renderFilters(styleId: Int, bars: Int, bpm: Double = 120.0): AutoMixStyleFilters {
+        val def = style(styleId)
+        val duration = bars * 4.0 * 60.0 / bpm
+        val dynamic = CupertinoAutoMixBridge.dynamicBeatLengthSec(bpm)
+        val program = PureDataRenderer().render(
+            RenderRequest(
+                style = def,
+                outgoingRegion = TimeRegion(0.0, duration),
+                incomingRegion = TimeRegion(0.0, duration),
+                outgoingBpm = bpm,
+                incomingBpm = bpm,
+                transitionSeconds = duration,
+                outgoingDynamicBeatLengthSec = dynamic,
+                incomingDynamicBeatLengthSec = dynamic,
+            ),
+        )
+        return AutoMixStyleFilters(
+            durationSeconds = duration,
+            outgoing = CupertinoAutoMixBridge.laneFilter(program.outgoing),
+            incoming = CupertinoAutoMixBridge.laneFilter(program.incoming),
+        )
+    }
+
+    @Test
+    fun mainFilterActivationFollowsTargetInstructionFlagsAndSampleRateThreshold() {
+        // Target TahoeDsp27 L243-265: hasHp/hasLp are instruction flags; the main filter is active
+        // when fc is in (10, sr*0.4995) for HP or (0, sr*0.4995) for LP. The DSPGraph defaults
+        // 22 kHz / 10 Hz are bypassed only when the lane has no matching instruction.
+        val f15 = renderFilters(15, 4)
+        val out15 = autoMixFilterAt(0f, f15, f15.outgoing)!!
+        assertTrue("style 15 outgoing is HI_PASS only", out15.highPassEnabled == true)
+        assertFalse("style 15 outgoing has no LOW_PASS", out15.lowPassEnabled == true)
+        val in15 = autoMixFilterAt(0f, f15, f15.incoming)!!
+        assertTrue("style 15 incoming has LOW_PASS", in15.lowPassEnabled == true)
+        assertTrue("style 15 incoming has HI_PASS", in15.highPassEnabled == true)
+
+        val f16 = renderFilters(16, 4)
+        val out16 = autoMixFilterAt(0f, f16, f16.outgoing)!!
+        assertTrue("style 16 outgoing has LOW_PASS", out16.lowPassEnabled == true)
+        assertFalse("style 16 outgoing has no HI_PASS", out16.highPassEnabled == true)
+        assertEquals(20_000f, out16.lowPassHz, 1e-3f)
+
+        // 17-20 only have REMIX_FX filters, so the main lane HP/LP flags are false (target
+        // hasHp/hasLp false) even though the settings carry the DSPGraph default cutoffs.
+        for (id in listOf(17, 19, 20)) {
+            val f = renderFilters(id, 8)
+            val sampled = autoMixFilterAt(0.5f, f, f.outgoing)!!
+            assertFalse("style $id outgoing main low-pass flag", sampled.lowPassEnabled == true)
+            assertFalse("style $id outgoing main high-pass flag", sampled.highPassEnabled == true)
+        }
+
+        // 20 kHz is the LP start cutoff of styles 8/9/12/15/16: with the instruction flag it is
+        // active at 48 kHz (20000 < 48000*0.4995 = 23976), not bypassed by the old 19.5 kHz rule.
+        val dsp = AutoMixFilterDsp()
+        dsp.configure(48_000, 2)
+        dsp.apply(AutoMixFilterSettings(lowPassHz = 20_000f, lowPassEnabled = true))
+        assertFalse("20 kHz LP must be active at 48 kHz", dsp.isBypassed)
+        val off = AutoMixFilterDsp()
+        off.configure(48_000, 2)
+        off.apply(AutoMixFilterSettings(lowPassHz = 22_000f, lowPassEnabled = false))
+        assertTrue("no LOW_PASS instruction -> bypass", off.isBypassed)
+        val high = AutoMixFilterDsp()
+        high.configure(48_000, 2)
+        high.apply(AutoMixFilterSettings(highPassHz = 20_000f, highPassEnabled = true))
+        assertFalse("20 kHz HP must be active at 48 kHz", high.isBypassed)
     }
 
     private fun assertIncomingInert(effects: AutoMixStyleEffects, label: String) {

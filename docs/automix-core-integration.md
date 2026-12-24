@@ -237,6 +237,7 @@ Target reference: `TahoeDsp27` / `TahoeSmartPcm` / `smart_reverb_return.c` / `re
 - REMIX_FX：LFO phase 每帧推进（含 effect off，TahoeDsp27 L386-470）、repeater rate-change carry-over + 2 ms raised-cosine loop-wrap splice、rate index 截断与 BPM 30..260 clamp、flanger mix 0.001 门限、tape delay rate 截断；`hasRemixFx` 由 bridge instruction 显式传入（incoming 17-20 为非空 inert lane，15/16 incoming 为空）。
 - AUX_DELAY：ring 容量 max(2048, ceil(sr*2.5))、0.01..2.2 s、feedback 0..0.92、LP 100..sr*0.45、0.002 时间平滑、readFrac 小数读、clampAudio 写回与首帧/复位 snap。
 - 播放增益曲线（TahoeNativeWindowBridge.gain）：Smart 4/44 ring-in 线性 0→1/2 s；fallback 1 为 raw equal-power cos/sin；DeadAir 0 outgoing 线性 fade（最后 0.3 s，clamp 到区域），incoming 恒 1；3/33 incoming 与所有 outgoing 恒 1。
+- 主 lane HP/LP：`hasHp/hasLp` 按 instruction 显式传递（`AutoMixFilterSettings.lowPassEnabled/highPassEnabled`），active 阈值按 target `(10, sr*0.4995)` / `(0, sr*0.4995)`；20 kHz LP（8/9/12/15/16）不再被旧的 19.5 kHz bypass 规则误判。
 - 其余映射：15/16 send/dry/wet/player_gain、delay 默认 1.0 s 与 dynamic/beat length 解析；17/18/19/20 repeater/gater/flanger/reverb/filter/lfo 参数与 on 时刻；`KotlinSmartPcm` 处理 Smart 33/44 的 reverb tail，不重复走 JSON AUX_REVERB。
 
 ### 12.4 测试与 CI
