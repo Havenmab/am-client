@@ -647,8 +647,9 @@ class CupertinoAutoMixBridgeTest {
         // No flexml: sections are the 16-bar intervals [32,64] and [64,96]. The outgoing is loud
         // until 112 s and fades to -60 dB; the incoming is loud throughout. Smart's last outgoing
         // section is [64,96]; the fade at 112 s yields a 15 s stable tail -> region [111,120].
-        // The first incoming section [32,64] starts loud (non-silent start 0 s, rhythmic anchor
-        // 30 s) -> region [30,39], incoming tag neutral, 15.98 s non-silent tail -> style 4.
+        // The first incoming section [32,64] starts loud (non-silent start 0 s); the outgoing span
+        // is 9 s, so the rhythmic start returns the earlier of the last two preceding bars (28 s,
+        // 32-28 <= 9) -> region [28,37], incoming tag neutral, 15.98 s non-silent tail -> style 4.
         val outgoing = track(
             120_000L,
             genres = emptySet(),
@@ -661,15 +662,17 @@ class CupertinoAutoMixBridgeTest {
             genres = emptySet(),
             apple = appleGrid(90_000L).copy(loudnessCurve = loudnessCurve(90_000L) { -20f }),
         )
-        val decision = CupertinoAutoMixBridge.planWithFallback(outgoing, incoming, catalog)!!
+        val decision = CupertinoAutoMixBridge.planWithFallback(
+            outgoing, incoming, catalog, currentOutgoingPositionMs = 0L
+        )!!
 
         assertEquals(CupertinoAutoMixSource.Smart, decision.source)
         assertEquals(4, decision.styleId)
         assertEquals(111_000L, decision.plan.outgoingStartMs)
-        assertEquals(30_000L, decision.plan.incomingStartMs)
+        assertEquals(28_000L, decision.plan.incomingStartMs)
         assertEquals(9_000L, decision.plan.durationMs)
         assertEquals(9_000L, decision.plan.incomingSpanMs)
-        assertEquals(3.081, decision.score, 1e-9)
+        assertEquals(3.083, decision.score, 1e-9)
     }
 
     @Test
@@ -686,7 +689,9 @@ class CupertinoAutoMixBridgeTest {
             genres = emptySet(),
             apple = appleGrid(90_000L).copy(loudnessCurve = loudnessCurve(90_000L) { -20f }),
         )
-        val decision = CupertinoAutoMixBridge.planWithFallback(outgoing, incoming, catalog)!!
+        val decision = CupertinoAutoMixBridge.planWithFallback(
+            outgoing, incoming, catalog, currentOutgoingPositionMs = 0L
+        )!!
         assertEquals(CupertinoAutoMixSource.Smart, decision.source)
         assertEquals(111_000L, decision.plan.outgoingStartMs)
 
