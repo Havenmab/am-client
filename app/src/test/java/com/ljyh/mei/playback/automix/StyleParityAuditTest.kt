@@ -416,7 +416,8 @@ class StyleParityAuditTest {
         assertEquals(4, SmartCrossFadePlanner.preferredStyleFromTrend(0x80, 5.0))
         assertEquals(44, SmartCrossFadePlanner.preferredStyleFromTrend(0x80, 4.999))
         assertEquals(4, SmartCrossFadePlanner.preferredStyleFromTrend(0xFE, 5.0))
-        assertEquals(44, SmartCrossFadePlanner.preferredStyleFromTrend(0xFE, 7.98))
+        // Any non-zero tag selects 4/44; a long tail (>= 5 s) selects the long variant 4.
+        assertEquals(4, SmartCrossFadePlanner.preferredStyleFromTrend(0xFE, 7.98))
         assertEquals(4, SmartCrossFadePlanner.preferredStyleFromTrend(0x42, 5.0))
         assertEquals(44, SmartCrossFadePlanner.preferredStyleFromTrend(0x42, 0.0))
         assertEquals(4, SmartCrossFadePlanner.preferredStyleFromTrend(1, 5.0))
@@ -948,7 +949,12 @@ class StyleParityAuditTest {
         assertEquals(0.96f, outgoingEffect(effects15, 0.6f).delayDryWet, 1e-3f) // u=0.8 -> 1-(0.2)^2
         assertEquals(1f, outgoingEffect(effects15, 0.625f).delayDryWet, 1e-3f)
         val late15 = outgoingEffect(effects15, 0.7f)
-        assertEquals(0f, late15.sendGain, 1e-6f) // send 1 -> 0 over 0.1 s at the midpoint
+        assertEquals(0f, late15.sendGain, 1e-6f) // send 1 -> 0 over 0.1 s
+        // fx_mixer_wet/fx_mixer_dry sit in a zero-length RECEIVE_MIXER placement at relative 0.5
+        // (t = 4 s): at .4 they are 0/1, and from the midpoint on they are 1/0.
+        val beforeMid15 = outgoingEffect(effects15, 0.4f)
+        assertEquals(0f, beforeMid15.wetGain, 1e-6f)
+        assertEquals(1f, beforeMid15.dryGain, 1e-6f)
         assertEquals(1f, late15.wetGain, 1e-6f)
         assertEquals(0f, late15.dryGain, 1e-6f)
         assertEquals(1f, late15.inputGain, 1e-6f) // style 15 has no player_gain track
@@ -966,7 +972,10 @@ class StyleParityAuditTest {
         assertEquals(1f, start16.inputGain, 1e-6f) // player_gain starts at 1
         val mid16 = outgoingEffect(effects16, 0.5f)
         assertEquals(0.5f, mid16.sendGain, 1e-3f) // send 0 -> 0.5 over the first quarter
+        // fx_mixer_wet sits in a zero-length RECEIVE_MIXER placement at relative 0: the step is
+        // at region start (endValue 1), so wet stays 1 through the transition.
         assertEquals(1f, mid16.wetGain, 1e-6f)
+        assertEquals(1f, outgoingEffect(effects16, 1f).wetGain, 1e-6f)
         val beforeDrop16 = outgoingEffect(effects16, 0.2f)
         assertEquals(1f, beforeDrop16.inputGain, 1e-6f)
         val afterDrop16 = outgoingEffect(effects16, 0.3f)

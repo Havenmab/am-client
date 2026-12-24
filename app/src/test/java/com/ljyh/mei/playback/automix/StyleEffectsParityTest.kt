@@ -87,8 +87,12 @@ class StyleEffectsParityTest {
         assertEquals(1f, start15.dryGain, 1e-6f)
         assertEquals(0f, start15.wetGain, 1e-6f)
         val late15 = outgoingEffect(e15, 0.7f)
-        assertEquals(0f, late15.sendGain, 1e-6f) // send 1 -> 0 over 0.1 s at the midpoint
+        assertEquals(0f, late15.sendGain, 1e-6f) // send 1 -> 0 over 0.1 s
         assertEquals(1f, late15.delayDryWet, 1e-3f)
+        // fx_mixer_wet/dry sit in a zero-length RECEIVE_MIXER placement at relative 0.5 (t = 4 s):
+        // at progress .4 they are 0/1; from the midpoint on they are 1/0.
+        assertEquals(0f, outgoingEffect(e15, 0.4f).wetGain, 1e-6f)
+        assertEquals(1f, outgoingEffect(e15, 0.4f).dryGain, 1e-6f)
         assertEquals(1f, late15.wetGain, 1e-6f)
         assertEquals(0f, late15.dryGain, 1e-6f)
         assertTrue("style 15 incoming lane has no effects", e15.incoming.isEmpty)
@@ -100,11 +104,12 @@ class StyleEffectsParityTest {
         assertEquals(0.6f, start16.delayFeedback, 1e-6f)
         assertEquals(3500f, start16.delayLowPassHz, 1e-3f)
         assertEquals(0f, start16.sendGain, 1e-6f)
-        assertEquals(0f, start16.wetGain, 1e-6f)
         assertEquals(1f, start16.inputGain, 1e-6f)
+        assertEquals(1f, start16.wetGain, 1e-6f) // zero-length placement at relative 0 -> step to 1
         val mid16 = outgoingEffect(e16, 0.5f)
         assertEquals(0.5f, mid16.sendGain, 1e-3f) // send 0 -> 0.5 over the first quarter
         assertEquals(1f, mid16.wetGain, 1e-6f)
+        assertEquals(1f, outgoingEffect(e16, 1f).wetGain, 1e-6f)
         assertEquals(1f, outgoingEffect(e16, 0.2f).inputGain, 1e-6f) // player_gain holds 1 until .25
         assertEquals(0f, outgoingEffect(e16, 0.3f).inputGain, 1e-6f)
         assertTrue("style 16 incoming lane has no effects", e16.incoming.isEmpty)

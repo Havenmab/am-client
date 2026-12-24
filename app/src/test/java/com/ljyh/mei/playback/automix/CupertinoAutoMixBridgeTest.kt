@@ -246,9 +246,11 @@ class CupertinoAutoMixBridgeTest {
 
     @Test
     fun plannerPicksTheBeatMatchedDanceStyleForMatchingTempos() {
+        // Target weighted selection (DJB2 seed over 120/118 s) draws style 17 out of the
+        // {17,19,8,9} winners; a 90 s incoming cannot host the 16-bar style 17 recipe and selects 9.
         val decision = CupertinoAutoMixBridge.plan(
             outgoing = track(120_000L),
-            incoming = track(90_000L),
+            incoming = track(118_000L),
             catalog = catalog,
         )
 
@@ -303,15 +305,19 @@ class CupertinoAutoMixBridgeTest {
     @Test
     fun repeatOneLoopPairPlansTheSongIntoItsOwnHead() {
         // Repeat-one hands the controller the current item as the next one. The bridge must plan
-        // that (song, song) pair like any other: outgoing is the tail 32 s window, incoming the
-        // head 32 s window. The A1 fallback covers the same pair when no genre family matches.
+        // that (song, song) pair like any other: target selection draws style 8 over the tail
+        // 96..112 s and the head 0..16 s. The A1 fallback covers the same pair when no genre family
+        // matches.
         val outgoing = track(120_000L)
         val incoming = track(120_000L).copy(windowStartMs = 0L)
 
         val decision = CupertinoAutoMixBridge.plan(outgoing, incoming, catalog)!!
-        assertEquals(17, decision.styleId)
-        assertEquals(32_000L, decision.plan.durationMs)
-        assertTrue(decision.plan.outgoingStartMs >= 75_000L)
+        // Target weighted selection over the {17,19,8,9} winners of the 120/120 s pair draws
+        // style 8 (score 20.096); its 8-bar recipe covers outgoing 96..112 s and incoming 0..16 s.
+        assertEquals(8, decision.styleId)
+        assertEquals("BM - Filter high to low", decision.styleName)
+        assertEquals(16_000L, decision.plan.durationMs)
+        assertEquals(96_000L, decision.plan.outgoingStartMs)
         assertEquals(0L, decision.plan.incomingStartMs)
 
         val noGenres = track(120_000L, genres = emptySet())
@@ -400,7 +406,7 @@ class CupertinoAutoMixBridgeTest {
     @Test
     fun danceStyleLeavesTheOutgoingTurnToTheCrossfadeCurve() {
         // Style 17 has no outgoing out_gain ramp: only the incoming envelope is taken from the style.
-        val decision = CupertinoAutoMixBridge.plan(track(120_000L), track(90_000L), catalog)!!
+        val decision = CupertinoAutoMixBridge.plan(track(120_000L), track(118_000L), catalog)!!
 
         val gains = decision.plan.styleGains
         assertNotNull(gains)
@@ -489,8 +495,8 @@ class CupertinoAutoMixBridgeTest {
     @Test
     fun danceStyleCarriesRemixFilters() {
         // Style 17's REMIX_FX sweeps filter A (high-pass 20 -> 1000 Hz) and filter B (low-pass
-        // 20000 -> 20 Hz) on the outgoing lane.
-        val decision = CupertinoAutoMixBridge.plan(track(120_000L), track(90_000L), catalog)!!
+        // 20000 -> 20 Hz) on the outgoing lane. 120/118 s is a target pair that selects style 17.
+        val decision = CupertinoAutoMixBridge.plan(track(120_000L), track(118_000L), catalog)!!
         assertEquals(17, decision.styleId)
         val filters = decision.plan.styleFilters!!
         assertNotNull(filters.outgoing.remixFilterACutoff)
@@ -508,7 +514,7 @@ class CupertinoAutoMixBridgeTest {
     @Test
     fun danceStyleCarriesReverbAndFlanger() {
         // Style 17's REMIX_FX also opens a reverb (from 0.72) and a flanger (mix 0 -> 0.45).
-        val decision = CupertinoAutoMixBridge.plan(track(120_000L), track(90_000L), catalog)!!
+        val decision = CupertinoAutoMixBridge.plan(track(120_000L), track(118_000L), catalog)!!
         assertEquals(17, decision.styleId)
         val effects = decision.plan.styleEffects
         assertNotNull(effects)
@@ -767,14 +773,14 @@ class CupertinoAutoMixBridgeTest {
 
     @Test
     fun beatMatchedWinnerStillWinsOverTheFallback() {
-        val beatMatched = CupertinoAutoMixBridge.planWithFallback(track(120_000L), track(90_000L), catalog)!!
+        val beatMatched = CupertinoAutoMixBridge.planWithFallback(track(120_000L), track(118_000L), catalog)!!
 
         assertFalse(beatMatched.fallback)
         assertEquals(CupertinoAutoMixSource.BeatMatched, beatMatched.source)
         assertEquals(17, beatMatched.styleId)
         assertEquals(32_000L, beatMatched.plan.durationMs)
         // the fallback-aware entry is exactly the beat-matched plan when there is a winner
-        assertEquals(beatMatched, CupertinoAutoMixBridge.plan(track(120_000L), track(90_000L), catalog))
+        assertEquals(beatMatched, CupertinoAutoMixBridge.plan(track(120_000L), track(118_000L), catalog))
     }
 
     @Test
