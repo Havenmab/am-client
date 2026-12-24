@@ -115,6 +115,12 @@ data class AutoMixEffectSettings(
      * the wet branch follows wetGain > 0.
      */
     val wetBranchEnabled: Boolean = false,
+    /**
+     * Target TahoeDsp27 L111 hasRemixFx: true when the lane carries the REMIX_FX instruction.
+     * The lane mapping sets it from the bridge; null (direct settings / fixtures) falls back to
+     * inferring REMIX_FX from the remix values in [AutoMixEffectDsp].
+     */
+    val remixFxEnabled: Boolean? = null,
 )
 
 /** Live effect settings of one deck: the transition loop writes, the audio thread reads. */
@@ -164,6 +170,7 @@ class AutoMixEffectState {
     @Volatile var peakEqBandwidthOctaves: Float = 2f
     @Volatile var lfoPhaseSync: Boolean = false
     @Volatile var wetBranchEnabled: Boolean = false
+    @Volatile var remixFxEnabled: Boolean? = null
 
     /**
      * Content position (microseconds) of the PCM the deck's [AutoMixEffectProcessor] has just
@@ -249,6 +256,7 @@ class AutoMixEffectState {
         peakEqBandwidthOctaves = settings.peakEqBandwidthOctaves
         lfoPhaseSync = settings.lfoPhaseSync
         wetBranchEnabled = settings.wetBranchEnabled
+        remixFxEnabled = settings.remixFxEnabled
     }
 
     fun reset() = apply(AutoMixEffectSettings())
@@ -299,6 +307,7 @@ class AutoMixEffectState {
         peakEqBandwidthOctaves = peakEqBandwidthOctaves,
         lfoPhaseSync = lfoPhaseSync,
         wetBranchEnabled = wetBranchEnabled,
+        remixFxEnabled = remixFxEnabled,
     )
 }
 
@@ -804,13 +813,15 @@ internal class AutoMixEffectDsp {
      * a remix effect on or carry a remix parameter are treated as a REMIX_FX lane.
      */
     private fun AutoMixEffectSettings.hasRemixFxSettings(): Boolean =
-        lfoPhaseSync || gaterOn || flangerOn || repeaterOn || reverbOn ||
-            beatsPerMinute != DEFAULT_REMIX_BPM || flangerRate != 1f ||
-            flangerDepth != 0f || flangerFeedback != 0f || flangerCenter != 0f ||
-            flangerMix != 1f || gaterRateHz != 1f || gaterDepth != 1f ||
-            repeaterRate != 1f || repeaterMix != 1f ||
-            tapeDelayOn || tapeDelayRate != 10f || tapeDelayFeedback != 0f ||
-            tapeDelayLevel != 0f
+        remixFxEnabled ?: (
+            lfoPhaseSync || gaterOn || flangerOn || repeaterOn || reverbOn ||
+                beatsPerMinute != DEFAULT_REMIX_BPM || flangerRate != 1f ||
+                flangerDepth != 0f || flangerFeedback != 0f || flangerCenter != 0f ||
+                flangerMix != 1f || gaterRateHz != 1f || gaterDepth != 1f ||
+                repeaterRate != 1f || repeaterMix != 1f ||
+                tapeDelayOn || tapeDelayRate != 10f || tapeDelayFeedback != 0f ||
+                tapeDelayLevel != 0f
+            )
 
     /** TahoeDsp27.readFrac: linear interpolation between the two ring samples around the tap. */
     private fun readFractional(

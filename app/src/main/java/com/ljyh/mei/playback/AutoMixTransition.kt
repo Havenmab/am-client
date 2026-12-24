@@ -303,6 +303,13 @@ data class AutoMixLaneEffect(
     val auxReverbRandomize: LaneTrack? = null,
     /** fx_reverb_gain (RVga, dB). */
     val auxReverbGainDb: LaneTrack? = null,
+    /**
+     * Target TahoeDsp27 L111 hasRemixFx: true when this lane carries the REMIX_FX instruction.
+     * Null when unknown (direct LaneEffect fixtures), in which case the DSP infers it from the
+     * mapped remix dots. The bridge sets true/false from the LaneProgram instruction names, so
+     * an incoming REMIX_FX lane with only bpm/filters stays a non-empty REMIX lane.
+     */
+    val remixFx: Boolean? = null,
 ) {
     val isEmpty: Boolean
         get() = dryGain == null && wetGain == null && sendGain == null && delayDryWet == null &&
@@ -319,7 +326,7 @@ data class AutoMixLaneEffect(
             auxReverbDryWet == null && auxReverbSeconds == null &&
             auxReverbHighDecaySeconds == null && auxReverbMinDelaySeconds == null &&
             auxReverbMaxDelaySeconds == null && auxReverbRandomize == null &&
-            auxReverbGainDb == null
+            auxReverbGainDb == null && remixFx != true
 
     /** The dry/wet percentages in the style JSON (0..100) are scaled to 0..1 here. */
     val hasDelay: Boolean get() = delayDryWet != null || delayTime != null || delayFeedback != null
@@ -429,6 +436,7 @@ internal fun autoMixEffectAt(
         inputGain = value(lane.playerGain, 1f).coerceIn(0f, 1f),
         lfoPhaseSync = value(lane.lfoPhaseSync, 0f) >= 0.5f,
         wetBranchEnabled = lane.hasWetBranch,
+        remixFxEnabled = lane.remixFx,
     )
 }
 

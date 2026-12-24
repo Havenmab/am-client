@@ -530,8 +530,16 @@ class CupertinoAutoMixBridgeTest {
         assertTrue(end.reverbOn)
         assertTrue(end.flangerOn)
         assertTrue(end.flangerMix > 0.1f)
-        // the incoming lane of style 17 only sweeps filters, so it has no effect chain
-        assertTrue(effects.incoming.isEmpty)
+        // The incoming lane of style 17 has REMIX_FX with remixfx_beats_per_minute (the filters live
+        // in styleFilters), so the effect lane is non-empty but inert: bpm only, no switches/wet.
+        val incomingSettings = autoMixEffectAt(1f, effects, effects.incoming)
+        assertNotNull(incomingSettings)
+        assertFalse(incomingSettings!!.repeaterOn)
+        assertFalse(incomingSettings.flangerOn)
+        assertFalse(incomingSettings.gaterOn)
+        assertFalse(incomingSettings.reverbOn)
+        assertFalse(incomingSettings.wetBranchEnabled)
+        assertTrue(incomingSettings.remixFxEnabled == true)
     }
 
     @Test
@@ -967,7 +975,7 @@ class CupertinoAutoMixBridgeTest {
 
         assertEquals(CupertinoAutoMixSource.FallbackCrossfade, decision.source)
         assertEquals(178_000L, decision.plan.outgoingStartMs)
-        assertEquals(180_000L, decision.plan.outgoingEndMs)
+        assertEquals(180_000L, decision.outgoingEndMs)
         assertEquals(0L, decision.plan.incomingStartMs)
         assertEquals(2_000L, decision.plan.durationMs)
         // 1.0 + 0.001 * (leadEnd - followEnd) on the actual fallback regions.
@@ -1030,9 +1038,9 @@ class CupertinoAutoMixBridgeTest {
     fun deadAirFallsBackToCrossfadeWhenIncomingEndExceedsObservedIncomingAsset() {
         // Dead-air incoming end is 4.52 s; the observed incoming asset is 4.0 s -> the DeadAir
         // candidate is INELIGIBLE, while Fallback incoming end 2.0 s fits -> Fallback is selected.
-        val outgoing = trackWithLoudness(120_000L, 88_000L, genres = emptySet()).copy(
-            observedAssetDurationMs = 120_000L,
-        )
+        val outgoing = trackWithLoudness(120_000L, 88_000L, genres = emptySet()) { seconds ->
+            if (seconds < 117.0) -20f else -60f
+        }.copy(observedAssetDurationMs = 120_000L)
         val incoming = trackWithLoudness(90_000L, 0L) { seconds ->
             if (seconds < 1.5) -60f else -20f
         }.copy(observedAssetDurationMs = 4_000L)

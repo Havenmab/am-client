@@ -214,3 +214,40 @@ Target reference: `TahoeDsp27` / `TahoeSmartPcm` / `smart_reverb_return.c` / `re
 - **Smart 33/44**: target high/low/min/wet are zero-length steps at the outgoing region start (smoke.c: at 17.499 defaults; at 17.5 high6/low5/min.9/wet100), only send ramps 0→.75 over 2 s; app's fixed 6/5/.9/100 values are correct. Smart C path uses no ring-write clamp; tail 6.5 s. `KotlinSmartPcm` is now verified against these semantics; no native `.so` dependency.
 - **Dynamic reverb API**: `AutoMixReverb2` supports dynamic `configureDelayLines` (rebuild ring lengths/zero-jitter randomize=false), decay generation updates, and optional clamp; `AutoMixSmartReverbReturn` has separate Smart return and AUX wet-only paths.
 - **CI**: Build workflow now runs targeted app reverb tests (AutoMixReverb2Test, AutoMixSmartReverbReturnTest, KotlinSmartPcmTest, RemixReverbRoutingTest, AuxReverbRoutingTest, AutoMixReverbParityTest, AutoMixEffectTest) because the local host lacks memory for app test compilation.
+
+## 12. 其余可达 style 对齐（15/16/17/18/19/20、Smart 3/4/33/44、fallback 0/1）(2026-12-24)
+
+本轮把剩余全部可达 style 的规划、选择、评分、效果与播放曲线对齐到 26B131 / beta34 target；独立验证由 task-17 完成（`StyleParityAuditTest` + `agent-notes/style-audit.md`），规划由 task-16 完成（`agent-notes/style-planner.md`），效果由 task-15 完成（`agent-notes/style-effects.md`）。
+
+### 12.1 可达性
+
+- BeatMatched：Dance 17/19、Filtered 8/9/12、HipHop 15/18、Pop 16/20；Smart 3/4/33/44；fallback 0/1。
+- catalog-only 2/5/6/7/10/11/13/14/22 在 target `StrategyFamily` / Smart 打分 / lower policy 中均无入口，app 全 genre 矩阵测试确认不可达。
+- 24 个 style 的 `TransitionStyles.json` 与 target 资源逐字节一致。
+
+### 12.2 规划 / 选择 / 评分 / fallback
+
+- CORE27 base：8/12 = 20、9 = 50、15/16/18/20 = 100；17 = 75×loudness、19 = 17×vocals（+0.001 endpoint），9/17 tonality 门控；15/16/18/20 的 shift、style 12 的 span/shift、matched-bars、schedule admission/rate lane/wall clock 均经 shipped-catalog 测试钉住（`StylePlannerParityTest`）。
+- Smart 3/4/33/44：F10 已 resolved（policy 路径 `max(nonSilent, rhythmic)`，beta34 JADX fallback 证据）；placement 缺失 current position → UNKNOWN → 不发布 Smart，observed asset 优先、否则 catalog；incoming observed asset 边界；`incomingTag`、5 s 分段、区域/截断/评分按 target。
+- Fallback 0/1：Fallback 候选用 observed asset duration，DeadAir 用 catalog duration；DeadAir 无 0.3 s 门槛且与 Fallback 各自过 candidateBounds；lower policy score 加 endpoint 项（1.118 / 2.11548）；DeadAir 被 placement 拒时回落 Fallback。
+- `tonalityTag` 按 `TahoeMusicalInput.eligibleWith`（missing key 为 absent/incompatible，melodicness 在 [0.25,1.0] 外可救 9/17；analysis 缺失或 key 不可解析 → 0）。
+
+### 12.3 效果与播放曲线
+
+- REMIX_FX：LFO phase 每帧推进（含 effect off，TahoeDsp27 L386-470）、repeater rate-change carry-over + 2 ms raised-cosine loop-wrap splice、rate index 截断与 BPM 30..260 clamp、flanger mix 0.001 门限、tape delay rate 截断；`hasRemixFx` 由 bridge instruction 显式传入（incoming 17-20 为非空 inert lane，15/16 incoming 为空）。
+- AUX_DELAY：ring 容量 max(2048, ceil(sr*2.5))、0.01..2.2 s、feedback 0..0.92、LP 100..sr*0.45、0.002 时间平滑、readFrac 小数读、clampAudio 写回与首帧/复位 snap。
+- 播放增益曲线（TahoeNativeWindowBridge.gain）：Smart 4/44 ring-in 线性 0→1/2 s；fallback 1 为 raw equal-power cos/sin；DeadAir 0 outgoing 线性 fade（最后 0.3 s，clamp 到区域），incoming 恒 1；3/33 incoming 与所有 outgoing 恒 1。
+- 其余映射：15/16 send/dry/wet/player_gain、delay 默认 1.0 s 与 dynamic/beat length 解析；17/18/19/20 repeater/gater/flanger/reverb/filter/lfo 参数与 on 时刻；`KotlinSmartPcm` 处理 Smart 33/44 的 reverb tail，不重复走 JSON AUX_REVERB。
+
+### 12.4 测试与 CI
+
+- `:automix:testDebugUnitTest`：232 tests, 0 failures（新增 `StylePlannerParityTest` 5 个测试 + Smart placement/tonality/fallback 测试）。
+- 新增 `StyleEffectsParityTest`（映射、AUX delay 平滑/小数读/clamp、repeater splice/carry-over、LFO always-advance、rate/BPM clamp）与 `StyleParityAuditTest`（可达性、genre/tonality/score/shift、Smart 3/4/33/44、fallback 0/1、效果映射/DSP、F10、播放曲线）。
+- Build workflow 现在依次运行 `:automix:testDebugUnitTest`、reverb/routing/parity 测试、`StyleParityAuditTest`、`StyleEffectsParityTest`、`AutoMixEffectTest`、`AutoMixStyleGainsTest`、`CupertinoAutoMixBridgeTest`、`CupertinoAutoMixCoreTest`；本机 1.8 GiB 内存无法编译 app 测试，由 CI 运行。
+- 新增/更新文档：`agent-notes/style-audit.md`、`agent-notes/style-effects.md`、`agent-notes/style-planner.md`。
+
+### 12.5 记录
+
+- 20 ms controller/LaneTrack 更新节拍与 target 64-frame sub-block 参数评估之间的量化粒度差异由渲染层承担；step 边界测试以 on 前/后行为钉住，不改变选择、映射值或效果语义。
+- 物理设备试听仍需真机验证；本轮结论来自 target 源码/beta34 反编译、纯 Kotlin probe、automix 单测与 CI app 单测。
+

@@ -1490,16 +1490,22 @@ object CupertinoAutoMixBridge {
         val peakEqHz = lane.track("Fcf1")
         val peakEqGainDb = lane.track("Fcg1")
         val peakEqBandwidthOctaves = lane.track("Fbw1")
+        // Target hasRemixFx = hasInstruction("REMIX_FX") (TahoeDsp27 L111). A REMIX_FX lane is
+        // always a non-empty effect lane, even when it only carries bpm/filters (incoming 17-20);
+        // the flag lets the DSP advance gater/flanger phases exactly where the target does.
+        val remixFx = lane.tracks.any { it.instructionName == "REMIX_FX" }
         if (delayDryWet == null && delayTime == null && delayFeedback == null &&
             reverbOn == null && reverbSend == null && reverbWet == null &&
             flangerOn == null && flangerMix == null && gaterOn == null && repeaterOn == null &&
             auxReverbDryWet == null && auxReverbHighDecay == null && auxReverbMinDelay == null &&
             auxReverbMaxDelay == null && auxReverbRandomize == null && auxReverbGainDb == null &&
             playerGain == null && lfoPhaseSync == null &&
+            lane.track("remixfx_beats_per_minute") == null &&
             gaterNoiseLevel == null && gaterNoiseCutoff == null &&
             tapeDelayOn == null && tapeDelayRate == null && tapeDelayFeedback == null &&
             tapeDelayLevel == null &&
-            peakEqHz == null && peakEqGainDb == null && peakEqBandwidthOctaves == null
+            peakEqHz == null && peakEqGainDb == null && peakEqBandwidthOctaves == null &&
+            !remixFx
         ) {
             return AutoMixLaneEffect()
         }
@@ -1547,6 +1553,7 @@ object CupertinoAutoMixBridge {
             lfoPhaseSync = lfoPhaseSync,
             gaterNoiseLevel = gaterNoiseLevel,
             gaterNoiseCutoff = gaterNoiseCutoff,
+            remixFx = remixFx,
         )
     }
 
