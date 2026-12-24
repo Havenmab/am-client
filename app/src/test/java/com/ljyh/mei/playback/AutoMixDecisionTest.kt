@@ -1,6 +1,5 @@
 package com.ljyh.mei.playback
 
-import android.media.AudioFormat
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.datastore.preferences.core.mutablePreferencesOf
@@ -8,11 +7,12 @@ import com.ljyh.mei.constants.AudioOutputMode
 import com.ljyh.mei.constants.AudioOutputModeKey
 import com.ljyh.mei.constants.AutoMixCore
 import com.ljyh.mei.constants.AutoMixCoreKey
-import com.ljyh.mei.constants.AutoMixEngine
+import com.ljyh.mei.constants.AutoMixDurationKey
 import com.ljyh.mei.constants.AutoMixEnabledKey
 import com.ljyh.mei.constants.AutoMixFadeCurve
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import com.ljyh.mei.constants.AutoMixFadeCurveKey
+import com.ljyh.mei.constants.AutoMixMode
+import com.ljyh.mei.constants.AutoMixModeKey
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -20,7 +20,6 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -45,45 +44,135 @@ class AutoMixDecisionTest {
     @Test
     fun autoMixCoreDefaultsTo26AndStoresTheSelectedCore() {
         val preferences = mutablePreferencesOf()
-        assertEquals(AutoMixCore.Core26, preferences.toAutoMixConfiguration().core)
+        val defaults = preferences.toAutoMixConfiguration()
+        assertEquals(AutoMixCore.Core26, defaults.core)
+        // Smart (automatic transition) with the equal-power crossfade curve is the default mode.
+        assertEquals(AutoMixMode.Smart, defaults.mode)
+        assertEquals(AutoMixFadeCurve.EqualPower, defaults.fadeCurve)
+        assertEquals(8_000L, defaults.durationMs)
+        assertFalse(defaults.enabled)
 
         preferences[AutoMixCoreKey] = AutoMixCore.Core27.name
         assertEquals(AutoMixCore.Core27, preferences.toAutoMixConfiguration().core)
-        // AutoMix core is independent from the legacy engine switch.
-        assertTrue(preferences.toAutoMixConfiguration().engine == AutoMixEngine.Cupertino)
     }
 
     @Test
-    fun cupertinoDoesNotStartATimerFallbackWhileThePlanIsPending() {
-        // And-Mix waits for its Beat/Smart/DeadAir/Fallback decision; the Cupertino engine
-        // must not let the old fixed-duration timer start a transition before the plan arrives
-        // or after every tier declined.
-        val configuration = mutablePreferencesOf().toAutoMixConfiguration()
-        assertEquals(AutoMixFallbackBehavior.Normal, configuration.fallbackBehavior)
-        assertFalse(
+    fun autoMixModeAndFadeCurvePreferencesDriveTheConfiguration() {
+        val preferences = mutablePreferencesOf()
+        // Unset keys fall back to Smart / EqualPower.
+        assertEquals(AutoMixMode.Smart, preferences.toAutoMixConfiguration().mode)
+        assertEquals(AutoMixFadeCurve.EqualPower, preferences.toAutoMixConfiguration().fadeCurve)
+
+        // 自动过渡 (Smart) and 交叉淡入淡出 (Fixed) round-trip through AutoMixModeKey.
+        for (mode in AutoMixMode.entries) {
+            preferences[AutoMixModeKey] = mode.name
+            assertEquals(mode, preferences.toAutoMixConfiguration().mode)
+        }
+        // An unknown stored value degrades to the Smart default instead of crashing.
+        preferences[AutoMixModeKey] = "unknown-future-mode"
+        assertEquals(AutoMixMode.Smart, preferences.toAutoMixConfiguration().mode)
+
+        // 等功率 / 平滑 / 线性 round-trip through AutoMixFadeCurveKey.
+        for (curve in AutoMixFadeCurve.entries) {
+            preferences[AutoMixFadeCurveKey] = curve.name
+            assertEquals(curve, preferences.toAutoMixConfiguration().fadeCurve)
+        }
+        preferences[AutoMixFadeCurveKey] = "unknown-future-curve"
+        assertEquals(AutoMixFadeCurve.EqualPower, preferences.toAutoMixConfiguration().fadeCurve)
+    }
+
+    @Test
+    fun fixedCrossfadeDurationIsClampedToTheSliderRange() {
+        val preferences = mutablePreferencesOf()
+        assertEquals(8_000L, preferences.toAutoMixConfiguration().durationMs)
+        preferences[AutoMixDurationKey] = 0f
+        assertEquals(1_000L, preferences.toAutoMixConfiguration().durationMs)
+        preferences[AutoMixDurationKey] = 20f
+        assertEquals(12_000L, preferences.toAutoMixConfiguration().durationMs)
+        preferences[AutoMixDurationKey] = 5.5f
+        assertEquals(5_500L, preferences.toAutoMixConfiguration().durationMs)
+    }
+
+    @Test
+    fun fixedCrossfadeStartsInsideTheConfiguredWindow() {
+        // 交叉淡入淡出 (Fixed): no plan is used; the configured duration owns the trigger window
+        // (remainingMs in 1..durationMs). The controller passes smartMode = (mode == Smart).
+        val configuration = mutablePreferencesOf(
+            AutoMixEnabledKey to true,
+            AutoMixModeKey to AutoMixMode.Fixed.name,
+            AutoMixDurationKey to 6f,
+        ).toAutoMixConfiguration()
+        assertEquals(AutoMixMode.Fixed, configuration.mode)
+        assertEquals(6_000L, configuration.durationMs)
+        fun begin(remaining: Long, plan: SmartAutoMixPlan? = null) = autoMixShouldBeginTransition(
+            smartMode = configuration.mode == AutoMixMode.Smart,
+            plan = plan,
+            planResolved = true,
+            fallbackBehavior = AutoMixFallbackBehavior.Normal,
+            currentPositionMs = 0L,
+            remainingMs = remaining,
+            durationMs = configuration.durationMs,
+            shortFallbackDurationMs = 3_000L,
+        )
+        assertFalse(begin(6_001L))
+        assertTrue(begin(6_000L))
+        assertTrue(begin(1L))
+        assertFalse(begin(0L))
+        assertFalse(begin(-500L))
+        // Fixed ignores any resolved plan: even a plan that would wait until 118 s starts the
+        // fixed crossfade as soon as the 6 s window opens.
+        val plan = SmartAutoMixPlan(
+            outgoingStartMs = 118_000L,
+            incomingStartMs = 0L,
+            durationMs = 2_000L,
+            outgoingEndRate = 1f,
+            incomingStartRate = 1f,
+            confidence = 1.0,
+        )
+        assertTrue(begin(5_000L, plan))
+    }
+
+    @Test
+    fun automaticModeWaitsForAPlanAndNeverUsesTheFixedWindow() {
+        // 自动过渡 (Smart): production always passes AutoMixFallbackBehavior.Normal, so the fixed
+        // crossfade window never starts a transition before the decision arrives or after every
+        // tier declined; only a resolved plan owns its outgoing start.
+        val configuration = mutablePreferencesOf(
+            AutoMixEnabledKey to true,
+            AutoMixModeKey to AutoMixMode.Smart.name,
+        ).toAutoMixConfiguration()
+        assertEquals(AutoMixMode.Smart, configuration.mode)
+        fun begin(plan: SmartAutoMixPlan?, planResolved: Boolean, current: Long, remaining: Long) =
             autoMixShouldBeginTransition(
-                smartMode = true,
-                plan = null,
-                planResolved = false,
-                fallbackBehavior = configuration.fallbackBehavior,
-                currentPositionMs = 100_000L,
-                remainingMs = 3_000L,
-                durationMs = 8_000L,
+                smartMode = configuration.mode == AutoMixMode.Smart,
+                plan = plan,
+                planResolved = planResolved,
+                fallbackBehavior = AutoMixFallbackBehavior.Normal,
+                currentPositionMs = current,
+                remainingMs = remaining,
+                durationMs = configuration.durationMs,
                 shortFallbackDurationMs = 3_000L,
             )
+        // Pending analysis: even inside the fixed window nothing starts.
+        assertFalse(begin(plan = null, planResolved = false, current = 116_000L, remaining = 1_000L))
+        // Analysis settled without a plan: still no timer fallback.
+        assertFalse(begin(plan = null, planResolved = true, current = 116_000L, remaining = 1_000L))
+        assertFalse(begin(plan = null, planResolved = true, current = 119_000L, remaining = 1_000L))
+
+        val plan = SmartAutoMixPlan(
+            outgoingStartMs = 118_000L,
+            incomingStartMs = 0L,
+            durationMs = 2_000L,
+            outgoingEndRate = 1f,
+            incomingStartRate = 1f,
+            confidence = 1.0,
         )
-        assertFalse(
-            autoMixShouldBeginTransition(
-                smartMode = true,
-                plan = null,
-                planResolved = true,
-                fallbackBehavior = configuration.fallbackBehavior,
-                currentPositionMs = 116_000L,
-                remainingMs = 1_000L,
-                durationMs = 8_000L,
-                shortFallbackDurationMs = 3_000L,
-            )
-        )
+        // The plan's outgoing start owns the trigger: before it the controller waits even though
+        // the fixed 8 s window would already allow starting (remaining 2.001 s).
+        assertFalse(begin(plan, planResolved = true, current = 117_999L, remaining = 2_001L))
+        // At the planned start the plan begins the transition even when the fixed window is
+        // shorter than the remaining time.
+        assertTrue(begin(plan, planResolved = true, current = 118_000L, remaining = 2_000L))
     }
 
     @Test
@@ -241,136 +330,6 @@ class AutoMixDecisionTest {
         assertFalse(canPromote(state = Player.STATE_BUFFERING))
         assertFalse(canPromote(state = Player.STATE_ENDED))
         assertFalse(canPromote(failed = true))
-    }
-
-    @Test
-    fun beatNetPcmBufferBoundsHighRateWindowAndIgnoresMorePcm() {
-        val pcm = BeatNetPcmBuffer(durationMs = 32_000L)
-        val samples = pcm.samples
-        val source = ByteBuffer.allocate(1_920 * Float.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN).apply {
-            repeat(1_920) { putFloat(0.25f) }
-        }
-        repeat(3_200) { block ->
-            pcm.append(
-                buffer = source,
-                offset = 0,
-                size = source.capacity(),
-                presentationTimeUs = block * 10_000L,
-                channels = 1,
-                encoding = AudioFormat.ENCODING_PCM_FLOAT,
-                sampleRate = 192_000,
-                requestedStartUs = 0L,
-                requestedEndUs = 32_000_000L,
-            )
-        }
-        pcm.finish()
-
-        assertEquals(705_600, samples.size)
-        assertEquals(samples.size, pcm.sampleCount)
-        assertTrue(samples.all { it == 0.25f })
-
-        pcm.append(
-            buffer = source,
-            offset = 0,
-            size = source.capacity(),
-            presentationTimeUs = 32_000_000L,
-            channels = 1,
-            encoding = AudioFormat.ENCODING_PCM_FLOAT,
-            sampleRate = 192_000,
-            requestedStartUs = 0L,
-            requestedEndUs = 33_000_000L,
-        )
-        pcm.finish()
-        assertTrue(samples === pcm.samples)
-        assertEquals(samples.size, pcm.sampleCount)
-        assertTrue(samples.all { it == 0.25f })
-    }
-
-    @Test
-    fun beatNetPcmBufferPreservesLinearResamplingAcrossChunksAndPadsShortInput() {
-        val frameCount = 53
-        val source = ByteBuffer.allocate(frameCount * Float.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN).apply {
-            repeat(frameCount) { putFloat(it / 64f) }
-        }
-        for (sampleRate in listOf(11_025, 22_050, 44_100, 48_000, 192_000)) {
-            val whole = BeatNetPcmBuffer(durationMs = 10L)
-            val chunked = BeatNetPcmBuffer(durationMs = 10L)
-            whole.append(
-                buffer = source,
-                offset = 0,
-                size = source.capacity(),
-                presentationTimeUs = 0L,
-                channels = 1,
-                encoding = AudioFormat.ENCODING_PCM_FLOAT,
-                sampleRate = sampleRate,
-                requestedStartUs = 0L,
-                requestedEndUs = 10_000L,
-            )
-            var frameOffset = 0
-            for (chunkFrames in listOf(1, 3, 8, 1, 13, 2, 7, 18)) {
-                chunked.append(
-                    buffer = source,
-                    offset = frameOffset * Float.SIZE_BYTES,
-                    size = chunkFrames * Float.SIZE_BYTES,
-                    presentationTimeUs = frameOffset * 1_000_000L / sampleRate,
-                    channels = 1,
-                    encoding = AudioFormat.ENCODING_PCM_FLOAT,
-                    sampleRate = sampleRate,
-                    requestedStartUs = 0L,
-                    requestedEndUs = 10_000L,
-                )
-                frameOffset += chunkFrames
-            }
-            whole.finish()
-            chunked.finish()
-
-            val expectedCount = frameCount * BeatNetPcmBuffer.SAMPLE_RATE / sampleRate
-            val expected = FloatArray(221) { index ->
-                if (index < expectedCount) {
-                    // A linear ramp remains linear between samples and holds its last value at EOF.
-                    (index.toDouble() * sampleRate / BeatNetPcmBuffer.SAMPLE_RATE)
-                        .coerceAtMost((frameCount - 1).toDouble()).toFloat() / 64f
-                } else 0f
-            }
-            assertEquals("sample rate $sampleRate", expectedCount, chunked.sampleCount)
-            assertArrayEquals("sample rate $sampleRate", expected, whole.samples, 0.000001f)
-            assertArrayEquals("sample rate $sampleRate", whole.samples, chunked.samples, 0.000001f)
-        }
-    }
-
-    @Test
-    fun beatNetPcmBufferMixesStereoAndClipsSeekWindow() {
-        val byteOffset = 7
-        val frameCount = 400
-        val source = ByteBuffer.allocate(byteOffset + frameCount * 4).order(ByteOrder.LITTLE_ENDIAN).apply {
-            position(byteOffset)
-            repeat(frameCount) { frame ->
-                putShort(((frame % 10) * 1_024).toShort())
-                putShort((-(frame % 7) * 1_024).toShort())
-            }
-        }
-        val pcm = BeatNetPcmBuffer(durationMs = 6L)
-        pcm.append(
-            buffer = source,
-            offset = byteOffset,
-            size = frameCount * 4,
-            presentationTimeUs = 1_000_000L,
-            channels = 2,
-            encoding = AudioFormat.ENCODING_PCM_16BIT,
-            sampleRate = 22_050,
-            requestedStartUs = 1_004_000L,
-            requestedEndUs = 1_010_000L,
-        )
-        pcm.finish()
-
-        assertEquals(132, pcm.sampleCount)
-        val expected = FloatArray(133) { index ->
-            if (index < 132) {
-                val sourceFrame = index + 88
-                ((sourceFrame % 10) - (sourceFrame % 7)) / 64f
-            } else 0f
-        }
-        assertArrayEquals(expected, pcm.samples, 0f)
     }
 
     @Test

@@ -145,7 +145,9 @@ prompt arrives"*，我们只负责把 6 位码交回去。
 |---|---|---|
 | `0x1000`（4 KB） | `libandroidappmusic.so`、`libCoreFP.so`、`libCoreLSKD.so`、`libCoreADI.so`、`libc++_shared.so`、`libstdc++.so` | **真违规**：`p_align < 16384` |
 | `0x10000`（64 KB） | `libmediaplatform.so`、`libdaapkit.so`、`libBlocksRuntime.so`、`libicudata_sv_apple.so` 被对话框点名（「未知错误」）；`libCoreFoundation.so`/`libcurl.so`/`libdispatch.so`/`libicu*`/`libmedialibrarycore.so`/`libstoreservicescore.so`/`libxml2.so` 未被点名 | 按标准判据：`libicudata_sv_apple.so` 的 LOAD `p_offset`/`p_vaddr` 在 16 KB 下不同余；其余几个量到对齐合规，疑为检查器兜底文案 |
-| `0x4000`（16 KB） | `libcadence-native.so`、`libcadence_android_drm.so`、`libcadence_auth_android.so`，以及本仓自己的 `native_audio_output`/`beatnet_native`/`oboe`/`glasmio_liquid_menu_sdf`/`androidx.graphics.path`/`renderscript-toolkit` | 合规 |
+| `0x4000`（16 KB） | `libcadence-native.so`、`libcadence_android_drm.so`、`libcadence_auth_android.so`，以及本仓自己的 `native_audio_output`/`oboe`/`glasmio_liquid_menu_sdf`/`androidx.graphics.path`/`renderscript-toolkit` | 合规 |
+
+> 注：本仓原 BeatNet 原生库（`beatnet_native`）已于 2026-12-24 随 BeatNet 模型移除，不再打包；当前 CMake 仅构建 `native_audio_output` 与 `bandscnet_dsp`，见 `docs/automix-core-integration.md` 第 13 节。
 
 设备本身：`ro.boot.hardware.cpu.pagesize = 4096`、`ro.product.cpu.pagesize.max = 16384`，即**当前 4 KB 页，硬件支持 16 KB**。
 所以现在这些库能正常加载，弹窗只是 debuggable 包的预警；一旦设备以 16 KB 页启动，引擎会整体不可用。
@@ -283,7 +285,7 @@ ERROR_CODE_AUDIO_TRACK_INIT_FAILED ... AudioTrack init failed
 ```
 
 根因：cadence 的 `jniLibs` 里带了一份 **Apple 2019 年构建的 `libc++_shared.so`**（912 KB），打进 APK 后成为整个进程唯一的 libc++。
-本仓自己的 `libnative_audio_output.so` / `libbeatnet_native.so` 与 `liboboe.so` 都是 NDK r27 编译的，`NEEDED libc++_shared.so`，
+本仓自己的 `libnative_audio_output.so` 与 `liboboe.so` 都是 NDK r27 编译的（当时还包括已移除的 BeatNet 原生库），`NEEDED libc++_shared.so`，
 需要新版 libc++ 才有的符号（如 `basic_stringstream` 的 vtable）——老库里没有（`strings` 计数：Apple 版 0 个，NDK r27 版 23 个）。
 于是音频输出 provider 初始化失败，**所有音源（含本地文件）都放不出声**。
 

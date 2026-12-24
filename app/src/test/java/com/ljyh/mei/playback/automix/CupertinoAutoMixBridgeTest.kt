@@ -1,24 +1,24 @@
 package com.ljyh.mei.playback.automix
 
+import com.ljyh.mei.playback.AutoMixFallbackBehavior
 import com.ljyh.mei.playback.AutoMixFilterState
 import com.ljyh.mei.playback.AutoMixStyleGains
-import com.ljyh.mei.playback.AutoMixWindowSignals
-import com.ljyh.mei.playback.BeatNetTrackAnalysis
+import com.ljyh.mei.playback.SmartAutoMixPlan
 import com.ljyh.mei.playback.autoMixEffectAt
 import com.ljyh.mei.playback.autoMixFilterAt
+import com.ljyh.mei.playback.autoMixShouldBeginTransition
 import com.ljyh.mei.playback.autoMixStyleGainsAt
 import com.ljyh.mei.source.apple.web.AppleAudioAnalysis
+import com.ljyh.mei.source.apple.web.AppleFlexEvent
 import com.ljyh.mei.source.apple.web.AppleVocalRegion
 import dev.amautomix.automix.catalog.StyleCatalog
 import dev.amautomix.automix.render.PureDataRenderer
 import dev.amautomix.automix.render.RenderRequest
 import dev.amautomix.automix.render.TimeRegion
-import dev.amautomix.automix.model.LoudnessSample
 import dev.amautomix.automix.model.Tonality
 import dev.amautomix.automix.model.TonalityMode
 import dev.amautomix.automix.model.TonalityTonic
 import dev.amautomix.automix.planner.PlannerCore
-import dev.amautomix.automix.planner.StrategyFamily
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -29,9 +29,11 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
- * The bridge turns Apple's audio-analysis (or the local window as a fallback) into the structure the
- * cupertino-mix planner consumes, then converts its decision into the SmartAutoMixPlan the controller
- * already plays. These tests pin the mapping and the end-to-end planning path.
+ * The bridge turns Apple's server audio-analysis into the structure the cupertino-mix planner
+ * consumes, then converts its decision into the SmartAutoMixPlan the controller already plays.
+ * These tests pin the mapping and the end-to-end planning path. There is no on-device analysis
+ * model: a track with apple = null has no beat grid, structure or loudness and can only reach the
+ * duration-based A1 fallback.
  */
 class CupertinoAutoMixBridgeTest {
 
@@ -41,9 +43,7 @@ class CupertinoAutoMixBridgeTest {
         stream.bufferedReader(Charsets.UTF_8).use { StyleCatalog.parse(it.readText()) }
     }
 
-    private fun quietAnalysis(bpm: Double = 120.0) =
-        BeatNetTrackAnalysis(bpm = bpm, confidence = 0.9, beatsMs = LongArray(0), downbeatsMs = LongArray(0))
-
+    /** Raw Apple beats/bars grid without flexml: the bridge synthesizes the bar-domain events. */
     private fun appleGrid(durationMs: Long, bpm: Double = 120.0, key: String? = "D minor"): AppleAudioAnalysis {
         val beatStep = (60_000.0 / bpm).toLong()
         val barStep = beatStep * 4
@@ -59,133 +59,225 @@ class CupertinoAutoMixBridgeTest {
         )
     }
 
+    /** Section markers every 8 bars, matching the target's regular 8-bar phrase grid. */
+    private val flexSectionBars = listOf(0, 8, 16, 24, 32, 40, 48, 56)
+
+    /**
+     * Apple analysis with real flexml events: scale-0 beats, scale-1 bars and raw scale-3 section
+     * markers at [sectionBars] (a section marker replaces the bar marker at the same time, so the
+     * event stream has one marker per time like the decoded videoEvents).
+     */
+    private fun appleFlexGrid(
+        durationMs: Long,
+        bpm: Double = 120.0,
+        key: String? = "D minor",
+        sectionBars: List<Int> = flexSectionBars,
+        loudnessCurve: List<Double> = emptyList(),
+    ): AppleAudioAnalysis {
+        val grid = appleGrid(durationMs, bpm, key)
+        val barIndexByMs = grid.barsMs.withIndex().associate { (index, ms) -> ms to index }
+        val sections = sectionBars.toSet()
+        val events = ArrayList<AppleFlexEvent>(grid.beatsMs.size + sections.size)
+        val coveredBars = HashSet<Int>()
+        for (beat in grid.beatsMs) {
+            val barIndex = barIndexByMs[beat]
+            if (barIndex != null) {
+                coveredBars.add(barIndex)
+                events.add(AppleFlexEvent(beat / 1000.0, if (barIndex in sections) 3 else 1))
+            } else {
+                events.add(AppleFlexEvent(beat / 1000.0, 0))
+            }
+        }
+        for (barIndex in sectionBars) {
+            if (barIndex in grid.barsMs.indices && barIndex !in coveredBars) {
+                events.add(AppleFlexEvent(grid.barsMs[barIndex] / 1000.0, 3))
+            }
+        }
+        events.sortBy { it.time }
+        return grid.copy(flexEvents = events, loudnessCurve = loudnessCurve)
+    }
+
+    /**
+     * Default Apple-only track: catalog analysis with real flexml sections every 8 bars. Tests that
+     * target the bar-domain fallback pass a plain [appleGrid] or apple = null explicitly.
+     */
     private fun track(
         durationMs: Long,
         genres: Set<Int> = setOf(17),
-        apple: AppleAudioAnalysis? = appleGrid(durationMs),
+        apple: AppleAudioAnalysis? = appleFlexGrid(durationMs),
     ) = CupertinoTrack(
-        analysis = quietAnalysis(),
         apple = apple,
         genreIds = genres,
         durationMs = durationMs,
-        windowStartMs = (durationMs - 32_000L).coerceAtLeast(0L),
     )
 
-    /** InstrumentActivity rows for a track: vocals 0.7 inside [intervals] (seconds), 0.1 elsewhere. */
-    private fun instrumentVocals(
-        durationMs: Long,
-        intervals: List<Pair<Double, Double>>,
-    ): AutoMixInstrumentActivity {
-        val frames = (durationMs / 1000.0 / AutoMixMelFrontend.FRAME_SECONDS).toInt()
-        val vocals = FloatArray(frames) { 0.1f }
-        for ((start, end) in intervals) {
-            val from = (start / AutoMixMelFrontend.FRAME_SECONDS).toInt().coerceAtLeast(0)
-            val to = (end / AutoMixMelFrontend.FRAME_SECONDS).toInt().coerceAtMost(frames)
-            for (index in from until to) vocals[index] = 0.7f
-        }
-        return AutoMixInstrumentActivity(
-            vocals = vocals,
-            drums = FloatArray(frames) { 0.2f },
-            bass = FloatArray(frames) { 0.2f },
-            others = FloatArray(frames) { 0.1f },
-        )
-    }
-
     @Test
-    fun instrumentActivitySuppliesVocalRegionsWhenAppleVocalActivityIsMissing() {
-        // Apple's audio-analysis answered without vocalActivity; the model's significant-vocal
-        // intervals stand in as region strength 3 ("high").
-        val activity = instrumentVocals(120_000L, listOf(10.0 to 20.0))
-        val expected = activity.vocalIntervals()
-        assertEquals(1, expected.size)
-        val track = track(120_000L).copy(
-            structure = AutoMixStructure(emptyList(), emptyList(), 120.0, instrument = activity),
+    fun vocalRegionsComeOnlyFromAppleVocalActivity() {
+        // Apple vocalActivity is the only vocal source; strengthRank maps to the 0..4 strength
+        // buckets and an unknown bucket is dropped (no model fallback exists any more).
+        val apple = appleFlexGrid(120_000L).copy(
+            vocalActivity = listOf(
+                AppleVocalRegion(startMs = 0L, endMs = 4_000L, strength = "high"),
+                AppleVocalRegion(startMs = 10_000L, endMs = 12_000L, strength = "very-high"),
+                AppleVocalRegion(startMs = 20_000L, endMs = 22_000L, strength = "unknown-bucket"),
+            ),
         )
-        val regions = CupertinoAutoMixBridge.vocalRegions(track)
+        val regions = CupertinoAutoMixBridge.vocalRegions(track(120_000L, apple = apple))
 
-        assertEquals(1, regions.size)
-        assertTrue(regions[0].isSignificant)
-        assertEquals(3, regions[0].strength)
-        assertEquals(expected[0].startSeconds, regions[0].start, 1e-12)
-        assertEquals(expected[0].endSeconds, regions[0].end, 1e-12)
-        // the 0.5 s moving average trims the plateau edges: 10.05 .. 19.95 s for a 10..20 s plateau
-        assertEquals(10.05, regions[0].start, 0.1)
-        assertEquals(19.95, regions[0].end, 0.1)
-    }
-
-    @Test
-    fun appleVocalActivityWinsOverTheInstrumentModel() {
-        val apple = appleGrid(120_000L).copy(
-            vocalActivity = listOf(AppleVocalRegion(startMs = 0L, endMs = 4_000L, strength = "high")),
-        )
-        val model = instrumentVocals(120_000L, listOf(10.0 to 20.0))
-        val track = track(120_000L, apple = apple).copy(
-            structure = AutoMixStructure(emptyList(), emptyList(), 120.0, instrument = model),
-        )
-
-        val regions = CupertinoAutoMixBridge.vocalRegions(track)
-
-        assertEquals(1, regions.size)
+        assertEquals(2, regions.size)
         assertEquals(0.0, regions[0].start, 1e-12)
         assertEquals(4.0, regions[0].end, 1e-12)
         assertEquals(3, regions[0].strength)
+        assertTrue(regions[0].isSignificant)
+        assertEquals(10.0, regions[1].start, 1e-12)
+        assertEquals(12.0, regions[1].end, 1e-12)
+        assertEquals(4, regions[1].strength)
+        assertTrue(regions[1].isSignificant)
+        // Every strength bucket maps through AppleVocalRegion.strengthRank.
+        assertEquals(0, AppleVocalRegion(0L, 1_000L, "very-low").strengthRank)
+        assertEquals(1, AppleVocalRegion(0L, 1_000L, "low").strengthRank)
+        assertEquals(2, AppleVocalRegion(0L, 1_000L, "medium").strengthRank)
+        assertNull(AppleVocalRegion(0L, 1_000L, "loud").strengthRank)
     }
 
     @Test
-    fun leadingVocalsFallsBackToTheInstrumentActivityModel() {
-        val info = CupertinoAutoMixBridge.transitionInfo(track(120_000L))
-        fun trackWithVocals(intervals: List<Pair<Double, Double>>) = track(120_000L).copy(
-            structure = AutoMixStructure(
-                emptyList(), emptyList(), 120.0,
-                instrument = instrumentVocals(120_000L, intervals),
-            ),
-        )
-        // a significant vocal interval starting at 0 s -> leading vocals
-        assertTrue(CupertinoAutoMixBridge.leadingVocals(trackWithVocals(listOf(0.0 to 6.0)), info))
-        // a vocal interval in the middle of the song does not start at the reference time
-        assertFalse(CupertinoAutoMixBridge.leadingVocals(trackWithVocals(listOf(10.0 to 20.0)), info))
-        // without any vocal data (Apple's vocalActivity is empty here) the flag stays false
-        assertFalse(CupertinoAutoMixBridge.leadingVocals(track(120_000L), info))
+    fun vocalRegionsAreEmptyWithoutAppleVocalActivityOrAnalysis() {
+        // Apple analysis without vocalActivity: no vocal map, no model fallback.
+        assertTrue(CupertinoAutoMixBridge.vocalRegions(track(120_000L)).isEmpty())
+        // No Apple analysis at all: empty vocal map too.
+        val local = CupertinoTrack(apple = null, genreIds = setOf(17), durationMs = 120_000L)
+        assertTrue(CupertinoAutoMixBridge.vocalRegions(local).isEmpty())
+        assertTrue(CupertinoAutoMixBridge.vocalRegions(null as AppleAudioAnalysis?).isEmpty())
     }
 
     @Test
-    fun structureComesFromTheAppleGridWithDerivedPhrasesAndSections() {
-        val info = CupertinoAutoMixBridge.transitionInfo(track(120_000L))
+    fun appleGridWithoutFlexmlFallsBackToBarDomainEvents() {
+        // No real flexml: target fallbackTempo builds the event table from Apple's beats/bars
+        // (scale 0 beats, scale 1 bars, every 16th bar a raw scale-3 section marker) plus one
+        // tempo segment and one stable range.
+        val info = CupertinoAutoMixBridge.transitionInfo(track(120_000L, apple = appleGrid(120_000L)))
 
-        assertEquals(60, info.downbeats.size)
         assertEquals(240, info.beats.size)
-        assertTrue(info.downbeats[0].sectionBoundary)
-        assertTrue(info.downbeats[8].sectionBoundary)
+        assertEquals(240, info.flexEvents.size)
+        assertEquals(180, info.flexEvents.count { it.scale == 0 })
+        assertEquals(57, info.flexEvents.count { it.scale == 1 })
+        assertEquals(3, info.flexEvents.count { it.scale == 3 })
+        assertEquals(listOf(32.0, 64.0, 96.0), info.flexEvents.filter { it.scale == 3 }.map { it.time })
+        // Downbeats are the 60 bars; raw section markers at bars 16/32/48 already sit on the
+        // 4-bar phrase grid anchored at bar 0, so the snapped boundaries stay there.
+        assertEquals(60, info.downbeats.size)
+        assertFalse(info.downbeats[0].sectionBoundary)
+        assertFalse(info.downbeats[8].sectionBoundary)
         assertTrue(info.downbeats[16].sectionBoundary)
         assertTrue(info.downbeats[32].sectionBoundary)
-        assertFalse(info.downbeats[4].sectionBoundary)
-        // 60 bars -> phrases start at 0, 8, ..., 56 (8); sections every 8 bars too (8)
-        assertEquals(8, info.phrases.size)
-        assertEquals(8, info.sections.size)
-        // the tempo segments (one constant bpm) become the beat stability map: one full range
+        assertTrue(info.downbeats[48].sectionBoundary)
+        assertEquals(3, info.downbeats.count { it.sectionBoundary })
+        // songStructure sections are intervals between consecutive scale-3 markers: 16-bar
+        // sections [32,64] and [64,96]; there is no final tail after the last marker.
+        assertEquals(2, info.sections.size)
+        assertEquals(32.0, info.sections[0].startTime, 1e-9)
+        assertEquals(64.0, info.sections[0].endTime, 1e-9)
+        assertEquals(64.0, info.sections[1].startTime, 1e-9)
+        assertEquals(96.0, info.sections[1].endTime, 1e-9)
+        // fallbackTempo: one tempo segment and one stable range over the first..last bar. The BPM
+        // is computed from the scale-0 beat events (bars override the downbeat beats): 180 beat
+        // events from 0.5 s to 119.5 s give 60 * 179 / 119 = 90.2521 bpm, exactly like the target.
+        assertEquals(1, info.tempoSegments.size)
+        assertEquals(0.0, info.tempoSegments[0].startTime, 1e-9)
+        assertEquals(118.0, info.tempoSegments[0].endTime, 1e-9)
+        assertEquals(60.0 * 179.0 / 119.0, info.tempoSegments[0].bpm, 1e-9)
         assertEquals(1, info.beatStabilityMap.size)
         assertEquals(0.0, info.beatStabilityMap[0].startTime, 1e-9)
-        assertEquals(120.0, info.beatStabilityMap[0].endTime, 1e-9)
-        assertEquals(120.0, info.averageTempo, 1e-9)
+        assertEquals(118.0, info.beatStabilityMap[0].endTime, 1e-9)
+        assertEquals(4, info.beatsPerBar)
+        assertEquals(60.0 * 179.0 / 119.0, info.averageTempo, 1e-9)
         assertEquals(120.0, info.planningDurationSeconds, 1e-9)
+        // 60 bars -> 8-bar phrases starting at 0, 16, ..., 112.
+        assertEquals(8, info.phrases.size)
+        assertEquals(112.0, info.phrases.last().startTime, 1e-9)
     }
 
     @Test
-    fun missingAppleGridStillBuildsFromTheLocalWindow() {
-        val analysis = BeatNetTrackAnalysis(
-            bpm = 120.0,
-            confidence = 0.8,
-            beatsMs = (0 until 8).map { 4_000L + it * 500L }.toLongArray(),
-            downbeatsMs = longArrayOf(4_000L, 6_000L, 8_000L),
+    fun barFallbackNeedsAtLeastFiveBars() {
+        // Four bars are below the target's fallbackTempo minimum: no bar-domain events are
+        // synthesized and the beats alone do not make a structure.
+        val fourBars = appleGrid(10_000L).copy(
+            barsMs = longArrayOf(0L, 2_000L, 4_000L, 6_000L),
         )
-        val info = CupertinoAutoMixBridge.transitionInfo(
-            CupertinoTrack(analysis, null, emptySet(), 60_000L, 28_000L)
-        )
+        val fourInfo = CupertinoAutoMixBridge.transitionInfo(track(10_000L, apple = fourBars))
+        assertTrue(fourInfo.flexEvents.isEmpty())
+        assertTrue(fourInfo.downbeats.isEmpty())
+        assertTrue(fourInfo.sections.isEmpty())
+        assertTrue(fourInfo.tempoSegments.isEmpty())
 
-        assertEquals(3, info.downbeats.size)
-        assertEquals(4.0, info.downbeats[0].time, 1e-9)
-        assertEquals(8, info.beats.size)
+        // Five bars qualify: bars become events, one tempo segment and one stable range; no
+        // section marker exists before bar 16, so the section list stays empty.
+        val fiveBars = appleGrid(10_000L).copy(
+            barsMs = longArrayOf(0L, 2_000L, 4_000L, 6_000L, 8_000L),
+        )
+        val fiveInfo = CupertinoAutoMixBridge.transitionInfo(track(10_000L, apple = fiveBars))
+        assertEquals(5, fiveInfo.downbeats.size)
+        assertTrue(fiveInfo.sections.isEmpty())
+        assertEquals(1, fiveInfo.tempoSegments.size)
+        assertEquals(0.0, fiveInfo.tempoSegments[0].startTime, 1e-9)
+        assertEquals(8.0, fiveInfo.tempoSegments[0].endTime, 1e-9)
+        // 15 scale-0 beat events from 0.5 s to 9.5 s: 60 * 14 / 9 = 93.3333 bpm.
+        assertEquals(60.0 * 14.0 / 9.0, fiveInfo.tempoSegments[0].bpm, 1e-9)
+        assertEquals(1, fiveInfo.beatStabilityMap.size)
+        assertEquals(0.0, fiveInfo.beatStabilityMap[0].startTime, 1e-9)
+        assertEquals(8.0, fiveInfo.beatStabilityMap[0].endTime, 1e-9)
+        assertTrue(fiveInfo.flexEvents.any { it.scale == 1 })
+    }
+
+    @Test
+    fun realFlexEventsDriveDownbeatsSectionsAndTempoSegments() {
+        // Real flexml events: bars every 2 s and raw scale-3 section markers at 16 s (bar 8),
+        // 40 s (bar 20) and 70 s (bar 35). The raw markers stay untouched; the downbeat view snaps
+        // them onto the 4-bar phrase grid anchored at bar 0: 16 -> 16, 40 -> 40, 70 -> 72.
+        val flex = appleFlexGrid(120_000L, sectionBars = listOf(8, 20, 35))
+        val info = CupertinoAutoMixBridge.transitionInfo(track(120_000L, apple = flex))
+
+        assertEquals(240, info.beats.size)
+        assertEquals(240, info.flexEvents.size)
+        assertEquals(3, info.flexEvents.count { it.scale == 3 })
+        assertEquals(listOf(16.0, 40.0, 70.0), info.flexEvents.filter { it.scale == 3 }.map { it.time })
+        assertEquals(60, info.downbeats.size)
+        assertEquals(3, info.downbeats.count { it.sectionBoundary })
+        assertTrue(info.downbeats[8].sectionBoundary)
+        assertTrue(info.downbeats[20].sectionBoundary)
+        // bar 35 (70 s) snaps to the phrase-grid bar 36 (72 s)
+        assertFalse(info.downbeats[35].sectionBoundary)
+        assertTrue(info.downbeats[36].sectionBoundary)
+        // Raw songStructure sections: intervals between raw markers [16,40] and [40,70].
+        assertEquals(2, info.sections.size)
+        assertEquals(16.0, info.sections[0].startTime, 1e-9)
+        assertEquals(40.0, info.sections[0].endTime, 1e-9)
+        assertEquals(40.0, info.sections[1].startTime, 1e-9)
+        assertEquals(70.0, info.sections[1].endTime, 1e-9)
+        // Regular 2 s bar spans with 4 beat intervals: one tempo segment 0..118 s at 120 bpm.
+        assertEquals(1, info.tempoSegments.size)
+        assertEquals(0.0, info.tempoSegments[0].startTime, 1e-9)
+        assertEquals(118.0, info.tempoSegments[0].endTime, 1e-9)
+        assertEquals(120.0, info.tempoSegments[0].bpm, 1e-9)
+        assertEquals(1, info.beatStabilityMap.size)
+        assertEquals(0.0, info.beatStabilityMap[0].startTime, 1e-9)
+        assertEquals(118.0, info.beatStabilityMap[0].endTime, 1e-9)
         assertEquals(120.0, info.averageTempo, 1e-9)
+    }
+
+    @Test
+    fun missingAppleAnalysisReturnsAnEmptyTransitionInfo() {
+        // No Apple analysis: no grid, flex, sections or loudness. The old local BeatNet window no
+        // longer exists, so the bridge has nothing to build.
+        val local = CupertinoTrack(apple = null, genreIds = setOf(17), durationMs = 120_000L)
+        val info = CupertinoAutoMixBridge.transitionInfo(local)
+        assertTrue(info.beats.isEmpty())
+        assertTrue(info.downbeats.isEmpty())
+        assertTrue(info.sections.isEmpty())
+        assertTrue(info.flexEvents.isEmpty())
+        assertTrue(info.tempoSegments.isEmpty())
+        assertTrue(info.beatStabilityMap.isEmpty())
+        assertEquals(0.0, info.averageTempo, 1e-9)
     }
 
     @Test
@@ -309,7 +401,7 @@ class CupertinoAutoMixBridgeTest {
         // 96..112 s and the head 0..16 s. The A1 fallback covers the same pair when no genre family
         // matches.
         val outgoing = track(120_000L)
-        val incoming = track(120_000L).copy(windowStartMs = 0L)
+        val incoming = track(120_000L)
 
         val decision = CupertinoAutoMixBridge.plan(outgoing, incoming, catalog)!!
         // Target weighted selection over the {17,19,8,9} winners of the 120/120 s pair draws
@@ -323,7 +415,7 @@ class CupertinoAutoMixBridgeTest {
         val noGenres = track(120_000L, genres = emptySet())
         val fallback = CupertinoAutoMixBridge.planWithFallback(
             noGenres,
-            noGenres.copy(windowStartMs = 0L),
+            noGenres,
             catalog,
         )!!
         assertEquals(CupertinoAutoMixSource.FallbackCrossfade, fallback.source)
@@ -333,9 +425,11 @@ class CupertinoAutoMixBridgeTest {
     }
 
     @Test
-    fun noBeatGridMeansNoPlan() {
-        val empty = CupertinoTrack(quietAnalysis(), null, setOf(17), 120_000L, 88_000L)
-        assertNull(CupertinoAutoMixBridge.plan(empty, track(90_000L), catalog))
+    fun noAppleAnalysisMeansNoPlan() {
+        val local = CupertinoTrack(apple = null, genreIds = setOf(17), durationMs = 120_000L)
+        assertNull(CupertinoAutoMixBridge.plan(local, track(90_000L), catalog))
+        assertNull(CupertinoAutoMixBridge.plan(track(120_000L), local, catalog))
+        assertNull(CupertinoAutoMixBridge.plan(local, local, catalog))
     }
 
     @Test
@@ -373,8 +467,8 @@ class CupertinoAutoMixBridgeTest {
         // beat spans match (multiplier 0.5 * 2x beats), so am_apple_beat_matched_rates gives 1x on
         // both lanes. (The old 1/m, m mapping was wrong.)
         val decision = CupertinoAutoMixBridge.plan(
-            outgoing = track(120_000L, apple = appleGrid(120_000L, bpm = 90.0)),
-            incoming = track(90_000L, apple = appleGrid(90_000L, bpm = 180.0)),
+            outgoing = track(120_000L, apple = appleFlexGrid(120_000L, bpm = 90.0)),
+            incoming = track(90_000L, apple = appleFlexGrid(90_000L, bpm = 180.0)),
             catalog = catalog,
         )
 
@@ -473,7 +567,7 @@ class CupertinoAutoMixBridgeTest {
         // 15 (delay out) or 18 (looping).
         val decision = CupertinoAutoMixBridge.plan(
             outgoing = track(120_000L, genres = setOf(15)),
-            incoming = track(90_000L, genres = setOf(15), apple = appleGrid(90_000L, bpm = 142.0)),
+            incoming = track(90_000L, genres = setOf(15), apple = appleFlexGrid(90_000L, bpm = 142.0)),
             catalog = catalog,
         )
 
@@ -549,58 +643,109 @@ class CupertinoAutoMixBridgeTest {
     }
 
     @Test
-    fun structureFromTheModelReplacesTheDerivedPhrasesAndSections() {
-        // 120 bpm, 120 s: 60 bars of 2 s. The StructuralFeatures model reports phrase/section
-        // boundaries that need not sit on the 8/16-bar grid.
-        val structure = AutoMixStructure(
-            phrases = listOf(0.0, 8.0, 24.0, 40.0),
-            sections = listOf(0.0, 24.0, 48.0),
-            durationSeconds = 120.0,
+    fun smartBarFallbackUsesAppleLoudnessAndTheSyntheticSections() {
+        // No flexml: sections are the 16-bar intervals [32,64] and [64,96]. The outgoing is loud
+        // until 112 s and fades to -60 dB; the incoming is loud throughout. Smart's last outgoing
+        // section is [64,96]; the fade at 112 s yields a 15 s stable tail -> region [111,120].
+        // The first incoming section [32,64] starts loud (non-silent start 0 s, rhythmic anchor
+        // 30 s) -> region [30,39], incoming tag neutral, 15.98 s non-silent tail -> style 4.
+        val outgoing = track(
+            120_000L,
+            genres = emptySet(),
+            apple = appleGrid(120_000L).copy(
+                loudnessCurve = loudnessCurve(120_000L) { seconds -> if (seconds < 112.0) -20f else -60f },
+            ),
         )
-        val info = CupertinoAutoMixBridge.transitionInfo(
-            track(120_000L).copy(structure = structure),
+        val incoming = track(
+            90_000L,
+            genres = emptySet(),
+            apple = appleGrid(90_000L).copy(loudnessCurve = loudnessCurve(90_000L) { -20f }),
         )
+        val decision = CupertinoAutoMixBridge.planWithFallback(outgoing, incoming, catalog)!!
 
-        assertEquals(4, info.phrases.size)
-        assertEquals(0.0, info.phrases[0].startTime, 1e-9)
-        assertEquals(8.0, info.phrases[0].endTime, 1e-9)
-        assertEquals(24.0, info.phrases[1].endTime, 1e-9)
-        assertEquals(120.0, info.phrases.last().endTime, 1e-9)
-        assertEquals(3, info.sections.size)
-        assertEquals(24.0, info.sections[0].endTime, 1e-9)
-        assertEquals(48.0, info.sections[1].endTime, 1e-9)
-
-        // section boundaries mark the downbeats nearest the model's section starts (bars 0, 12, 24)
-        assertTrue(info.downbeats[0].sectionBoundary)
-        assertTrue(info.downbeats[12].sectionBoundary)
-        assertTrue(info.downbeats[24].sectionBoundary)
-        assertFalse(info.downbeats[16].sectionBoundary)
-        assertEquals(3, info.downbeats.count { it.sectionBoundary })
+        assertEquals(CupertinoAutoMixSource.Smart, decision.source)
+        assertEquals(4, decision.styleId)
+        assertEquals(111_000L, decision.plan.outgoingStartMs)
+        assertEquals(30_000L, decision.plan.incomingStartMs)
+        assertEquals(9_000L, decision.plan.durationMs)
+        assertEquals(9_000L, decision.plan.incomingSpanMs)
+        assertEquals(3.081, decision.score, 1e-9)
     }
 
     @Test
-    fun outgoingLoudnessGateUsesTheBeatNetLoudnessCurve() {
-        fun withLoudness(durationMs: Long, level: Float): CupertinoTrack {
-            val base = track(durationMs)
-            return base.copy(
-                analysis = base.analysis.copy(
-                    signals = AutoMixWindowSignals(
-                        regionStartMs = base.windowStartMs,
-                        energy = FloatArray(1600),
-                        loudnessDb = FloatArray(1600) { level },
-                        low = FloatArray(1600),
-                        mid = FloatArray(1600),
-                        high = FloatArray(1600),
-                        novelty = FloatArray(1600),
-                    )
-                )
-            )
-        }
+    fun automaticPlanDrivesTheTriggerWhileFixedCrossfadeUsesTheConfiguredWindow() {
+        val outgoing = track(
+            120_000L,
+            genres = emptySet(),
+            apple = appleGrid(120_000L).copy(
+                loudnessCurve = loudnessCurve(120_000L) { seconds -> if (seconds < 112.0) -20f else -60f },
+            ),
+        )
+        val incoming = track(
+            90_000L,
+            genres = emptySet(),
+            apple = appleGrid(90_000L).copy(loudnessCurve = loudnessCurve(90_000L) { -20f }),
+        )
+        val decision = CupertinoAutoMixBridge.planWithFallback(outgoing, incoming, catalog)!!
+        assertEquals(CupertinoAutoMixSource.Smart, decision.source)
+        assertEquals(111_000L, decision.plan.outgoingStartMs)
 
-        // -20 dB across the outgoing tail window: the gate passes and the pair still plans
-        assertNotNull(CupertinoAutoMixBridge.plan(withLoudness(120_000L, -20f), withLoudness(90_000L, -20f), catalog))
-        // -50 dB: below the -30 dB average floor, every outgoing candidate is rejected
-        assertNull(CupertinoAutoMixBridge.plan(withLoudness(120_000L, -50f), withLoudness(90_000L, -20f), catalog))
+        // 自动过渡 (Smart; production passes Normal): only the resolved plan's outgoing start
+        // begins the transition. Before it the controller waits, and a missing plan never falls
+        // back to the fixed crossfade window.
+        fun auto(current: Long, remaining: Long, plan: SmartAutoMixPlan? = decision.plan) =
+            autoMixShouldBeginTransition(
+                smartMode = true,
+                plan = plan,
+                planResolved = true,
+                fallbackBehavior = AutoMixFallbackBehavior.Normal,
+                currentPositionMs = current,
+                remainingMs = remaining,
+                durationMs = 8_000L,
+                shortFallbackDurationMs = 3_000L,
+            )
+        assertFalse(auto(110_999L, 9_001L))
+        assertTrue(auto(111_000L, 9_000L))
+        assertFalse(auto(114_000L, 6_000L, plan = null))
+
+        // 交叉淡入淡出 (Fixed; smartMode = false): the plan is ignored and the configured 8 s
+        // window owns the trigger (remainingMs in 1..durationMs).
+        fun fixed(current: Long, remaining: Long) = autoMixShouldBeginTransition(
+            smartMode = false,
+            plan = decision.plan,
+            planResolved = true,
+            fallbackBehavior = AutoMixFallbackBehavior.Normal,
+            currentPositionMs = current,
+            remainingMs = remaining,
+            durationMs = 8_000L,
+            shortFallbackDurationMs = 3_000L,
+        )
+        assertFalse(fixed(111_999L, 8_001L))
+        assertTrue(fixed(112_000L, 8_000L))
+        assertTrue(fixed(119_999L, 1L))
+        assertFalse(fixed(120_000L, 0L))
+    }
+
+    @Test
+    fun outgoingLoudnessGateUsesTheAppleLoudnessCurve() {
+        // -20 dB across the whole song: the gate passes and the pair still plans.
+        assertNotNull(
+            CupertinoAutoMixBridge.plan(
+                trackWithLoudness(120_000L) { -20f },
+                trackWithLoudness(90_000L) { -20f },
+                catalog,
+            )
+        )
+        // -50 dB: below the -30 dB average floor, every outgoing candidate is rejected.
+        assertNull(
+            CupertinoAutoMixBridge.plan(
+                trackWithLoudness(120_000L) { -50f },
+                trackWithLoudness(90_000L) { -20f },
+                catalog,
+            )
+        )
+        // No loudnessCurve at all: the outgoing gate is skipped (missing map), so the pair plans.
+        assertNotNull(CupertinoAutoMixBridge.plan(track(120_000L), track(90_000L), catalog))
     }
 
     @Test
@@ -675,30 +820,15 @@ class CupertinoAutoMixBridgeTest {
         assertNull(CupertinoAutoMixBridge.laneFilter(dance.outgoing).highPassResonance)
     }
 
-    /** A 50 fps loudness window; [loudnessDb] receives song seconds and returns dB. */
+    /** A whole-song 50 fps Apple loudnessCurve; [loudnessDb] receives song seconds and returns dB. */
     private fun trackWithLoudness(
         durationMs: Long,
-        windowStartMs: Long,
         genres: Set<Int> = setOf(17),
         loudnessDb: (Double) -> Float,
     ): CupertinoTrack {
         val base = track(durationMs, genres)
-        val frames = 1600
         return base.copy(
-            windowStartMs = windowStartMs,
-            analysis = base.analysis.copy(
-                signals = AutoMixWindowSignals(
-                    regionStartMs = windowStartMs,
-                    energy = FloatArray(frames),
-                    loudnessDb = FloatArray(frames) { index ->
-                        loudnessDb(windowStartMs / 1000.0 + index / 50.0)
-                    },
-                    low = FloatArray(frames),
-                    mid = FloatArray(frames),
-                    high = FloatArray(frames),
-                    novelty = FloatArray(frames),
-                ),
-            ),
+            apple = base.apple!!.copy(loudnessCurve = loudnessCurve(durationMs, loudnessDb)),
         )
     }
 
@@ -710,9 +840,9 @@ class CupertinoAutoMixBridgeTest {
     }
 
     /** A whole-song 50 fps loudness curve: sample i is at i * 0.02 s. */
-    private fun loudnessCurve(durationMs: Long, level: (Double) -> Float): List<LoudnessSample> {
+    private fun loudnessCurve(durationMs: Long, level: (Double) -> Float): List<Double> {
         val frames = (durationMs / 1000.0 / 0.02).toInt()
-        return List(frames) { index -> LoudnessSample(level(index * 0.02).toDouble(), index * 0.02) }
+        return List(frames) { index -> level(index * 0.02).toDouble() }
     }
 
     @Test
@@ -784,13 +914,14 @@ class CupertinoAutoMixBridgeTest {
     }
 
     @Test
-    fun noBeatGridStillGetsTheFallbackCandidate() {
-        val empty = CupertinoTrack(quietAnalysis(), null, setOf(17), 120_000L, 88_000L)
+    fun noAppleAnalysisStillGetsTheFallbackCandidate() {
+        // No Apple analysis on the outgoing side: no beat grid or sections, so the beat-matched
+        // chain and Smart decline and only the duration-based style 1 fallback remains.
+        val local = CupertinoTrack(apple = null, genreIds = setOf(17), durationMs = 120_000L)
         val incoming = track(90_000L)
-        // no downbeats: the beat-matched chain has nothing to plan
-        assertNull(CupertinoAutoMixBridge.plan(empty, incoming, catalog))
+        assertNull(CupertinoAutoMixBridge.plan(local, incoming, catalog))
 
-        val decision = CupertinoAutoMixBridge.planWithFallback(empty, incoming, catalog)!!
+        val decision = CupertinoAutoMixBridge.planWithFallback(local, incoming, catalog)!!
 
         assertEquals(CupertinoAutoMixSource.FallbackCrossfade, decision.source)
         assertEquals(118_000L, decision.plan.outgoingStartMs)
@@ -819,12 +950,12 @@ class CupertinoAutoMixBridgeTest {
 
     @Test
     fun deadAirFallbackBecomesTheGaplessPlan() {
-        // outgoing: loud until 117 s, then a 3 s quiet tail (50 fps window covers 88..120 s)
-        val outgoing = trackWithLoudness(120_000L, 88_000L, genres = emptySet()) { seconds ->
+        // outgoing: loud until 117 s, then a 3 s quiet tail (whole-song 50 fps loudnessCurve)
+        val outgoing = trackWithLoudness(120_000L, genres = emptySet()) { seconds ->
             if (seconds < 117.0) -20f else -60f
         }
-        // incoming: 1.5 s of quiet head, then loud (window covers 0..32 s)
-        val incoming = trackWithLoudness(90_000L, 0L) { seconds ->
+        // incoming: 1.5 s of quiet head, then loud (whole-song 50 fps loudnessCurve)
+        val incoming = trackWithLoudness(90_000L) { seconds ->
             if (seconds < 1.5) -60f else -20f
         }
 
@@ -879,8 +1010,8 @@ class CupertinoAutoMixBridgeTest {
         // Both tracks are loud to the end / from the start: deadAirRegions finds the 20 ms sample
         // gap at the outgoing tail. Target DeadAir has no minimum region length and precedes
         // Fallback in OUTER_ORDER, so the gapless candidate is selected over the 2 s cross-fade.
-        val outgoing = trackWithLoudness(120_000L, 88_000L, genres = emptySet()) { -20f }
-        val incoming = trackWithLoudness(90_000L, 0L) { -20f }
+        val outgoing = trackWithLoudness(120_000L, genres = emptySet()) { -20f }
+        val incoming = trackWithLoudness(90_000L) { -20f }
 
         val decision = CupertinoAutoMixBridge.planWithFallback(outgoing, incoming, catalog)!!
 
@@ -903,7 +1034,7 @@ class CupertinoAutoMixBridgeTest {
         // outgoing has a quiet tail, but the incoming analysis carries no loudness curve: dead air
         // is a pair property (native prerequisite leadLoudness && followLoudness), so the pair
         // keeps the 2 s cross-fade.
-        val outgoing = trackWithLoudness(120_000L, 88_000L, genres = emptySet()) { seconds ->
+        val outgoing = trackWithLoudness(120_000L, genres = emptySet()) { seconds ->
             if (seconds < 117.0) -20f else -60f
         }
         val incoming = track(90_000L)
@@ -921,10 +1052,10 @@ class CupertinoAutoMixBridgeTest {
         // outgoing quiet tail from 119.5 s -> last audible sample at 119.48 s: 0.52 s dead air.
         // That is above the 0.3 s gapless fade-out window, so the gapless plan keeps its real
         // 0.52 s duration (the controller's plan floor is 0.3 s; no 2 s stretch).
-        val outgoing = trackWithLoudness(120_000L, 88_000L, genres = emptySet()) { seconds ->
+        val outgoing = trackWithLoudness(120_000L, genres = emptySet()) { seconds ->
             if (seconds < 119.5) -20f else -60f
         }
-        val incoming = trackWithLoudness(90_000L, 0L) { -20f }
+        val incoming = trackWithLoudness(90_000L) { -20f }
 
         val decision = CupertinoAutoMixBridge.planWithFallback(outgoing, incoming, catalog)!!
 
@@ -954,10 +1085,10 @@ class CupertinoAutoMixBridgeTest {
         // outgoing quiet tail from 119.88 s -> last audible sample at 119.86 s: 0.14 s dead air.
         // Target DeadAir has no 0.3 s threshold; the gapless fade window clamps to the region
         // (am_apple_resolve_rate_ramp clamps each relative point into the region).
-        val outgoing = trackWithLoudness(120_000L, 88_000L, genres = emptySet()) { seconds ->
+        val outgoing = trackWithLoudness(120_000L, genres = emptySet()) { seconds ->
             if (seconds < 119.88) -20f else -60f
         }
-        val incoming = trackWithLoudness(90_000L, 0L) { -20f }
+        val incoming = trackWithLoudness(90_000L) { -20f }
 
         val decision = CupertinoAutoMixBridge.planWithFallback(outgoing, incoming, catalog)!!
 
@@ -1016,10 +1147,10 @@ class CupertinoAutoMixBridgeTest {
         // Outgoing quiet tail from 117 s -> dead-air region [116.98,120]; fallback [118,120].
         // At 117.5 s the dead-air candidate is INELIGIBLE (start 116.98 < current) but the
         // fallback candidate [118,120] is still eligible, so target policy selects Fallback.
-        val outgoing = trackWithLoudness(120_000L, 88_000L, genres = emptySet()) { seconds ->
+        val outgoing = trackWithLoudness(120_000L, genres = emptySet()) { seconds ->
             if (seconds < 117.0) -20f else -60f
         }
-        val incoming = trackWithLoudness(90_000L, 0L) { seconds ->
+        val incoming = trackWithLoudness(90_000L) { seconds ->
             if (seconds < 1.5) -60f else -20f
         }
 
@@ -1044,10 +1175,10 @@ class CupertinoAutoMixBridgeTest {
     fun deadAirFallsBackToCrossfadeWhenIncomingEndExceedsObservedIncomingAsset() {
         // Dead-air incoming end is 4.52 s; the observed incoming asset is 4.0 s -> the DeadAir
         // candidate is INELIGIBLE, while Fallback incoming end 2.0 s fits -> Fallback is selected.
-        val outgoing = trackWithLoudness(120_000L, 88_000L, genres = emptySet()) { seconds ->
+        val outgoing = trackWithLoudness(120_000L, genres = emptySet()) { seconds ->
             if (seconds < 117.0) -20f else -60f
         }.copy(observedAssetDurationMs = 120_000L)
-        val incoming = trackWithLoudness(90_000L, 0L) { seconds ->
+        val incoming = trackWithLoudness(90_000L) { seconds ->
             if (seconds < 1.5) -60f else -20f
         }.copy(observedAssetDurationMs = 4_000L)
 
@@ -1064,10 +1195,10 @@ class CupertinoAutoMixBridgeTest {
         // Target publishes DeadAir and Fallback as separate providers. An observed outgoing asset
         // below the 2 s fallback minimum rejects the Fallback candidate (fallbackSeconds -> observed),
         // but DeadAir uses the catalog millis for deadAirRegions and stays selectable.
-        val outgoing = trackWithLoudness(120_000L, 88_000L, genres = emptySet()) { seconds ->
+        val outgoing = trackWithLoudness(120_000L, genres = emptySet()) { seconds ->
             if (seconds < 117.0) -20f else -60f
         }.copy(observedAssetDurationMs = 1_500L)
-        val incoming = trackWithLoudness(90_000L, 0L) { seconds ->
+        val incoming = trackWithLoudness(90_000L) { seconds ->
             if (seconds < 1.5) -60f else -20f
         }.copy(observedAssetDurationMs = 90_000L)
 
@@ -1107,44 +1238,60 @@ class CupertinoAutoMixBridgeTest {
     }
 
     @Test
-    fun structureLoudnessFeedsTheOutgoingGate() {
-        // The 32 s window says -20 dB (gate passes), the whole-song structure curve says -50 dB
-        // (gate rejects every candidate). The whole-song curve wins: plan() declines and
-        // planWithFallback hands the pair to the A1 fallback.
-        val outgoing = trackWithLoudness(120_000L, 88_000L) { -20f }
-        val quietStructure = AutoMixStructure(
-            emptyList(), emptyList(), 120.0,
-            loudness = loudnessCurve(120_000L) { -50f },
-        )
+    fun appleLoudnessCurveFeedsTheOutgoingGate() {
+        // -50 dB across the outgoing song: below the -30 dB average floor, every candidate is
+        // rejected and plan() declines. Without a curve the gate is skipped and the pair plans.
+        val quiet = trackWithLoudness(120_000L) { -50f }
         val incoming = track(90_000L)
+        assertNotNull(CupertinoAutoMixBridge.plan(track(120_000L), incoming, catalog))
+        assertNull(CupertinoAutoMixBridge.plan(quiet, incoming, catalog))
 
-        assertNotNull(CupertinoAutoMixBridge.plan(outgoing, incoming, catalog))
-        assertNull(CupertinoAutoMixBridge.plan(outgoing.copy(structure = quietStructure), incoming, catalog))
-
-        val decision = CupertinoAutoMixBridge.planWithFallback(
-            outgoing.copy(structure = quietStructure), incoming, catalog
-        )!!
+        // The incoming side has no loudnessCurve, so Smart declines; the A1 fallback stands in.
+        val decision = CupertinoAutoMixBridge.planWithFallback(quiet, incoming, catalog)!!
         assertTrue(decision.fallback)
         assertEquals(CupertinoAutoMixSource.FallbackCrossfade, decision.source)
     }
 
     @Test
-    fun structureLoudnessDrivesDeadAirWithoutBeatNetSignals() {
-        // No BeatNet loudness windows at all (signals == null): the whole-song curves that rode on
-        // the structure scan alone drive the dead-air regions, with the same result as the window
-        // curves in deadAirFallbackBecomesTheGaplessPlan.
-        val outgoing = track(120_000L, genres = emptySet()).copy(
-            structure = AutoMixStructure(
-                emptyList(), emptyList(), 120.0,
-                loudness = loudnessCurve(120_000L) { seconds -> if (seconds < 117.0) -20f else -60f },
+    fun withoutAppleLoudnessSmartAndDeadAirDoNotRun() {
+        // Apple grid, flexml sections and vocalActivity, but no loudnessCurve on either side:
+        // Smart needs both loudness maps and DeadAir needs both as well, so the pair falls
+        // through to the duration-based style 1 fallback.
+        val outgoing = track(
+            120_000L,
+            genres = emptySet(),
+            apple = appleFlexGrid(120_000L).copy(
+                vocalActivity = listOf(AppleVocalRegion(0L, 5_000L, "high")),
             ),
         )
-        val incoming = track(90_000L).copy(
-            structure = AutoMixStructure(
-                emptyList(), emptyList(), 90.0,
-                loudness = loudnessCurve(90_000L) { seconds -> if (seconds < 1.5) -60f else -20f },
-            ),
-        )
+        val incoming = track(90_000L, genres = emptySet())
+        val decision = CupertinoAutoMixBridge.planWithFallback(outgoing, incoming, catalog)!!
+
+        assertEquals(CupertinoAutoMixSource.FallbackCrossfade, decision.source)
+        assertEquals(1, decision.styleId)
+        assertEquals(118_000L, decision.plan.outgoingStartMs)
+        assertEquals(0L, decision.plan.incomingStartMs)
+        assertEquals(2_000L, decision.plan.durationMs)
+    }
+
+    @Test
+    fun appleLoudnessCurveDrivesDeadAir() {
+        // Both sides carry only the Apple 50 fps loudnessCurve: it alone drives the dead-air
+        // regions, with the same result as the window fixtures in deadAirFallbackBecomesTheGaplessPlan.
+        val outgoing = track(120_000L, genres = emptySet()).let { base ->
+            base.copy(
+                apple = base.apple!!.copy(
+                    loudnessCurve = loudnessCurve(120_000L) { seconds -> if (seconds < 117.0) -20f else -60f },
+                ),
+            )
+        }
+        val incoming = track(90_000L, genres = emptySet()).let { base ->
+            base.copy(
+                apple = base.apple!!.copy(
+                    loudnessCurve = loudnessCurve(90_000L) { seconds -> if (seconds < 1.5) -60f else -20f },
+                ),
+            )
+        }
 
         val decision = CupertinoAutoMixBridge.planWithFallback(outgoing, incoming, catalog)!!
 
@@ -1155,51 +1302,57 @@ class CupertinoAutoMixBridgeTest {
     }
 
     @Test
-    fun nonSubscriptionPairIsFallbackOnly() {
-        // 27.2.1 transition-complexity downgrade: both items not subscription -> .fallback. Only
-        // Apple catalog tracks carry Apple analysis and genres here, so a pair without them can
-        // never enter the beat-matched families: plan() declines, planWithFallback takes A1.
-        val outgoing = CupertinoTrack(quietAnalysis(), null, emptySet(), 120_000L, 88_000L)
-        val incoming = CupertinoTrack(quietAnalysis(), null, emptySet(), 90_000L, 0L)
+    fun noAppleAnalysisPairIsFallbackOnly() {
+        // Neither side carries Apple analysis or genres: the beat-matched families cannot match,
+        // Smart has no sections or loudness, and only the duration-based style 1 fallback remains.
+        val outgoing = CupertinoTrack(apple = null, genreIds = emptySet(), durationMs = 120_000L)
+        val incoming = CupertinoTrack(apple = null, genreIds = emptySet(), durationMs = 90_000L)
 
         assertNull(CupertinoAutoMixBridge.plan(outgoing, incoming, catalog))
         val decision = CupertinoAutoMixBridge.planWithFallback(outgoing, incoming, catalog)!!
         assertTrue(decision.fallback)
         assertEquals(CupertinoAutoMixSource.FallbackCrossfade, decision.source)
         assertEquals(118_000L, decision.plan.outgoingStartMs)
+        assertEquals(0L, decision.plan.incomingStartMs)
         assertEquals(2_000L, decision.plan.durationMs)
     }
 
     @Test
-    fun inputSummaryReportsStructureAndVocalSources() {
-        val plain = track(120_000L)
-        assertTrue(
-            "plain: " + CupertinoAutoMixBridge.inputSummary(plain, plain),
-            CupertinoAutoMixBridge.inputSummary(plain, plain)
-                .startsWith("struct=derived/derived vocals=none/none"),
+    fun inputSummaryReportsAppleStructureVocalGridAndLoudnessSources() {
+        // Real flexml sections every 8 bars -> struct=flex; Apple beats/bars -> grid=apple.
+        val flex = track(120_000L)
+        assertEquals(
+            "struct=flex/flex vocals=none/none grid=apple/apple genres=1/1 beats=240/240 bars=60/60 loud=0/0",
+            CupertinoAutoMixBridge.inputSummary(flex, flex),
         )
+        // Apple beats/bars without flexml -> struct=bars (the bar-domain fallback).
+        val bars = track(120_000L, apple = appleGrid(120_000L))
+        assertEquals(
+            "struct=bars/bars vocals=none/none grid=apple/apple genres=1/1 beats=240/240 bars=60/60 loud=0/0",
+            CupertinoAutoMixBridge.inputSummary(bars, bars),
+        )
+        // Apple vocalActivity -> vocals=apple on that side only.
         val withVocals = track(
             120_000L,
-            apple = appleGrid(120_000L).copy(
+            apple = appleFlexGrid(120_000L).copy(
                 vocalActivity = listOf(AppleVocalRegion(5_000L, 9_000L, "high")),
             ),
         )
-        assertTrue(
-            "vocals: " + CupertinoAutoMixBridge.inputSummary(withVocals, plain),
-            CupertinoAutoMixBridge.inputSummary(withVocals, plain)
-                .startsWith("struct=derived/derived vocals=apple/none"),
+        assertEquals(
+            "struct=flex/flex vocals=apple/none grid=apple/apple genres=1/1 beats=240/240 bars=60/60 loud=0/0",
+            CupertinoAutoMixBridge.inputSummary(withVocals, flex),
         )
-        val structured = plain.copy(
-            structure = AutoMixStructure(
-                phrases = listOf(0.0, 8.0),
-                sections = listOf(0.0, 16.0),
-                durationSeconds = 120.0,
-            ),
+        // No Apple analysis at all -> every source is none/zero.
+        val local = CupertinoTrack(apple = null, genreIds = emptySet(), durationMs = 120_000L)
+        assertEquals(
+            "struct=none/none vocals=none/none grid=none/none genres=0/0 beats=0/0 bars=0/0 loud=0/0",
+            CupertinoAutoMixBridge.inputSummary(local, local),
         )
-        assertTrue(
-            "model: " + CupertinoAutoMixBridge.inputSummary(structured, plain),
-            CupertinoAutoMixBridge.inputSummary(structured, plain)
-                .startsWith("struct=model/derived vocals=none/none instr=none/none"),
+        // A whole-song 50 fps loudnessCurve is reported by its sample count.
+        val loud = trackWithLoudness(120_000L) { -20f }
+        assertEquals(
+            "struct=flex/flex vocals=none/none grid=apple/apple genres=1/1 beats=240/180 bars=60/45 loud=6000/0",
+            CupertinoAutoMixBridge.inputSummary(loud, track(90_000L)),
         )
     }
 
@@ -1218,24 +1371,6 @@ class CupertinoAutoMixBridgeTest {
         )
         assertEquals(3, CupertinoAutoMixBridge.transitionInfo(track(120_000L, apple = threeFour)).beatsPerBar)
         assertEquals(4, CupertinoAutoMixBridge.transitionInfo(track(120_000L)).beatsPerBar)
-    }
-
-    @Test
-    fun modelSectionsSnapToTheFourBarPhraseGrid() {
-        // 120 s at 120 bpm -> bars every 2 s. A raw section at 25.5 s is nearest downbeat 26 s
-        // (bar 13, off the 4-bar phrase grid); the native snap moves it to the phrase-grid bar 12
-        // (24 s), where the old +/-1 s rule kept bar 13.
-        val structure = AutoMixStructure(
-            phrases = listOf(0.0, 20.0),
-            sections = listOf(0.0, 25.5, 48.0),
-            durationSeconds = 120.0,
-        )
-        val info = CupertinoAutoMixBridge.transitionInfo(track(120_000L).copy(structure = structure))
-        assertTrue(info.downbeats[0].sectionBoundary)
-        assertTrue(info.downbeats[12].sectionBoundary)
-        assertFalse(info.downbeats[13].sectionBoundary)
-        assertTrue(info.downbeats[24].sectionBoundary)
-        assertEquals(3, info.downbeats.count { it.sectionBoundary })
     }
 
     @Test

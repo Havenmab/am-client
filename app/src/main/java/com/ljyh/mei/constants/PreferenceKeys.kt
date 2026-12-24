@@ -70,8 +70,9 @@ val QueueModesIntroDismissedKey = booleanPreferencesKey("player.queueModesIntroD
 
 val AutoMixEnabledKey = booleanPreferencesKey("autoMix.enabled")
 val AutoMixDurationKey = floatPreferencesKey("autoMix.fixedDuration")
-val AutoMixEngineKey = stringPreferencesKey("autoMix.engine")
+val AutoMixModeKey = stringPreferencesKey("autoMix.mode")
 val AutoMixCoreKey = stringPreferencesKey("autoMix.core")
+val AutoMixFadeCurveKey = stringPreferencesKey("autoMix.fadeCurve")
 val EqualizerEnabledKey = booleanPreferencesKey("equalizer.enabled")
 val EqualizerPresetKey = stringPreferencesKey("equalizer.preset")
 val EqualizerPreampKey = floatPreferencesKey("equalizer.preamp")
@@ -142,7 +143,6 @@ enum class MeshAnimationMode { FollowPlayback, Always, Static }
 enum class AudioOutputMode { AudioTrack, AAudio, OpenSLES, UsbBitPerfect }
 
 enum class AutoMixMode { Smart, Fixed }
-enum class AutoMixEngine { Legacy, Cupertino }
 enum class AutoMixCore { Core26, Core27 }
 enum class AutoMixFadeCurve { EqualPower, Smooth, Linear }
 

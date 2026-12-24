@@ -5,10 +5,9 @@ import com.ljyh.mei.playback.AutoMixEffectSettings
 import com.ljyh.mei.playback.AutoMixLaneEffect
 import com.ljyh.mei.playback.AutoMixStyleEffects
 import com.ljyh.mei.playback.AutoMixStyleGains
-import com.ljyh.mei.playback.AutoMixWindowSignals
-import com.ljyh.mei.playback.BeatNetTrackAnalysis
 import com.ljyh.mei.playback.autoMixEffectAt
 import com.ljyh.mei.source.apple.web.AppleAudioAnalysis
+import com.ljyh.mei.source.apple.web.AppleFlexEvent
 import dev.amautomix.automix.catalog.Automation
 import dev.amautomix.automix.catalog.StyleCatalog
 import dev.amautomix.automix.model.Beat
@@ -546,24 +545,22 @@ class StyleParityAuditTest {
         )
     }
 
+    /**
+     * Apple-only Smart fixture: the Apple grid plus real flexml section markers (raw scale-3
+     * events at each section start) and the 50 fps loudnessCurve values. The bridge rebuilds
+     * Smart's sections from the raw markers, matching the target songStructure view.
+     */
     private fun smartTrack(
         durationMs: Long,
         sections: List<Double>,
         loudness: List<LoudnessSample>,
     ): CupertinoTrack = CupertinoTrack(
-        analysis = BeatNetTrackAnalysis(
-            bpm = 120.0, confidence = 0.9, beatsMs = LongArray(0), downbeatsMs = LongArray(0),
+        apple = appleGrid(durationMs).copy(
+            flexEvents = sections.map { start -> AppleFlexEvent(time = start, scale = 3) },
+            loudnessCurve = loudness.map { it.value },
         ),
-        apple = appleGrid(durationMs),
         genreIds = emptySet(),
         durationMs = durationMs,
-        windowStartMs = (durationMs - 32_000L).coerceAtLeast(0L),
-        structure = AutoMixStructure(
-            phrases = emptyList(),
-            sections = sections,
-            durationSeconds = durationMs / 1000.0,
-            loudness = loudness,
-        ),
     )
 
     private fun smartDecision(
@@ -746,40 +743,35 @@ class StyleParityAuditTest {
     // 6. Fallback 0/1 selection, regions and curves
     // ---------------------------------------------------------------------------------------------
 
-    private fun plainTrack(durationMs: Long, windowStartMs: Long) = CupertinoTrack(
-        analysis = BeatNetTrackAnalysis(
-            bpm = 120.0, confidence = 0.9, beatsMs = LongArray(0), downbeatsMs = LongArray(0),
-        ),
+    /** A track with no Apple server analysis: no grid, sections or loudness, fallback-only. */
+    private fun plainTrack(durationMs: Long) = CupertinoTrack(
         apple = null,
         genreIds = emptySet(),
         durationMs = durationMs,
-        windowStartMs = windowStartMs,
     )
 
+    /**
+     * A 120 bpm Apple analysis with a whole-song 50 fps loudnessCurve (sample i at i * 0.02 s).
+     * The plain beats/bars grid produces the bar-domain fallback structure; the fixtures below
+     * stay below the Smart trend gate, so DeadAir remains the selected tier.
+     */
     private fun loudnessTrack(
         durationMs: Long,
-        windowStartMs: Long,
         loudnessDb: (Double) -> Float,
     ): CupertinoTrack {
-        val frames = 1600
-        val window = windowStartMs / 1000.0
-        return plainTrack(durationMs, windowStartMs).copy(
-            analysis = BeatNetTrackAnalysis(
-                bpm = 120.0,
-                confidence = 0.9,
-                beatsMs = LongArray(0),
-                downbeatsMs = LongArray(0),
-                signals = AutoMixWindowSignals(
-                    regionStartMs = windowStartMs,
-                    energy = FloatArray(frames),
-                    loudnessDb = FloatArray(frames) { index -> loudnessDb(window + index / 50.0) },
-                    low = FloatArray(frames),
-                    mid = FloatArray(frames),
-                    high = FloatArray(frames),
-                    novelty = FloatArray(frames),
-                ),
-            ),
+        val beatStep = 500L
+        val barStep = beatStep * 4
+        val frames = (durationMs / 1_000.0 / 0.02).toInt()
+        val apple = AppleAudioAnalysis(
+            bpm = 120.0,
+            bpmBeginning = 120.0,
+            bpmEnding = 120.0,
+            beatsMs = (0 until (durationMs / beatStep).toInt()).map { it * beatStep }.toLongArray(),
+            barsMs = (0 until (durationMs / barStep).toInt()).map { it * barStep }.toLongArray(),
+            key = "D minor",
+            loudnessCurve = List(frames) { index -> loudnessDb(index * 0.02).toDouble() },
         )
+        return CupertinoTrack(apple = apple, genreIds = emptySet(), durationMs = durationMs)
     }
 
     @Test
@@ -808,8 +800,8 @@ class StyleParityAuditTest {
         // Bridge fallback 1: no genres / no Smart structure -> constant-power cross-fade over the
         // last 2 s of the outgoing and the first 2 s of the incoming.
         val crossfade = CupertinoAutoMixBridge.planWithFallback(
-            outgoing = plainTrack(120_000L, 88_000L),
-            incoming = plainTrack(90_000L, 0L),
+            outgoing = plainTrack(120_000L),
+            incoming = plainTrack(90_000L),
             catalog = catalog,
             core = PlannerCore.CORE27,
             currentOutgoingPositionMs = 0L,
@@ -837,8 +829,8 @@ class StyleParityAuditTest {
         // Dead air [116.98, 120] / [1.5, 4.52] (3.02 s); gapless outgoing fades over the last 0.3 s,
         // incoming holds unity.
         val deadAir = CupertinoAutoMixBridge.planWithFallback(
-            outgoing = loudnessTrack(120_000L, 88_000L) { seconds -> if (seconds < 117.0) -20f else -60f },
-            incoming = loudnessTrack(90_000L, 0L) { seconds -> if (seconds < 1.5) -60f else -20f },
+            outgoing = loudnessTrack(120_000L) { seconds -> if (seconds < 117.0) -20f else -60f },
+            incoming = loudnessTrack(90_000L) { seconds -> if (seconds < 1.5) -60f else -20f },
             catalog = catalog,
             core = PlannerCore.CORE27,
             currentOutgoingPositionMs = 0L,

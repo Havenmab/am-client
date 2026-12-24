@@ -316,6 +316,8 @@ interface AppleMusicSession {
 - 窗口信号要解码 PCM：多数设备没有系统 ALAC 解码器（播放用的是 app 自己的 `cadence-alac`），所以无损曲目在分析里也用 `AlacDecoderSession` 逐包解码（magic cookie 取 `MediaFormat` 的 `csd-0`，36 字节的整原子会去掉 4 字节头）。打不开或解不出就当分析失败，走兜底。
 - 和 MeloX 的差别：MeloX 分析整首，我们目前只分析出曲结尾和入曲开头各 32 s，所以入曲候选点被限制在窗口内（`latestIncomingStart` 不超过「窗口末尾 − 过渡时长」）。设置里多了「避开安静开头」「分析置信度门槛」「失败行为」。
 
+> 注（2026-12-24）：本地 BeatNet 与两个 ONNX 音乐理解模型已移除，AutoMix 仅使用 Apple 服务器 `audio-analysis` / `flexml-analysis`；不再有 32 s 窗口解码与本地分析回退，详见 `docs/automix-core-integration.md` 第 13 节。
+
 ### 7.12 音质选择与空间音频（2026-12-07）
 
 - 设置里只有三档：高质量（AAC 256 kbps）、无损（ALAC，最高 24 位/48 kHz）、高解析度无损（ALAC，最高 24 位/192 kHz）。杜比全景声不在档位里，是单独的「空间音频」开关；只有带 Atmos 混音的曲目才会请求 Atmos（E-AC-3 JOC），设备不能解 E-AC-3 时请求苹果的 binaural AAC 渲染。

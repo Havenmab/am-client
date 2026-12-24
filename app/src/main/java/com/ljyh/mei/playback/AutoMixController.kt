@@ -15,9 +15,9 @@ import com.ljyh.mei.constants.AutoMixCoreKey
 import com.ljyh.mei.constants.AutoMixDurationKey
 import com.ljyh.mei.constants.AutoMixEnabledKey
 import com.ljyh.mei.constants.AutoMixFadeCurve
-import com.ljyh.mei.constants.AutoMixEngine
-import com.ljyh.mei.constants.AutoMixEngineKey
+import com.ljyh.mei.constants.AutoMixFadeCurveKey
 import com.ljyh.mei.constants.AutoMixMode
+import com.ljyh.mei.constants.AutoMixModeKey
 import com.ljyh.mei.constants.AudioOutputMode
 import com.ljyh.mei.constants.AudioOutputModeKey
 import com.ljyh.mei.data.model.MediaMetadata
@@ -26,7 +26,6 @@ import com.ljyh.mei.playback.automix.AutoMixSmartState
 import com.ljyh.mei.playback.automix.CupertinoAutoMixBridge
 import com.ljyh.mei.playback.automix.CupertinoAutoMixDecision
 import com.ljyh.mei.playback.automix.CupertinoTrack
-import com.ljyh.mei.playback.automix.AutoMixStructure
 import com.ljyh.mei.source.api.TrackRefCodec
 import dev.amautomix.automix.catalog.StyleCatalog
 import dev.amautomix.automix.planner.PlannerCore
@@ -46,7 +45,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import kotlin.math.PI
 import kotlin.math.abs
@@ -58,18 +56,11 @@ import kotlin.math.sin
 
 data class AutoMixRuntimeConfiguration(
     val enabled: Boolean = false,
+    /** Smart = 自动过渡 (And-Mix/Cupertino); Fixed = 交叉淡入淡出 (fixed duration + fade curve). */
     val mode: AutoMixMode = AutoMixMode.Smart,
-    val engine: AutoMixEngine = AutoMixEngine.Cupertino,
     val core: AutoMixCore = AutoMixCore.Core26,
     val durationMs: Long = 8_000,
     val fadeCurve: AutoMixFadeCurve = AutoMixFadeCurve.EqualPower,
-    val tempoMatching: Boolean = true,
-    val maximumTempoAdjustmentPercent: Float = 8f,
-    val transitionBars: Int = 8,
-    val tailCutBars: Int = 0,
-    val skipsQuietOpening: Boolean = true,
-    val minimumAnalysisConfidence: Float = 0.42f,
-    val fallbackBehavior: AutoMixFallbackBehavior = AutoMixFallbackBehavior.Normal,
 )
 
 internal data class AutoMixStatus(
@@ -100,10 +91,7 @@ class AutoMixController internal constructor(
     context: Context,
     private val player: StableDeckPlayer,
     private val scope: CoroutineScope,
-    private val sourceResolver: suspend (MediaItem) -> ResolvedMediaSource,
     private val appleAudioAnalysis: com.ljyh.mei.source.apple.web.AppleMusicAudioAnalysisSource? = null,
-    /** Opens the engine's stream data source, so Smart mode can analyse a track that is only streamed. */
-    streaming: (() -> androidx.media3.datasource.DataSource)? = null,
     /** Per-deck AutoMix filter states, indexed by deck slot; null when filters are unavailable. */
     private val autoMixFilters: List<AutoMixFilterState>? = null,
     /** Per-deck AutoMix send/delay states, indexed by deck slot; null when unavailable. */
@@ -175,8 +163,6 @@ class AutoMixController internal constructor(
     private var preparedPreRollWallMs = 0L
     private var incomingPreRollStarted = false
     private var preRollJob: Job? = null
-    /** In-flight structure prefetches by media id, so a track is scanned once and early. */
-    private val structurePrefetchJobs = HashMap<String, Job>()
     /**
      * Signature of the incoming-start DSP state already written to the standby deck's slot. A
      * changed signature re-prepares the standby so its pre-buffer is rendered with the new state.
@@ -201,7 +187,6 @@ class AutoMixController internal constructor(
     private var retryAttempts = 0
     private var isPromotingDeck = false
     private var released = false
-    private val analyzer = BeatNetAutoMixAnalyzer(context.applicationContext, appleAudioAnalysis, streaming)
 
     private val appContext = context.applicationContext
 
@@ -288,7 +273,6 @@ class AutoMixController internal constructor(
             }
             return
         }
-        prefetchStructureWindow()
         prepareNext(force = reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED)
     }
 
@@ -302,7 +286,6 @@ class AutoMixController internal constructor(
                 _mixTracks.value = null
             }
             if (recoveryJob != null) cancelTransition(prepareAfterCancel = false)
-            prefetchStructureWindow()
             prepareNext()
             return
         }
@@ -408,12 +391,6 @@ class AutoMixController internal constructor(
         _status.value = AutoMixStatus()
         _mixTracks.value = null
         _upcoming.value = null
-        val prefetches = synchronized(structurePrefetchJobs) {
-            structurePrefetchJobs.values.toList().also { structurePrefetchJobs.clear() }
-        }
-        prefetches.forEach { it.cancel() }
-        analyzer.cancelAllStructures()
-        analyzer.close()
     }
 
     /** Drops deck state so neither player can reuse a source resolved for the old quality. */
@@ -466,10 +443,9 @@ class AutoMixController internal constructor(
             clearStandby(resetRetry = true)
             return
         }
-        // A resolved pair with no plan and no crossfade to fall back to needs no second deck at all.
-        if (configuration.mode == AutoMixMode.Smart && smartPlanResolved && smartPlan == null &&
-            configuration.fallbackBehavior == AutoMixFallbackBehavior.Normal
-        ) {
+        // A resolved Smart pair with no plan needs no second deck at all (crossfade mode always
+        // prepares the standby and starts at its fixed window).
+        if (configuration.mode == AutoMixMode.Smart && smartPlanResolved && smartPlan == null) {
             if (preparedMediaId != null) clearStandby(resetRetry = true)
             return
         }
@@ -593,7 +569,7 @@ class AutoMixController internal constructor(
             smartMode = configuration.mode == AutoMixMode.Smart,
             plan = plan,
             planResolved = smartPlanResolved,
-            fallbackBehavior = configuration.fallbackBehavior,
+            fallbackBehavior = AutoMixFallbackBehavior.Normal,
             currentPositionMs = player.currentPosition,
             remainingMs = remaining,
             durationMs = configuration.durationMs,
@@ -605,22 +581,20 @@ class AutoMixController internal constructor(
     }
 
     /**
-     * Runs the cupertino-mix decision chain for one pair when the enabled engine is Cupertino:
-     * the beat-matched planner first, then the A1 fallback candidate (constant-power cross-fade,
-     * or the dead-air/gapless variant when both BeatNet loudness curves show dead air). Null means
-     * neither pass could plan the pair, so the caller keeps the MeloX planner as its last resort.
+     * Runs the cupertino-mix decision chain for one pair from Apple's server analysis: the
+     * beat-matched planner first, then Smart, then the A1 fallback candidate (constant-power
+     * cross-fade, or the dead-air/gapless variant when both Apple loudness curves show dead air).
+     * Null means no tier could plan the pair; the controller then does not start a transition.
      *
-     * Apple's analysis is optional here: without it no beat-matched family can match, but the A1
-     * fallback only needs the track durations and the BeatNet loudness curves.
+     * Apple's analysis is optional: a local/non-catalog track or a song without audio-analysis has
+     * no beat grid, structure or loudness, so only the duration-based fallback candidate can run.
      */
     private suspend fun cupertinoPlan(
         outgoing: MediaItem,
         incoming: MediaItem,
-        pair: BeatNetPairAnalysis,
         outgoingDurationMs: Long,
         incomingDurationMs: Long,
     ): CupertinoAutoMixDecision? {
-        if (configuration.engine != AutoMixEngine.Cupertino) return null
         if (incomingDurationMs <= 1_000L) return null
         val catalog = styleCatalog ?: return null
         val outgoingRef = TrackRefCodec.decode(outgoing.mediaId)
@@ -633,35 +607,18 @@ class AutoMixController internal constructor(
         // selector seed both key off them); the parsed media duration is the local fallback.
         val outgoingPlanningMs = outgoing.metadata?.duration?.takeIf { it > 1_000L } ?: outgoingDurationMs
         val incomingPlanningMs = incoming.metadata?.duration?.takeIf { it > 1_000L } ?: incomingDurationMs
-        val outgoingWindowStartMs = (outgoingDurationMs - BeatNetAutoMixAnalyzer.WINDOW_DURATION_MS).coerceAtLeast(0L)
-        // The structure/instrument scan feeds the 26B131 Beat families, the 25G83 recipes and
-        // the Smart tier. Smart and 25G83 need no genres, so a local pair without Apple genres
-        // must still run it instead of falling back to a bar-grid approximation.
-        val beatMatchPossible = configuration.core == AutoMixCore.Core26 ||
-            (outgoingGenres.isNotEmpty() && incomingGenres.isNotEmpty())
-        if (configuration.core == AutoMixCore.Core27 && !beatMatchPossible) {
-            Timber.tag(TAG).d("cupertino: genres missing out=" + outgoingGenres + " in=" + incomingGenres)
-        }
-        val outgoingStructure = structureOf(outgoing, outgoingDurationMs)
-        val incomingStructure = structureOf(incoming, incomingDurationMs)
         val decision = CupertinoAutoMixBridge.planWithFallback(
             outgoing = CupertinoTrack(
-                analysis = pair.outgoing,
                 apple = outgoingApple,
                 genreIds = outgoingGenres,
                 durationMs = outgoingPlanningMs,
-                windowStartMs = outgoingWindowStartMs,
                 observedAssetDurationMs = outgoingDurationMs,
-                structure = outgoingStructure,
             ),
             incoming = CupertinoTrack(
-                analysis = pair.incoming,
                 apple = incomingApple,
                 genreIds = incomingGenres,
                 durationMs = incomingPlanningMs,
-                windowStartMs = 0L,
                 observedAssetDurationMs = incomingDurationMs,
-                structure = incomingStructure,
             ),
             catalog = catalog,
             core = if (configuration.core == AutoMixCore.Core27) PlannerCore.CORE27 else PlannerCore.CORE26,
@@ -688,110 +645,6 @@ class AutoMixController internal constructor(
             }
         }
         return decision
-    }
-
-    /**
-     * StructuralFeatures phrases/sections for one side of the pair. Bounded so a slow scan cannot
-     * push the plan past the outgoing transition; null leaves the derived bar grid in place.
-     */
-    private suspend fun structureOf(item: MediaItem, durationMs: Long): AutoMixStructure? {
-        if (item.metadata?.stationStream != null) return null
-        val startedAt = System.nanoTime()
-        val result = try {
-            withTimeoutOrNull(STRUCTURE_TIMEOUT_MS) {
-                analyzer.structure(item.mediaId, sourceResolver(item), durationMs)
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            Timber.tag(TAG).w(error, "Structure source unavailable for %s", item.mediaId)
-            null
-        }
-        if (result == null) {
-            val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
-            Timber.tag(TAG).d(
-                "structure null: mediaId=" + item.mediaId + " elapsedMs=" + elapsedMs +
-                    (if (elapsedMs >= STRUCTURE_TIMEOUT_MS - 100L) " (timeout)" else " (failed or empty)"),
-            )
-        }
-        return result
-    }
-
-    /**
-     * Prefetches the structure of the current and the next track. The outgoing structure is ready
-     * long before its pair is planned; the incoming scan used to start only at plan time (60 s
-     * before the end), so on a track still being streamed its first 30 MB download outran the
-     * 15 s structure timeout and the pair fell back to the derived bar grid. Starting it a whole
-     * track ahead keeps the incoming scan out of the decision path.
-     */
-    private fun prefetchStructureWindow() {
-        val current = player.currentMediaItem
-        val nextIndex = nextAutoMixTargetIndex()
-        val next = if (nextIndex != C.INDEX_UNSET && nextIndex in 0 until player.mediaItemCount) {
-            player.getMediaItemAt(nextIndex)
-        } else {
-            null
-        }
-        val keep = setOfNotNull(current?.mediaId, next?.mediaId)
-        pruneStructurePrefetches(keep)
-        prefetchStructure(current)
-        prefetchStructure(next, after = current?.mediaId)
-    }
-
-    /**
-     * Starts the StructuralFeatures scan for one item as soon as it is known (at most once).
-     * [after] delays the scan until the prefetch of that track is done: a structure scan decodes
-     * the whole track through the stream cache, and the next track's download must not compete
-     * with the current track's (the analyzer serialises scans, this makes the order deterministic).
-     */
-    private fun prefetchStructure(mediaItem: MediaItem?, after: String? = null) {
-        if (mediaItem == null || mediaItem.metadata?.stationStream != null ||
-            !effectiveEnabled || configuration.engine != AutoMixEngine.Cupertino
-        ) return
-        val durationMs = mediaItem.metadata?.duration ?: 0L
-        if (durationMs <= 1_000L) return
-        val mediaId = mediaItem.mediaId
-        synchronized(structurePrefetchJobs) {
-            if (structurePrefetchJobs[mediaId]?.isActive == true) return
-        }
-        val job = scope.launch(start = CoroutineStart.LAZY) {
-            try {
-                if (after != null && after != mediaId) {
-                    val previous = synchronized(structurePrefetchJobs) { structurePrefetchJobs[after] }
-                    previous?.join()
-                }
-                try {
-                    withTimeoutOrNull(STRUCTURE_PREFETCH_TIMEOUT_MS) {
-                        analyzer.structure(mediaId, sourceResolver(mediaItem), durationMs)
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    Timber.tag(TAG).w(error, "Structure prefetch source unavailable for %s", mediaId)
-                }
-            } finally {
-                synchronized(structurePrefetchJobs) {
-                    if (structurePrefetchJobs[mediaId] === coroutineContext[Job]) {
-                        structurePrefetchJobs.remove(mediaId)
-                    }
-                }
-            }
-        }
-        synchronized(structurePrefetchJobs) { structurePrefetchJobs[mediaId] = job }
-        job.start()
-    }
-
-    /** Cancels prefetches for tracks that are neither the current nor the next one. */
-    private fun pruneStructurePrefetches(keep: Set<String>) {
-        val stale = synchronized(structurePrefetchJobs) {
-            structurePrefetchJobs.keys.filter { it !in keep }.mapNotNull { mediaId ->
-                structurePrefetchJobs.remove(mediaId)?.let { mediaId to it }
-            }
-        }
-        for ((mediaId, job) in stale) {
-            job.cancel()
-            analyzer.cancelStructure(mediaId)
-        }
     }
 
     /**
@@ -827,36 +680,12 @@ class AutoMixController internal constructor(
         analysisTask.start(attempt) {
             var analysisAccepted = false
             try {
-                val pair = analyzer.analyzePair(
-                    outgoingId = outgoing.mediaId,
-                    outgoingSource = sourceResolver(outgoing),
-                    outgoingDurationMs = outgoingDurationMs,
-                    incomingId = incoming.mediaId,
-                    incomingSource = sourceResolver(incoming),
-                )
                 val incomingDurationMs = player.getMediaItemAtOrNull(incomingIndex)?.metadata?.duration ?: 0L
                 // Cupertino (both 26 and 27 cores) is the And-Mix decision chain: Beat -> Smart ->
                 // DeadAir -> Fallback, and nothing else. When every tier declines we intentionally
                 // do not run the old MeloX planner, otherwise our audible behavior would diverge
-                // from And-Mix. The legacy planner only remains for the explicit Legacy engine.
-                val cupertino = cupertinoPlan(outgoing, incoming, pair, outgoingDurationMs, incomingDurationMs)
-                val plan = cupertino?.plan ?: if (configuration.engine == AutoMixEngine.Legacy) {
-                    AutoMixTransitionPlanner.plan(
-                        options = AutoMixTransitionOptions(
-                            transitionBars = configuration.transitionBars,
-                            tailCutBars = configuration.tailCutBars,
-                            tempoMatching = configuration.tempoMatching,
-                            maximumTempoAdjustmentPercent = configuration.maximumTempoAdjustmentPercent,
-                            skipsQuietOpening = configuration.skipsQuietOpening,
-                            minimumAnalysisConfidence = configuration.minimumAnalysisConfidence,
-                        ),
-                        outgoingDurationMs = outgoingDurationMs,
-                        incomingDurationMs = incomingDurationMs,
-                        pair = pair,
-                    )
-                } else {
-                    null
-                }
+                // from And-Mix. Apple's server analysis is the only analysis input.
+                val plan = cupertinoPlan(outgoing, incoming, outgoingDurationMs, incomingDurationMs)?.plan
                 currentCoroutineContext().ensureActive()
                 if (effectiveEnabled && configuration.mode == AutoMixMode.Smart && player.isPlaying &&
                     generation == sourceGeneration && preparation == preparationGeneration &&
@@ -873,9 +702,9 @@ class AutoMixController internal constructor(
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                Timber.tag(TAG).w(error, "BeatNet analysis failed; using the fallback")
+                Timber.tag(TAG).w(error, "AutoMix analysis failed; using the fallback")
             } catch (error: OutOfMemoryError) {
-                Timber.tag(TAG).w(error, "BeatNet analysis ran out of memory; using the fallback")
+                Timber.tag(TAG).w(error, "AutoMix analysis ran out of memory; using the fallback")
             } finally {
                 // A failure settles the pair that is still on screen; one for a pair that moved on does not.
                 if (!analysisAccepted && generation == sourceGeneration && preparation == preparationGeneration &&
@@ -979,14 +808,7 @@ class AutoMixController internal constructor(
         val outgoingSlot = player.activeDeckSlot
         val incomingSlot = 1 - outgoingSlot
         val outgoingId = outgoing.currentMediaItem?.mediaId ?: return
-        val fallbackDurationMs = if (configuration.mode == AutoMixMode.Smart && smartPlanResolved &&
-            configuration.fallbackBehavior == AutoMixFallbackBehavior.ShortCrossfade
-        ) {
-            SHORT_FALLBACK_DURATION_MS
-        } else {
-            configuration.durationMs
-        }
-        val durationMs = autoMixTransitionDurationMs(plan?.durationMs, fallbackDurationMs)
+        val durationMs = autoMixTransitionDurationMs(plan?.durationMs, configuration.durationMs)
         val outgoingSpanMs = plan?.outgoingSpanMs?.takeIf { it > 0L } ?: durationMs
         val wantsPlayback = player.playWhenReady
         endPauseRecovery.cancel()
@@ -1496,8 +1318,6 @@ class AutoMixController internal constructor(
         private const val SHORT_FALLBACK_DURATION_MS = 3_000L
         private const val SMART_TAIL_HOLD_MS = 8_000L
         private const val SMART_ANALYSIS_WINDOW_MS = 60_000L
-        private const val STRUCTURE_TIMEOUT_MS = 15_000L
-        private const val STRUCTURE_PREFETCH_TIMEOUT_MS = 120_000L
         private const val MAX_STANDBY_RETRY_ATTEMPTS = 1
         private const val STANDBY_RETRY_DELAY_MS = 750L
         private const val RECOVERY_DURATION_MS = 200L
@@ -1913,25 +1733,10 @@ internal fun shouldBlockAutoMixSecondaryPreparation(
 internal fun Preferences.toAutoMixConfiguration() = AutoMixRuntimeConfiguration(
     enabled = (this[AutoMixEnabledKey] ?: false) &&
         this[AudioOutputModeKey].toEnum(AudioOutputMode.AudioTrack) != AudioOutputMode.UsbBitPerfect,
-    // The iOS AutoMix exposes no per-song knobs: the decision chain picks the overlap, and the only
-    // user setting that survives is the crossfade length (used when a pair falls back to a plain fade).
-    mode = AutoMixMode.Smart,
-    engine = this[AutoMixEngineKey].toEnum(AutoMixEngine.Cupertino),
+    // Smart = 自动过渡 (And-Mix/Cupertino decision chain); Fixed = 交叉淡入淡出 (fixed duration and
+    // fade curve, no analysis). The two modes expose disjoint settings in the UI.
+    mode = this[AutoMixModeKey].toEnum(AutoMixMode.Smart),
     core = this[AutoMixCoreKey].toEnum(AutoMixCore.Core26),
     durationMs = (((this[AutoMixDurationKey] ?: 8f).coerceIn(1f, 12f)) * 1_000).toLong(),
-    fadeCurve = AutoMixFadeCurve.EqualPower,
-    tempoMatching = true,
-    maximumTempoAdjustmentPercent = 8f,
-    transitionBars = 8,
-    tailCutBars = 0,
-    skipsQuietOpening = true,
-    minimumAnalysisConfidence = 0.42f,
-    // And-Mix waits for Beat/Smart/DeadAir/Fallback; it never starts a timer crossfade
-    // before the decision arrives or after every tier declined. Only the legacy engine keeps
-    // the old fixed-duration fallback.
-    fallbackBehavior = if (this[AutoMixEngineKey].toEnum(AutoMixEngine.Cupertino) == AutoMixEngine.Legacy) {
-        AutoMixFallbackBehavior.Crossfade
-    } else {
-        AutoMixFallbackBehavior.Normal
-    },
+    fadeCurve = this[AutoMixFadeCurveKey].toEnum(AutoMixFadeCurve.EqualPower),
 )

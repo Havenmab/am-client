@@ -489,12 +489,7 @@ class MusicService : MediaLibraryService(),
             context = this,
             player = player,
             scope = scope,
-            sourceResolver = { item ->
-                item.metadata?.let { mediaUriProvider.rememberTrack(it, item.mediaId) }
-                mediaUriProvider.resolveMediaSource(item.mediaId, qualityRequestFor(item.mediaId))
-            },
             appleAudioAnalysis = appleAudioAnalysis,
-            streaming = { appleStreaming.streamDataSource(verbose = false) },
             autoMixFilters = autoMixFilterStates,
             autoMixEffects = autoMixEffectStates,
             autoMixSmart = autoMixSmartStates,

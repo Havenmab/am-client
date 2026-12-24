@@ -7,13 +7,11 @@ import com.ljyh.mei.playback.AutoMixStyleFilters
 import com.ljyh.mei.playback.AutoMixRateLane
 import com.ljyh.mei.playback.AutoMixRateStep
 import com.ljyh.mei.playback.AutoMixStyleGains
-import com.ljyh.mei.playback.BeatNetTrackAnalysis
 import com.ljyh.mei.playback.SmartAutoMixPlan
 import com.ljyh.mei.source.apple.web.AppleAudioAnalysis
 import dev.amautomix.automix.catalog.StyleCatalog
 import dev.amautomix.automix.catalog.StyleDef
 import dev.amautomix.automix.model.Beat
-import dev.amautomix.automix.model.Downbeat
 import dev.amautomix.automix.model.FlexMarker
 import dev.amautomix.automix.model.LoudnessModel
 import dev.amautomix.automix.model.LoudnessSample
@@ -30,7 +28,6 @@ import dev.amautomix.automix.model.TransitionInfo
 import dev.amautomix.automix.model.VocalActivityRegion
 import dev.amautomix.automix.model.flexSectionIntervals
 import dev.amautomix.automix.model.flexTempoSegments
-import dev.amautomix.automix.model.snapSectionsToPhraseGrid
 import dev.amautomix.automix.model.snappedFlexDownbeats
 import dev.amautomix.automix.planner.AutoMixPlanner
 import dev.amautomix.automix.planner.FallbackGainRamp
@@ -63,28 +60,19 @@ import kotlin.math.roundToLong
 import kotlin.math.sin
 
 /**
- * One side of a planned transition: the beat analysis plus the Apple metadata the
- * cupertino decision chain needs. Times in [BeatNetTrackAnalysis] are song-local.
+ * One side of a planned transition: the Apple server analysis the cupertino decision
+ * chain needs, plus the catalog planning data. Times in [AppleAudioAnalysis] are song-local.
  *
- * [windowStartMs] is where the 50 fps BeatNet window starts; only the loudness
- * samples need it to be placed back on the song timeline.
+ * [apple] is null for local/non-catalog tracks or a song Apple has no analysis for; the bridge
+ * then has no beat grid, flex structure, loudness or vocal map and can only offer the A1 fallback
+ * (which needs durations alone).
  */
 data class CupertinoTrack(
-    val analysis: BeatNetTrackAnalysis,
     val apple: AppleAudioAnalysis?,
     val genreIds: Set<Int>,
     val durationMs: Long,
-    val windowStartMs: Long,
     /** Observed media/asset duration when different from the catalog planning duration. */
     val observedAssetDurationMs: Long? = null,
-    /** Phrase / section boundaries from the StructuralFeatures model, when it has ran. */
-    val structure: AutoMixStructure? = null,
-    /**
-     * InstrumentActivity rows (vocals/drums/bass/others), when it has ran. The controller path
-     * carries them inside [structure] (the structure scan includes a budgeted instrument scan);
-     * this field lets tests and other callers pass them directly.
-     */
-    val instrument: AutoMixInstrumentActivity? = null,
 )
 
 /** Which pass of the A1 chain produced a [CupertinoAutoMixDecision]. */
@@ -102,7 +90,7 @@ enum class CupertinoAutoMixSource {
     FallbackCrossfade,
 
     /**
-     * No beat-matched winner and both BeatNet loudness curves describe a dead-air region: the
+     * No beat-matched winner and both Apple loudness curves describe a dead-air region: the
      * gapless variant (outgoing fades out over the last 0.3 s of dead air, incoming stays at 1).
      */
     FallbackDeadAir,
@@ -142,44 +130,36 @@ data class CupertinoAutoMixDecision(
 }
 
 /**
- * Bridges am-client's analysis to the cupertino-mix decision layer.
+ * Bridges Apple's server analysis to the cupertino-mix decision layer.
  *
- * What comes from where:
- *  - beats / downbeats / bpm: Apple's audio-analysis when it answered (whole song), otherwise the
- *    local BeatNet window; either way the times are already song-local.
- *  - key -> tonalityTag, bpm beginning/ending -> tempo segments; vocal activity: Apple's
- *    audio-analysis vocalActivity first, otherwise (when it is missing) the InstrumentActivity
- *    model's significant-vocal intervals (strength rank 3), for leadingVocals and the vocal
- *    crossing regions.
- *  - phrases / sections: not in Apple's public analysis, so they are derived on a bar grid
- *    (8-bar phrases, 16-bar sections) and the section starts also mark Downbeat.sectionBoundary,
- *    which is what the lastSection candidate grids anchor on.
- *  - loudness: the BeatNet 50 fps loudnessDb curves (last 32 s outgoing / first 32 s incoming)
- *    feed the trailingLoudnessRatio provider, the outgoing loudness gate and the A1 dead-air
- *    scan; the structure scan's whole-song coarse curve (AutoMixLoudnessCurve) takes precedence
- *    when it ran (A12).
+ * What comes from where (no on-device analysis model):
+ *  - beats / bars / bpm: Apple audio-analysis, song-local.
+ *  - flex events: real flexml-analysis videoEvents; when the optional flexml resource is absent,
+ *    the target's bar-domain fallback builds the same scale 0/1/3 event table from the
+ *    audio-analysis beats and bars (every 16th bar is a section marker), one tempo segment and
+ *    one stable range. Without beats/bars/flexml there is no structure and Beat/Smart decline.
+ *  - key -> tonalityTag, melodicness -> style 9 eligibility; vocal activity: Apple's
+ *    audio-analysis vocalActivity only (missing means no vocal map, exactly like the target).
+ *  - loudness: Apple audio-analysis loudnessCurve (extend=loudnessCurve) only; missing means no
+ *    loudness map, so the outgoing gate is skipped, trailing ratio is 1.0 and Smart/DeadAir are
+ *    not eligible (target prerequisites).
  *  - genres: Apple catalog genre ids; without them no beat-matched family matches and [plan]
- *    declines. [planWithFallback] then hands the pair to the A1 fallback candidate; the legacy
- *    MeloX planner still takes over when even that cannot run (either track shorter than 2 s).
+ *    declines. [planWithFallback] then hands the pair to the A1 fallback candidate (style 1 from
+ *    durations, or DeadAir when both loudness maps are present); when even that cannot run the
+ *    controller simply does not start a transition (And-Mix leaves the native default in place).
  */
 object CupertinoAutoMixBridge {
     private const val TAG = "CupertinoAutoMixBridge"
     /** Fallback beats-per-bar when the beat/bar grid is unusable. */
     private const val DEFAULT_BEATS_PER_BAR = 4
     private const val PHRASE_BARS = 8
-    // Eight-bar derived sections: the native incoming grids need a section boundary in the first
-    // ten bars (last-section families, TahoePlanner27.incomingCandidatesLastSection) and one at
-    // or after bar 16 (am_apple_incoming_end_downbeats drops the first section before bar 16).
-    private const val SECTION_BARS = 8
-    private const val SIGNAL_FRAMES_PER_SECOND = 50.0
+    /** Target fallbackTempo: every 16th bar is a raw section marker (scale 3). */
+    private const val FALLBACK_SECTION_BARS = 16
     private const val MIN_RATE = 0.5
     private const val MAX_RATE = 2.0
 
     /** preferred_step of am_apple_build_beat_matched_steps / the smoke vectors. */
     private const val RATE_STEP_SECONDS = 0.5
-
-    /** Strength rank for an InstrumentActivity significant-vocal interval: 3 = "high". */
-    private const val MODEL_VOCAL_STRENGTH = 3
 
     // A1 fallback: the native fallback candidate is not one of the 27.2.1 beat-matched styles. Its
     // gain ramps (ease-in-0.5 1 -> 0 / ease-out-0.5 0 -> 1, tags 0 / 64) are exactly what catalog
@@ -264,9 +244,10 @@ object CupertinoAutoMixBridge {
             followMelodicness = incoming.apple?.melodicness,
             leadMusicKnown = outgoing.apple != null,
             followMusicKnown = incoming.apple != null,
-            leadVocalMapKnown = outgoing.apple != null || instrumentOf(outgoing) != null,
-            followVocalMapKnown = incoming.apple != null || instrumentOf(incoming) != null,
-            leadingVocals = leadingVocals(incoming, incomingInfo),
+            // Apple audio-analysis is the only vocal map source: a song without it has no
+            // resolved vocal map (target vocalCount == 0).
+            leadVocalMapKnown = outgoing.apple != null,
+            followVocalMapKnown = incoming.apple != null,
             leadVocals = vocalRegions(outgoing),
             followVocals = vocalRegions(incoming),
             // 26B131 TahoePlanner27 passes max(0, current) + 10.5 s as its minimum outgoing
@@ -330,7 +311,8 @@ object CupertinoAutoMixBridge {
      *
      * Returns null only when neither pass can plan the pair: no beat-matched winner and the
      * fallback declined too, which happens when either track is shorter than the 2 s fallback
-     * window. The caller then keeps its legacy MeloX planner as a last resort.
+     * window. The caller then simply does not start a transition (And-Mix leaves the host's
+     * native default in place).
      */
     fun planWithFallback(
         outgoing: CupertinoTrack,
@@ -503,9 +485,9 @@ object CupertinoAutoMixBridge {
      * A1 fallback candidate for a pair the beat-matched chain declined. Everything geometric comes
      * from the pure FallbackStyle functions through [AutoMixPlanner.fallbackPlan]:
      *
-     *  - DeadAir/gapless (catalog style 0): when BOTH song loudness curves are present (the native
-     *    DeadAir prerequisite is leadLoudness && followLoudness; whole-song curve from the
-     *    structure scan when it ran, otherwise the BeatNet 50 fps window) and the dead-air regions
+     *  - DeadAir/gapless (catalog style 0): when BOTH Apple audio-analysis loudnessCurves are
+     *    present (the native DeadAir prerequisite is leadLoudness && followLoudness; there is no
+     *    local loudness fallback) and the dead-air regions
      *    from FallbackStyle.deadAirRegions have positive length, the transition runs over those
      *    regions: outgoing fades 1 -> 0 (tag 0) over the last 0.3 s of dead air (clamped to the
      *    region), incoming holds 1 (tag 64) for its first 0.3 s. Target DeadAir precedes Fallback
@@ -827,70 +809,40 @@ object CupertinoAutoMixBridge {
         return (endSec - startSec) / barSeconds * beatsPerBar
     }
 
-    /** Builds the song structure the planner consumes. */
+    /** Builds the song structure the planner consumes from Apple's server analysis. */
     internal fun transitionInfo(track: CupertinoTrack): TransitionInfo {
         val durationSeconds = track.durationMs / 1000.0
-        val apple = track.apple
-        val flexMarkers = apple?.flexEvents.orEmpty().map {
-            FlexMarker(it.time, it.scale, it.amplitude)
-        }
-        val appleGrid = apple != null && apple.beatsMs.isNotEmpty()
-        val beatsMs = (if (appleGrid) apple!!.beatsMs else track.analysis.beatsMs).toList()
-        if (beatsMs.isEmpty() && flexMarkers.isEmpty()) return TransitionInfo()
-        val barsMs = (if (appleGrid && apple!!.barsMs.isNotEmpty()) apple.barsMs else track.analysis.downbeatsMs).toList()
-
-        val structure = track.structure
-        val modelSections = structure?.sections.orEmpty().filter { it.isFinite() && it >= 0.0 }
-        val downbeats = if (flexMarkers.isNotEmpty()) {
-            // Real flexml videoEvents: target TahoeFlexEvent.downbeats(events), the same snapped
-            // phrase-grid view TransitionInfo.downbeatList and FlexEvents expose. The raw
-            // flexEvents list stays untouched for Smart's incomingRhythmicStart scan.
-            snappedFlexDownbeats(flexMarkers)
-        } else {
-            val sectionStarts = sectionStartBars(barsMs)
-            val boundaryBars = if (modelSections.isNotEmpty()) {
-                // TahoeFlexEvent.snapSectionsToPhraseGrid: raw section markers snap to the nearest
-                // four-bar phrase-grid downbeat (tie goes to the later one) and are deduplicated;
-                // replaces the earlier "nearest downbeat within 1 s, drop otherwise" rule.
-                phraseGridBoundaryBars(barsMs, modelSections)
-            } else {
-                sectionStarts
-            }
-            barsMs.mapIndexed { index, ms ->
-                Downbeat(
-                    time = ms / 1000.0,
-                    barIndex = index,
-                    sectionBoundary = boundaryBars.contains(index),
-                )
-            }
-        }
+        val apple = track.apple ?: return TransitionInfo()
+        val realFlex = apple.flexEvents.map { FlexMarker(it.time, it.scale, it.amplitude) }
+        val beatsMs = apple.beatsMs.toList()
+        val barsMs = apple.barsMs.toList()
+        // Target fallbackTempo: when the optional flexml resource is absent, AudioAnalysis's
+        // beats/bars still build the bar-domain event table (scale 0 beats, scale 1 bars, every
+        // 16th bar a raw scale-3 section marker), one tempo segment and one stable range.
+        val fallback = if (realFlex.isEmpty()) barFallbackTempo(beatsMs, barsMs) else null
+        val flexMarkers = if (realFlex.isNotEmpty()) realFlex else fallback?.events.orEmpty()
+        if (flexMarkers.isEmpty()) return TransitionInfo()
+        val downbeats = snappedFlexDownbeats(flexMarkers)
         val beats = beatsMs.mapIndexed { index, ms -> Beat(time = ms / 1000.0, index = index) }
-        val bpm = if (appleGrid) apple!!.bpm else track.analysis.bpm
-        val modelPhrases = structure?.phrases.orEmpty().filter { it.isFinite() && it >= 0.0 }
-        // Target tempo segments come from consecutive non-short flex events. Only fall back to
-        // the bpmBeginning/bpmEnding two-segment approximation when no real flex data exists.
-        val resolvedTempoSegments = if (flexMarkers.isNotEmpty()) {
-            flexTempoSegments(flexMarkers).orEmpty()
+        val bpm = fallback?.bpm ?: apple.bpm
+        val resolvedTempoSegments = if (realFlex.isNotEmpty()) {
+            flexTempoSegments(realFlex).orEmpty()
         } else {
-            tempoSegments(apple, durationSeconds, bpm)
+            listOfNotNull(fallback?.segment)
         }
-        val resolvedStability = if (flexMarkers.isNotEmpty()) {
+        val resolvedStability = if (realFlex.isNotEmpty()) {
             resolvedTempoSegments.map { StableRange(startTime = it.startTime, endTime = it.endTime) }
         } else {
-            beatStabilityMap(apple, durationSeconds, bpm)
+            listOfNotNull(fallback?.stable)
         }
         return TransitionInfo(
             beats = beats,
             downbeats = downbeats,
-            phrases = if (modelPhrases.isNotEmpty()) spansOf(modelPhrases, durationSeconds) { s, e, i -> Phrase(s, e, i) } else phrasesOf(barsMs, durationSeconds),
+            phrases = phrasesOf(barsMs, durationSeconds),
             // Target TahoeFlexEvent.songStructure.sections: intervals between consecutive raw
-            // scale-3 markers, no final tail. The model/derived spans remain the fallback when
-            // no real flexml payload is available.
-            sections = when {
-                flexMarkers.isNotEmpty() -> flexSectionIntervals(flexMarkers)
-                modelSections.isNotEmpty() -> spansOf(modelSections, durationSeconds) { s, e, i -> Section(s, e, i) }
-                else -> sectionsOf(barsMs, durationSeconds)
-            },
+            // scale-3 markers, no final tail. Real flexml and the bar-domain fallback use the
+            // same interval rule.
+            sections = flexSectionIntervals(flexMarkers),
             averageTempo = bpm,
             beatsPerBar = beatsPerBarOf(beatsMs, barsMs),
             expectedStereoDuration = durationSeconds,
@@ -900,19 +852,63 @@ object CupertinoAutoMixBridge {
         )
     }
 
+    private data class BarFallback(
+        val events: List<FlexMarker>,
+        val segment: TempoSegment,
+        val stable: StableRange,
+        val bpm: Double,
+    )
+
     /**
-     * TahoeFlexEvent.stableRanges: the beat stability map the candidate builder runs its stable
-     * suffix over comes from the song's tempo segments (each constant-tempo segment is one range).
-     * Apple's analysis gives one bpm for the whole song, so this is one range over the full
-     * duration; without an Apple grid the map stays empty and the planner keeps the nominal
-     * window (documented deviation: the native candidate builder would yield no candidate).
+     * Target TransitionDiagnostics.fallbackTempo: Android AudioAnalysis always carries beats and
+     * bars even when flexml is absent. Bars (>= 5) become scale-1 events with every 16th bar a
+     * scale-3 marker; beats become scale-0 events (a bar wins at the same time). BPM comes from
+     * the beat span, else from the bar span; one tempo segment and one stable range cover the
+     * first..last bar.
      */
-    private fun beatStabilityMap(
-        apple: AppleAudioAnalysis?,
-        durationSeconds: Double,
-        bpm: Double
-    ): List<StableRange> = tempoSegments(apple, durationSeconds, bpm).map { segment ->
-        StableRange(startTime = segment.startTime, endTime = segment.endTime)
+    private fun barFallbackTempo(beatsMs: List<Long>, barsMs: List<Long>): BarFallback? {
+        val validBars = barsMs.filter { it >= 0 }
+        if (validBars.size < 5) return null
+        val times = java.util.TreeMap<Double, Int>()
+        for (beat in beatsMs) {
+            if (beat < 0) continue
+            times.putIfAbsent(beat / 1000.0, 0)
+        }
+        var barCount = 0
+        for (bar in validBars) {
+            val scale = if (barCount > 0 && barCount % FALLBACK_SECTION_BARS == 0) 3 else 1
+            times[bar / 1000.0] = scale
+            barCount++
+        }
+        if (barCount < 5 || times.isEmpty()) return null
+        val events = times.map { (time, scale) -> FlexMarker(time, scale, 0.0) }
+        val firstBar = events.indexOfFirst { it.scale >= 1 }
+        val lastBar = events.indexOfLast { it.scale >= 1 }
+        if (firstBar < 0 || lastBar <= firstBar) return null
+        var firstBeatTime = Double.NaN
+        var lastBeatTime = Double.NaN
+        var beatIntervals = 0
+        var previousBeat = Double.NaN
+        for (event in events) {
+            if (event.scale != 0) continue
+            if (!previousBeat.isFinite()) {
+                firstBeatTime = event.time
+            } else {
+                lastBeatTime = event.time
+                beatIntervals++
+            }
+            previousBeat = event.time
+        }
+        val bpm = if (beatIntervals > 0 && firstBeatTime.isFinite() && lastBeatTime > firstBeatTime) {
+            60.0 * beatIntervals / (lastBeatTime - firstBeatTime)
+        } else {
+            val barsSpan = events[lastBar].time - events[firstBar].time
+            if (barsSpan > 0.0) 60.0 * (lastBar - firstBar) * 4.0 / barsSpan else Double.NaN
+        }
+        if (!bpm.isFinite() || bpm <= 0.0) return null
+        val segment = TempoSegment(events[firstBar].time, events[lastBar].time, bpm)
+        val stable = StableRange(startTime = events[firstBar].time, endTime = events[lastBar].time)
+        return BarFallback(events, segment, stable, bpm)
     }
 
     /**
@@ -929,64 +925,11 @@ object CupertinoAutoMixBridge {
         return if (count in 1..DEFAULT_BEATS_PER_BAR * 2) count else DEFAULT_BEATS_PER_BAR
     }
 
-    /**
-     * TahoeFlexEvent.snapSectionsToPhraseGrid (25G83 0x27ecb56d0 / 26B131 0x2b5e8bae8) applied to
-     * the model's section times when no real flexml payload exists: first project each time to its
-     * nearest downbeat (our raw marker approximation), then run the same shared phrase-grid snap
-     * as the real-flex path (anchor at firstPhraseDownbeat, 1e-9 tie rule, strict dedupe).
-     */
-    private fun phraseGridBoundaryBars(barsMs: List<Long>, sectionTimes: List<Double>): Set<Int> {
-        if (barsMs.isEmpty() || sectionTimes.isEmpty()) return emptySet()
-        val rawBars = sectionTimes.map { start ->
-            var best = 0
-            var bestDelta = Double.MAX_VALUE
-            for (index in barsMs.indices) {
-                val delta = kotlin.math.abs(barsMs[index] / 1000.0 - start)
-                if (delta < bestDelta) {
-                    bestDelta = delta
-                    best = index
-                }
-            }
-            best
-        }.toSet()
-        val rawDownbeats = barsMs.mapIndexed { index, ms ->
-            Downbeat(ms / 1000.0, index, sectionBoundary = rawBars.contains(index))
-        }
-        return snapSectionsToPhraseGrid(rawDownbeats)
-            .filter { it.sectionBoundary }
-            .map { it.barIndex }
-            .toSet()
-    }
-
     private fun candidateSummary(candidates: List<Candidate>): String =
         candidates.joinToString(" ") { c ->
             ((c.startSec * 10).roundToLong() / 10.0).toString() + "-" +
                 ((c.endSec * 10).roundToLong() / 10.0).toString() + "s"
         }
-
-    private fun sectionStartBars(barsMs: List<Long>): Set<Int> {
-        if (barsMs.isEmpty()) return emptySet()
-        val starts = HashSet<Int>()
-        var index = 0
-        while (index < barsMs.size) {
-            starts.add(index)
-            index += SECTION_BARS
-        }
-        return starts
-    }
-
-    /** Converts boundary start times into contiguous spans ending at the next boundary. */
-    private inline fun <T> spansOf(
-        times: List<Double>,
-        durationSeconds: Double,
-        build: (Double, Double, Int) -> T,
-    ): List<T> {
-        val sorted = times.sorted().distinct()
-        return sorted.mapIndexed { index, start ->
-            val end = sorted.getOrNull(index + 1) ?: durationSeconds
-            build(start, maxOf(start, end), index)
-        }
-    }
 
     private fun phrasesOf(barsMs: List<Long>, durationSeconds: Double): List<Phrase> {
         if (barsMs.isEmpty()) return emptyList()
@@ -1000,41 +943,6 @@ object CupertinoAutoMixBridge {
             val end = starts.getOrNull(i + 1) ?: durationSeconds
             Phrase(startTime = start, endTime = maxOf(start, end), index = i)
         }
-    }
-
-    private fun sectionsOf(barsMs: List<Long>, durationSeconds: Double): List<Section> {
-        if (barsMs.isEmpty()) return emptyList()
-        val starts = ArrayList<Double>()
-        var index = 0
-        while (index < barsMs.size) {
-            starts.add(barsMs[index] / 1000.0)
-            index += SECTION_BARS
-        }
-        return starts.mapIndexed { i, start ->
-            val end = starts.getOrNull(i + 1) ?: durationSeconds
-            Section(startTime = start, endTime = maxOf(start, end), index = i)
-        }
-    }
-
-    private fun tempoSegments(apple: AppleAudioAnalysis?, durationSeconds: Double, bpm: Double): List<TempoSegment> {
-        // Target always has a tempo segment map. Local/BeatNet tracks have no Apple bpm snapshots;
-        // synthesize one full-song segment from the analysis BPM so the target stable-range
-        // contract (empty ranges => no candidates) still has a real range.
-        val beginning = apple?.bpmBeginning?.takeIf { it > 0.0 }
-        val ending = apple?.bpmEnding?.takeIf { it > 0.0 }
-        if (beginning == null || ending == null) {
-            return if (bpm > 0.0 && bpm.isFinite() && durationSeconds > 0.0) {
-                listOf(TempoSegment(0.0, durationSeconds, bpm))
-            } else {
-                emptyList()
-            }
-        }
-        if (abs(beginning - ending) < 0.5) return listOf(TempoSegment(0.0, durationSeconds, bpm))
-        val middle = durationSeconds * 0.5
-        return listOf(
-            TempoSegment(0.0, middle, beginning),
-            TempoSegment(middle, durationSeconds, ending),
-        )
     }
 
     /**
@@ -1102,69 +1010,24 @@ object CupertinoAutoMixBridge {
         else -> null
     }
 
-    /**
-     * leadingVocals: a significant incoming vocal region starting at or before the reference
-     * time. The native check uses the beat four beats before the candidate start; the planner
-     * input carries one flag for the pair, so the first phrase boundary stands in.
-     */
-    internal fun leadingVocals(incoming: CupertinoTrack, info: TransitionInfo): Boolean {
-        val regions = vocalRegions(incoming)
-        if (regions.isEmpty()) return false
-        val reference = info.firstPhraseStartTime ?: 0.0
-        return LoudnessModel.leadingVocals(regions, reference)
-    }
+    /** Vocal regions for one side of the pair, from Apple's audio-analysis vocalActivity only. */
+    internal fun vocalRegions(track: CupertinoTrack): List<VocalActivityRegion> = vocalRegions(track.apple)
 
-    /**
-     * Vocal regions for one side of the pair. Apple's audio-analysis vocalActivity comes first;
-     * only when it is empty (or the API did not answer) do the InstrumentActivity model's
-     * significant-vocal intervals stand in. The model's rows are the raw activations of
-     * [AutoMixInstrumentActivity]; a significant interval maps to strength rank 3 ("high"), the
-     * lowest bucket [VocalActivityRegion.isSignificant] accepts. Note the model scan may cover
-     * only the first part of the song when the structure scan was slow (see
-     * BeatNetAutoMixAnalyzer.structure): that is the part the leading-vocal check reads, while a
-     * crossing lookup past the scanned window behaves like "no vocal region" (sentinel 5).
-     */
-    internal fun vocalRegions(track: CupertinoTrack): List<VocalActivityRegion> {
-        val apple = vocalRegions(track.apple)
-        if (apple.isNotEmpty()) return apple
-        val instrument = instrumentOf(track) ?: return emptyList()
-        return instrument.vocalIntervals().map { interval ->
-            VocalActivityRegion(
-                start = interval.startSeconds,
-                end = interval.endSeconds,
-                strength = MODEL_VOCAL_STRENGTH,
-            )
-        }
-    }
-
-    private fun instrumentOf(track: CupertinoTrack): AutoMixInstrumentActivity? =
-        track.instrument ?: track.structure?.instrument
-
-    /** Field-log provenance for both sides: where structure, vocal regions and instrument rows came from. */
+    /** Field-log provenance for both sides: where structure, vocal regions and loudness came from. */
     internal fun inputSummary(outgoing: CupertinoTrack, incoming: CupertinoTrack): String {
-        fun structureSource(track: CupertinoTrack): String =
-            if (!track.structure?.sections.isNullOrEmpty()) "model" else "derived"
-        fun vocalSource(track: CupertinoTrack): String = when {
-            vocalRegions(track.apple).isNotEmpty() -> "apple"
-            instrumentOf(track)?.vocalIntervals()?.isNotEmpty() == true -> "model"
-            else -> "none"
+        fun structureSource(track: CupertinoTrack): String {
+            val apple = track.apple ?: return "none"
+            if (apple.flexEvents.isNotEmpty()) return "flex"
+            return if (barFallbackTempo(apple.beatsMs.toList(), apple.barsMs.toList()) != null) "bars" else "none"
         }
-        fun instrumentSource(track: CupertinoTrack): String =
-            if (instrumentOf(track) != null) "ok" else "none"
+        fun vocalSource(track: CupertinoTrack): String =
+            if (vocalRegions(track.apple).isNotEmpty()) "apple" else "none"
         fun gridSource(track: CupertinoTrack): String =
-            if (track.apple?.beatsMs?.isNotEmpty() == true) "apple" else "model"
-        fun beatsOf(track: CupertinoTrack): Int =
-            if (track.apple?.beatsMs?.isNotEmpty() == true) track.apple!!.beatsMs.size
-            else track.analysis.beatsMs.size
-        fun barsOf(track: CupertinoTrack): Int =
-            if (track.apple?.beatsMs?.isNotEmpty() == true && track.apple!!.barsMs.isNotEmpty()) {
-                track.apple!!.barsMs.size
-            } else {
-                track.analysis.downbeatsMs.size
-            }
+            if (track.apple?.beatsMs?.isNotEmpty() == true) "apple" else "none"
+        fun beatsOf(track: CupertinoTrack): Int = track.apple?.beatsMs?.size ?: 0
+        fun barsOf(track: CupertinoTrack): Int = track.apple?.barsMs?.size ?: 0
         return "struct=" + structureSource(outgoing) + "/" + structureSource(incoming) +
             " vocals=" + vocalSource(outgoing) + "/" + vocalSource(incoming) +
-            " instr=" + instrumentSource(outgoing) + "/" + instrumentSource(incoming) +
             " grid=" + gridSource(outgoing) + "/" + gridSource(incoming) +
             " genres=" + outgoing.genreIds.size + "/" + incoming.genreIds.size +
             " beats=" + beatsOf(outgoing) + "/" + beatsOf(incoming) +
@@ -1184,64 +1047,27 @@ object CupertinoAutoMixBridge {
         }
 
     /**
-     * The BeatNet 50 fps loudnessDb window on the song timeline: sample time is
-     * windowStartMs / 1000 + frame / 50 (the outgoing window covers the last 32 s, the incoming
-     * window the first 32 s). This is the A1 dead-air input (FallbackStyle.deadAirRegions) and the
-     * fallback when the structure scan did not produce a whole-song curve.
-     */
-    private fun loudnessSamples(track: CupertinoTrack): List<LoudnessSample>? {
-        val signals = track.analysis.signals ?: return null
-        val windowSeconds = track.windowStartMs / 1000.0
-        val samples = signals.loudnessDb.mapIndexed { index, value ->
-            LoudnessSample(value.toDouble(), windowSeconds + index / SIGNAL_FRAMES_PER_SECOND)
-        }.takeIf { it.isNotEmpty() } ?: return null
-        // TahoeDuration.buildLoudnessMap returns null when any input sample is non-finite; the
-        // whole map is then treated as absent (gate skips, trailing ratio factor is 1).
-        if (samples.any { !it.value.isFinite() }) return null
-        return samples
-    }
-
-    /**
-     * Song loudness for the planner (A12): the whole-song 50 fps curve the structure scan derived
-     * from its decoded audio ([AutoMixStructure.loudness], see AutoMixLoudnessCurve), extended by
-     * any BeatNet window samples beyond its end (the scan stops at 299 s while the outgoing window
-     * covers the last 32 s). Without the structure curve the 32 s window map stands alone. This
-     * gives the outgoing loudness gate and the incoming trailing-loudness ratio samples for
-     * candidates outside the 32 s windows; the A1 dead-air scan reads its last 10 s / first 10 s
-     * from the same curve.
+     * Song loudness for the planner: Apple audio-analysis loudnessCurve (extend=loudnessCurve)
+     * only. Missing or non-finite curves mean no loudness map: the outgoing gate is skipped, the
+     * trailing ratio is 1.0 and Smart/DeadAir are not eligible, exactly like the target's host
+     * loudness-map prerequisites.
      */
     private fun songLoudnessSamples(track: CupertinoTrack): List<LoudnessSample>? {
-        // The official host AudioAnalysis carries a full loudnessCurve (Float[]). It is exposed by
-        // audio-analysis?extend=loudnessCurve and is the target's host loudness map; prefer it over
-        // our local structure/BeatNet reconstruction.
         val official = track.apple?.loudnessCurve.orEmpty()
-        if (official.isNotEmpty()) {
-            if (official.any { !it.isFinite() }) return null
-            val frequency = LoudnessModel.samplingFrequency(
-                official.size, track.durationMs / 1_000.0
-            )
-            if (frequency != null && frequency > 0.0) {
-                return official.mapIndexed { index, level ->
-                    LoudnessSample(level, index / frequency)
-                }
-            }
+        if (official.isEmpty() || official.any { !it.isFinite() }) return null
+        val frequency = LoudnessModel.samplingFrequency(official.size, track.durationMs / 1_000.0)
+            ?: return null
+        if (frequency <= 0.0) return null
+        return official.mapIndexed { index, level ->
+            LoudnessSample(level, index / frequency)
         }
-        val window = loudnessSamples(track)
-        val full = track.structure?.loudness?.takeIf { it.isNotEmpty() }
-        if (full != null && full.any { !it.value.isFinite() }) return null
-        if (full == null) return window
-        if (window == null) return full
-        val fullEnd = full.last().songTime
-        val tail = window.filter { it.songTime > fullEnd + 1e-9 }
-        return if (tail.isEmpty()) full else full + tail
     }
 
     /**
      * Loudness inputs for the beat-matched planner: the incoming curve feeds trailingLoudnessRatio
      * and the outgoing curve feeds the outgoing loudness gate
-     * (TahoeSmartCrossFade.evaluateOutgoingLoudnessGate, 25G83 0x27ecc9568). Both prefer the
-     * whole-song curve from the structure scan (A12); the 32 s BeatNet window maps remain the
-     * fallback.
+     * (TahoeSmartCrossFade.evaluateOutgoingLoudnessGate, 25G83 0x27ecc9568). Both come from
+     * Apple's audio-analysis loudnessCurve only; a missing curve leaves the provider empty.
      */
     private fun loudnessProvider(outgoing: CupertinoTrack, incoming: CupertinoTrack): LoudnessProvider {
         val incomingSamples = songLoudnessSamples(incoming)

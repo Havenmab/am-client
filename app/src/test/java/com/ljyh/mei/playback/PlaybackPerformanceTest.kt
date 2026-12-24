@@ -1,8 +1,5 @@
 package com.ljyh.mei.playback
 
-import android.media.AudioFormat
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import com.ljyh.mei.constants.AutoMixFadeCurve
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -10,26 +7,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaybackPerformanceTest {
-    @Test
-    fun packed24BitSamplesUseThreeBytesAndSignExtension() {
-        val buffer = ByteBuffer.wrap(byteArrayOf(0, 0, 0x80.toByte(), 0xff.toByte(), 0xff.toByte(), 0x7f, 0, 0, 0))
-            .order(ByteOrder.LITTLE_ENDIAN)
-        assertEquals(-1f, buffer.readAnalysisPcmSample(AudioFormat.ENCODING_PCM_24BIT_PACKED), 0f)
-        assertEquals(1f, buffer.readAnalysisPcmSample(AudioFormat.ENCODING_PCM_24BIT_PACKED), .000001f)
-        assertEquals(0f, buffer.readAnalysisPcmSample(AudioFormat.ENCODING_PCM_24BIT_PACKED), 0f)
-        assertEquals(9, buffer.position())
-    }
-
-    @Test
-    fun pcm32AndFloatSamplesAreDecodedWithout16BitReinterpretation() {
-        val buffer = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
-        buffer.putInt(Int.MIN_VALUE).putInt(Int.MAX_VALUE).putFloat(Float.NaN).putFloat(.25f).flip()
-        assertEquals(-1f, buffer.readAnalysisPcmSample(AudioFormat.ENCODING_PCM_32BIT), 0f)
-        assertEquals(1f, buffer.readAnalysisPcmSample(AudioFormat.ENCODING_PCM_32BIT), .000001f)
-        assertEquals(0f, buffer.readAnalysisPcmSample(AudioFormat.ENCODING_PCM_FLOAT), 0f)
-        assertEquals(.25f, buffer.readAnalysisPcmSample(AudioFormat.ENCODING_PCM_FLOAT), 0f)
-    }
-
     @Test
     fun equalPowerFadePreservesCombinedPower() {
         repeat(1001) { step ->

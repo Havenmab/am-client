@@ -1,10 +1,9 @@
 package com.ljyh.mei.playback.automix
 
 import com.ljyh.mei.playback.AutoMixStyleGains
-import com.ljyh.mei.playback.BeatNetTrackAnalysis
 import com.ljyh.mei.source.apple.web.AppleAudioAnalysis
+import com.ljyh.mei.source.apple.web.AppleFlexEvent
 import dev.amautomix.automix.catalog.StyleCatalog
-import dev.amautomix.automix.model.LoudnessSample
 import dev.amautomix.automix.planner.PlannerCore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -37,33 +36,54 @@ class CupertinoAutoMixCoreTest {
         )
     }
 
-    private fun track(durationMs: Long, genres: Set<Int>): CupertinoTrack = CupertinoTrack(
-        analysis = BeatNetTrackAnalysis(bpm = 120.0, confidence = 0.9, beatsMs = LongArray(0), downbeatsMs = LongArray(0)),
-        apple = appleGrid(durationMs),
-        genreIds = genres,
-        durationMs = durationMs,
-        windowStartMs = (durationMs - 32_000L).coerceAtLeast(0L),
-    )
-
-    private fun loudnessCurve(durationMs: Long, level: (Double) -> Float): List<LoudnessSample> {
-        val frames = (durationMs / 1000.0 / 0.02).toInt()
-        return List(frames) { index ->
-            val t = index * 0.02
-            LoudnessSample(level(t).toDouble(), t)
+    /**
+     * Apple analysis with real flexml events: beats (scale 0), bars (scale 1) and raw scale-3
+     * section markers every 8 bars, matching the target's regular 8-bar phrase grid.
+     */
+    private fun appleFlexGrid(durationMs: Long, bpm: Double = 120.0): AppleAudioAnalysis {
+        val grid = appleGrid(durationMs, bpm)
+        val barIndexByMs = grid.barsMs.withIndex().associate { (index, ms) -> ms to index }
+        val events = grid.beatsMs.map { beat ->
+            val barIndex = barIndexByMs[beat]
+            AppleFlexEvent(
+                time = beat / 1000.0,
+                scale = when {
+                    barIndex == null -> 0
+                    barIndex % 8 == 0 -> 3
+                    else -> 1
+                },
+            )
         }
+        return grid.copy(flexEvents = events)
     }
 
+    private fun track(durationMs: Long, genres: Set<Int>): CupertinoTrack = CupertinoTrack(
+        apple = appleFlexGrid(durationMs),
+        genreIds = genres,
+        durationMs = durationMs,
+    )
+
+    /** A whole-song 50 fps loudness curve: sample i is at i * 0.02 s. */
+    private fun loudnessCurve(durationMs: Long, level: (Double) -> Float): List<Double> {
+        val frames = (durationMs / 1000.0 / 0.02).toInt()
+        return List(frames) { index -> level(index * 0.02).toDouble() }
+    }
+
+    /**
+     * Apple-only Smart fixture: the Apple grid plus real flexml section markers (scale 3 at each
+     * section start) and the 50 fps loudnessCurve. The bridge rebuilds Smart's sections from the
+     * raw scale-3 markers, exactly like the target songStructure view.
+     */
     private fun smartTrack(
         durationMs: Long,
         sections: List<Double>,
-        loudness: List<LoudnessSample>,
+        loudness: List<Double>,
     ): CupertinoTrack = track(durationMs, emptySet()).copy(
-        structure = AutoMixStructure(
-            phrases = emptyList(),
-            sections = sections,
-            durationSeconds = durationMs / 1000.0,
-            loudness = loudness,
-        )
+        apple = appleFlexGrid(durationMs).copy(
+            // The section starts are exactly the flex scale-3 marker times (every 8 bars).
+            flexEvents = sections.map { start -> AppleFlexEvent(time = start, scale = 3) },
+            loudnessCurve = loudness,
+        ),
     )
 
     @Test

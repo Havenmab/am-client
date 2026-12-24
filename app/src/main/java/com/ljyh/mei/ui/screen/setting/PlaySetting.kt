@@ -37,6 +37,10 @@ import com.ljyh.mei.constants.AutoMixCore
 import com.ljyh.mei.constants.AutoMixCoreKey
 import com.ljyh.mei.constants.AutoMixDurationKey
 import com.ljyh.mei.constants.AutoMixEnabledKey
+import com.ljyh.mei.constants.AutoMixFadeCurve
+import com.ljyh.mei.constants.AutoMixFadeCurveKey
+import com.ljyh.mei.constants.AutoMixMode
+import com.ljyh.mei.constants.AutoMixModeKey
 import com.ljyh.mei.constants.LoopPlaybackKey
 import com.ljyh.mei.constants.AudioQuality
 import com.ljyh.mei.constants.AudioQualityKey
@@ -103,9 +107,14 @@ fun PlaySetting(
         ?: NotificationAction.None
     val (noAudioSource, onNoAudioSourceChange) = rememberPreference(NoAudioSourceKey, true)
     val (autoMixEnabled, onAutoMixEnabledChange) = rememberPreference(AutoMixEnabledKey, false)
+    val (autoMixMode, onAutoMixModeChange) = rememberEnumPreference(AutoMixModeKey, AutoMixMode.Smart)
     val (autoMixCore, onAutoMixCoreChange) = rememberEnumPreference(AutoMixCoreKey, AutoMixCore.Core26)
-    // The iOS AutoMix exposes no per-song knobs: the decision chain picks the overlap itself and the
-    // only transition dial left is the crossfade length, used when a pair falls back to a plain fade.
+    val (autoMixFadeCurve, onAutoMixFadeCurveChange) = rememberEnumPreference(
+        AutoMixFadeCurveKey,
+        AutoMixFadeCurve.EqualPower,
+    )
+    // Smart mode runs the And-Mix decision chain and exposes only the 26/27 core choice; Fixed mode
+    // is a plain crossfade whose length and curve are user-adjustable.
     val (storedAutoMixDuration, onAutoMixDurationChange) = rememberPreference(AutoMixDurationKey, 8f)
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
     var autoMixDurationPreview by remember { mutableStateOf<Float?>(null) }
@@ -246,24 +255,41 @@ fun PlaySetting(
                 )
                 if (autoMixEnabled && !usbBitPerfect) {
                     SettingsChoice(
-                        R.string.automix_core,
-                        "cpu",
-                        autoMixCore,
-                        AutoMixCore.entries,
-                        { core ->
+                        R.string.automix_mode,
+                        "arrow.triangle.swap",
+                        autoMixMode,
+                        AutoMixMode.entries,
+                        { mode ->
                             stringResource(
-                                when (core) {
-                                    AutoMixCore.Core26 -> R.string.automix_core_26
-                                    AutoMixCore.Core27 -> R.string.automix_core_27
+                                when (mode) {
+                                    AutoMixMode.Smart -> R.string.automix_smart
+                                    AutoMixMode.Fixed -> R.string.automix_fixed
                                 },
                             )
                         },
-                        onAutoMixCoreChange,
+                        onAutoMixModeChange,
                     )
+                    if (autoMixMode == AutoMixMode.Smart) {
+                        SettingsChoice(
+                            R.string.automix_core,
+                            "cpu",
+                            autoMixCore,
+                            AutoMixCore.entries,
+                            { core ->
+                                stringResource(
+                                    when (core) {
+                                        AutoMixCore.Core26 -> R.string.automix_core_26
+                                        AutoMixCore.Core27 -> R.string.automix_core_27
+                                    },
+                                )
+                            },
+                            onAutoMixCoreChange,
+                        )
+                    }
                 }
             }
         }
-        if (autoMixEnabled && !usbBitPerfect) {
+        if (autoMixEnabled && !usbBitPerfect && autoMixMode == AutoMixMode.Fixed) {
             item {
                 SettingsGroupedList {
                     SliderRow(
@@ -274,6 +300,22 @@ fun PlaySetting(
                         onValueChangeFinished = {
                             onAutoMixDurationChange(autoMixDurationPreview ?: storedAutoMixDuration)
                         },
+                    )
+                    SettingsChoice(
+                        R.string.automix_curve,
+                        "chart.xyaxis.line",
+                        autoMixFadeCurve,
+                        AutoMixFadeCurve.entries,
+                        { curve ->
+                            stringResource(
+                                when (curve) {
+                                    AutoMixFadeCurve.EqualPower -> R.string.automix_curve_equal_power
+                                    AutoMixFadeCurve.Smooth -> R.string.automix_curve_smooth
+                                    AutoMixFadeCurve.Linear -> R.string.automix_curve_linear
+                                },
+                            )
+                        },
+                        onAutoMixFadeCurveChange,
                     )
                 }
             }

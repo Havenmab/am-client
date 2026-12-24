@@ -3,6 +3,7 @@ package com.ljyh.mei.playback
 import com.ljyh.mei.playback.automix.CupertinoAutoMixBridge
 import com.ljyh.mei.playback.automix.CupertinoAutoMixSource
 import com.ljyh.mei.playback.automix.CupertinoTrack
+import com.ljyh.mei.source.apple.web.AppleAudioAnalysis
 import dev.amautomix.automix.catalog.StyleCatalog
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,8 +16,13 @@ import kotlin.math.sqrt
  * [SmartAutoMixPlan] whose outgoing start drives the transition trigger
  * ([autoMixShouldBeginTransition]), whose window drives the envelope progress
  * ([autoMixTransitionProgress]) and whose FallbackStyle gain ramps replace the generic fadeCurve in
- * [autoMixStyleGainsAt]. The MeloX planner / fixed-duration behavior stays the fallback when no
- * plan exists at all.
+ * [autoMixStyleGainsAt].
+ *
+ * Apple's server analysis is the only analysis source: a track without it (apple = null) has no
+ * beat grid, sections or loudness, so only the duration-based style 1 fallback remains. A track
+ * with an Apple loudnessCurve feeds DeadAir; the fixtures below keep the bar-domain structure's
+ * outgoing trend below Smart's -6 dB gate, so DeadAir stays the selected tier. The fixed crossfade
+ * behavior stays the fallback when no plan exists at all.
  */
 class AutoMixFallbackPlanTest {
 
@@ -26,50 +32,42 @@ class AutoMixFallbackPlanTest {
         stream.bufferedReader(Charsets.UTF_8).use { StyleCatalog.parse(it.readText()) }
     }
 
-    private fun plainTrack(durationMs: Long, windowStartMs: Long) = CupertinoTrack(
-        analysis = BeatNetTrackAnalysis(
-            bpm = 120.0,
-            confidence = 0.9,
-            beatsMs = LongArray(0),
-            downbeatsMs = LongArray(0),
-        ),
+    /** A track with no Apple server analysis: no grid, sections or loudness, fallback-only. */
+    private fun plainTrack(durationMs: Long) = CupertinoTrack(
         apple = null,
         genreIds = emptySet(),
         durationMs = durationMs,
-        windowStartMs = windowStartMs,
     )
 
+    /**
+     * A 120 bpm Apple analysis with a whole-song 50 fps loudnessCurve (sample i at i * 0.02 s).
+     * The beats/bars grid is present too, so the bridge's bar-domain fallback produces structure;
+     * the DeadAir fixtures below stay below the Smart trend gate, so DeadAir is still selected.
+     */
     private fun loudnessTrack(
         durationMs: Long,
-        windowStartMs: Long,
         loudnessDb: (Double) -> Float,
     ): CupertinoTrack {
-        val frames = 1600
-        val window = windowStartMs / 1000.0
-        return plainTrack(durationMs, windowStartMs).copy(
-            analysis = BeatNetTrackAnalysis(
-                bpm = 120.0,
-                confidence = 0.9,
-                beatsMs = LongArray(0),
-                downbeatsMs = LongArray(0),
-                signals = AutoMixWindowSignals(
-                    regionStartMs = windowStartMs,
-                    energy = FloatArray(frames),
-                    loudnessDb = FloatArray(frames) { index -> loudnessDb(window + index / 50.0) },
-                    low = FloatArray(frames),
-                    mid = FloatArray(frames),
-                    high = FloatArray(frames),
-                    novelty = FloatArray(frames),
-                ),
-            ),
+        val beatStep = 500L
+        val barStep = beatStep * 4
+        val frames = (durationMs / 1_000.0 / 0.02).toInt()
+        val apple = AppleAudioAnalysis(
+            bpm = 120.0,
+            bpmBeginning = 120.0,
+            bpmEnding = 120.0,
+            beatsMs = (0 until (durationMs / beatStep).toInt()).map { it * beatStep }.toLongArray(),
+            barsMs = (0 until (durationMs / barStep).toInt()).map { it * barStep }.toLongArray(),
+            key = "D minor",
+            loudnessCurve = List(frames) { index -> loudnessDb(index * 0.02).toDouble() },
         )
+        return CupertinoTrack(apple = apple, genreIds = emptySet(), durationMs = durationMs)
     }
 
     @Test
     fun fallbackPlanDrivesTheControllerTransitionTrigger() {
         val decision = CupertinoAutoMixBridge.planWithFallback(
-            outgoing = plainTrack(120_000L, 88_000L),
-            incoming = plainTrack(90_000L, 0L),
+            outgoing = plainTrack(120_000L),
+            incoming = plainTrack(90_000L),
             catalog = catalog,
         )!!
         assertTrue(decision.fallback)
@@ -213,18 +211,18 @@ class AutoMixFallbackPlanTest {
     @Test
     fun fallbackPlanEnvelopeReplacesTheGenericFadeCurve() {
         val decision = CupertinoAutoMixBridge.planWithFallback(
-            outgoing = plainTrack(120_000L, 88_000L),
-            incoming = plainTrack(90_000L, 0L),
+            outgoing = plainTrack(120_000L),
+            incoming = plainTrack(90_000L),
             catalog = catalog,
         )!!
         val plan = decision.plan
         val gains = plan.styleGains!!
-        // The controller samples the fallback ramps over the 2 s window: at a quarter of the
-        // transition the sqrt curve is sqrt(0.75) / sqrt(0.25), not the generic smoothstep
-        // equal-power curve (cos(pi/2 * smoothstep(0.25)) etc.).
+        // The controller samples the fallback ramps over the 2 s window. Target playback gain
+        // (TahoeNativeWindowBridge.gain, FALLBACK) is the raw equal-power cos/sin curve, not the
+        // generic smoothstep equal-power curve: at 25% (0.5 s) the angle is pi/8.
         val (outQuarter, inQuarter) = autoMixStyleGainsAt(0.25f, 1f, 0f, gains)
-        assertEquals(sqrt(0.75).toFloat(), outQuarter, 1e-5f)
-        assertEquals(sqrt(0.25).toFloat(), inQuarter, 1e-5f)
+        assertEquals(kotlin.math.cos(kotlin.math.PI / 8.0).toFloat(), outQuarter, 1e-5f)
+        assertEquals(kotlin.math.sin(kotlin.math.PI / 8.0).toFloat(), inQuarter, 1e-5f)
         val (outMid, inMid) = autoMixStyleGainsAt(0.5f, 1f, 0f, gains)
         assertEquals(sqrt(0.5).toFloat(), outMid, 1e-5f)
         assertEquals(sqrt(0.5).toFloat(), inMid, 1e-5f)
@@ -250,8 +248,8 @@ class AutoMixFallbackPlanTest {
 
     @Test
     fun deadAirFallbackStartsTheIncomingAtItsOnsetAtUnity() {
-        val outgoing = loudnessTrack(120_000L, 88_000L) { seconds -> if (seconds < 117.0) -20f else -60f }
-        val incoming = loudnessTrack(90_000L, 0L) { seconds -> if (seconds < 1.5) -60f else -20f }
+        val outgoing = loudnessTrack(120_000L) { seconds -> if (seconds < 117.0) -20f else -60f }
+        val incoming = loudnessTrack(90_000L) { seconds -> if (seconds < 1.5) -60f else -20f }
         val decision = CupertinoAutoMixBridge.planWithFallback(outgoing, incoming, catalog)!!
         assertEquals(CupertinoAutoMixSource.FallbackDeadAir, decision.source)
         val plan = decision.plan
@@ -282,8 +280,8 @@ class AutoMixFallbackPlanTest {
         // 0.52 s dead air (outgoing quiet from 119.5 s): above the 0.3 s gapless fade-out window,
         // so the plan is FallbackDeadAir with duration 520 ms and the controller must not stretch
         // it to the old 1 s floor.
-        val outgoing = loudnessTrack(120_000L, 88_000L) { seconds -> if (seconds < 119.5) -20f else -60f }
-        val incoming = loudnessTrack(90_000L, 0L) { -20f }
+        val outgoing = loudnessTrack(120_000L) { seconds -> if (seconds < 119.5) -20f else -60f }
+        val incoming = loudnessTrack(90_000L) { -20f }
         val decision = CupertinoAutoMixBridge.planWithFallback(outgoing, incoming, catalog)!!
         assertEquals(CupertinoAutoMixSource.FallbackDeadAir, decision.source)
         val plan = decision.plan
@@ -331,9 +329,11 @@ class AutoMixFallbackPlanTest {
             incomingStartRate = 1f,
         )
         assertEquals(0.5f, progress, 0.005f)
-        // at half the window the outgoing has started its 0.3 s fade (0.26 s into 0.22..0.52)
+        // At half the window the outgoing has started its 0.3 s linear fade (0.26 s into
+        // 0.22..0.52): the target plan GainRamp is linear, so the gain is 1 - 0.04/0.3 = 0.8667
+        // (the old sqrt tag curve would give sqrt(0.8667)).
         val (outgoingGain, incomingGain) = autoMixStyleGainsAt(0.5f, 1f, 0f, plan.styleGains)
-        assertEquals(sqrt(0.8666666666666667).toFloat(), outgoingGain, 1e-3f)
+        assertEquals(1f - (0.26f - 0.22f) / 0.3f, outgoingGain, 1e-3f)
         assertEquals(1f, incomingGain, 1e-5f)
     }
 

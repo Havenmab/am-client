@@ -10,10 +10,11 @@
 | --- | --- |
 | 26 核心（25G83） | 已接入，默认核心 |
 | 27 核心（26B131 / iOS 27.2.1） | 已接入，设置中标记为实验性 |
-| 设置切换 | 设置 → 播放 → 自动混音 → 混音核心，26 / 27 即时生效并持久化 |
+| 设置切换 | 设置 → 播放 → 歌曲过渡 → 过渡方式（自动过渡 / 交叉淡入淡出）；自动过渡仅开放 26 / 27 核心，交叉淡入淡出仅开放时长与曲线，即时生效并持久化 |
 | 决策顺序 | Beat → Smart → DeadAir → Fallback，与 And-Mix 一致 |
 | Smart 过渡（3/33/4/44） | 已接入决策、区域、增益与 reverb 效果 |
-| 旧 MeloX 兜底 | Cupertino 引擎下不再偷偷回落；仅显式 Legacy 引擎保留 |
+| 旧 MeloX 兜底 | 已移除（含 Legacy 引擎与旧 planner）；自动过渡无 plan 时不启动过渡，交叉淡入淡出为固定时长+曲线 |
+| 分析来源 | 仅 Apple 服务器 audio-analysis + flexml-analysis；BeatNet 与两个 ONNX 音乐理解模型已移除；缺失时按 And-Mix 降级（bar fallback / fallback-only） |
 | USB 独占 / 高精度重采样 | 未接入（不在本次范围） |
 
 ## 2. 架构与代码落点
@@ -28,7 +29,7 @@
   - 最后一段 outgoing section + stable tail；首段 incoming section 的 non-silent / rhythmic start；trend tag、区域截断、时机检查、`3 + 0.001*(outEnd-inEnd)` 评分与 3/33/4/44 选择。
   - 按 target 代码行为处理强一致上升 tag（返回 consistencyBit，因此可选中 3/33）。
 - 桥接：`CupertinoAutoMixBridge` 增加 `core`、`currentOutgoingPositionMs`、Smart 层与 Smart 专用增益；fallback 顺序不变。
-- Smart 实时增益：outgoing 保持 1.0；3/33 incoming 保持 1.0，4/44 incoming 前 2 s ease-out-0.5 从 0 到 1；不再落回通用等功率淡入淡出。
+- Smart 实时增益：outgoing 保持 1.0；3/33 incoming 保持 1.0，4/44 incoming 前 2 s 线性 0 到 1；不再落回通用等功率淡入淡出。
 - 第三方声明：`THIRD_PARTY_NOTICES` 增补 And-Mix 来源与授权提示。
 
 ## 3. 关键文件
@@ -64,7 +65,7 @@
 - **Core27 选择**：`selectWeighted` 的 `score*1000` 是 Java `(long)` 截断，旧实现用了 `Math.round`；已经改截断。
 - **Core27 Pop 基准**：16/20 的 base 是 100（旧实现误为 50），已修正。
 - **Core27 响度门/未知 genre**：响度门检查原始 outCand；去掉“families=[] 时绕过 genre gate 重跑 filtered”的旧救援逻辑，目标会按顺序落到 Smart/DeadAir/Fallback。
-- **Smart 与本地曲目**：结构/乐器扫描对所有曲目都运行（不再因缺少 Apple genres 跳过），否则 Smart 只能用 bar 近似 sections；Cupertino 不再用固定时长的定时 fallback 顶替尚未到达/已全部拒绝的决策，统一等 Beat→Smart→DeadAir→Fallback。
+- **Smart 与本地曲目**：结构/乐器扫描对所有曲目都运行（不再因缺少 Apple genres 跳过），否则 Smart 只能用 bar 近似 sections；Cupertino 不再用固定时长的定时 fallback 顶替尚未到达/已全部拒绝的决策，统一等 Beat→Smart→DeadAir→Fallback。（2026-12-24 更新：结构/乐器 ONNX 扫描与 BeatNet 已移除；本地/缺 Apple 分析的曲目没有节拍、flex、响度或 vocal map，只能走 A1 fallback，见第 13 节。）
 - **beta34 Smart**：incoming trend 的 falling 分界为 -6 dB（与 beta34 DEX 对照）；强一致上升返回 consistency bit，允许选 3/33。
 - **25G83 效果表对照**：从 beta34 的 `libam_apple_schedule.so` 表读出 8/9/12 的 effect 行，确认与 `TransitionStyles.json` 的 LP/HP/gain/rate 定义一致；当前 26 核心复用这些 JSON 表有原生对照依据。
 
@@ -120,10 +121,10 @@
 - **native 纯 Kotlin 参考实现**：新增 `automix/src/main/kotlin/dev/amautomix/automix/native/NativeTempoMath.kt`，逐函数移植 `tempo_relationship.c` 的 candidate/candidate-mean/tempo relationship/nearest multiplier/candidate range/stable suffix/interval check/style score；26 个 oracle 测试通过（C 探针输出对照：`120/90` tight/expanded=252，`120/60` nearest=2，候选 `[24..40]…[44..60]`、incoming `[0..8]/[0..16]`）。
 - **event ordinal 模型**：新增 `events/FlexEvents.kt`，把 beat/downbeat 流还原成 target 的 scale-0/1/3 事件、`eventOrdinal`、`nonShortOrdinal`、bar index、`firstPhraseDownbeat` 与 stable range；这是 style 12 的 32/16/8 事件位移、`prepareBeatPair` 的 event span、leading vocal 的 `firstBeat-4` 的基础。
 - **移除旧网格救援**：native 候选为空时不再用 `fallbackCandidates` 补；target 会跳过该 family。
-- **稳定范围 fail-closed**：`beatStabilityMap` 为空时不再保留 nominal window；桥接层对本地/BeatNet 曲目合成整首稳定段，Apple grid 仍按素材的 tempo segments。
+- **稳定范围 fail-closed**：`beatStabilityMap` 为空时不再保留 nominal window；桥接层对本地/BeatNet 曲目合成整首稳定段，Apple grid 仍按素材的 tempo segments。（2026-12-24：本地 BeatNet 已移除，非 Apple 曲目不再有本地 tempo/稳定段。）
 - **25G83 style 12**：`baseIncoming` 改为 prepared/truncated incoming，再按 32/16/8 个完整事件位移；`prepareBeatPair` 的 incoming trim 改为完整事件 ordinal，并保留“落到 scale-0 就拒绝”的语义。
 - **25G83 tempo tags**：style 8/9/12 的 `leadBpm/baseBpm/followBpm` 改为 trimmed outgoing / prepared incoming / executed incoming 三个真正锚点，缺失按 target 拒绝，不再用 mean fallback。
-- **style 9 eligibility**：新增 `leadMelodicness/followMelodicness`、music/vocal map resolved 标志；`eligibleWith = 兼容 key 或 melodicness 在 [0.25,1.0] 之外`；bridge 传入 Apple melodicness 并区分 Apple/instrument map。
+- **style 9 eligibility**：新增 `leadMelodicness/followMelodicness`、music/vocal map resolved 标志；`eligibleWith = 兼容 key 或 melodicness 在 [0.25,1.0] 之外`；bridge 传入 Apple melodicness 并区分 Apple/instrument map。（2026-12-24：本地 instrument map 已随 InstrumentActivity 模型移除，仅保留 Apple vocalActivity。）
 - **leading vocals**：目标最强票语义（strength 5 是否决）、`followVocals` 为空时不再用 pair-level 回退、候选起点改为事件流 `firstBeat-4` 且要求非 scale 0。
 - **loudness**：`buildLoudnessMap` 有任意非有限样本时整张 map 视为 null；空 region 在非空 map 上不再通过；`trailingLoudnessRatio` 只在 target 的 vocal-map 前提下计算（core26：vocal map known；core27：followVocals 非空）。
 - **26B131 schedule admission**：新增 beta34 的 `scheduleRecipe` 数值门（relationship、out/in bar 数、scaledIn/out ratio、非 HipHop/Pop 要求相等），不满足的候选不再替换 `bestForStyle`。
@@ -169,7 +170,7 @@
 ### 9.3 本轮接入
 
 - `AppleMusicAudioAnalysis` 增加 `flexEvents: List<AppleFlexEvent>`（time/scale/amplitude）；`AppleMusicAudioAnalysisSource.analysis` 在拿到 audio-analysis 后再抓 flexml，解析失败/无资源时保持空。
-- `AppleMusicAudioAnalysisSource` 请求 `audio-analysis?extend=loudnessCurve` 并解析 `loudnessCurve.value`；bridge 的 `songLoudnessSamples` 优先用官方曲线（按 `LoudnessModel.samplingFrequency(count, catalogDuration)` 映射），没有时才回退结构扫描/BeatNet。
+- `AppleMusicAudioAnalysisSource` 请求 `audio-analysis?extend=loudnessCurve` 并解析 `loudnessCurve.value`；bridge 的 `songLoudnessSamples` 只使用官方曲线（按 `LoudnessModel.samplingFrequency(count, catalogDuration)` 映射）。2026-12-24 起本地结构扫描/BeatNet 回退已移除：曲线缺失或含非有限值时视为无响度 map（outgoing 响度门跳过、trailing ratio 为 1.0、Smart/DeadAir 不满足前置条件）。
 - Bridge 把 `AppleFlexEvent` 映射为 `FlexMarker` 放进 `TransitionInfo.flexEvents`。
 - `FlexEvents` 优先直接用真实 scale 0/1/2/3 流构造 eventOrdinal/nonShortOrdinal/downbeat；`TransitionInfo.downbeatList` 也从真实非短事件派生，保证 candidate/trim/style-12 的 bar 域一致。
 - `SmartCrossFadePlanner.structureEvents` 优先用真实 flex 流，`incomingRhythmicStart` 因此能使用真实 scale-2 boundary；只有无 flex 数据时才用 tempoSegments 近似。
@@ -183,9 +184,9 @@
 GET /v1/catalog/us/songs/1685653199/audio-analysis?extend=loudnessCurve
 ```
 
-返回 `attributes.loudnessCurve.value` 共 370 个 float，正好与 `beatsInMilliseconds` 数量一致；不传 `extend` 时该字段缺失。target 的宿主 loudness map 正是从 `AudioAnalysis.getLoudnessCurve().getValue()` 取得；本轮已把这条曲线接入 app 的 `songLoudnessSamples` 首选路径，消除了之前“本地结构扫描 loudness 与宿主曲线不同”的主要差异。
+返回 `attributes.loudnessCurve.value` 共 370 个 float，正好与 `beatsInMilliseconds` 数量一致；不传 `extend` 时该字段缺失。target 的宿主 loudness map 正是从 `AudioAnalysis.getLoudnessCurve().getValue()` 取得；本轮已把这条曲线接入 app 的 `songLoudnessSamples` 首选路径，消除了之前“本地结构扫描 loudness 与宿主曲线不同”的主要差异。（本地结构扫描已于 2026-12-24 移除，现在 loudness 只来自该官方曲线。）
 
-Vocal map 方面，公开 `audio-analysis` 已返回 35 个 `vocalActivity` 区间；官方 APK 的 `AudioAnalysis` 同时支持 `vocalActivity`/`vocalActivities`，target 以 `startInMilliseconds`/`endInMilliseconds`/`strength` 解码为 0..4。本轮 app 已同时解析复数和单数字段，走公开接口时与宿主同源；只有无该字段/非 Apple catalog 曲目时才回退 instrument map。
+Vocal map 方面，公开 `audio-analysis` 已返回 35 个 `vocalActivity` 区间；官方 APK 的 `AudioAnalysis` 同时支持 `vocalActivity`/`vocalActivities`，target 以 `startInMilliseconds`/`endInMilliseconds`/`strength` 解码为 0..4。本轮 app 已同时解析复数和单数字段，走公开接口时与宿主同源；只有无该字段/非 Apple catalog 曲目时按无 vocal map 处理（2026-12-24 起本地 InstrumentActivity ONNX 回退已移除）。
 
 ### 9.5 边界
 
@@ -254,3 +255,16 @@ Target reference: `TahoeDsp27` / `TahoeSmartPcm` / `smart_reverb_return.c` / `re
 - 自动化：`:automix:testDebugUnitTest` 232 tests / 0 failures；GitHub Actions Build（run 51530197135，commit 0289b4d）运行 `:automix:testDebugUnitTest` 与 app 的 reverb/routing/style/effect/bridge/core 套件（StyleParityAuditTest 14 tests、StyleEffectsParityTest 8 tests 等）全部通过。
 - 运行环境：本机 1.8 GiB 仅跑纯 Kotlin 的 :automix 套件与 probe；app 单测与 APK 构建由 CI 完成。
 
+## 13. 移除 BeatNet 与两个 ONNX 音乐理解模型（2026-12-24）
+
+AutoMix 不再在本地运行任何神经网络分析；分析数据只来自 Apple 服务器的 `audio-analysis` / `flexml-analysis`。
+
+- **删除资源**：`app/src/main/assets/automix/structural_features.onnx`（31 MB）、`instrument_activity.onnx`（33 MB）；保留 `TransitionStyles.json`。另删除仅被 `BeatNetAutoMixAnalyzerTest` 使用的 `app/src/androidTest/assets/beatnet-192khz-stereo.flac`。
+- **删除原生**：`app/src/main/cpp/beatnet_native.cpp`、`beatnet_native.h`、`beatnet_weights.S`、`beatnet_weights.bin`、`jni_bridge.cpp`；`CMakeLists.txt` 移除 `beatnet_native` 目标，保留 `native_audio_output` 与 `bandscnet_dsp`。
+- **删除 Kotlin**：`BeatNetAutoMixAnalyzer.kt`（含 `BeatNetPcmBuffer`、`AndroidAudioDecoder`、`isEac3Mime`、`readAnalysisPcmSample` 等）与 `automix/` 下 `AutoMixStructureAnalyzer.kt`、`AutoMixInstrumentAnalyzer.kt`、`AutoMixInstrumentActivity.kt`、`AutoMixStructurePeaks.kt`、`AutoMixMelFrontend.kt`、`AutoMixLoudnessCurve.kt`。
+- **删除测试**：`AutoMixInstrumentActivityTest`、`AutoMixStructurePeaksTest`、`AutoMixMelFrontendTest`、`AutoMixLoudnessCurveTest`、`AnalysisDecodeTest`、`AutoMixTransitionPlannerTest`、`BeatNetAutoMixAnalyzerTest`；`PlaybackPerformanceTest` 中只测 `readAnalysisPcmSample` 的两个用例一并移除。
+- **保留**：`onnxruntime-android` 依赖与 `proguard-rules.pro` 的 `ai.onnxruntime` keep 规则（唱歌 / `BandscnetModel` 仍用 ONNX Runtime）、`app/src/main/cpp/sing/*`、`bandscnet_dsp`、`docs/sing-*`。
+- **分析行为变化**：
+  - Beat/结构/响度/vocal map 只来自 Apple 服务器分析（`audio-analysis`、`flexml-analysis`、`loudnessCurve`、`vocalActivity`）。
+  - 本地曲目、非 Apple catalog 曲目或分析缺失的曲目没有本地回退：没有 beat grid/flex 时 Beat 与 Smart 拒绝，只剩 A1 fallback；没有 `loudnessCurve` 时视为无响度 map，DeadAir 不满足前置条件；没有 `vocalActivity` 时视为无 vocal map。
+  - `THIRD_PARTY_NOTICES` 的 BeatNet 段已删除；`docs/automix-and-mix-feasibility.md`、`docs/cadence-engine-integration.md`、`docs/apple-music-integration.md` 中相关描述已标注为历史或移除。

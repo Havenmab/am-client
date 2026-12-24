@@ -1,4 +1,6 @@
 > **后续（2026-12-22）**：本评估的结论已落地到 `experimental/and-mix-integration`：26/27 双核心、Smart 层、核心切换设置均已实现；实现记录见 `docs/automix-core-integration.md`。以下保留评估时的原始判断。
+>
+> **后续（2026-12-24）**：BeatNet 与两个 ONNX 模型（StructuralFeatures / InstrumentActivity）已从仓库彻底移除，AutoMix 分析仅使用 Apple 服务器 `audio-analysis` / `flexml-analysis`；下文涉及本地 ONNX/BeatNet 的描述作为评估时的历史记录保留，移除记录见 `docs/automix-core-integration.md` 第 13 节。
 
 # AutoMix 切换到 And-Mix 的可行性评估
 
@@ -23,15 +25,15 @@
 
 这次拉取后确认，main 已经不是“旧的 MeloX 双 deck 淡入淡出”：
 
-- 默认引擎已是 `AutoMixEngine.Cupertino`：`AutoMixRuntimeConfiguration.engine` 与 `Preferences.toAutoMixConfiguration()` 均默认 Cupertino（`AutoMixController.kt:58`、`:1692`）。
+- 默认过渡方式已是自动过渡（And-Mix/Cupertino 决策链）：`AutoMixRuntimeConfiguration.mode` 默认 `AutoMixMode.Smart`，设置页对应“歌曲过渡 → 过渡方式 → 自动过渡”；`AutoMixEngine`/Legacy 引擎已移除（2026-12-24）。
 - 从 `46c896d`（接入 cupertino-mix 决策层骨架）到 `692b337`（用 iOS 27.2.1 决策链接管智能过渡，2026-12-15），再到当前 HEAD，自动混音相关路径已有 **40 个提交**。
 - 当前代码规模：`:automix` 模块 24 个文件、3,709 行；app 内 AutoMix 相关生产代码约 7,900 行；AutoMix 相关测试 21 个文件、6,076 行、230 个 `@Test`。
 - 已移植/接入：
   - 24 个 iOS 27.2.1 过渡样式（`app/src/main/assets/automix/TransitionStyles.json`，287 KB）。
   - 样式选择、门控、候选评分、fallback/dead-air/gapless，以及 rate schedule（`:automix` + `CupertinoAutoMixBridge`）。
   - 增益包络、低通/高通、AURemixFX、AUReverb2、AUX_REVERB 等效果的 Kotlin DSP，并作为 `AutoMixEffectProcessor` 接入 Media3 音频链（`MusicService.kt:1961`）。
-  - 用 Apple audio-analysis + BeatNet + 两个 ONNX 模型（StructuralFeatures 31 MB、InstrumentActivity 33 MB）补齐 Apple 原生分析数据。
-- 失败/缺失时会回落到旧的 MeloX `AutoMixTransitionPlanner`，所以现状是 **Cupertino 优先 + 旧实现兜底**，不是彻底删除旧路由。
+  - 用 Apple audio-analysis 补齐 Apple 原生分析数据（评估时还包含 BeatNet 与两个 ONNX 模型 StructuralFeatures 31 MB / InstrumentActivity 33 MB；BeatNet 与 ONNX 模型已于 2026-12-24 移除，分析现仅来自 Apple 服务器）。
+- 旧 MeloX `AutoMixTransitionPlanner` 与 Legacy 引擎已于 2026-12-24 移除；自动过渡无 plan 时不启动过渡（由用户选择交叉淡入淡出走固定时长+曲线），不再有旧 planner 兜底。
 
 也就是说，问题已经从“要不要切”变成“**当前这套 Cupertino 移植是否够格作为最终方案、还差什么**”。
 
@@ -60,7 +62,7 @@ And-Mix 是为 **官方 Apple Music** 提供混音/重采样/USB DAC 独享的 L
 | --- | --- | --- | --- |
 | 过渡决策/样式 | 24 个样式、planner、fallback；保留旧 planner 最终兜底 | 原生 `TahoePlanner27` 等 | 主要流程接近，但桥接中存在明确标注的 approximation/deviation |
 | 数据来源 | 需 Apple 分析里的 genre；缺 genre 直接不进 beat-matched，改用 A1 fallback；本地曲目/缺分析的一侧基本只能走 fallback | 直接复用官方 Apple Music 的内部分析和已解码曲目数据 | **覆盖率和听感上限受数据源影响**；本地曲库无法达到官方曲库的命中率 |
-| 分析成本 | 33 MB + 31 MB ONNX 全曲扫描（`AutoMixInstrumentAnalyzer` / `AutoMixStructureAnalyzer`）；预取超时 120 s、规划超时 15 s | 依赖官方 App 已有分析结果 | APK/内存上升，低端机与首次播放有延迟/超时风险 |
+| 分析成本 | 仅使用 Apple 服务器 audio-analysis/flexml；本地 33 MB + 31 MB ONNX 全曲扫描与 BeatNet 已于 2026-12-24 移除（评估时为预取超时 120 s、规划超时 15 s） | 依赖官方 App 已有分析结果 | 包体/内存成本已消除；本地曲目或缺少 Apple 分析的曲目没有节拍/结构/响度数据，只能走 A1 fallback，覆盖率和听感上限仍受数据源影响 |
 | 变速/重采样 | Media3 的 `PlaybackParameters`/Sonic/AudioTrack 路径；`AutoMixTimePitch.kt` 已移植但**生产代码零引用，仅有单测** | 原生 `AUNewTimePitch` 调度 + 高精度重采样 | 最关键的听感差距；目前还不是 Apple 的原生变速算法在跑 |
 | 时钟/对拍 | 两个独立 ExoPlayer deck，20 ms 控制循环，增益靠 deck volume，按写入游标近似对齐 | 原生 clock / smart crossfade / rate schedule 的采样级控制 | 节拍对齐、变速曲线、过渡端点可能只是“接近”，不能承诺逐样本等价 |
 | 位深/格式 | `AutoMixEffectProcessor` 只接受 `PCM_16BIT` 或 `PCM_FLOAT`；24-bit 源要先被 Media3 转成这两者才能过这条链，DSP 本身不保留 24-bit | 16/24/32-bit 与多采样率原生链路 | 24-bit 无损源的透明度会受损 |
@@ -101,7 +103,7 @@ And-Mix 是为 **官方 Apple Music** 提供混音/重采样/USB DAC 独享的 L
   - 增加可回滚方式（至少开发者设置，最好远程开关），不要让默认值成为唯一开关。
 - **P1**：决定 `AutoMixTimePitch` 是否接线；若继续用 Media3 Sonic，则在文档与验收标准里明确“非原生变速”，避免把它当成 And-Mix 等价。
 - **P1**：补 Cupertino 的端到端/仪器测试，至少覆盖“双 deck 交接、写入游标、rate schedule、style effects 停止和复原”。
-- **P2**：评估 64 MB ONNX 模型量化/按需下载/按设备能力禁用结构分析；当前 65 MB assets 是明确的包体与内存成本。
+- **P2（已关闭，2026-12-24）**：评估 64 MB ONNX 模型量化/按需下载/按设备能力禁用结构分析；当时 65 MB assets 是明确的包体与内存成本。两个 ONNX 模型与 BeatNet 已移除，该风险不再存在。
 - **P2**：固定 And-Mix 参考 commit，不跟随其 beta 版本；记录每次移植对应的上游文件和版本。
 
 ### 不建议做的事
