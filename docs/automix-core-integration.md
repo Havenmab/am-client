@@ -268,3 +268,29 @@ AutoMix 不再在本地运行任何神经网络分析；分析数据只来自 Ap
   - Beat/结构/响度/vocal map 只来自 Apple 服务器分析（`audio-analysis`、`flexml-analysis`、`loudnessCurve`、`vocalActivity`）。
   - 本地曲目、非 Apple catalog 曲目或分析缺失的曲目没有本地回退：没有 beat grid/flex 时 Beat 与 Smart 拒绝，只剩 A1 fallback；没有 `loudnessCurve` 时视为无响度 map，DeadAir 不满足前置条件；没有 `vocalActivity` 时视为无 vocal map。
   - `THIRD_PARTY_NOTICES` 的 BeatNet 段已删除；`docs/automix-and-mix-feasibility.md`、`docs/cadence-engine-integration.md`、`docs/apple-music-integration.md` 中相关描述已标注为历史或移除。
+
+## 14. “歌曲过渡”设置与服务器分析路径（2026-12-24/25）
+
+### 14.1 设置页
+
+- 设置项名称：**歌曲过渡**（原“自动混音”）；开关文案：**开启歌曲过渡**（原“启用自动混音”）。
+- 开启后显示**过渡方式**：
+  - **自动过渡**（AutoMixMode.Smart）：And-Mix/Cupertino 决策链；只显示 **26 / 27 核心** 选择，不显示时长/曲线。
+  - **交叉淡入淡出**（AutoMixMode.Fixed）：固定交叉淡化；只显示**时长滑杆（1..12 s）**与**淡入淡出曲线（等功率/平滑/线性）**，不显示核心。
+- 偏好键：AutoMixEnabledKey、AutoMixModeKey("autoMix.mode")、AutoMixCoreKey、AutoMixDurationKey、AutoMixFadeCurveKey("autoMix.fadeCurve")；AutoMixEngineKey/AutoMixEngine（Legacy/Cupertino）已删除，旧 MeloX AutoMixTransitionPlanner 与 Legacy 引擎一并移除。
+- 自动过渡无 plan 时不启动过渡（不回落旧 planner/定时 fallback）；交叉淡入淡出不跑任何分析，按固定时长与所选曲线启动。
+
+### 14.2 服务器分析路径
+
+- CupertinoTrack(apple, genreIds, durationMs, observedAssetDurationMs)：apple = null 表示本地/非 catalog/无 Apple 分析曲目。
+- transitionInfo：有真实 flexml 时按 target TahoeFlexEvent 处理；无 flexml 但有 ≥5 个 Apple bars 时按 target fallbackTempo 合成事件（beats scale0、bars scale1、每第 16 个 bar scale3）、单 tempo segment 与单 stable range（120 bpm/120 s 网格的 target BPM 为 60*179/119 = 90.2521）；两者皆无时返回空结构。
+- vocalRegions 只来自 Apple vocalActivity；songLoudnessSamples 只来自 Apple loudnessCurve（extend=loudnessCurve）；无曲线时无 loudness map（Smart/DeadAir 不满足前置条件），无 vocalActivity 时 vocal map 为空。
+- 无 Apple 分析时 Beat/Smart/DeadAir 均拒绝，只剩 style 1（时长 ≥2 s）A1 fallback；无 plan 时控制器不启动过渡。
+- 唱歌（Karaoke/Band-SCNet）的 ONNX Runtime 依赖、proguard keep、sing/** 与 bandscnet_dsp 保持不变；本次只移除 AutoMix 的两个 ONNX 模型和 BeatNet。
+
+### 14.3 验证
+
+- :automix:testDebugUnitTest：232 tests / 0 failures。
+- GitHub Actions Build（run 51629328894，commit dd7d910）通过：Build debug APK、:automix:testDebugUnitTest、app 定向套件（reverb/routing/style/effect/fallback/decision/bridge/core，共 203 tests）。
+- GitHub Actions Release test build（run 51630743338，commit dd7d910）通过。
+- AutoMixFallbackPlanTest、AutoMixDecisionTest 已加入 Build 定向测试列表；新增覆盖：设置模式/曲线映射、自动过渡 vs 交叉淡入淡出触发、bar fallback、无 loudness 不跑 Smart/DeadAir、无 vocal 空、无 Apple 分析 fallback-only、inputSummary Apple-only 来源。
