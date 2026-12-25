@@ -450,7 +450,8 @@ class StyleEffectsParityTest {
         val out12 = autoMixFilterSettingsAtSongTime(f12.outgoingRamps, 8.0)
         assertEquals(5_150.0f, out12.lowPassHz, 0.5f)
         val in12 = autoMixFilterSettingsAtSongTime(f12.incomingRamps, 8.0)
-        assertEquals(5_017.5f, in12.highPassHz, 0.5f)
+        // 20000 + (10 - 20000) * 0.75 = 5007.5 (ease-out-2 at u = 0.5).
+        assertEquals(5_007.5f, in12.highPassHz, 0.5f)
         assertEquals(2_375.0f, in12.lowPassHz, 0.5f)
     }
 

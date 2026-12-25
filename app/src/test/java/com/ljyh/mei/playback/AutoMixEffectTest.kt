@@ -1185,8 +1185,8 @@ class AutoMixEffectTest {
             assertEquals("frame $index", expected[index], actual[index], 1e-5f)
         }
         // The sweep is active: a 20 kHz HP at the start and 1.2 kHz LP produce a clear change
-        // versus bypass (the exact first sample is near the HP's initial impulse response).
-        assertTrue(abs(actual[0] - input[0]) > 1e-4f)
+        // versus bypass (sample 0 is zero for the sine input, so compare the first non-zero frame).
+        assertTrue(abs(actual[1] - input[1]) > 1e-4f)
     }
 
     @Test
