@@ -363,5 +363,7 @@ AutoMix 不再在本地运行任何神经网络分析；分析数据只来自 Ap
 - 新增/扩展：`StyleEffectsParityTest.bmStylesCarryExactSongTimeFilterRampsAndEvaluateLikeTahoeDsp27`（8/9/12 关键 song-time cutoff 精确值）、`AutoMixEffectTest.effectProcessorEvaluatesAnArmedFilterScheduleEvery64FramesAtSongTime`（单大 buffer 对比 64 帧参考）、`AutoMixEffectTest.effectProcessorBakesTheDsp27OutGainIntoPrebufferedPcm`（CORE27 midpoint 常数 gain）、`AutoMixEffectTest.effectProcessorRampsCore26OutGainPerFrameFromTheEndKey`（CORE26 end-key + per-frame ramp）、`AutoMixFilterTest.filterSchedulePublishesAsOneImmutableStateAndClearsCleanly`、`CupertinoAutoMixBridgeTest.beatMatchedPlansMoveOutGainIntoTheDspSchedule`（CORE27/CORE26 flags、CORE26 gainRampPerFrame、fallback false）。
 - Build workflow 定向测试列表加入 `AutoMixFilterTest`（其 schedule 状态测试随 CI 执行）。
 - 已知但不属于本次 click 的差异：CORE26 target `TahoeLaneDsp` 在 pitch **之后**处理，app 的 effect processor 在 pitch **之前**（CORE27 DSP27 在 target 也在 pitch 之前）；CORE26 用 64 帧精确曲线 vs target 10 ms key/2.5 ms 插值；CORE26 HP 在 fc=10 Hz 时 target 仍 active、app 阈值 >10；target CORE26 timeline 在 arm 后保持首/末 key，app 用 `[start-0.15 s, end+5 s]` 窗口；target 首 block pitch 用 armed rate、后续按 rate plan，app 按 42.67 ms pre-roll 几何用 `incomingStartRate` fallback。上述差异已确认不是 BM 8/9/12 的 20 kHz 滤波阶跃/预载跳变来源，本次保留 target 曲线与参数，只对齐时序、粒度与增益路径。
-- 验证记录（2026-12-25，最终 commit 见下）：待最终 Build/Release 完成后补充。
+- 验证记录（2026-12-25，commit f7cef49；代码同 cba9cdd，另含 nullable schedule 修复）：
+  - GitHub Actions Build run 51785441399 通过：Build debug APK、`:automix:testDebugUnitTest`（232 tests）、app 定向套件（267 tests，0 failures，含 CORE26 gain-ramp、cancel-recovery、CORE26/CORE27 bridge flags 测试）。
+  - GitHub Actions Release test build run 51786425315 通过（R8 + 资源压缩 + debug 签名）。
 
