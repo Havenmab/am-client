@@ -139,11 +139,15 @@ class AutoMixFilterState {
     /** The current audio-thread filter schedule, or null for the controller-written fallback. */
     fun currentSchedule(): AutoMixFilterSchedule? = schedule
 
-    /** Drops the audio-thread schedule and restores the bypass defaults. */
+    /**
+     * Drops the audio-thread schedule and restores the bypass defaults. The defaults are written
+     * before the volatile schedule reference is cleared, so an audio thread that observes null
+     * cannot pick up the previous schedule's last settings for one sub-block.
+     */
     fun clearSchedule() {
         if (schedule == null) return
-        schedule = null
         apply(AutoMixFilterSettings())
+        schedule = null
     }
 
     fun apply(settings: AutoMixFilterSettings) {
@@ -162,8 +166,8 @@ class AutoMixFilterState {
     }
 
     fun reset() {
-        schedule = null
         apply(AutoMixFilterSettings())
+        schedule = null
     }
 
     fun snapshot(): AutoMixFilterSettings = AutoMixFilterSettings(

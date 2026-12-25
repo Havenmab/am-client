@@ -351,14 +351,14 @@ AutoMix 不再在本地运行任何神经网络分析；分析数据只来自 Ap
 - **音频线程 schedule**：`AutoMixFilterState` 增加不可变 `AutoMixFilterSchedule`（filters/lane/ramps/startMs/endMs/outGainInDsp）。`AutoMixController.armFilterSchedules` 在 `prepareNext`/`beginTransition` 预臂，`clearPreparedState`/`resetAutoMixFilters`/finish/cancel 清除；schedule armed 时 controller 不再写 20 ms filter 设置（保留无 schedule 的 legacy fallback）。
 - **64 帧处理**：`AutoMixEffectProcessor` 把输入按 64 帧 sub-block 处理，用 `StreamMetadata.positionOffsetUs` + 已处理帧数计算每块中点 song time，精确求值 filters 与 out_gain；窗口 `[start-0.15 s, end+5 s]`；新 schedule 重置 biquad 记忆；effects state 也按 64 帧刷新。
 - **out_gain 进 DSP**：BeatMatched 计划在 bridge 设置 `SmartAutoMixPlan.outGainInDsp = true`（family 非空且存在 filter schedule）；DSP 末尾按 64 帧乘 `out_gain`，`beginTransition` 与 transition loop 保持两个 deck 的 volume = 1；Smart/fallback 仍走 controller gain envelope。17/18/19 outgoing 无 out_gain 时自然保持 1，与 target 一致。
-- **pitch 预臂**：`prepareNext` 提前 publish 两 lane 的 pitch rate plan（incoming pre-buffer 按 song-time rate ramp）；`clearPreparedState` 清除 pitch plan。
+- **pitch 预臂**：`prepareNext` 提前 publish 两 lane 的 pitch rate plan（incoming pre-buffer 按 song-time rate ramp）；incoming pre-roll 位于 lane 首个 step 之前，fallback 使用 `incomingStartRate`（target `TahoePitchWarmup.prerollRate`），避免 pre-roll 以 1x 拉伸后在 incomingStart 处跳到 2x；`clearPreparedState` 清除 pitch plan。
 - **结论**：BM 8/9/12（以及其余 BeatMatched style）的 filters/out_gain 现按 target 的 64 帧 song-time DSP 处理，pre-buffer 不再静态/跳变；差异在音频处理时序与粒度，不在效果参数，因此不需要放弃 target 对齐去改参数。
 
 ### 16.4 测试与验证
 
 - 新增/扩展：`StyleEffectsParityTest.bmStylesCarryExactSongTimeFilterRampsAndEvaluateLikeTahoeDsp27`（8/9/12 关键 song-time cutoff 精确值）、`AutoMixEffectTest.effectProcessorEvaluatesAnArmedFilterScheduleEvery64FramesAtSongTime`（单大 buffer 对比 64 帧参考）、`AutoMixEffectTest.effectProcessorBakesTheDsp27OutGainIntoPrebufferedPcm`、`AutoMixFilterTest.filterSchedulePublishesAsOneImmutableStateAndClearsCleanly`、`CupertinoAutoMixBridgeTest.beatMatchedPlansMoveOutGainIntoTheDspSchedule`。
 - Build workflow 定向测试列表加入 `AutoMixFilterTest`（其 schedule 状态测试随 CI 执行）。
-- 验证记录（2026-12-25，commit 2fda38c；代码同 f63b1d9）：
-  - GitHub Actions Build run 51767196294 通过：Build debug APK、`:automix:testDebugUnitTest`（232 tests）、app 定向套件（265 tests，0 failures，含 `AutoMixFilterTest`）。
-  - GitHub Actions Release test build run 51768220970 通过（R8 + 资源压缩 + debug 签名，commit 2fda38c）。
+- 验证记录（2026-12-25，commit 200d918；音频处理代码同 f63b1d9，另含 incoming pitch pre-roll 初始速率修复）：
+  - GitHub Actions Build run 51769944351 通过：Build debug APK、`:automix:testDebugUnitTest`（232 tests）、app 定向套件（265 tests，0 failures，含 `AutoMixFilterTest`）。
+  - GitHub Actions Release test build run 51768220970 通过（commit 2fda38c）；pitch pre-roll 提交后的 Release run 待填。
 
