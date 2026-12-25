@@ -1370,7 +1370,9 @@ class CupertinoAutoMixBridgeTest {
     @Test
     fun localLoudnessFeedsSmartWhenAppleHasAGridButNoCurve() {
         // The target's host loudness map is the same shape whichever side supplies it: when Apple
-        // publishes beats/sections but no curve, the local curve still feeds Smart (44 here).
+        // publishes beats/sections but no curve, the local curve still feeds Smart (44 here). The
+        // 1 s slope window sees the fade at 115 s, so the region is [115, 120] (5 s) as in the
+        // Apple-curve Smart test.
         val outgoing = track(120_000L, genres = emptySet()).copy(
             apple = appleFlexGrid(120_000L),
             localLoudness = localLoudness(120_000L) { seconds -> if (seconds < 116.0) -20f else -60f },
@@ -1386,8 +1388,8 @@ class CupertinoAutoMixBridgeTest {
 
         assertEquals(CupertinoAutoMixSource.Smart, decision.source)
         assertEquals(44, decision.styleId)
-        assertEquals(116_000L, decision.plan.outgoingStartMs)
-        assertEquals(4_000L, decision.plan.durationMs)
+        assertEquals(115_000L, decision.plan.outgoingStartMs)
+        assertEquals(5_000L, decision.plan.durationMs)
     }
 
     @Test
