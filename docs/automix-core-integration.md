@@ -329,3 +329,36 @@ AutoMix 不再在本地运行任何神经网络分析；分析数据只来自 Ap
 - 验证记录（2026-12-25，commit 2e036ee）：
   - GitHub Actions Build run 51732397204 通过：Build debug APK、`:automix:testDebugUnitTest`（232 tests）、app 定向套件（248 tests，0 failures，含新增 3 个测试类）。
   - GitHub Actions Release test build run 51733820540 通过（R8 + 资源压缩 + debug 签名，commit 2e036ee）。
+
+## 16. BM 过滤 style（8/9/12）过渡杂音排查与音频处理对齐（2026-12-25）
+
+### 16.1 范围与效果对齐结论
+
+- 三个可达 BM 过滤 style：**8 BM - Filter high to low**、**9 BM - Filter expansion**、**12 BM - Long filter high to low**。共同指令：TIME_STRETCHING（ts_rate 1↔2）、LOW_PASS / HI_PASS、RECEIVE_MIXER（out_gain）。
+- 先按 target 核对效果映射：catalog 指令、placement/automation 时间、曲线（ease-out-2 / ease-in-4 / ease-out-0.5）、滤波类型与截止频率、Q（主滤波 `10^(reso*0.05)`）、HP→LP 顺序、direct-form-I biquad 系数、激活阈值（LP `(0, sr*0.4995)` / HP `(10, sr*0.4995)`）、out_gain ramp、ts_rate 端点与速率计划。均与 target 一致（`StyleEffectsParityTest`、`AutoMixFilterTest` 覆盖），**不是效果映射错位**。
+
+### 16.2 与 target 的音频处理差异（修复前）
+
+1. **更新粒度/时基**：target `TahoeDsp27.processStereo` 按 `SUBBLOCK_FRAMES = 64` 分块，在每块中点 song time 精确求值 automation 并重配 biquad；app 由 controller 每 20 ms 用 20 ms 采样的 `LaneTrack` 写 filter state，`AutoMixEffectProcessor` 每个 Media3 输入 buffer 才 refresh 一次。cutoff 实际按 20 ms~buffer 阶跃，在 BM 8/9/12 的 20 kHz HP/LP 起点附近产生明显 zipper/click。
+2. **预臂与预载**：target 在过渡前 `armDsp27`，在 `[start-0.15 s, end+5 s]` 按 song time 处理 PCM，incoming pre-buffer 也按 song time 扫滤波；app 的 incoming pre-buffer 用 progress-0 静态滤波（style 8/9 的 HP 20 kHz / LP 1.2 kHz），outgoing pre-buffer 未滤波。pre-buffer 排空后切到 20 ms 调度时 cutoff 跳变，产生“啪”声。
+3. **out_gain 位置**：target 在 `TahoeDsp27` 末尾按 64 帧应用 RECEIVE_MIXER out_gain（DSP27 armed 时 window gain 恒为 1）；app 用 `deck.volume` 20 ms 步进应用 style gains；且 17/18/19 outgoing 无 out_gain 时 app 会退回 base equal-power，而 target 为 1。
+4. **pitch rate plan**：app 到 `beginTransition` 才 publish rate lane；incoming pre-buffer 按常量 start rate 拉伸，而不是 song-time ramp；target 预臂 rate plan。
+5. **biquad 记忆**：target 每次 arm 新建 `TahoeDsp27`（滤波记忆清零）；app 只在滤波激活时 reset，未按新 schedule 清零。
+
+### 16.3 修复
+
+- **精确 song-time ramps**：`AutoMixStyleFilters` 增加 `outgoingRamps` / `incomingRamps`（`ResolvedRamp`，绝对 song time；bridge `styleRender` 用 `LaneExpander.resolveRamps` 填充）。`autoMixFilterSettingsAtSongTime` 按 target 语义精确求值 HP/LP/resonance/remix filter，替代 20 ms `LaneTrack` 近似。
+- **音频线程 schedule**：`AutoMixFilterState` 增加不可变 `AutoMixFilterSchedule`（filters/lane/ramps/startMs/endMs/outGainInDsp）。`AutoMixController.armFilterSchedules` 在 `prepareNext`/`beginTransition` 预臂，`clearPreparedState`/`resetAutoMixFilters`/finish/cancel 清除；schedule armed 时 controller 不再写 20 ms filter 设置（保留无 schedule 的 legacy fallback）。
+- **64 帧处理**：`AutoMixEffectProcessor` 把输入按 64 帧 sub-block 处理，用 `StreamMetadata.positionOffsetUs` + 已处理帧数计算每块中点 song time，精确求值 filters 与 out_gain；窗口 `[start-0.15 s, end+5 s]`；新 schedule 重置 biquad 记忆；effects state 也按 64 帧刷新。
+- **out_gain 进 DSP**：BeatMatched 计划在 bridge 设置 `SmartAutoMixPlan.outGainInDsp = true`（family 非空且存在 filter schedule）；DSP 末尾按 64 帧乘 `out_gain`，`beginTransition` 与 transition loop 保持两个 deck 的 volume = 1；Smart/fallback 仍走 controller gain envelope。17/18/19 outgoing 无 out_gain 时自然保持 1，与 target 一致。
+- **pitch 预臂**：`prepareNext` 提前 publish 两 lane 的 pitch rate plan（incoming pre-buffer 按 song-time rate ramp）；`clearPreparedState` 清除 pitch plan。
+- **结论**：BM 8/9/12（以及其余 BeatMatched style）的 filters/out_gain 现按 target 的 64 帧 song-time DSP 处理，pre-buffer 不再静态/跳变；差异在音频处理时序与粒度，不在效果参数，因此不需要放弃 target 对齐去改参数。
+
+### 16.4 测试与验证
+
+- 新增/扩展：`StyleEffectsParityTest.bmStylesCarryExactSongTimeFilterRampsAndEvaluateLikeTahoeDsp27`（8/9/12 关键 song-time cutoff 精确值）、`AutoMixEffectTest.effectProcessorEvaluatesAnArmedFilterScheduleEvery64FramesAtSongTime`（单大 buffer 对比 64 帧参考）、`AutoMixEffectTest.effectProcessorBakesTheDsp27OutGainIntoPrebufferedPcm`、`AutoMixFilterTest.filterSchedulePublishesAsOneImmutableStateAndClearsCleanly`、`CupertinoAutoMixBridgeTest.beatMatchedPlansMoveOutGainIntoTheDspSchedule`。
+- Build workflow 定向测试列表加入 `AutoMixFilterTest`（其 schedule 状态测试随 CI 执行）。
+- 验证记录（2026-12-25，commit 2fda38c；代码同 f63b1d9）：
+  - GitHub Actions Build run 51767196294 通过：Build debug APK、`:automix:testDebugUnitTest`（232 tests）、app 定向套件（265 tests，0 failures，含 `AutoMixFilterTest`）。
+  - GitHub Actions Release test build run 51768220970 通过（R8 + 资源压缩 + debug 签名，commit 2fda38c）。
+
