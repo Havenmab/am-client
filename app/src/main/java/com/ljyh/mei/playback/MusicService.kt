@@ -34,6 +34,7 @@ import com.ljyh.mei.playback.automix.AutoMixAudioProcessorChain
 import com.ljyh.mei.playback.automix.AutoMixSmartPcmProcessor
 import com.ljyh.mei.playback.automix.AutoMixSmartState
 import com.ljyh.mei.playback.automix.AutoMixTimePitchAudioProcessor
+import com.ljyh.mei.playback.automix.LocalLoudnessAnalyzer
 import androidx.media3.common.util.StuckPlayerException
 import androidx.media3.common.util.UnstableApi
 import com.ljyh.mei.source.api.*
@@ -490,6 +491,10 @@ class MusicService : MediaLibraryService(),
             player = player,
             scope = scope,
             appleAudioAnalysis = appleAudioAnalysis,
+            localLoudness = LocalLoudnessAnalyzer(
+                this,
+                { mediaId -> mediaUriProvider.resolveLocalSource(mediaId) },
+            ),
             autoMixFilters = autoMixFilterStates,
             autoMixEffects = autoMixEffectStates,
             autoMixSmart = autoMixSmartStates,

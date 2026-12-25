@@ -92,6 +92,9 @@ jobs:
             --tests 'com.ljyh.mei.playback.AutoMixStyleGainsTest' \
             --tests 'com.ljyh.mei.playback.AutoMixFallbackPlanTest' \
             --tests 'com.ljyh.mei.playback.AutoMixDecisionTest' \
+            --tests 'com.ljyh.mei.playback.AnalysisDecodeTest' \
+            --tests 'com.ljyh.mei.playback.automix.AutoMixLoudnessCurveTest' \
+            --tests 'com.ljyh.mei.playback.automix.LocalLoudnessAnalyzerTest' \
             --no-daemon --max-workers=1
 
       # The artifact store has a small account-wide quota and this APK is ~100 MB, so a failing upload

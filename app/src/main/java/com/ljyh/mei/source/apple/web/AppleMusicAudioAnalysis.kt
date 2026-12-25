@@ -82,7 +82,7 @@ class AppleMusicAudioAnalysisSource @Inject constructor(
     private val genreMissing = ConcurrentHashMap.newKeySet<String>()
 
     /** The analysis of [ref], or null when it is not a catalog song or Apple publishes none. */
-    suspend fun analysis(ref: TrackRef?): AppleAudioAnalysis? {
+    suspend fun analysis(ref: TrackRef?, cacheMiss: Boolean = true): AppleAudioAnalysis? {
         val id = ref?.takeIf { it.providerId == ProviderIds.APPLE_MUSIC }?.trackId?.takeIf(::isCatalogSongId)
             ?: return null
         cache[id]?.let { return it }
@@ -93,8 +93,12 @@ class AppleMusicAudioAnalysisSource @Inject constructor(
             mapOf("extend" to "loudnessCurve"),
         )?.children("data")?.firstOrNull()?.child("attributes")?.let(::parse)
         if (base == null) {
-            if (missing.size >= MAX_CACHED) missing.clear()
-            missing += id
+            // A prefetch runs a whole track ahead; a transient failure must not turn into a
+            // permanent miss, so only the plan-time call remembers a miss.
+            if (cacheMiss) {
+                if (missing.size >= MAX_CACHED) missing.clear()
+                missing += id
+            }
         }
         var analysis = base
         if (base != null && base.flexEvents.isEmpty()) {
@@ -115,10 +119,38 @@ class AppleMusicAudioAnalysisSource @Inject constructor(
     }
 
     /**
+     * The already-cached analysis for [ref], without starting a request. The controller's
+     * emergency A1 fallback runs synchronously (main thread) when analysis has been skipped or
+     * failed, so it can only use what the prefetch/plan path already fetched.
+     */
+    fun cachedAnalysis(ref: TrackRef?): AppleAudioAnalysis? {
+        val id = ref?.takeIf { it.providerId == ProviderIds.APPLE_MUSIC }?.trackId?.takeIf(::isCatalogSongId)
+            ?: return null
+        return cache[id]
+    }
+
+    /** The already-cached catalog genre ids for [ref]; empty when not fetched yet. */
+    fun cachedGenreIds(ref: TrackRef?): Set<Int> {
+        val id = ref?.takeIf { it.providerId == ProviderIds.APPLE_MUSIC }?.trackId?.takeIf(::isCatalogSongId)
+            ?: return emptySet()
+        return genreCache[id].orEmpty()
+    }
+
+    /**
+     * Warms the analysis and genre caches for [ref] so planning does not wait on the network.
+     * A failed prefetch is not remembered as a miss, so the plan-time lookup retries it.
+     */
+    suspend fun prefetch(ref: TrackRef?) {
+        if (ref?.providerId != ProviderIds.APPLE_MUSIC) return
+        analysis(ref, cacheMiss = false)
+        genreIds(ref, cacheMiss = false)
+    }
+
+    /**
      * The song's catalog genre ids (relationships.genres), which the beat-matched transition gates
      * compare against. Cached like the analysis; a miss is remembered too.
      */
-    suspend fun genreIds(ref: TrackRef?): Set<Int> {
+    suspend fun genreIds(ref: TrackRef?, cacheMiss: Boolean = true): Set<Int> {
         val id = ref?.takeIf { it.providerId == ProviderIds.APPLE_MUSIC }?.trackId?.takeIf(::isCatalogSongId)
             ?: return emptySet()
         genreCache[id]?.let { return it }
@@ -142,8 +174,10 @@ class AppleMusicAudioAnalysisSource @Inject constructor(
                 .toSet()
         }
         if (ids.isEmpty()) {
-            if (genreMissing.size >= MAX_CACHED) genreMissing.clear()
-            genreMissing += id
+            if (cacheMiss) {
+                if (genreMissing.size >= MAX_CACHED) genreMissing.clear()
+                genreMissing += id
+            }
         } else {
             if (genreCache.size >= MAX_CACHED) genreCache.clear()
             genreCache[id] = ids

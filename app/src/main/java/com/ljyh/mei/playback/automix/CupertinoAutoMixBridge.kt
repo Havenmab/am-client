@@ -30,6 +30,7 @@ import dev.amautomix.automix.model.flexSectionIntervals
 import dev.amautomix.automix.model.flexTempoSegments
 import dev.amautomix.automix.model.snappedFlexDownbeats
 import dev.amautomix.automix.planner.AutoMixPlanner
+import dev.amautomix.automix.planner.DeadAirRegions
 import dev.amautomix.automix.planner.FallbackGainRamp
 import dev.amautomix.automix.planner.FallbackStyle
 import dev.amautomix.automix.planner.LoudnessProvider
@@ -56,6 +57,8 @@ import dev.amautomix.automix.render.TimeRegion
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToLong
 import kotlin.math.sin
 
@@ -65,7 +68,10 @@ import kotlin.math.sin
  *
  * [apple] is null for local/non-catalog tracks or a song Apple has no analysis for; the bridge
  * then has no beat grid, flex structure, loudness or vocal map and can only offer the A1 fallback
- * (which needs durations alone).
+ * (which needs durations alone). [localLoudness] is the on-device whole-song curve for a track
+ * without an Apple loudnessCurve (decoded from the local/downloaded file): it replaces the
+ * missing Apple curve for the outgoing gate, trailing-loudness ratio and DeadAir/Gapless, while
+ * beat/section structure still comes from Apple only.
  */
 data class CupertinoTrack(
     val apple: AppleAudioAnalysis?,
@@ -73,6 +79,8 @@ data class CupertinoTrack(
     val durationMs: Long,
     /** Observed media/asset duration when different from the catalog planning duration. */
     val observedAssetDurationMs: Long? = null,
+    /** On-device 50 fps whole-song loudness curve, used when Apple publishes no curve. */
+    val localLoudness: List<LoudnessSample>? = null,
 )
 
 /** Which pass of the A1 chain produced a [CupertinoAutoMixDecision]. */
@@ -140,13 +148,16 @@ data class CupertinoAutoMixDecision(
  *    one stable range. Without beats/bars/flexml there is no structure and Beat/Smart decline.
  *  - key -> tonalityTag, melodicness -> style 9 eligibility; vocal activity: Apple's
  *    audio-analysis vocalActivity only (missing means no vocal map, exactly like the target).
- *  - loudness: Apple audio-analysis loudnessCurve (extend=loudnessCurve) only; missing means no
- *    loudness map, so the outgoing gate is skipped, trailing ratio is 1.0 and Smart/DeadAir are
- *    not eligible (target prerequisites).
+ *  - loudness: Apple audio-analysis loudnessCurve (extend=loudnessCurve) first; for local or
+ *    downloaded tracks without one, the on-device 50 fps curve ([CupertinoTrack.localLoudness])
+ *    stands in. Missing maps skip the outgoing gate, leave the trailing ratio at 1.0 and make
+ *    Smart/DeadAir ineligible (target prerequisites).
  *  - genres: Apple catalog genre ids; without them no beat-matched family matches and [plan]
  *    declines. [planWithFallback] then hands the pair to the A1 fallback candidate (style 1 from
- *    durations, or DeadAir when both loudness maps are present); when even that cannot run the
- *    controller simply does not start a transition (And-Mix leaves the native default in place).
+ *    durations, or DeadAir when both loudness maps are present). The controller's emergency
+ *    path uses [fallbackPlan] so a pair still gets the A1 fallback when Beat/Smart analysis
+ *    fails, times out or is skipped; only an unplannable pair (shorter than the 2 s fallback
+ *    window, or past the end of its window) starts no transition.
  */
 object CupertinoAutoMixBridge {
     private const val TAG = "CupertinoAutoMixBridge"
@@ -324,6 +335,36 @@ object CupertinoAutoMixBridge {
         plan(outgoing, incoming, catalog, core, currentOutgoingPositionMs)
             ?: smartDecision(outgoing, incoming, catalog, currentOutgoingPositionMs)
             ?: fallbackDecision(outgoing, incoming, catalog, currentOutgoingPositionMs)
+
+    /**
+     * The A1 fallback tier alone (DeadAir/Gapless when both loudness maps show dead air, else the
+     * constant-power cross-fade from durations). The controller's emergency path calls this when
+     * Beat/Smart/fallback could not run in time (analysis failed, timed out or was skipped) so a
+     * pair never plays through with no transition at all.
+     *
+     * [allowUnknownIncoming] lets a duration-only style 1 candidate run when the incoming
+     * duration is not known yet: the fallback incoming region is always its first 2 s, so a
+     * nominal 2 s is enough; DeadAir still requires a known incoming duration. [allowLateStart]
+     * truncates a candidate whose outgoing region start has already passed the playhead to start
+     * at the current position instead of rejecting the whole pair. Both flags default to false so
+     * the normal target-parity path is unchanged.
+     */
+    fun fallbackPlan(
+        outgoing: CupertinoTrack,
+        incoming: CupertinoTrack,
+        catalog: StyleCatalog,
+        currentOutgoingPositionMs: Long? = null,
+        allowUnknownIncoming: Boolean = false,
+        allowLateStart: Boolean = false,
+    ): CupertinoAutoMixDecision? =
+        fallbackDecision(
+            outgoing = outgoing,
+            incoming = incoming,
+            catalog = catalog,
+            currentOutgoingPositionMs = currentOutgoingPositionMs,
+            allowUnknownIncoming = allowUnknownIncoming,
+            allowLateStart = allowLateStart,
+        )
 
     /**
      * Section intervals between consecutive markers (no final tail), as the Smart provider needs.
@@ -517,6 +558,8 @@ object CupertinoAutoMixBridge {
         incoming: CupertinoTrack,
         catalog: StyleCatalog,
         currentOutgoingPositionMs: Long? = null,
+        allowUnknownIncoming: Boolean = false,
+        allowLateStart: Boolean = false,
     ): CupertinoAutoMixDecision? {
         val catalogOutgoingSeconds = outgoing.durationMs / 1000.0
         val catalogIncomingSeconds = incoming.durationMs / 1000.0
@@ -524,14 +567,24 @@ object CupertinoAutoMixBridge {
             ?.takeIf { it > 0L }?.let { it / 1_000.0 }
         val observedIncomingSeconds = incoming.observedAssetDurationMs
             ?.takeIf { it > 0L }?.let { it / 1_000.0 }
+        // The normal target path needs a known incoming duration. The controller's emergency
+        // fallback may run before the incoming duration is known: style 1 only uses the incoming
+        // first 2 s, so a nominal 2 s is enough; DeadAir still requires the real duration below.
+        val incomingKnown = catalogIncomingSeconds.isFinite() && catalogIncomingSeconds > 0.0
+        val incomingUnknown = !incomingKnown && observedIncomingSeconds == null
+        if (incomingUnknown && !allowUnknownIncoming) return null
         // Target fallbackCandidateDurations -> am_apple_fallback_duration: observed asset when
         // known and positive, else catalog. DeadAir keeps the catalog durations separately.
         val outgoingSeconds = FallbackStyle.fallbackDuration(
             catalogOutgoingSeconds, observedOutgoingSeconds ?: 0.0, observedOutgoingSeconds != null
         )
-        val incomingSeconds = FallbackStyle.fallbackDuration(
-            catalogIncomingSeconds, observedIncomingSeconds ?: 0.0, observedIncomingSeconds != null
-        )
+        val incomingSeconds = if (incomingUnknown) {
+            FallbackStyle.MIN_FALLBACK_SECONDS
+        } else {
+            FallbackStyle.fallbackDuration(
+                catalogIncomingSeconds, observedIncomingSeconds ?: 0.0, observedIncomingSeconds != null
+            )
+        }
         val outgoingLoudness = songLoudnessSamples(outgoing)
         val incomingLoudness = songLoudnessSamples(incoming)
         // Dead air is a pair property: both target loudness maps must be present. Target
@@ -566,8 +619,8 @@ object CupertinoAutoMixBridge {
         // (observed asset when known, else catalog) and fallbackRegions require both sides >= 2 s.
         val planner = AutoMixPlanner(catalog = catalog)
         val input = PlannerInput(
-            outgoing = TransitionInfo(expectedStereoDuration = catalogOutgoingSeconds),
-            incoming = TransitionInfo(expectedStereoDuration = catalogIncomingSeconds),
+            outgoing = TransitionInfo(expectedStereoDuration = outgoingSeconds),
+            incoming = TransitionInfo(expectedStereoDuration = incomingSeconds),
         )
         val fallback = if (outgoingSeconds >= 2.0 && incomingSeconds >= 2.0) {
             planner.fallbackPlan(
@@ -610,7 +663,7 @@ object CupertinoAutoMixBridge {
         } else {
             null
         }
-        val chosen = listOfNotNull(deadAirCandidate, fallbackCandidate).firstOrNull { candidate ->
+        fun eligible(candidate: LowerPolicyCandidate): Boolean =
             candidate.ramps.size == 2 &&
                 candidate.outgoingRegion.end > candidate.outgoingRegion.start &&
                 candidate.incomingRegion.end > candidate.incomingRegion.start &&
@@ -622,7 +675,22 @@ object CupertinoAutoMixBridge {
                     observedOutgoingSeconds = observedOutgoingSeconds,
                     observedIncomingSeconds = observedIncomingSeconds,
                 )
-        } ?: return null
+        val candidates = listOfNotNull(deadAirCandidate, fallbackCandidate)
+        var chosen = candidates.firstOrNull(::eligible)
+        if (chosen == null && allowLateStart && currentOutgoingPositionMs != null &&
+            currentOutgoingPositionMs >= 0L
+        ) {
+            // The playhead has already entered (or passed the start of) the lower-policy region:
+            // clamp the outgoing start to the current position and shorten both lanes to the
+            // remaining window instead of leaving the song with no transition at all.
+            val currentSeconds = currentOutgoingPositionMs / 1_000.0
+            chosen = candidates
+                .mapNotNull { candidate ->
+                    truncateLowerPolicyCandidate(candidate, currentSeconds, observedIncomingSeconds)
+                }
+                .firstOrNull(::eligible)
+        }
+        if (chosen == null) return null
         val outgoingRegion = chosen.outgoingRegion
         val incomingRegion = chosen.incomingRegion
         val ramps = chosen.ramps
@@ -677,6 +745,41 @@ object CupertinoAutoMixBridge {
         val source: CupertinoAutoMixSource,
         val score: Double,
     )
+
+    /**
+     * Shortens a lower-policy candidate whose outgoing region has already started: the outgoing
+     * start moves to [currentSeconds], both lanes keep the same remaining length (bounded by the
+     * incoming region), and DeadAir gain ramps are rebuilt over the truncated regions. Used only
+     * by the controller's emergency fallback ([allowLateStart]); the target-parity path rejects
+     * late candidates instead.
+     */
+    private fun truncateLowerPolicyCandidate(
+        candidate: LowerPolicyCandidate,
+        currentSeconds: Double,
+        observedIncomingSeconds: Double?,
+    ): LowerPolicyCandidate? {
+        val start = max(candidate.outgoingRegion.start, currentSeconds)
+        if (!(start < candidate.outgoingRegion.end)) return null
+        val outgoingRemaining = candidate.outgoingRegion.end - start
+        val incomingSpan = candidate.incomingRegion.end - candidate.incomingRegion.start
+        val length = min(outgoingRemaining, incomingSpan)
+        if (!(length > 0.0) || !length.isFinite()) return null
+        val outgoing = TimeSpan(start, start + length)
+        val incoming = TimeSpan(candidate.incomingRegion.start, candidate.incomingRegion.start + length)
+        if (observedIncomingSeconds != null && incoming.end > observedIncomingSeconds + 1e-9) return null
+        val ramps = if (candidate.styleId == DEAD_AIR_STYLE_ID) {
+            FallbackStyle.gaplessGainRamps(DeadAirRegions(outgoing, incoming)) ?: return null
+        } else {
+            candidate.ramps
+        }
+        val base = if (candidate.styleId == DEAD_AIR_STYLE_ID) DEAD_AIR_POLICY_SCORE else FALLBACK_POLICY_SCORE
+        return candidate.copy(
+            outgoingRegion = outgoing,
+            incomingRegion = incoming,
+            ramps = ramps,
+            score = base + LOWER_POLICY_ENDPOINT_WEIGHT * (outgoing.end - incoming.end),
+        )
+    }
 
     /**
      * Target TahoePolicyRequest.candidateBounds for the lower (DeadAir/Fallback) algorithms:
@@ -1026,14 +1129,17 @@ object CupertinoAutoMixBridge {
             if (track.apple?.beatsMs?.isNotEmpty() == true) "apple" else "none"
         fun beatsOf(track: CupertinoTrack): Int = track.apple?.beatsMs?.size ?: 0
         fun barsOf(track: CupertinoTrack): Int = track.apple?.barsMs?.size ?: 0
+        fun loudnessOf(track: CupertinoTrack): String {
+            val samples = songLoudnessSamples(track) ?: return "none"
+            return if (appleLoudnessSamples(track) != null) "apple:" + samples.size else "local:" + samples.size
+        }
         return "struct=" + structureSource(outgoing) + "/" + structureSource(incoming) +
             " vocals=" + vocalSource(outgoing) + "/" + vocalSource(incoming) +
             " grid=" + gridSource(outgoing) + "/" + gridSource(incoming) +
             " genres=" + outgoing.genreIds.size + "/" + incoming.genreIds.size +
             " beats=" + beatsOf(outgoing) + "/" + beatsOf(incoming) +
             " bars=" + barsOf(outgoing) + "/" + barsOf(incoming) +
-            " loud=" + (songLoudnessSamples(outgoing)?.size ?: 0) + "/" +
-            (songLoudnessSamples(incoming)?.size ?: 0)
+            " loud=" + loudnessOf(outgoing) + "/" + loudnessOf(incoming)
     }
 
     internal fun vocalRegions(apple: AppleAudioAnalysis?): List<VocalActivityRegion> =
@@ -1047,12 +1153,11 @@ object CupertinoAutoMixBridge {
         }
 
     /**
-     * Song loudness for the planner: Apple audio-analysis loudnessCurve (extend=loudnessCurve)
-     * only. Missing or non-finite curves mean no loudness map: the outgoing gate is skipped, the
-     * trailing ratio is 1.0 and Smart/DeadAir are not eligible, exactly like the target's host
-     * loudness-map prerequisites.
+     * Apple's host loudness curve (audio-analysis?extend=loudnessCurve), mapped from sample index
+     * to song time with the target frequency inference. Missing or non-finite curves yield null
+     * so the caller can try the on-device curve.
      */
-    private fun songLoudnessSamples(track: CupertinoTrack): List<LoudnessSample>? {
+    private fun appleLoudnessSamples(track: CupertinoTrack): List<LoudnessSample>? {
         val official = track.apple?.loudnessCurve.orEmpty()
         if (official.isEmpty() || official.any { !it.isFinite() }) return null
         val frequency = LoudnessModel.samplingFrequency(official.size, track.durationMs / 1_000.0)
@@ -1064,10 +1169,34 @@ object CupertinoAutoMixBridge {
     }
 
     /**
+     * On-device whole-song curve (50 fps, decoded from the local/downloaded file) used when Apple
+     * has no loudnessCurve. Times are already song-local; non-finite values or a non-ascending
+     * map are rejected as no map, matching the target's all-finite loudness-map contract.
+     */
+    private fun localLoudnessSamples(track: CupertinoTrack): List<LoudnessSample>? {
+        val local = track.localLoudness.orEmpty()
+        if (local.isEmpty()) return null
+        if (local.any { !it.value.isFinite() || !it.songTime.isFinite() }) return null
+        for (index in 1 until local.size) {
+            if (local[index].songTime < local[index - 1].songTime) return null
+        }
+        return local
+    }
+
+    /**
+     * Song loudness for the planner: Apple's official loudnessCurve first, then the on-device
+     * curve for local/downloaded tracks. Missing maps mean the outgoing gate is skipped, the
+     * trailing ratio is 1.0 and Smart/DeadAir are not eligible, exactly like the target's host
+     * loudness-map prerequisites.
+     */
+    private fun songLoudnessSamples(track: CupertinoTrack): List<LoudnessSample>? =
+        appleLoudnessSamples(track) ?: localLoudnessSamples(track)
+
+    /**
      * Loudness inputs for the beat-matched planner: the incoming curve feeds trailingLoudnessRatio
      * and the outgoing curve feeds the outgoing loudness gate
-     * (TahoeSmartCrossFade.evaluateOutgoingLoudnessGate, 25G83 0x27ecc9568). Both come from
-     * Apple's audio-analysis loudnessCurve only; a missing curve leaves the provider empty.
+     * (TahoeSmartCrossFade.evaluateOutgoingLoudnessGate, 25G83 0x27ecc9568). Both come from the
+     * Apple official curve or the local fallback; a missing curve leaves the provider empty.
      */
     private fun loudnessProvider(outgoing: CupertinoTrack, incoming: CupertinoTrack): LoudnessProvider {
         val incomingSamples = songLoudnessSamples(incoming)

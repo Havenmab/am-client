@@ -26,6 +26,9 @@ import com.ljyh.mei.playback.automix.AutoMixSmartState
 import com.ljyh.mei.playback.automix.CupertinoAutoMixBridge
 import com.ljyh.mei.playback.automix.CupertinoAutoMixDecision
 import com.ljyh.mei.playback.automix.CupertinoTrack
+import com.ljyh.mei.playback.automix.LocalLoudnessAnalyzer
+import com.ljyh.mei.source.api.ProviderIds
+import com.ljyh.mei.source.apple.web.AppleAudioAnalysis
 import com.ljyh.mei.source.api.TrackRefCodec
 import dev.amautomix.automix.catalog.StyleCatalog
 import dev.amautomix.automix.planner.PlannerCore
@@ -46,6 +49,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import timber.log.Timber
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -92,6 +96,8 @@ class AutoMixController internal constructor(
     private val player: StableDeckPlayer,
     private val scope: CoroutineScope,
     private val appleAudioAnalysis: com.ljyh.mei.source.apple.web.AppleMusicAudioAnalysisSource? = null,
+    /** On-device loudness curves for local/downloaded tracks that have no Apple curve. */
+    private val localLoudness: LocalLoudnessAnalyzer? = null,
     /** Per-deck AutoMix filter states, indexed by deck slot; null when filters are unavailable. */
     private val autoMixFilters: List<AutoMixFilterState>? = null,
     /** Per-deck AutoMix send/delay states, indexed by deck slot; null when unavailable. */
@@ -176,8 +182,14 @@ class AutoMixController internal constructor(
     private val endPauseRecovery = AutoMixEndPauseRecovery()
     private val analysisTask = SmartAutoMixAnalysisTask(scope)
     private var smartPlan: SmartAutoMixPlan? = null
+    /** The outgoing/incoming pair [smartPlan] was planned for; stale plans never drive a transition. */
+    private var smartPlanPair: Pair<String, String>? = null
     /** True once the analysis of the current pair has answered, with or without a plan. */
     private var smartPlanResolved = false
+    /** True once the emergency fallback was attempted for the current pair. */
+    private var fallbackAttempted = false
+    /** In-flight Apple analysis + local loudness prefetches, keyed by media id. */
+    private val prefetchJobs = ConcurrentHashMap<String, Job>()
     private var sourceGeneration = 0L
     private var monitorJob: Job? = null
     private var preferenceJob: Job? = null
@@ -212,9 +224,14 @@ class AutoMixController internal constructor(
                 val previous = configuration
                 configuration = updated
                 if (configuration != previous) {
+                    // Invalidate an in-flight analysis of the old configuration so its finally
+                    // block cannot settle the new pair's resolved state.
+                    preparationGeneration++
                     analysisTask.reset()
                     smartPlan = null
+                    smartPlanPair = null
                     smartPlanResolved = false
+                    fallbackAttempted = false
                 }
                 applyEffectiveState(previous)
             }
@@ -254,6 +271,11 @@ class AutoMixController internal constructor(
         } else {
             prepareNext()
         }
+        if (effectiveEnabled && configuration.mode == AutoMixMode.Smart) {
+            prefetchAutoMixWindow()
+        } else {
+            cancelPrefetchJobs()
+        }
         if (effectiveEnabled) {
             monitorJob = scope.launch {
                 while (isActive) {
@@ -267,6 +289,7 @@ class AutoMixController internal constructor(
     override fun onTimelineChanged(timeline: Timeline, reason: Int) {
         if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) endPauseRecovery.cancel()
         if (isPromotingDeck) return
+        prefetchAutoMixWindow()
         if (isTransitioning) {
             if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
                 cancelTransition(prepareAfterCancel = true)
@@ -287,6 +310,9 @@ class AutoMixController internal constructor(
             }
             if (recoveryJob != null) cancelTransition(prepareAfterCancel = false)
             prepareNext()
+            // A natural advance to a long track returns before prepareNext's target reset; the
+            // prefetch window still has to follow the new current/next pair.
+            prefetchAutoMixWindow()
             return
         }
         when {
@@ -297,6 +323,9 @@ class AutoMixController internal constructor(
                 reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED ||
                 mediaItem?.mediaId != transition.outgoingMediaId -> cancelTransition(prepareAfterCancel = true)
         }
+        // A seek/cancel during the overlap moves the current item without a null-transition
+        // callback; keep the prefetch window on the new current/next pair.
+        prefetchAutoMixWindow()
     }
 
     override fun onPositionDiscontinuity(
@@ -349,7 +378,12 @@ class AutoMixController internal constructor(
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
-        if (!isPlaying) analysisTask.cancelPending()
+        if (!isPlaying) {
+            // Pausing cancels the pending analysis without settling the pair: invalidate its
+            // acceptance/finally snapshot so resuming starts the full analysis again.
+            preparationGeneration++
+            analysisTask.cancelPending()
+        }
     }
 
     override fun onRepeatModeChanged(repeatMode: Int) {
@@ -360,6 +394,7 @@ class AutoMixController internal constructor(
         } else {
             prepareNext(force = true)
         }
+        prefetchAutoMixWindow()
     }
 
     override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -370,6 +405,7 @@ class AutoMixController internal constructor(
         } else {
             prepareNext(force = true)
         }
+        prefetchAutoMixWindow()
     }
 
     fun release() {
@@ -381,6 +417,8 @@ class AutoMixController internal constructor(
         transitionJob?.cancel()
         resetAutoMixFilters()
         analysisTask.reset()
+        cancelPrefetchJobs()
+        localLoudness?.close()
         monitorJob?.cancel()
         preferenceJob?.cancel()
         retryJob?.cancel()
@@ -398,7 +436,9 @@ class AutoMixController internal constructor(
         sourceGeneration++
         analysisTask.reset()
         smartPlan = null
+        smartPlanPair = null
         smartPlanResolved = false
+        fallbackAttempted = false
         resetRetryState()
         cancelTransition(prepareAfterCancel = false)
     }
@@ -443,11 +483,26 @@ class AutoMixController internal constructor(
             clearStandby(resetRetry = true)
             return
         }
-        // A resolved Smart pair with no plan needs no second deck at all (crossfade mode always
-        // prepares the standby and starts at its fixed window).
-        if (configuration.mode == AutoMixMode.Smart && smartPlanResolved && smartPlan == null) {
-            if (preparedMediaId != null) clearStandby(resetRetry = true)
-            return
+
+        val outgoingItem = player.currentMediaItem
+        val outgoingId = outgoingItem?.mediaId
+        // A new target (or a plan for another outgoing pair) resets the pair's analysis/plan
+        // state before any early return below: a pair that resolved without a plan must never keep
+        // the next pair from being analyzed. A natural track advance leaves preparedMediaId on the
+        // just-promoted item, so this reset has to run before the resolved-null guard.
+        val targetChanged = preparedMediaId != nextItem.mediaId ||
+            preparedTargetIndex != nextIndex ||
+            (smartPlan != null && !autoMixPlanPairMatches(smartPlanPair, outgoingId, nextItem.mediaId))
+        if (targetChanged) {
+            clearStandby(resetRetry = false)
+            analysisTask.reset()
+            smartPlan = null
+            smartPlanPair = null
+            smartPlanResolved = false
+            fallbackAttempted = false
+            preparedMediaId = nextItem.mediaId
+            preparedTargetIndex = nextIndex
+            prefetchAutoMixWindow()
         }
         updateRetryTarget(nextItem.mediaId, nextIndex)
         val hasPreparedTarget = preparedMediaId == nextItem.mediaId &&
@@ -463,24 +518,85 @@ class AutoMixController internal constructor(
         ) {
             return
         }
-
-        val targetChanged = preparedMediaId != nextItem.mediaId || preparedTargetIndex != nextIndex
-        if (targetChanged) {
-            clearStandby(resetRetry = false)
-            analysisTask.reset()
-            smartPlan = null
-            smartPlanResolved = false
-            preparedMediaId = nextItem.mediaId
-            preparedTargetIndex = nextIndex
-        }
         _upcoming.value = nextItem.metadata
         // Keep the logical target on paused restoration without starting another audio loader.
         if (!player.isPlaying) return
 
-        val outgoingId = player.currentMediaItem?.mediaId ?: return
-        val attempt = outgoingId to nextItem.mediaId
-        val planMatchesTarget = analysisTask.attempt == attempt
-        val matchedPlan = smartPlan?.takeIf { planMatchesTarget }
+        val outgoing = outgoingItem ?: return
+        val outgoingMediaId = outgoing.mediaId
+        val attempt = outgoingMediaId to nextItem.mediaId
+        val smartMode = configuration.mode == AutoMixMode.Smart
+        val outgoingDurationMs = player.duration
+        val incomingDurationMs = nextItem.metadata?.duration ?: 0L
+        val fallbackWindowMs = autoMixFallbackWindowMs(configuration.durationMs)
+
+        // A resolved Smart pair with no plan needs no second deck. At the standby deadline the
+        // emergency fallback gets one attempt (the analysis may have been skipped or failed before
+        // its cached inputs were ready); if it still declines, the pair is unplannable and plays
+        // out without a transition. Its standby loader is released while the logical target stays
+        // in place, so the same unplannable pair does not restart its analysis on every monitor
+        // tick; the targetChanged reset above guarantees the next pair starts clean.
+        if (smartMode && smartPlanResolved && smartPlan == null) {
+            if (!fallbackAttempted && autoMixShouldInstallEmergencyFallback(
+                    smartMode = true,
+                    plan = smartPlan,
+                    remainingMs = remainingMs,
+                    durationMs = configuration.durationMs,
+                )
+            ) {
+                fallbackAttempted = true
+                installEmergencyFallback(
+                    outgoing = outgoing,
+                    incoming = nextItem,
+                    outgoingDurationMs = outgoingDurationMs,
+                    incomingDurationMs = incomingDurationMs,
+                    reason = "resolved-null",
+                )
+            }
+            if (smartPlan == null) {
+                releaseStandbyForResolvedPair()
+                return
+            }
+            // An emergency plan was installed: fall through and prepare the standby at its
+            // incoming start (a DeadAir plan starts the incoming after 0 ms).
+        }
+
+        // At the final standby window an unresolved pair gets the emergency fallback before the
+        // standby is prepared, so a DeadAir plan's incoming start is honored by the standby.
+        if (smartMode && smartPlan == null && !fallbackAttempted && autoMixShouldInstallEmergencyFallback(
+                smartMode = true,
+                plan = null,
+                remainingMs = remainingMs,
+                durationMs = configuration.durationMs,
+            )
+        ) {
+            fallbackAttempted = true
+            installEmergencyFallback(
+                outgoing = outgoing,
+                incoming = nextItem,
+                outgoingDurationMs = outgoingDurationMs,
+                incomingDurationMs = incomingDurationMs,
+                reason = "standby-deadline",
+            )
+        }
+
+        // A plan only matches the pair it was planned for: emergency fallback plans are created
+        // without an analysisTask attempt, so the pair (not analysisTask.attempt) is authoritative.
+        // Fixed mode ignores plans entirely (its fixed window owns the transition).
+        val matchedPlan = if (smartMode) {
+            smartPlan?.takeIf {
+                autoMixPlanPairMatches(smartPlanPair, outgoingMediaId, nextItem.mediaId)
+            }
+        } else {
+            null
+        }
+        if (smartMode && matchedPlan != null && remainingMs <= fallbackWindowMs) {
+            // A plan exists by the standby deadline (analysis or emergency): stop any pending
+            // analysis and settle the pair. Plans accepted before the deadline already settled
+            // their analysis in ensureSmartPlan.
+            if (analysisTask.isPending) analysisTask.skip(attempt)
+            smartPlanResolved = true
+        }
         val incomingStartMs = matchedPlan
             ?.incomingStartMs
             ?.coerceAtLeast(0L)
@@ -506,7 +622,7 @@ class AutoMixController internal constructor(
             return
         }
         if (shouldDeferAutoMixStandby(
-                hasPlan = smartPlan != null && planMatchesTarget,
+                hasPlan = matchedPlan != null,
                 remainingMs = remainingMs,
                 fixedTransitionDurationMs = configuration.durationMs,
             )
@@ -520,7 +636,7 @@ class AutoMixController internal constructor(
             }
             return
         }
-        if (configuration.mode == AutoMixMode.Smart && smartPlan == null) {
+        if (smartMode && matchedPlan == null) {
             analysisTask.skip(attempt)
             smartPlanResolved = true
         }
@@ -531,9 +647,7 @@ class AutoMixController internal constructor(
         standby.setPauseAtEndOfMediaItems(false)
         standby.playWhenReady = false
         standby.volume = 0f
-        standby.playbackParameters = PlaybackParameters(
-            smartPlan?.takeIf { planMatchesTarget }?.incomingStartRate ?: 1f,
-        )
+        standby.playbackParameters = PlaybackParameters(matchedPlan?.incomingStartRate ?: 1f)
         standby.repeatMode = player.repeatMode
         standby.playlistMetadata = player.playlistMetadata
         standby.trackSelectionParameters = player.trackSelectionParameters
@@ -559,7 +673,17 @@ class AutoMixController internal constructor(
         if (configuration.mode == AutoMixMode.Smart && remaining <= SMART_ANALYSIS_WINDOW_MS) {
             ensureSmartPlan(duration)
         }
-        val plan = smartPlan
+        // Only a plan planned for the current outgoing and prepared target may drive the
+        // transition: a stale plan left by an earlier pair must never start or pre-roll. Fixed
+        // mode never consumes a Smart plan.
+        val plan = if (configuration.mode == AutoMixMode.Smart) {
+            smartPlan?.takeIf {
+                preparedTargetIndex == nextAutoMixTargetIndex() &&
+                    autoMixPlanPairMatches(smartPlanPair, player.currentMediaItem?.mediaId, preparedMediaId)
+            }
+        } else {
+            null
+        }
         maybeStartIncomingPreRoll(plan, duration, remaining)
         // A plan owns its outgoing start: the beat-matched winner, and also the A1 fallback
         // candidate (constant-power cross-fade or dead-air/gapless) when the beat-matched
@@ -583,11 +707,14 @@ class AutoMixController internal constructor(
     /**
      * Runs the cupertino-mix decision chain for one pair from Apple's server analysis: the
      * beat-matched planner first, then Smart, then the A1 fallback candidate (constant-power
-     * cross-fade, or the dead-air/gapless variant when both Apple loudness curves show dead air).
-     * Null means no tier could plan the pair; the controller then does not start a transition.
+     * cross-fade, or the dead-air/gapless variant when both loudness maps show dead air).
      *
      * Apple's analysis is optional: a local/non-catalog track or a song without audio-analysis has
      * no beat grid, structure or loudness, so only the duration-based fallback candidate can run.
+     * When Apple has no loudness curve for a side, the on-device curve of its local/downloaded
+     * file stands in (fetched here only when the Apple curve is missing). When even the target
+     * parity path declines, the emergency fallback (late start / unknown incoming allowed) is
+     * tried so a pair still gets a style 1 crossfade or a DeadAir plan.
      */
     private suspend fun cupertinoPlan(
         outgoing: MediaItem,
@@ -595,7 +722,6 @@ class AutoMixController internal constructor(
         outgoingDurationMs: Long,
         incomingDurationMs: Long,
     ): CupertinoAutoMixDecision? {
-        if (incomingDurationMs <= 1_000L) return null
         val catalog = styleCatalog ?: return null
         val outgoingRef = TrackRefCodec.decode(outgoing.mediaId)
         val incomingRef = TrackRefCodec.decode(incoming.mediaId)
@@ -603,27 +729,85 @@ class AutoMixController internal constructor(
         val incomingApple = appleAudioAnalysis?.analysis(incomingRef)
         val outgoingGenres = appleAudioAnalysis?.genreIds(outgoingRef).orEmpty()
         val incomingGenres = appleAudioAnalysis?.genreIds(incomingRef).orEmpty()
+        val outgoingMetadataMs = outgoing.metadata?.duration?.takeIf { it > 1_000L } ?: 0L
+        val incomingMetadataMs = incoming.metadata?.duration?.takeIf { it > 1_000L } ?: 0L
+        val outgoingObservedMs = outgoingDurationMs.takeIf { it > 0L }
+        val incomingObservedMs = incomingDurationMs.takeIf { it > 0L }
+        // The on-device curve only stands in for a missing Apple loudness map: never decode the
+        // local file for an Apple track that already carries its official curve.
+        val outgoingLocal = if (!autoMixAppleLoudnessUsable(outgoingApple)) {
+            localLoudness?.curve(
+                outgoing.mediaId,
+                autoMixPlanningDurationMs(outgoingMetadataMs, 0L, outgoingDurationMs),
+            )
+        } else {
+            null
+        }
+        val incomingLocal = if (!autoMixAppleLoudnessUsable(incomingApple)) {
+            localLoudness?.curve(
+                incoming.mediaId,
+                autoMixPlanningDurationMs(incomingMetadataMs, 0L, incomingDurationMs),
+            )
+        } else {
+            null
+        }
         // Native planningSeconds come from the catalog durations (TahoeSongTimingBounds and the
-        // selector seed both key off them); the parsed media duration is the local fallback.
-        val outgoingPlanningMs = outgoing.metadata?.duration?.takeIf { it > 1_000L } ?: outgoingDurationMs
-        val incomingPlanningMs = incoming.metadata?.duration?.takeIf { it > 1_000L } ?: incomingDurationMs
-        val decision = CupertinoAutoMixBridge.planWithFallback(
-            outgoing = CupertinoTrack(
-                apple = outgoingApple,
-                genreIds = outgoingGenres,
-                durationMs = outgoingPlanningMs,
-                observedAssetDurationMs = outgoingDurationMs,
-            ),
-            incoming = CupertinoTrack(
-                apple = incomingApple,
-                genreIds = incomingGenres,
-                durationMs = incomingPlanningMs,
-                observedAssetDurationMs = incomingDurationMs,
-            ),
-            catalog = catalog,
-            core = if (configuration.core == AutoMixCore.Core27) PlannerCore.CORE27 else PlannerCore.CORE26,
-            currentOutgoingPositionMs = player.activeDeck.currentPosition.coerceAtLeast(0L),
+        // selector seed both key off them); the parsed media duration is the local fallback. The
+        // incoming duration may be unknown (metadata missing, no local file): the emergency
+        // fallback then uses a nominal 2 s incoming window for the style 1 crossfade instead of
+        // declining the whole pair. A decoded local curve supplies the incoming duration.
+        // The outgoing observed duration is the player's actual asset, so it precedes a cached
+        // local curve when the metadata is missing; the incoming side has no loaded asset yet, so
+        // its decoded local curve fills a missing metadata duration instead.
+        val outgoingPlanningMs = outgoing.metadata?.duration?.takeIf { it > 1_000L }
+            ?: outgoingDurationMs.takeIf { it > 1_000L }
+            ?: outgoingLocal?.durationMs?.takeIf { it > 1_000L }
+            ?: 0L
+        val incomingPlanningMs = autoMixPlanningDurationMs(
+            metadataDurationMs = incomingMetadataMs,
+            localDurationMs = incomingLocal?.durationMs ?: 0L,
+            observedDurationMs = incomingDurationMs,
         )
+        val outgoingTrack = CupertinoTrack(
+            apple = outgoingApple,
+            genreIds = outgoingGenres,
+            durationMs = outgoingPlanningMs,
+            observedAssetDurationMs = outgoingObservedMs,
+            localLoudness = outgoingLocal?.samples,
+        )
+        val incomingTrack = CupertinoTrack(
+            apple = incomingApple,
+            genreIds = incomingGenres,
+            durationMs = incomingPlanningMs,
+            observedAssetDurationMs = incomingObservedMs,
+            localLoudness = incomingLocal?.samples,
+        )
+        val currentPositionMs = player.activeDeck.currentPosition.coerceAtLeast(0L)
+        val core = if (configuration.core == AutoMixCore.Core27) PlannerCore.CORE27 else PlannerCore.CORE26
+        val decision = CupertinoAutoMixBridge.planWithFallback(
+            outgoing = outgoingTrack,
+            incoming = incomingTrack,
+            catalog = catalog,
+            core = core,
+            currentOutgoingPositionMs = currentPositionMs,
+        ) ?: CupertinoAutoMixBridge.fallbackPlan(
+            outgoing = outgoingTrack,
+            incoming = incomingTrack,
+            catalog = catalog,
+            currentOutgoingPositionMs = currentPositionMs,
+            allowUnknownIncoming = incomingPlanningMs <= 0L,
+            allowLateStart = true,
+        )?.also { fallback ->
+            Timber.tag(TAG).d(
+                "cupertino emergency fallback plan: reason=planWithFallback-null core=" + configuration.core +
+                    " source=" + fallback.source + " style=" + fallback.styleId + " (" + fallback.styleName + ")" +
+                    " outgoingStartMs=" + fallback.plan.outgoingStartMs +
+                    " incomingStartMs=" + fallback.plan.incomingStartMs +
+                    " durationMs=" + fallback.plan.durationMs +
+                    " outEndMs=" + fallback.outgoingEndMs + " inEndMs=" + fallback.incomingEndMs +
+                    " " + fallback.inputSummary,
+            )
+        }
         if (decision != null) {
             if (decision.fallback) {
                 Timber.tag(TAG).d(
@@ -648,6 +832,114 @@ class AutoMixController internal constructor(
     }
 
     /**
+     * The synchronous, cache-only emergency A1 fallback. Called when the full analysis chain
+     * returns null or throws/OOM, and when the analysis is skipped or still pending at the standby
+     * deadline. It never performs network or decode work: it only uses the Apple analysis/genres
+     * and local loudness curves that the prefetch window already cached, so it is safe to run on
+     * the main thread. A late playhead is truncated to the current position and an unknown
+     * incoming duration is planned with the nominal 2 s style 1 window, so only a genuinely
+     * unplannable pair (shorter than 2 s, or already at the outgoing end) declines.
+     */
+    private fun installEmergencyFallback(
+        outgoing: MediaItem,
+        incoming: MediaItem,
+        outgoingDurationMs: Long,
+        incomingDurationMs: Long,
+        reason: String,
+    ): Boolean {
+        if (released || !effectiveEnabled || configuration.mode != AutoMixMode.Smart) return false
+        if (smartPlan != null) return false
+        val catalog = styleCatalog ?: return false
+        // The emergency path runs on the main thread (and from ensureSmartPlan's catch handlers),
+        // so an unexpected failure here must only decline the fallback, never break the monitor.
+        return try {
+            val outgoingRef = TrackRefCodec.decode(outgoing.mediaId)
+            val incomingRef = TrackRefCodec.decode(incoming.mediaId)
+            val outgoingApple = appleAudioAnalysis?.cachedAnalysis(outgoingRef)
+            val incomingApple = appleAudioAnalysis?.cachedAnalysis(incomingRef)
+            val outgoingGenres = appleAudioAnalysis?.cachedGenreIds(outgoingRef).orEmpty()
+            val incomingGenres = appleAudioAnalysis?.cachedGenreIds(incomingRef).orEmpty()
+            // Mirror cupertinoPlan: the cached local curve only fills in a missing/invalid Apple curve.
+            val outgoingLocal = if (!autoMixAppleLoudnessUsable(outgoingApple)) {
+                localLoudness?.cached(outgoing.mediaId)
+            } else {
+                null
+            }
+            val incomingLocal = if (!autoMixAppleLoudnessUsable(incomingApple)) {
+                localLoudness?.cached(incoming.mediaId)
+            } else {
+                null
+            }
+            // Match cupertinoPlan: the outgoing observed asset duration precedes a cached local
+            // curve, while the incoming side uses its decoded local curve to fill a missing
+            // metadata duration.
+            val outgoingPlanningMs = outgoing.metadata?.duration?.takeIf { it > 1_000L }
+                ?: outgoingDurationMs.takeIf { it > 1_000L }
+                ?: outgoingLocal?.durationMs?.takeIf { it > 1_000L }
+                ?: 0L
+            val incomingPlanningMs = autoMixPlanningDurationMs(
+                metadataDurationMs = incoming.metadata?.duration ?: 0L,
+                localDurationMs = incomingLocal?.durationMs ?: 0L,
+                observedDurationMs = incomingDurationMs,
+            )
+            val outgoingTrack = CupertinoTrack(
+                apple = outgoingApple,
+                genreIds = outgoingGenres,
+                durationMs = outgoingPlanningMs,
+                observedAssetDurationMs = outgoingDurationMs.takeIf { it > 0L },
+                localLoudness = outgoingLocal?.samples,
+            )
+            val incomingTrack = CupertinoTrack(
+                apple = incomingApple,
+                genreIds = incomingGenres,
+                durationMs = incomingPlanningMs,
+                observedAssetDurationMs = incomingDurationMs.takeIf { it > 0L },
+                localLoudness = incomingLocal?.samples,
+            )
+            val currentPositionMs = player.activeDeck.currentPosition.coerceAtLeast(0L)
+            val decision = CupertinoAutoMixBridge.fallbackPlan(
+                outgoing = outgoingTrack,
+                incoming = incomingTrack,
+                catalog = catalog,
+                currentOutgoingPositionMs = currentPositionMs,
+                allowUnknownIncoming = incomingPlanningMs <= 0L,
+                allowLateStart = true,
+            )
+            if (decision == null) {
+                Timber.tag(TAG).d(
+                    "cupertino emergency fallback declined: reason=" + reason +
+                        " currentPositionMs=" + currentPositionMs +
+                        " outgoingDurationMs=" + outgoingDurationMs +
+                        " incomingDurationMs=" + incomingDurationMs +
+                        " incomingDurationUnknown=" + (incomingPlanningMs <= 0L) +
+                        " " + CupertinoAutoMixBridge.inputSummary(outgoingTrack, incomingTrack),
+                )
+                return false
+            }
+            smartPlan = decision.plan
+            smartPlanPair = outgoing.mediaId to incoming.mediaId
+            smartPlanResolved = true
+            Timber.tag(TAG).i(
+                "cupertino emergency fallback plan: reason=" + reason +
+                    " source=" + decision.source + " style=" + decision.styleId + " (" + decision.styleName + ")" +
+                    " outgoingStartMs=" + decision.plan.outgoingStartMs +
+                    " incomingStartMs=" + decision.plan.incomingStartMs +
+                    " durationMs=" + decision.plan.durationMs +
+                    " outEndMs=" + decision.outgoingEndMs + " inEndMs=" + decision.incomingEndMs +
+                    " incomingDurationUnknown=" + (incomingPlanningMs <= 0L) +
+                    " " + decision.inputSummary,
+            )
+            true
+        } catch (error: Exception) {
+            Timber.tag(TAG).w(error, "cupertino emergency fallback failed: reason=" + reason)
+            false
+        } catch (error: OutOfMemoryError) {
+            Timber.tag(TAG).w(error, "cupertino emergency fallback ran out of memory: reason=" + reason)
+            false
+        }
+    }
+
+    /**
      * Writes the incoming lane's progress-0 DSP state into the standby deck's slot and returns true
      * when that state changed. Called from prepareNext before the standby is (re)prepared, so its
      * pre-buffer is rendered with the transition's opening filters/effects.
@@ -669,16 +961,42 @@ class AutoMixController internal constructor(
 
     private fun ensureSmartPlan(outgoingDurationMs: Long) {
         if (!effectiveEnabled || configuration.mode != AutoMixMode.Smart || !player.isPlaying ||
-            smartPlan != null || smartPlanResolved || preparedTargetIndex < 0
+            smartPlanResolved || preparedTargetIndex < 0
         ) return
         val outgoing = player.currentMediaItem ?: return
         val incomingIndex = preparedTargetIndex
         val incoming = player.getMediaItemAt(incomingIndex)
         val attempt = outgoing.mediaId to incoming.mediaId
+        if (smartPlan != null && autoMixPlanPairMatches(smartPlanPair, outgoing.mediaId, incoming.mediaId)) return
         val generation = sourceGeneration
         val preparation = preparationGeneration
         analysisTask.start(attempt) {
             var analysisAccepted = false
+            fun targetStillCurrent(): Boolean =
+                effectiveEnabled && configuration.mode == AutoMixMode.Smart && player.isPlaying &&
+                    generation == sourceGeneration && preparation == preparationGeneration &&
+                    preparedMediaId == incoming.mediaId &&
+                    preparedTargetIndex == incomingIndex &&
+                    player.getMediaItemAtOrNull(incomingIndex)?.queueEntryId == incoming.queueEntryId &&
+                    player.currentMediaItem?.mediaId == outgoing.mediaId &&
+                    player.currentMediaItem?.queueEntryId == outgoing.queueEntryId
+
+            fun acceptEmergency(reason: String): Boolean {
+                if (!targetStillCurrent()) return false
+                val incomingDurationMs = player.getMediaItemAtOrNull(incomingIndex)?.metadata?.duration ?: 0L
+                if (!installEmergencyFallback(
+                        outgoing = outgoing,
+                        incoming = incoming,
+                        outgoingDurationMs = outgoingDurationMs,
+                        incomingDurationMs = incomingDurationMs,
+                        reason = reason,
+                    )
+                ) return false
+                analysisAccepted = true
+                prepareNext(force = true)
+                return true
+            }
+
             try {
                 val incomingDurationMs = player.getMediaItemAtOrNull(incomingIndex)?.metadata?.duration ?: 0L
                 // Cupertino (both 26 and 27 cores) is the And-Mix decision chain: Beat -> Smart ->
@@ -687,40 +1005,162 @@ class AutoMixController internal constructor(
                 // from And-Mix. Apple's server analysis is the only analysis input.
                 val plan = cupertinoPlan(outgoing, incoming, outgoingDurationMs, incomingDurationMs)?.plan
                 currentCoroutineContext().ensureActive()
-                if (effectiveEnabled && configuration.mode == AutoMixMode.Smart && player.isPlaying &&
-                    generation == sourceGeneration && preparation == preparationGeneration &&
+                if (targetStillCurrent()) {
+                    if (plan != null) {
+                        analysisAccepted = true
+                        smartPlan = plan
+                        smartPlanPair = attempt
+                        smartPlanResolved = true
+                        prepareNext(force = true)
+                    } else if (!acceptEmergency("analysis-null")) {
+                        // The full chain declined and no emergency plan could be installed (or an
+                        // emergency plan installed while the analysis was in flight still stands).
+                        // Either way the pair is settled; a null analysis never clears a plan that
+                        // was already installed for it.
+                        analysisAccepted = true
+                        smartPlanResolved = true
+                    }
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                Timber.tag(TAG).w(error, "AutoMix analysis failed; trying the emergency fallback")
+                acceptEmergency("exception")
+            } catch (error: OutOfMemoryError) {
+                Timber.tag(TAG).w(error, "AutoMix analysis ran out of memory; trying the emergency fallback")
+                acceptEmergency("oom")
+            } finally {
+                // A failure settles the pair that is still on screen; one for a pair that moved on
+                // does not. A pause cancels the pending analysis without settling the pair, so the
+                // resumed playback can start the full analysis again.
+                if (!analysisAccepted && player.isPlaying && generation == sourceGeneration &&
+                    preparation == preparationGeneration &&
                     preparedMediaId == incoming.mediaId &&
                     preparedTargetIndex == incomingIndex &&
                     player.getMediaItemAtOrNull(incomingIndex)?.queueEntryId == incoming.queueEntryId &&
                     player.currentMediaItem?.mediaId == outgoing.mediaId &&
                     player.currentMediaItem?.queueEntryId == outgoing.queueEntryId
                 ) {
-                    analysisAccepted = true
-                    smartPlan = plan
-                    smartPlanResolved = true
-                    if (plan != null) prepareNext(force = true)
-                }
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
-                Timber.tag(TAG).w(error, "AutoMix analysis failed; using the fallback")
-            } catch (error: OutOfMemoryError) {
-                Timber.tag(TAG).w(error, "AutoMix analysis ran out of memory; using the fallback")
-            } finally {
-                // A failure settles the pair that is still on screen; one for a pair that moved on does not.
-                if (!analysisAccepted && generation == sourceGeneration && preparation == preparationGeneration &&
-                    preparedMediaId == incoming.mediaId && player.currentMediaItem?.mediaId == outgoing.mediaId
-                ) {
                     smartPlanResolved = true
                 }
                 if (generation == sourceGeneration) {
-                    if (!analysisAccepted && preparation != preparationGeneration &&
-                        preparedMediaId == incoming.mediaId &&
-                        player.currentMediaItem?.mediaId == outgoing.mediaId
+                    val targetReplaced =
+                        player.getMediaItemAtOrNull(incomingIndex)?.queueEntryId != incoming.queueEntryId ||
+                            player.currentMediaItem?.queueEntryId != outgoing.queueEntryId
+                    if (!analysisAccepted && preparedMediaId == incoming.mediaId &&
+                        (preparation != preparationGeneration || targetReplaced)
                     ) {
                         analysisTask.allowRetry(attempt)
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Warms the inputs the Smart decision chain and its emergency fallback read from cache:
+     * Apple audio-analysis + genres for Apple catalog tracks, then the on-device loudness curve
+     * when Apple has no loudness curve for the side (local/downloaded files). Only the current and
+     * next AutoMix targets are kept; jobs for other tracks are cancelled, station streams are
+     * skipped, and non-Smart/disabled states keep no jobs alive.
+     */
+    private fun prefetchAutoMixWindow() {
+        if (released || !effectiveEnabled || configuration.mode != AutoMixMode.Smart) {
+            cancelPrefetchJobs()
+            return
+        }
+        val currentIndex = player.currentMediaItemIndex
+        val nextIndex = nextAutoMixTargetIndex()
+        val indices = listOf(currentIndex, nextIndex)
+            .filter { it != C.INDEX_UNSET && it in 0 until player.mediaItemCount }
+            .distinct()
+        val items = indices.mapNotNull { player.getMediaItemAtOrNull(it) }
+        val keep = items
+            .filter { it.metadata?.stationStream == null }
+            .map { it.mediaId }
+            .toSet()
+        prefetchJobs.keys.filter { it !in keep }.forEach { mediaId ->
+            prefetchJobs.remove(mediaId)?.cancel()
+        }
+        for (item in items) {
+            if (item.metadata?.stationStream != null) continue
+            val mediaId = item.mediaId
+            if (prefetchJobs[mediaId]?.isActive == true) continue
+            val durationHintMs = autoMixPlanningDurationMs(
+                metadataDurationMs = item.metadata?.duration ?: 0L,
+                localDurationMs = 0L,
+                observedDurationMs = if (mediaId == player.currentMediaItem?.mediaId) player.duration else 0L,
+            )
+            val job = scope.launch {
+                try {
+                    val ref = TrackRefCodec.decode(mediaId)
+                    if (ref?.providerId == ProviderIds.APPLE_MUSIC) {
+                        try {
+                            appleAudioAnalysis?.prefetch(ref)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            Timber.tag(TAG).w(error, "AutoMix analysis prefetch failed: mediaId=" + mediaId)
+                        }
+                    }
+                    val apple = appleAudioAnalysis?.cachedAnalysis(ref)
+                    if (!autoMixAppleLoudnessUsable(apple)) {
+                        try {
+                            localLoudness?.curve(mediaId, durationHintMs)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            Timber.tag(TAG).w(error, "AutoMix loudness prefetch failed: mediaId=" + mediaId)
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Timber.tag(TAG).w(error, "AutoMix prefetch failed: mediaId=" + mediaId)
+                } catch (error: OutOfMemoryError) {
+                    Timber.tag(TAG).w(error, "AutoMix prefetch ran out of memory: mediaId=" + mediaId)
+                }
+            }
+            prefetchJobs[mediaId] = job
+            job.invokeOnCompletion { cause ->
+                if (prefetchJobs[mediaId] === job) prefetchJobs.remove(mediaId)
+                if (cause != null && cause !is CancellationException) {
+                    Timber.tag(TAG).w(cause, "AutoMix prefetch job failed: mediaId=" + mediaId)
+                }
+            }
+        }
+    }
+
+    /**
+     * Releases the standby loader for a Smart pair that resolved without a plan (or whose
+     * emergency fallback declined). The logical prepared target is kept so the resolved pair does
+     * not restart its analysis on every monitor tick; a real target change resets the pair state
+     * in [prepareNext] and releases the target as well.
+     */
+    private fun releaseStandbyForResolvedPair() {
+        if (isTransitioning) return
+        analysisTask.cancelPending()
+        preRollJob?.cancel()
+        preRollJob = null
+        incomingPreRollStarted = false
+        preparedIncomingStartMs = 0L
+        preparedPreRollSongMs = 0L
+        preparedPreRollWallMs = 0L
+        val standby = player.standbyDeck
+        if (standby.mediaItemCount != 0 || standby.playbackState != Player.STATE_IDLE) {
+            preparationGeneration++
+            standby.stop()
+            standby.clearMediaItems()
+            standby.playWhenReady = false
+            standby.volume = 0f
+            standby.playbackParameters = PlaybackParameters.DEFAULT
+            standby.setPauseAtEndOfMediaItems(false)
+        }
+    }
+
+    /** Cancels every in-flight AutoMix prefetch (disable, Fixed mode, release). */
+    private fun cancelPrefetchJobs() {
+        prefetchJobs.keys.toList().forEach { mediaId ->
+            prefetchJobs.remove(mediaId)?.cancel()
         }
     }
 
@@ -1132,9 +1572,13 @@ class AutoMixController internal constructor(
                     smartTailJob = null
                     clearPreparedState(resetRetry = true)
                     prepareNext(force = true)
+                    prefetchAutoMixWindow()
                 }
             }
             clearPreparedState(resetRetry = true)
+            // The new song is already playing; prefetch its pair while the reverb tail holds the
+            // standby deck, instead of waiting for the tail to finish.
+            prefetchAutoMixWindow()
             return
         }
         autoMixSmart?.getOrNull(transition.outgoingSlot)?.clear()
@@ -1146,6 +1590,9 @@ class AutoMixController internal constructor(
         oldActive.setPauseAtEndOfMediaItems(false)
         clearPreparedState(resetRetry = true)
         prepareNext(force = true)
+        // A transition completes via promoteStandby, where onMediaItemTransition returns early:
+        // the new current/next pair still has to enter the prefetch window.
+        prefetchAutoMixWindow()
     }
 
     private fun cancelTransition(prepareAfterCancel: Boolean, smoothRecovery: Boolean = false) {
@@ -1366,13 +1813,66 @@ internal class SmartAutoMixAnalysisTask(private val scope: CoroutineScope) {
     }
 }
 
+/**
+ * The standby deadline: at most 5 s before the configured transition window opens, the standby
+ * deck must be prepared (and a Smart pair without a plan gets its emergency fallback). Shared by
+ * [shouldDeferAutoMixStandby] and the emergency-fallback trigger so the two cannot drift apart.
+ */
+internal fun autoMixFallbackWindowMs(durationMs: Long): Long = durationMs.coerceAtLeast(1_000L) + 5_000L
+
+/**
+ * Whether a Smart pair with no plan should try the synchronous emergency A1 fallback now.
+ * Only the final standby window qualifies (positive remaining time inside the deadline); a plan
+ * that already exists, or a Fixed-mode pair, never triggers it.
+ */
+internal fun autoMixShouldInstallEmergencyFallback(
+    smartMode: Boolean,
+    plan: SmartAutoMixPlan?,
+    remainingMs: Long,
+    durationMs: Long,
+): Boolean = smartMode && plan == null && remainingMs in 1..autoMixFallbackWindowMs(durationMs)
+
+/**
+ * True when Apple published a non-empty, all-finite loudness curve for this side. An empty or
+ * non-finite curve is not a loudness map (the bridge treats it as absent), so the on-device curve
+ * is allowed to stand in for it.
+ */
+internal fun autoMixAppleLoudnessUsable(apple: AppleAudioAnalysis?): Boolean {
+    val curve = apple?.loudnessCurve ?: return false
+    return curve.isNotEmpty() && curve.all { it.isFinite() }
+}
+
+/**
+ * Planning duration for one side of a pair: metadata duration first, then the decoded local
+ * curve duration (local/downloaded files), then the observed/player duration, and 0 when the
+ * incoming duration is genuinely unknown (the emergency fallback then uses a nominal 2 s window).
+ */
+internal fun autoMixPlanningDurationMs(
+    metadataDurationMs: Long,
+    localDurationMs: Long,
+    observedDurationMs: Long,
+): Long = metadataDurationMs.takeIf { it > 1_000L }
+    ?: localDurationMs.takeIf { it > 1_000L }
+    ?: observedDurationMs.takeIf { it > 1_000L }
+    ?: 0L
+
+/**
+ * Whether [planPair] belongs to the outgoing/target pair currently on screen. Emergency fallback
+ * plans have no analysis attempt, so the pair is the only identity that can validate a plan.
+ */
+internal fun autoMixPlanPairMatches(
+    planPair: Pair<String, String>?,
+    outgoingMediaId: String?,
+    targetMediaId: String?,
+): Boolean = planPair != null && outgoingMediaId != null && targetMediaId != null &&
+    planPair == (outgoingMediaId to targetMediaId)
+
 /** A completed Smart plan reuses its analyzed head; other modes load near their fixed transition. */
 internal fun shouldDeferAutoMixStandby(
     hasPlan: Boolean,
     remainingMs: Long,
     fixedTransitionDurationMs: Long,
-): Boolean = !hasPlan &&
-    remainingMs > fixedTransitionDurationMs.coerceAtLeast(1_000L) + 5_000L
+): Boolean = !hasPlan && remainingMs > autoMixFallbackWindowMs(fixedTransitionDurationMs)
 
 /** A failed mix may leave one already queued internal pause, never a user playback request. */
 internal class AutoMixEndPauseRecovery {

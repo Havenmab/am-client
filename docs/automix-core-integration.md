@@ -265,8 +265,8 @@ AutoMix 不再在本地运行任何神经网络分析；分析数据只来自 Ap
 - **删除测试**：`AutoMixInstrumentActivityTest`、`AutoMixStructurePeaksTest`、`AutoMixMelFrontendTest`、`AutoMixLoudnessCurveTest`、`AnalysisDecodeTest`、`AutoMixTransitionPlannerTest`、`BeatNetAutoMixAnalyzerTest`；`PlaybackPerformanceTest` 中只测 `readAnalysisPcmSample` 的两个用例一并移除。
 - **保留**：`onnxruntime-android` 依赖与 `proguard-rules.pro` 的 `ai.onnxruntime` keep 规则（唱歌 / `BandscnetModel` 仍用 ONNX Runtime）、`app/src/main/cpp/sing/*`、`bandscnet_dsp`、`docs/sing-*`。
 - **分析行为变化**：
-  - Beat/结构/响度/vocal map 只来自 Apple 服务器分析（`audio-analysis`、`flexml-analysis`、`loudnessCurve`、`vocalActivity`）。
-  - 本地曲目、非 Apple catalog 曲目或分析缺失的曲目没有本地回退：没有 beat grid/flex 时 Beat 与 Smart 拒绝，只剩 A1 fallback；没有 `loudnessCurve` 时视为无响度 map，DeadAir 不满足前置条件；没有 `vocalActivity` 时视为无 vocal map。
+  - Beat/结构/vocal map 只来自 Apple 服务器分析（`audio-analysis`、`flexml-analysis`、`vocalActivity`）；响度以 Apple `loudnessCurve` 优先，本地/下载曲目没有官方曲线时由 2026-12-25 恢复的本地 PCM loudness 曲线补位（见 §15）。
+  - 没有 beat grid/flex 时 Beat 与 Smart 拒绝；没有响度 map 时 DeadAir 不满足前置条件；没有 `vocalActivity` 时视为无 vocal map。无 Apple 分析但存在本地 loudness 的曲目可以走 DeadAir/Gapless。
   - `THIRD_PARTY_NOTICES` 的 BeatNet 段已删除；`docs/automix-and-mix-feasibility.md`、`docs/cadence-engine-integration.md`、`docs/apple-music-integration.md` 中相关描述已标注为历史或移除。
 
 ## 14. “歌曲过渡”设置与服务器分析路径（2026-12-24/25）
@@ -278,14 +278,14 @@ AutoMix 不再在本地运行任何神经网络分析；分析数据只来自 Ap
   - **自动过渡**（AutoMixMode.Smart）：And-Mix/Cupertino 决策链；只显示 **26 / 27 核心** 选择，不显示时长/曲线。
   - **交叉淡入淡出**（AutoMixMode.Fixed）：固定交叉淡化；只显示**时长滑杆（1..12 s）**与**淡入淡出曲线（等功率/平滑/线性）**，不显示核心。
 - 偏好键：AutoMixEnabledKey、AutoMixModeKey("autoMix.mode")、AutoMixCoreKey、AutoMixDurationKey、AutoMixFadeCurveKey("autoMix.fadeCurve")；AutoMixEngineKey/AutoMixEngine（Legacy/Cupertino）已删除，旧 MeloX AutoMixTransitionPlanner 与 Legacy 引擎一并移除。
-- 自动过渡无 plan 时不启动过渡（不回落旧 planner/定时 fallback）；交叉淡入淡出不跑任何分析，按固定时长与所选曲线启动。
+- 自动过渡：Beat/Smart/DeadAir/Fallback 正常路径之外，分析失败/超时/被 13 s 预载截止取消时由控制器紧急构造 A1 fallback（DeadAir 优先，否则 style 1），见 §15；只有无法规划的对（任一侧不足 2 s 或已越过 fallback 窗口）才不启动过渡。交叉淡入淡出不跑任何分析，按固定时长与所选曲线启动。
 
 ### 14.2 服务器分析路径
 
-- CupertinoTrack(apple, genreIds, durationMs, observedAssetDurationMs)：apple = null 表示本地/非 catalog/无 Apple 分析曲目。
+- CupertinoTrack(apple, genreIds, durationMs, observedAssetDurationMs, localLoudness)：apple = null 表示本地/非 catalog/无 Apple 分析曲目；localLoudness 为本地/下载文件解码出的 50 fps 整首响度曲线。
 - transitionInfo：有真实 flexml 时按 target TahoeFlexEvent 处理；无 flexml 但有 ≥5 个 Apple bars 时按 target fallbackTempo 合成事件（beats scale0、bars scale1、每第 16 个 bar scale3）、单 tempo segment 与单 stable range（120 bpm/120 s 网格的 target BPM 为 60*179/119 = 90.2521）；两者皆无时返回空结构。
-- vocalRegions 只来自 Apple vocalActivity；songLoudnessSamples 只来自 Apple loudnessCurve（extend=loudnessCurve）；无曲线时无 loudness map（Smart/DeadAir 不满足前置条件），无 vocalActivity 时 vocal map 为空。
-- 无 Apple 分析时 Beat/Smart/DeadAir 均拒绝，只剩 style 1（时长 ≥2 s）A1 fallback；无 plan 时控制器不启动过渡。
+- vocalRegions 只来自 Apple vocalActivity；songLoudnessSamples 优先 Apple loudnessCurve（extend=loudnessCurve），Apple 无曲线/曲线非有限时回退本地 loudness（§15）；无任何曲线时无 loudness map（Smart/DeadAir 不满足前置条件），无 vocalActivity 时 vocal map 为空。
+- 无 Apple 分析时 Beat/Smart 拒绝；有本地 loudness 时 DeadAir 可接管，否则走 style 1（时长 ≥2 s）A1 fallback。
 - 唱歌（Karaoke/Band-SCNet）的 ONNX Runtime 依赖、proguard keep、sing/** 与 bandscnet_dsp 保持不变；本次只移除 AutoMix 的两个 ONNX 模型和 BeatNet。
 
 ### 14.3 验证

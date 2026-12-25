@@ -5,8 +5,10 @@ import com.ljyh.mei.playback.automix.CupertinoAutoMixSource
 import com.ljyh.mei.playback.automix.CupertinoTrack
 import com.ljyh.mei.source.apple.web.AppleAudioAnalysis
 import dev.amautomix.automix.catalog.StyleCatalog
+import dev.amautomix.automix.model.LoudnessSample
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.sqrt
@@ -335,6 +337,85 @@ class AutoMixFallbackPlanTest {
         val (outgoingGain, incomingGain) = autoMixStyleGainsAt(0.5f, 1f, 0f, plan.styleGains)
         assertEquals(1f - (0.26f - 0.22f) / 0.3f, outgoingGain, 1e-3f)
         assertEquals(1f, incomingGain, 1e-5f)
+    }
+
+    /** The on-device (decoded) 50 fps curve with the same sample times as [loudnessTrack]. */
+    private fun localLoudnessCurve(
+        durationMs: Long,
+        loudnessDb: (Double) -> Float,
+    ): List<LoudnessSample> {
+        val frames = (durationMs / 1_000.0 / 0.02).toInt()
+        return List(frames) { index ->
+            val seconds = index * 0.02
+            LoudnessSample(loudnessDb(seconds).toDouble(), seconds)
+        }
+    }
+
+    @Test
+    fun emergencyFallbackPlansAnUnknownIncomingDurationAndTruncatesALateStart() {
+        val outgoing = plainTrack(120_000L)
+        val unknownIncoming = plainTrack(0L)
+        // The target-parity path needs a known incoming duration and declines the unknown pair.
+        assertNull(CupertinoAutoMixBridge.planWithFallback(outgoing, unknownIncoming, catalog, currentOutgoingPositionMs = 0L))
+        // The emergency fallback treats the unknown incoming as the nominal 2 s style 1 window.
+        val unknown = CupertinoAutoMixBridge.fallbackPlan(
+            outgoing = outgoing,
+            incoming = unknownIncoming,
+            catalog = catalog,
+            currentOutgoingPositionMs = 0L,
+            allowUnknownIncoming = true,
+            allowLateStart = true,
+        )!!
+        assertEquals(CupertinoAutoMixSource.FallbackCrossfade, unknown.source)
+        assertEquals(1, unknown.styleId)
+        assertEquals(118_000L, unknown.plan.outgoingStartMs)
+        assertEquals(0L, unknown.plan.incomingStartMs)
+        assertEquals(2_000L, unknown.plan.durationMs)
+        assertTrue(unknown.inputSummary.contains("loud=none/none"))
+
+        // A playhead that already passed the fallback window is truncated to the current
+        // position instead of leaving the pair without a transition.
+        val late = CupertinoAutoMixBridge.fallbackPlan(
+            outgoing = outgoing,
+            incoming = plainTrack(90_000L),
+            catalog = catalog,
+            currentOutgoingPositionMs = 119_000L,
+            allowLateStart = true,
+        )!!
+        assertEquals(CupertinoAutoMixSource.FallbackCrossfade, late.source)
+        assertEquals(119_000L, late.plan.outgoingStartMs)
+        assertEquals(1_000L, late.plan.durationMs)
+    }
+
+    @Test
+    fun emergencyFallbackSelectsDeadAirWhenLocalLoudnessIsCached() {
+        // A local/downloaded pair has no Apple analysis or curve: the decoded on-device curves
+        // cached by the prefetch window feed the emergency fallback and select DeadAir/Gapless.
+        val outgoing = CupertinoTrack(
+            apple = null,
+            genreIds = emptySet(),
+            durationMs = 120_000L,
+            localLoudness = localLoudnessCurve(120_000L) { seconds -> if (seconds < 117.0) -20f else -60f },
+        )
+        val incoming = CupertinoTrack(
+            apple = null,
+            genreIds = emptySet(),
+            durationMs = 90_000L,
+            localLoudness = localLoudnessCurve(90_000L) { seconds -> if (seconds < 1.5) -60f else -20f },
+        )
+        val decision = CupertinoAutoMixBridge.fallbackPlan(
+            outgoing = outgoing,
+            incoming = incoming,
+            catalog = catalog,
+            currentOutgoingPositionMs = 0L,
+            allowLateStart = true,
+        )!!
+        assertEquals(CupertinoAutoMixSource.FallbackDeadAir, decision.source)
+        assertEquals(0, decision.styleId)
+        assertEquals(116_980L, decision.plan.outgoingStartMs)
+        assertEquals(1_500L, decision.plan.incomingStartMs)
+        assertEquals(3_020L, decision.plan.durationMs)
+        assertTrue(decision.inputSummary.contains("loud=local:6000/local:4500"))
     }
 
     @Test

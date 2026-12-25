@@ -13,6 +13,7 @@ import com.ljyh.mei.constants.AutoMixFadeCurve
 import com.ljyh.mei.constants.AutoMixFadeCurveKey
 import com.ljyh.mei.constants.AutoMixMode
 import com.ljyh.mei.constants.AutoMixModeKey
+import com.ljyh.mei.source.apple.web.AppleAudioAnalysis
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -516,6 +517,96 @@ class AutoMixDecisionTest {
         assertEquals(3, target(Player.REPEAT_MODE_OFF, current = 2, next = 3, count = 5))
         assertEquals(C.INDEX_UNSET, target(Player.REPEAT_MODE_OFF, current = 4, next = C.INDEX_UNSET, count = 5))
         assertEquals(C.INDEX_UNSET, target(Player.REPEAT_MODE_ONE, current = C.INDEX_UNSET, next = 0, count = 0))
+    }
+
+    @Test
+    fun emergencyFallbackDeadlineTracksTheConfiguredTransitionWindow() {
+        // The standby deadline is the configured transition window + 5 s, with the same 1 s floor
+        // as shouldDeferAutoMixStandby (so the two cannot drift apart).
+        assertEquals(13_000L, autoMixFallbackWindowMs(8_000L))
+        assertEquals(35_000L, autoMixFallbackWindowMs(30_000L))
+        assertEquals(17_000L, autoMixFallbackWindowMs(12_000L))
+        assertEquals(6_000L, autoMixFallbackWindowMs(500L))
+        assertEquals(6_000L, autoMixFallbackWindowMs(1_000L))
+
+        fun should(
+            remaining: Long,
+            smart: Boolean = true,
+            plan: SmartAutoMixPlan? = null,
+            duration: Long = 8_000L,
+        ) = autoMixShouldInstallEmergencyFallback(
+            smartMode = smart,
+            plan = plan,
+            remainingMs = remaining,
+            durationMs = duration,
+        )
+
+        // Before the deadline the analysis still has time; at and after it the emergency fallback
+        // is the last chance for a pair without a plan.
+        assertFalse(should(remaining = 13_001L))
+        assertTrue(should(remaining = 13_000L))
+        assertTrue(should(remaining = 12_999L))
+        assertTrue(should(remaining = 1_000L))
+        assertTrue(should(remaining = 1L))
+        // No transition is installed once the song has ended.
+        assertFalse(should(remaining = 0L))
+        assertFalse(should(remaining = -1L))
+        // The 30 s window uses its own deadline.
+        assertFalse(should(remaining = 35_001L, duration = 30_000L))
+        assertTrue(should(remaining = 35_000L, duration = 30_000L))
+        assertTrue(should(remaining = 34_999L, duration = 30_000L))
+        // Fixed mode never runs the Smart emergency fallback.
+        assertFalse(should(remaining = 5_000L, smart = false))
+        // An existing plan (analysis or emergency) is never replaced by the deadline fallback.
+        val plan = SmartAutoMixPlan(
+            outgoingStartMs = 118_000L,
+            incomingStartMs = 0L,
+            durationMs = 2_000L,
+            outgoingEndRate = 1f,
+            incomingStartRate = 1f,
+            confidence = 1.0,
+        )
+        assertFalse(should(remaining = 5_000L, plan = plan))
+    }
+
+    @Test
+    fun smartPlanPairMustMatchBothTheOutgoingAndThePreparedTarget() {
+        val pair = "outgoing" to "incoming"
+        assertTrue(autoMixPlanPairMatches(pair, "outgoing", "incoming"))
+        assertFalse(autoMixPlanPairMatches(pair, "outgoing", "other-target"))
+        assertFalse(autoMixPlanPairMatches(pair, "other-outgoing", "incoming"))
+        assertFalse(autoMixPlanPairMatches(null, "outgoing", "incoming"))
+        assertFalse(autoMixPlanPairMatches(pair, null, "incoming"))
+        assertFalse(autoMixPlanPairMatches(pair, "outgoing", null))
+        assertFalse(autoMixPlanPairMatches(null, null, null))
+    }
+
+    @Test
+    fun planningDurationPrefersMetadataThenLocalCurveThenObservedDuration() {
+        // Catalog metadata wins; a wrong/absent local curve or player duration never overrides it.
+        assertEquals(120_000L, autoMixPlanningDurationMs(120_000L, 0L, 90_000L))
+        assertEquals(120_000L, autoMixPlanningDurationMs(120_000L, 45_000L, 90_000L))
+        // Missing metadata: a decoded local curve supplies the duration (incoming local file).
+        assertEquals(45_000L, autoMixPlanningDurationMs(0L, 45_000L, 0L))
+        assertEquals(45_000L, autoMixPlanningDurationMs(500L, 45_000L, 500L))
+        // No metadata or local curve: the observed/player duration is the fallback (outgoing).
+        assertEquals(90_000L, autoMixPlanningDurationMs(0L, 0L, 90_000L))
+        // Unknown incoming duration stays 0 so the emergency fallback can use a nominal 2 s window.
+        assertEquals(0L, autoMixPlanningDurationMs(0L, 0L, 0L))
+        assertEquals(0L, autoMixPlanningDurationMs(500L, 800L, 900L))
+    }
+
+    @Test
+    fun appleLoudnessIsUsableOnlyWhenNonEmptyAndFinite() {
+        assertFalse(autoMixAppleLoudnessUsable(null))
+        assertFalse(autoMixAppleLoudnessUsable(AppleAudioAnalysis(bpm = 120.0)))
+        assertFalse(autoMixAppleLoudnessUsable(AppleAudioAnalysis(bpm = 120.0, loudnessCurve = listOf(Double.NaN))))
+        assertFalse(
+            autoMixAppleLoudnessUsable(
+                AppleAudioAnalysis(bpm = 120.0, loudnessCurve = listOf(-20.0, Double.POSITIVE_INFINITY)),
+            )
+        )
+        assertTrue(autoMixAppleLoudnessUsable(AppleAudioAnalysis(bpm = 120.0, loudnessCurve = listOf(-20.0, -25.0))))
     }
 
     @Test
