@@ -8,6 +8,7 @@ import com.ljyh.mei.playback.automix.AutoMixSmartReverbDefaults
 import com.ljyh.mei.playback.automix.AutoMixSmartReverbReturn
 import com.ljyh.mei.playback.automix.AutoMixSmartReverbSample
 import dev.amautomix.automix.scheduler.LaneExpander
+import dev.amautomix.automix.scheduler.ResolvedRamp
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -925,8 +926,14 @@ class AutoMixEffectProcessor(
     private var appliedFilters: AutoMixFilterSettings? = null
     private var appliedSchedule: AutoMixFilterSchedule? = null
     private var scheduledFilterSettings: AutoMixFilterSettings? = null
-    /** Per-sub-block RECEIVE_MIXER out_gain when the BeatMatched DSP27 schedule owns it. */
+    /** Current/end RECEIVE_MIXER out_gain and per-frame ramp state for the armed schedule. */
     private var currentOutGain = 1f
+    private var targetOutGain = 1f
+    private var rampOutGainFrames = 0
+    private var outGainInitialized = false
+    /** Cancel recovery: ramp the last baked out_gain back to 1 over [OUT_GAIN_RECOVERY_MS]. */
+    private var recoveryFramesLeft = 0
+    private var recoveryStep = 0f
     private var frameInput = FloatArray(2)
     private var frameOutput = FloatArray(2)
     private val dsp = AutoMixEffectDsp()
@@ -947,6 +954,7 @@ class AutoMixEffectProcessor(
         appliedFilters = null
         appliedSchedule = null
         scheduledFilterSettings = null
+        resetOutGainState()
         dsp.configure(sampleRate, channelCount)
         return inputAudioFormat
     }
@@ -973,22 +981,44 @@ class AutoMixEffectProcessor(
             val chunk = min(SUBBLOCK_FRAMES, remaining)
             refreshConfiguration()
             refreshFilters(processedFrames, chunk)
-            // AUReverb2 couples the stereo pair, so the deck is processed frame by frame.
+            // AUReverb2 couples the stereo pair, so the deck is processed frame by frame. The
+            // out_gain is either held constant (CORE27 TahoeDsp27 midpoint) or ramped per frame
+            // (CORE26 TahoeLaneDsp end-key gain, or a cancelled transition's recovery ramp).
+            val rampFrames = rampOutGainFrames
+            val gainStart = currentOutGain
+            val gainEnd = targetOutGain
+            val gainStep = if (rampFrames > 0) (gainEnd - gainStart) / rampFrames.toFloat() else 0f
+            var frameGain = gainStart
             when (encoding) {
-                C.ENCODING_PCM_FLOAT -> repeat(chunk) {
+                C.ENCODING_PCM_FLOAT -> repeat(chunk) { frame ->
                     for (channel in 0 until channels) frameInput[channel] = inputBuffer.float
                     dsp.processFrame(frameInput, frameOutput)
-                    for (channel in 0 until channels) output.putFloat(frameOutput[channel] * currentOutGain)
+                    val gain = if (frame < rampFrames) frameGain else gainEnd
+                    for (channel in 0 until channels) output.putFloat(frameOutput[channel] * gain)
+                    if (frame < rampFrames) frameGain += gainStep
                 }
-                C.ENCODING_PCM_16BIT -> repeat(chunk) {
+                C.ENCODING_PCM_16BIT -> repeat(chunk) { frame ->
                     for (channel in 0 until channels) {
                         frameInput[channel] = inputBuffer.short / Short.MAX_VALUE.toFloat()
                     }
                     dsp.processFrame(frameInput, frameOutput)
+                    val gain = if (frame < rampFrames) frameGain else gainEnd
                     for (channel in 0 until channels) {
-                        val scaled = (frameOutput[channel] * currentOutGain).coerceIn(-1f, 1f)
+                        val scaled = (frameOutput[channel] * gain).coerceIn(-1f, 1f)
                         output.putShort((scaled * Short.MAX_VALUE).toInt().toShort())
                     }
+                    if (frame < rampFrames) frameGain += gainStep
+                }
+            }
+            currentOutGain = gainEnd
+            if (recoveryFramesLeft > 0) {
+                recoveryFramesLeft -= min(chunk, recoveryFramesLeft)
+                if (recoveryFramesLeft <= 0) {
+                    recoveryFramesLeft = 0
+                    recoveryStep = 0f
+                    currentOutGain = 1f
+                    targetOutGain = 1f
+                    rampOutGainFrames = 0
                 }
             }
             processedFrames += chunk
@@ -1009,7 +1039,7 @@ class AutoMixEffectProcessor(
         appliedSchedule = null
         scheduledFilterSettings = null
         appliedFilters = null
-        currentOutGain = 1f
+        resetOutGainState()
     }
 
     /**
@@ -1033,7 +1063,7 @@ class AutoMixEffectProcessor(
         appliedFilters = null
         appliedSchedule = null
         scheduledFilterSettings = null
-        currentOutGain = 1f
+        resetOutGainState()
         frameInput = FloatArray(2)
         frameOutput = FloatArray(2)
         streamContentOffsetUs = C.TIME_UNSET
@@ -1051,44 +1081,107 @@ class AutoMixEffectProcessor(
     }
 
     /**
-     * Refreshes the lane filters for one 64-frame sub-block. With an armed schedule the cutoffs are
-     * evaluated at the sub-block's song time (midpoint, like TahoeDsp27.processSubBlock); without
-     * one the controller-written [AutoMixFilterState] snapshot is the legacy fallback.
+     * Refreshes the lane filters/out_gain for one 64-frame sub-block.
+     *
+     * - CORE27 (TahoeDsp27): filters and out_gain are evaluated at the sub-block midpoint and the
+     *   gain is held constant across the sub-block.
+     * - CORE26 (TahoeLaneDsp): filters are evaluated at the sub-block start, out_gain at the end,
+     *   and the gain ramps linearly per frame from the previous value.
+     * - Without an armed schedule the controller-written [AutoMixFilterState] snapshot is the
+     *   legacy fallback; a cancelled transition's last baked gain ramps back to 1 here.
      */
     private fun refreshFilters(processedBefore: Long, chunkFrames: Int) {
         val schedule = filterState?.currentSchedule()
         if (schedule != null) {
-            val songMs = contentPositionMs(processedBefore + chunkFrames / 2.0)
+            recoveryFramesLeft = 0
+            recoveryStep = 0f
+            val songStartMs = contentPositionMs(processedBefore.toDouble())
+            val songMidMs = contentPositionMs(processedBefore + chunkFrames / 2.0)
+            val songEndMs = contentPositionMs(processedBefore + chunkFrames.toDouble())
+            val refMs = songMidMs ?: songStartMs ?: 0.0
             val windowStartMs = (schedule.startMs - DSP27_PREROLL_MS).toDouble()
             val windowEndMs = (schedule.endMs + DSP27_TAIL_MS).toDouble()
-            if (songMs != null && songMs >= windowStartMs && songMs <= windowEndMs) {
-                val songSec = songMs / 1_000.0
+            if (refMs >= windowStartMs && refMs <= windowEndMs) {
+                val filterSongMs = if (schedule.gainRampPerFrame) (songStartMs ?: refMs) else refMs
+                val filterSongSec = filterSongMs / 1_000.0
                 val settings = if (schedule.ramps.isNotEmpty()) {
-                    autoMixFilterSettingsAtSongTime(schedule.ramps, songSec)
+                    autoMixFilterSettingsAtSongTime(schedule.ramps, filterSongSec)
                 } else {
                     val span = (schedule.endMs - schedule.startMs).coerceAtLeast(1L).toDouble()
-                    val progress = ((songMs - schedule.startMs.toDouble()) / span).coerceIn(0.0, 1.0)
+                    val progress = ((filterSongMs - schedule.startMs.toDouble()) / span).coerceIn(0.0, 1.0)
                     autoMixFilterAt(progress.toFloat(), schedule.filters, schedule.lane)
                         ?: AutoMixFilterSettings()
                 }
-                currentOutGain = if (schedule.outGainInDsp && schedule.ramps.isNotEmpty()) {
-                    LaneExpander.evaluateParameter(schedule.ramps, "out_gain", songSec, 1.0).toFloat()
-                } else {
-                    1f
-                }
+                val scheduleChanged = schedule != appliedSchedule
                 applyScheduledFilters(schedule, settings)
+                if (schedule.outGainInDsp && schedule.ramps.isNotEmpty()) {
+                    if (schedule.gainRampPerFrame) {
+                        val startGain = evalOutGain(schedule.ramps, (songStartMs ?: refMs) / 1_000.0)
+                        val endGain = evalOutGain(schedule.ramps, (songEndMs ?: refMs) / 1_000.0)
+                        if (scheduleChanged || !outGainInitialized) {
+                            // TahoeLaneDsp seeds currentGain from the timeline only at the start
+                            // of a stream; an outgoing lane armed mid-stream ramps from its
+                            // current gain (normally 1) to the end key instead of stepping to the
+                            // start key. The incoming pre-buffer starts at frame 0 -> start key.
+                            if (processedBefore == 0L) currentOutGain = startGain
+                            outGainInitialized = true
+                        }
+                        targetOutGain = endGain
+                        rampOutGainFrames = chunkFrames
+                    } else {
+                        val gain = evalOutGain(schedule.ramps, refMs / 1_000.0)
+                        currentOutGain = gain
+                        targetOutGain = gain
+                        rampOutGainFrames = 0
+                        outGainInitialized = true
+                    }
+                } else {
+                    currentOutGain = 1f
+                    targetOutGain = 1f
+                    rampOutGainFrames = 0
+                    outGainInitialized = true
+                }
             } else {
-                // Outside [start - 0.15 s, end + 5 s] the target DSP27 is not applied.
+                // Outside [start - 0.15 s, end + 5 s] the target recipe is not applied.
                 currentOutGain = 1f
+                targetOutGain = 1f
+                rampOutGainFrames = 0
+                outGainInitialized = false
                 applyScheduledFilters(schedule, AutoMixFilterSettings())
             }
             return
         }
+
         if (appliedSchedule != null) {
+            val cleared = appliedSchedule
             appliedSchedule = null
             scheduledFilterSettings = null
+            outGainInitialized = false
+            val recover = cleared.outGainInDsp &&
+                filterState?.consumeRecoverGainAfterClear() == true &&
+                currentOutGain != 1f
+            if (recover) {
+                recoveryFramesLeft = (sampleRate * OUT_GAIN_RECOVERY_MS / 1_000).coerceAtLeast(1)
+                recoveryStep = (1f - currentOutGain) / recoveryFramesLeft.toFloat()
+            } else {
+                currentOutGain = 1f
+                targetOutGain = 1f
+                rampOutGainFrames = 0
+            }
         }
-        currentOutGain = 1f
+        if (recoveryFramesLeft > 0) {
+            val rampFrames = min(chunkFrames, recoveryFramesLeft)
+            targetOutGain = if (rampFrames == recoveryFramesLeft) {
+                1f
+            } else {
+                currentOutGain + recoveryStep * rampFrames.toFloat()
+            }
+            rampOutGainFrames = rampFrames
+        } else {
+            currentOutGain = 1f
+            targetOutGain = 1f
+            rampOutGainFrames = 0
+        }
         val filters = filterState?.snapshot()
         if (filters != appliedFilters) {
             appliedFilters = filters
@@ -1105,13 +1198,26 @@ class AutoMixEffectProcessor(
             appliedSchedule = schedule
             scheduledFilterSettings = null
             appliedFilters = null
-            // A new target transition starts from a fresh DSP27, so its biquad memories start clean.
+            outGainInitialized = false
+            // A new target transition starts from a fresh DSP stage, so its biquad memories start clean.
             dsp.resetFilterStates()
         }
         if (settings != scheduledFilterSettings) {
             scheduledFilterSettings = settings
             dsp.applyFilters(settings)
         }
+    }
+
+    private fun evalOutGain(ramps: List<ResolvedRamp>, songSec: Double): Float =
+        LaneExpander.evaluateParameter(ramps, "out_gain", songSec, 1.0).toFloat()
+
+    private fun resetOutGainState() {
+        currentOutGain = 1f
+        targetOutGain = 1f
+        rampOutGainFrames = 0
+        outGainInitialized = false
+        recoveryFramesLeft = 0
+        recoveryStep = 0f
     }
 
     private fun contentPositionMs(frame: Double): Double? {
@@ -1126,5 +1232,7 @@ class AutoMixEffectProcessor(
         /** TahoeAudioProcessor: DSP27 runs while song is in [start - 0.15 s, end + 5 s]. */
         const val DSP27_PREROLL_MS = 150L
         const val DSP27_TAIL_MS = 5_000L
+        /** Cancel recovery ramp: smooth a baked out_gain back to unity instead of stepping. */
+        const val OUT_GAIN_RECOVERY_MS = 200
     }
 }

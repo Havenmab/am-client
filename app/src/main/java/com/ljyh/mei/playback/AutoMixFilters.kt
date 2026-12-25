@@ -89,8 +89,14 @@ data class AutoMixFilterSchedule(
     val ramps: List<ResolvedRamp>,
     val startMs: Long,
     val endMs: Long,
-    /** BeatMatched DSP27 recipe: evaluate RECEIVE_MIXER out_gain in the audio thread too. */
+    /** BeatMatched recipe: evaluate RECEIVE_MIXER out_gain in the audio thread too. */
     val outGainInDsp: Boolean = false,
+    /**
+     * CORE26 TahoeLaneDsp semantics: gain is evaluated at the sub-block end and ramped linearly
+     * per frame from the previous value (filters at the sub-block start). CORE27 TahoeDsp27 holds
+     * the midpoint out_gain constant across its 64-frame sub-block.
+     */
+    val gainRampPerFrame: Boolean = false,
 )
 
 /**
@@ -120,6 +126,12 @@ class AutoMixFilterState {
     @Volatile private var schedule: AutoMixFilterSchedule? = null
 
     /**
+     * Set when a cancelled transition should let the audio thread ramp the last baked out_gain
+     * back to 1 instead of stepping immediately (cancelling after a BeatMatched fade).
+     */
+    @Volatile private var recoverGainAfterClear: Boolean = false
+
+    /**
      * Publishes a new song-time filter schedule. Idempotent: an equal schedule keeps the existing
      * object so the audio thread does not reset its biquad memory on every prepare tick.
      */
@@ -130,8 +142,10 @@ class AutoMixFilterState {
         startMs: Long,
         endMs: Long,
         outGainInDsp: Boolean = false,
+        gainRampPerFrame: Boolean = false,
     ) {
-        val next = AutoMixFilterSchedule(filters, lane, ramps, startMs, endMs, outGainInDsp)
+        val next = AutoMixFilterSchedule(filters, lane, ramps, startMs, endMs, outGainInDsp, gainRampPerFrame)
+        recoverGainAfterClear = false
         if (schedule == next) return
         schedule = next
     }
@@ -144,10 +158,18 @@ class AutoMixFilterState {
      * before the volatile schedule reference is cleared, so an audio thread that observes null
      * cannot pick up the previous schedule's last settings for one sub-block.
      */
-    fun clearSchedule() {
-        if (schedule == null) return
+    fun clearSchedule(recoverOutGain: Boolean = false) {
+        val current = schedule ?: return
+        recoverGainAfterClear = recoverOutGain && current.outGainInDsp
         apply(AutoMixFilterSettings())
         schedule = null
+    }
+
+    /** Consumes the cancel-recovery request once the audio thread has seen the cleared schedule. */
+    fun consumeRecoverGainAfterClear(): Boolean {
+        val value = recoverGainAfterClear
+        recoverGainAfterClear = false
+        return value
     }
 
     fun apply(settings: AutoMixFilterSettings) {
@@ -165,7 +187,8 @@ class AutoMixFilterState {
         highPassEnabled = settings.highPassEnabled
     }
 
-    fun reset() {
+    fun reset(recoverOutGain: Boolean = false) {
+        recoverGainAfterClear = recoverOutGain && schedule?.outGainInDsp == true
         apply(AutoMixFilterSettings())
         schedule = null
     }

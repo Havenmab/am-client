@@ -1340,12 +1340,14 @@ object CupertinoAutoMixBridge {
                 rateRampStart = ramp.first,
                 rateRampEnd = ramp.second,
                 styleEffects = smartStyleEffects(decision.styleId, styleRender?.effects),
-                // CORE26 and CORE27 BeatMatched both run their filters in the audio thread: CORE26
-                // through the frozen 25G83 TahoeLaneDsp timeline (filters only; the host/window
-                // owns out_gain), CORE27 through TahoeDsp27 (filters and RECEIVE_MIXER out_gain).
-                // Smart/fallback keep the controller's 20 ms filter writes and gain envelope.
+                // CORE26 and CORE27 BeatMatched both run their filters and RECEIVE_MIXER out_gain
+                // in the audio thread: CORE26 through the frozen 25G83 TahoeLaneDsp timeline
+                // (per-frame gain ramp, filters at sub-block start), CORE27 through TahoeDsp27
+                // (midpoint gain/filter values). Smart/fallback keep the controller's 20 ms filter
+                // writes and deck-volume gain envelope.
                 filtersInDsp = decision.family != null && styleRender?.filters != null,
-                outGainInDsp = core == PlannerCore.CORE27 && decision.family != null && styleRender?.filters != null,
+                outGainInDsp = decision.family != null && styleRender?.filters != null,
+                gainRampPerFrame = core == PlannerCore.CORE26 && decision.family != null && styleRender?.filters != null,
                 outgoingRateLane = outgoingRateLane,
                 incomingRateLane = incomingRateLane,
             ),

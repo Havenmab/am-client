@@ -44,19 +44,26 @@ data class SmartAutoMixPlan(
     /** The style's SEND_MIXER / AUX_DELAY chain, when that lane uses a delay (see autoMixEffectAt). */
     val styleEffects: AutoMixStyleEffects? = null,
     /**
-     * True for a beat-matched target DSP27 recipe: its RECEIVE_MIXER out_gain is evaluated in the
-     * audio thread at each 64-frame sub-block (including pre-buffered incoming audio), like
-     * TahoeDsp27; the controller then leaves both deck volumes at 1 instead of applying the style
-     * gains itself. Smart/fallback plans keep their gain envelope on the controller/deck volume.
+     * True for a BeatMatched plan whose RECEIVE_MIXER out_gain runs in the audio thread: CORE26
+     * follows TahoeLaneDsp (end-key gain, per-frame ramp) and CORE27 follows TahoeDsp27 (midpoint
+     * gain held across the 64-frame sub-block), including pre-buffered incoming audio. The
+     * controller leaves both deck volumes at 1 instead of applying the style gains itself.
+     * Smart/fallback plans keep their gain envelope on the controller/deck volume.
      */
     val outGainInDsp: Boolean = false,
     /**
      * True for a BeatMatched plan whose filter automation runs in the audio thread: CORE26 uses the
-     * target TahoeLaneDsp timeline (filters only; out_gain stays on the controller/window path),
-     * CORE27 uses TahoeDsp27 (filters and out_gain, see [outGainInDsp]). Smart/fallback keep the
-     * controller's 20 ms filter writes.
+     * target TahoeLaneDsp timeline and CORE27 uses TahoeDsp27. Both cores also evaluate
+     * RECEIVE_MIXER out_gain in the audio thread (see [outGainInDsp]); Smart/fallback keep the
+     * controller's 20 ms filter writes and gain envelope.
      */
     val filtersInDsp: Boolean = false,
+    /**
+     * CORE26 TahoeLaneDsp gain semantics: evaluate out_gain at the sub-block end and ramp linearly
+     * per frame from the previous value. CORE27 TahoeDsp27 holds the midpoint out_gain constant
+     * across its 64-frame sub-block.
+     */
+    val gainRampPerFrame: Boolean = false,
     /**
      * Native per-lane rate schedule (target alignedBeatSchedule27 step table when admitted, else
      * the RateSchedule 0.5 s fallback). When present the controller samples it at each deck's

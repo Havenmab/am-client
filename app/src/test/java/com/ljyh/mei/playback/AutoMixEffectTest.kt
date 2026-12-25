@@ -1191,9 +1191,9 @@ class AutoMixEffectTest {
 
     @Test
     fun effectProcessorBakesTheDsp27OutGainIntoPrebufferedPcm() {
-        // BeatMatched RECEIVE_MIXER out_gain runs inside TahoeDsp27 (per 64-frame sub-block), not
-        // on the deck volume; a pre-buffered incoming lane therefore already carries the opening
-        // 0 -> 1 gain instead of starting at unity. Reference: per-chunk linear out_gain ramp.
+        // CORE27 BeatMatched RECEIVE_MIXER out_gain runs inside TahoeDsp27 (held constant at the
+        // 64-frame sub-block midpoint), not on the deck volume; a pre-buffered incoming lane
+        // therefore already carries the opening 0 -> 1 gain instead of starting at unity.
         val ramps = listOf(
             ResolvedRamp("RECEIVE_MIXER", "out_gain", 0.0, 8.0, 0.0, 1.0, Curve.LINEAR),
         )
@@ -1236,5 +1236,115 @@ class AutoMixEffectTest {
             }
             frame += chunk
         }
+    }
+
+    @Test
+    fun effectProcessorRampsCore26OutGainPerFrameFromTheEndKey() {
+        // CORE26 TahoeLaneDsp: filters at sub-block start, out_gain target at the sub-block end,
+        // linear per-frame ramp from the previous gain. Reference implements that law on the same
+        // 64-frame chunks; the first chunk starts at out_gain(songStart) = 0, not at unity.
+        val ramps = listOf(
+            ResolvedRamp("RECEIVE_MIXER", "out_gain", 0.0, 8.0, 0.0, 1.0, Curve.LINEAR),
+        )
+        val filters = AutoMixStyleFilters(
+            durationSeconds = 8.0,
+            outgoing = AutoMixLaneFilter(),
+            incoming = AutoMixLaneFilter(),
+            outgoingRamps = ramps,
+            incomingRamps = ramps,
+        )
+        val filterState = AutoMixFilterState()
+        filterState.armSchedule(
+            filters = filters,
+            lane = filters.incoming,
+            ramps = ramps,
+            startMs = 0L,
+            endMs = 8_000L,
+            outGainInDsp = true,
+            gainRampPerFrame = true,
+        )
+        val processor = AutoMixEffectProcessor(AutoMixEffectState(), filterState)
+        processor.configure(AudioProcessor.AudioFormat(sampleRate, 2, C.ENCODING_PCM_FLOAT))
+        processor.flush(AudioProcessor.StreamMetadata.Builder().setPositionOffsetUs(0L).build())
+        val frames = 4_800
+        val buffer = ByteBuffer.allocateDirect(frames * 2 * Float.SIZE_BYTES).order(ByteOrder.nativeOrder())
+        repeat(frames) {
+            buffer.putFloat(0.5f)
+            buffer.putFloat(-0.5f)
+        }
+        buffer.flip()
+        processor.queueInput(buffer)
+        val output = processor.getOutput().order(ByteOrder.nativeOrder())
+
+        var currentGain = LaneExpander.evaluateParameter(ramps, "out_gain", 0.0, 1.0).toFloat()
+        var frame = 0
+        while (frame < frames) {
+            val chunk = minOf(64, frames - frame)
+            val songEndMs = (frame + chunk) * 1_000.0 / sampleRate
+            val endGain = LaneExpander.evaluateParameter(ramps, "out_gain", songEndMs / 1_000.0, 1.0).toFloat()
+            val step = (endGain - currentGain) / chunk
+            var gain = currentGain
+            repeat(chunk) {
+                assertEquals("L sample " + (frame + it), 0.5f * gain, output.float, 1e-5f)
+                assertEquals("R sample " + (frame + it), -0.5f * gain, output.float, 1e-5f)
+                gain += step
+            }
+            currentGain = endGain
+            frame += chunk
+        }
+    }
+
+    @Test
+    fun cancelResetRampsTheBakedOutGainBackToUnityInsteadOfStepping() {
+        // A cancelled BeatMatched transition has out_gain baked into the buffered PCM; after the
+        // schedule is cleared, new PCM must not jump to unity. The processor recovers from the last
+        // baked gain over 200 ms.
+        val ramps = listOf(
+            ResolvedRamp("RECEIVE_MIXER", "out_gain", 0.0, 8.0, 0.0, 1.0, Curve.LINEAR),
+        )
+        val filters = AutoMixStyleFilters(
+            durationSeconds = 8.0,
+            outgoing = AutoMixLaneFilter(),
+            incoming = AutoMixLaneFilter(),
+            outgoingRamps = ramps,
+            incomingRamps = ramps,
+        )
+        val filterState = AutoMixFilterState()
+        filterState.armSchedule(
+            filters = filters,
+            lane = filters.incoming,
+            ramps = ramps,
+            startMs = 0L,
+            endMs = 8_000L,
+            outGainInDsp = true,
+        )
+        val processor = AutoMixEffectProcessor(AutoMixEffectState(), filterState)
+        processor.configure(AudioProcessor.AudioFormat(sampleRate, 2, C.ENCODING_PCM_FLOAT))
+        processor.flush(AudioProcessor.StreamMetadata.Builder().setPositionOffsetUs(0L).build())
+
+        fun feed(frames: Int): FloatArray {
+            val buffer = ByteBuffer.allocateDirect(frames * 2 * Float.SIZE_BYTES).order(ByteOrder.nativeOrder())
+            repeat(frames) {
+                buffer.putFloat(0.5f)
+                buffer.putFloat(-0.5f)
+            }
+            buffer.flip()
+            processor.queueInput(buffer)
+            val output = processor.getOutput().order(ByteOrder.nativeOrder())
+            return FloatArray(frames * 2) { output.float }
+        }
+
+        val before = feed(2_400) // 50 ms; baked gain is ~0.00625
+        val lastBaked = before[before.size - 2]
+        assertTrue("baked gain should still be small: " + lastBaked, lastBaked < 0.01f)
+
+        filterState.reset(recoverOutGain = true)
+        val recovery = feed(4_800) // first 100 ms of the 200 ms recovery
+        val firstAfter = recovery[0]
+        assertTrue("must not step to unity: " + firstAfter, firstAfter < 0.02f)
+        assertTrue("recovery should rise: " + firstAfter, firstAfter >= lastBaked * 0.5f)
+
+        val tail = feed(4_800) // recovery completes at 200 ms
+        assertEquals("unity after recovery", 0.5f, tail[tail.size - 2], 1e-3f)
     }
 }
