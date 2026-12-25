@@ -1031,7 +1031,9 @@ class AutoMixController internal constructor(
     private fun armFilterSchedules(plan: SmartAutoMixPlan?) {
         val states = autoMixFilters ?: return
         val filters = plan?.styleFilters
-        if (plan == null || filters == null) {
+        // Only a CORE27 BeatMatched plan carries a TahoeDsp27 recipe (outGainInDsp). CORE26 uses
+        // the frozen TahoeLaneDsp/window path and keeps the controller's 20 ms filter writes.
+        if (plan == null || filters == null || !plan.outGainInDsp) {
             states.forEach { it.clearSchedule() }
             return
         }

@@ -311,7 +311,7 @@ object CupertinoAutoMixBridge {
         val incomingStyleBpm = nativeRegionBpm(
             incomingInfo, decision.incoming.startSec, decision.incoming.endSec, decision.incomingBpm,
         )
-        return toDecision(decision, catalog.byId(decision.styleId), rates, outgoingStyleBpm, incomingStyleBpm)
+        return toDecision(decision, catalog.byId(decision.styleId), rates, outgoingStyleBpm, incomingStyleBpm, core)
             .copy(inputSummary = summary)
     }
 
@@ -1265,6 +1265,7 @@ object CupertinoAutoMixBridge {
         rates: Pair<Double, Double>,
         outgoingStyleBpm: Double,
         incomingStyleBpm: Double,
+        core: PlannerCore,
     ): CupertinoAutoMixDecision {
         val outgoingStartMs = (decision.outgoing.startSec * 1_000).toLong()
         val incomingStartMs = (decision.incoming.startSec * 1_000).toLong()
@@ -1339,11 +1340,12 @@ object CupertinoAutoMixBridge {
                 rateRampStart = ramp.first,
                 rateRampEnd = ramp.second,
                 styleEffects = smartStyleEffects(decision.styleId, styleRender?.effects),
-                // BeatMatched target styles carry a TahoeDsp27 recipe whose RECEIVE_MIXER out_gain
-                // runs in the audio thread; Smart/fallback keep the controller gain envelope. The
-                // armed filter schedule is what carries the exact out_gain ramps, so only take the
-                // volume out of the controller when that schedule exists.
-                outGainInDsp = decision.family != null && styleRender?.filters != null,
+                // Only CORE27 BeatMatched styles carry a TahoeDsp27 recipe (TransitionDiagnostics
+                // builds DspRecipe27 only from TahoePlanner27); its filters and RECEIVE_MIXER
+                // out_gain run in the audio thread. CORE26 BeatMatched uses the frozen 25G83
+                // TahoeLaneDsp/window path, and Smart/fallback keep the controller gain envelope,
+                // so those plans keep the controller's 20 ms filter writes and deck-volume gains.
+                outGainInDsp = core == PlannerCore.CORE27 && decision.family != null && styleRender?.filters != null,
                 outgoingRateLane = outgoingRateLane,
                 incomingRateLane = incomingRateLane,
             ),
