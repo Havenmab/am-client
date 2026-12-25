@@ -184,6 +184,12 @@ class AutoMixController internal constructor(
     private var smartPlan: SmartAutoMixPlan? = null
     /** The outgoing/incoming pair [smartPlan] was planned for; stale plans never drive a transition. */
     private var smartPlanPair: Pair<String, String>? = null
+    /**
+     * The outgoing item the current plan/analysis state belongs to. A repeat-one loop keeps the
+     * same target media id, so the target identity alone cannot tell that a new playback cycle
+     * started; the outgoing item can.
+     */
+    private var analysisOutgoingId: String? = null
     /** True once the analysis of the current pair has answered, with or without a plan. */
     private var smartPlanResolved = false
     /** True once the emergency fallback was attempted for the current pair. */
@@ -232,6 +238,7 @@ class AutoMixController internal constructor(
                     smartPlanPair = null
                     smartPlanResolved = false
                     fallbackAttempted = false
+                    analysisOutgoingId = null
                 }
                 applyEffectiveState(previous)
             }
@@ -309,6 +316,18 @@ class AutoMixController internal constructor(
                 _mixTracks.value = null
             }
             if (recoveryJob != null) cancelTransition(prepareAfterCancel = false)
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
+                // A repeat/loop starts a new playback cycle for the same item. The previous
+                // cycle's resolved-null/fallback state must not suppress analysis of the new
+                // loop (the target identity is unchanged, so targetChanged alone would miss it).
+                clearStandby(resetRetry = true)
+                analysisTask.reset()
+                smartPlan = null
+                smartPlanPair = null
+                smartPlanResolved = false
+                fallbackAttempted = false
+                analysisOutgoingId = null
+            }
             prepareNext()
             // A natural advance to a long track returns before prepareNext's target reset; the
             // prefetch window still has to follow the new current/next pair.
@@ -335,6 +354,12 @@ class AutoMixController internal constructor(
     ) {
         if (reason != Player.DISCONTINUITY_REASON_INTERNAL) endPauseRecovery.cancel()
         if (isPromotingDeck) return
+        if (reason == Player.DISCONTINUITY_REASON_SEEK && smartPlanResolved && smartPlan == null) {
+            // A seek can give a pair that settled without a plan a fresh attempt (e.g. seeking
+            // back into the track); without this the resolved-null state would suppress it.
+            smartPlanResolved = false
+            fallbackAttempted = false
+        }
         if (recoveryJob != null && reason != Player.DISCONTINUITY_REASON_INTERNAL) {
             cancelTransition(prepareAfterCancel = true)
         }
@@ -383,6 +408,11 @@ class AutoMixController internal constructor(
             // acceptance/finally snapshot so resuming starts the full analysis again.
             preparationGeneration++
             analysisTask.cancelPending()
+        } else if (smartPlanResolved && smartPlan == null) {
+            // A pair that settled without a plan while paused/buffering gets another attempt on
+            // resume; a real plan (including an emergency fallback) is kept.
+            smartPlanResolved = false
+            fallbackAttempted = false
         }
     }
 
@@ -417,6 +447,11 @@ class AutoMixController internal constructor(
         transitionJob?.cancel()
         resetAutoMixFilters()
         analysisTask.reset()
+        smartPlan = null
+        smartPlanPair = null
+        smartPlanResolved = false
+        fallbackAttempted = false
+        analysisOutgoingId = null
         cancelPrefetchJobs()
         localLoudness?.close()
         monitorJob?.cancel()
@@ -439,6 +474,11 @@ class AutoMixController internal constructor(
         smartPlanPair = null
         smartPlanResolved = false
         fallbackAttempted = false
+        analysisOutgoingId = null
+        // A different quality can mean different bytes for a downloaded track; do not let an
+        // in-flight prefetch or a cached curve from the old rendition drive the new one.
+        cancelPrefetchJobs()
+        localLoudness?.clear()
         resetRetryState()
         cancelTransition(prepareAfterCancel = false)
     }
@@ -490,9 +530,15 @@ class AutoMixController internal constructor(
         // state before any early return below: a pair that resolved without a plan must never keep
         // the next pair from being analyzed. A natural track advance leaves preparedMediaId on the
         // just-promoted item, so this reset has to run before the resolved-null guard.
-        val targetChanged = preparedMediaId != nextItem.mediaId ||
-            preparedTargetIndex != nextIndex ||
-            (smartPlan != null && !autoMixPlanPairMatches(smartPlanPair, outgoingId, nextItem.mediaId))
+        val targetChanged = autoMixPairChanged(
+            analysisOutgoingId = analysisOutgoingId,
+            outgoingMediaId = outgoingId,
+            preparedMediaId = preparedMediaId,
+            preparedTargetIndex = preparedTargetIndex,
+            nextTargetMediaId = nextItem.mediaId,
+            nextTargetIndex = nextIndex,
+            planPair = smartPlanPair,
+        )
         if (targetChanged) {
             clearStandby(resetRetry = false)
             analysisTask.reset()
@@ -500,6 +546,7 @@ class AutoMixController internal constructor(
             smartPlanPair = null
             smartPlanResolved = false
             fallbackAttempted = false
+            analysisOutgoingId = outgoingId
             preparedMediaId = nextItem.mediaId
             preparedTargetIndex = nextIndex
             prefetchAutoMixWindow()
@@ -710,11 +757,11 @@ class AutoMixController internal constructor(
      * cross-fade, or the dead-air/gapless variant when both loudness maps show dead air).
      *
      * Apple's analysis is optional: a local/non-catalog track or a song without audio-analysis has
-     * no beat grid, structure or loudness, so only the duration-based fallback candidate can run.
-     * When Apple has no loudness curve for a side, the on-device curve of its local/downloaded
-     * file stands in (fetched here only when the Apple curve is missing). When even the target
-     * parity path declines, the emergency fallback (late start / unknown incoming allowed) is
-     * tried so a pair still gets a style 1 crossfade or a DeadAir plan.
+     * no beat grid or structure, so Beat/Smart decline. When Apple has no usable loudness curve
+     * for a side (missing, non-finite or unmappable without a duration), the on-device curve of
+     * its local/downloaded file stands in. When even the target parity path declines, the
+     * emergency fallback (late start / unknown incoming allowed) is tried so a pair still gets a
+     * style 1 crossfade or a DeadAir plan.
      */
     private suspend fun cupertinoPlan(
         outgoing: MediaItem,
@@ -733,9 +780,11 @@ class AutoMixController internal constructor(
         val incomingMetadataMs = incoming.metadata?.duration?.takeIf { it > 1_000L } ?: 0L
         val outgoingObservedMs = outgoingDurationMs.takeIf { it > 0L }
         val incomingObservedMs = incomingDurationMs.takeIf { it > 0L }
-        // The on-device curve only stands in for a missing Apple loudness map: never decode the
-        // local file for an Apple track that already carries its official curve.
-        val outgoingLocal = if (!autoMixAppleLoudnessUsable(outgoingApple)) {
+        // The on-device curve stands in for a missing/invalid Apple loudness map, or when no
+        // planning duration is known yet (the bridge cannot map an Apple curve without one).
+        val outgoingKnownMs = autoMixPlanningDurationMs(outgoingMetadataMs, 0L, outgoingDurationMs)
+        val incomingKnownMs = autoMixPlanningDurationMs(incomingMetadataMs, 0L, incomingDurationMs)
+        val outgoingLocal = if (autoMixShouldUseLocalLoudness(outgoingApple, outgoingKnownMs)) {
             localLoudness?.curve(
                 outgoing.mediaId,
                 autoMixPlanningDurationMs(outgoingMetadataMs, 0L, outgoingDurationMs),
@@ -743,7 +792,7 @@ class AutoMixController internal constructor(
         } else {
             null
         }
-        val incomingLocal = if (!autoMixAppleLoudnessUsable(incomingApple)) {
+        val incomingLocal = if (autoMixShouldUseLocalLoudness(incomingApple, incomingKnownMs)) {
             localLoudness?.curve(
                 incoming.mediaId,
                 autoMixPlanningDurationMs(incomingMetadataMs, 0L, incomingDurationMs),
@@ -837,8 +886,9 @@ class AutoMixController internal constructor(
      * deadline. It never performs network or decode work: it only uses the Apple analysis/genres
      * and local loudness curves that the prefetch window already cached, so it is safe to run on
      * the main thread. A late playhead is truncated to the current position and an unknown
-     * incoming duration is planned with the nominal 2 s style 1 window, so only a genuinely
-     * unplannable pair (shorter than 2 s, or already at the outgoing end) declines.
+     * incoming duration is planned with the nominal 2 s style 1 window. Only a pair with no
+     * usable fallback candidate (style 1 needs both sides >= 2 s; DeadAir needs both loudness
+     * maps and a positive region; or the playhead is already past the outgoing end) declines.
      */
     private fun installEmergencyFallback(
         outgoing: MediaItem,
@@ -859,13 +909,24 @@ class AutoMixController internal constructor(
             val incomingApple = appleAudioAnalysis?.cachedAnalysis(incomingRef)
             val outgoingGenres = appleAudioAnalysis?.cachedGenreIds(outgoingRef).orEmpty()
             val incomingGenres = appleAudioAnalysis?.cachedGenreIds(incomingRef).orEmpty()
-            // Mirror cupertinoPlan: the cached local curve only fills in a missing/invalid Apple curve.
-            val outgoingLocal = if (!autoMixAppleLoudnessUsable(outgoingApple)) {
+            // Mirror cupertinoPlan: the cached local curve fills in a missing/invalid Apple curve,
+            // or an Apple curve that cannot be mapped because no duration is known yet.
+            val outgoingKnownMs = autoMixPlanningDurationMs(
+                metadataDurationMs = outgoing.metadata?.duration ?: 0L,
+                localDurationMs = 0L,
+                observedDurationMs = outgoingDurationMs,
+            )
+            val incomingKnownMs = autoMixPlanningDurationMs(
+                metadataDurationMs = incoming.metadata?.duration ?: 0L,
+                localDurationMs = 0L,
+                observedDurationMs = incomingDurationMs,
+            )
+            val outgoingLocal = if (autoMixShouldUseLocalLoudness(outgoingApple, outgoingKnownMs)) {
                 localLoudness?.cached(outgoing.mediaId)
             } else {
                 null
             }
-            val incomingLocal = if (!autoMixAppleLoudnessUsable(incomingApple)) {
+            val incomingLocal = if (autoMixShouldUseLocalLoudness(incomingApple, incomingKnownMs)) {
                 localLoudness?.cached(incoming.mediaId)
             } else {
                 null
@@ -1103,7 +1164,7 @@ class AutoMixController internal constructor(
                         }
                     }
                     val apple = appleAudioAnalysis?.cachedAnalysis(ref)
-                    if (!autoMixAppleLoudnessUsable(apple)) {
+                    if (autoMixShouldUseLocalLoudness(apple, durationHintMs)) {
                         try {
                             localLoudness?.curve(mediaId, durationHintMs)
                         } catch (cancelled: CancellationException) {
@@ -1841,6 +1902,33 @@ internal fun autoMixAppleLoudnessUsable(apple: AppleAudioAnalysis?): Boolean {
     val curve = apple?.loudnessCurve ?: return false
     return curve.isNotEmpty() && curve.all { it.isFinite() }
 }
+
+/**
+ * Whether the on-device curve should be fetched for a side. It stands in for a missing/invalid
+ * Apple curve, and also when no planning duration is known yet: the bridge can only map an Apple
+ * curve to song time when it has a duration, and the decoded curve carries its own duration.
+ */
+internal fun autoMixShouldUseLocalLoudness(apple: AppleAudioAnalysis?, knownDurationMs: Long): Boolean =
+    !autoMixAppleLoudnessUsable(apple) || knownDurationMs <= 1_000L
+
+/**
+ * Whether the pair analysis state must be reset for the target about to be prepared. It changes
+ * when the target or the outgoing item changes, when a non-null plan belongs to another pair, or
+ * when the state was created for another outgoing item. The outgoing identity is what catches a
+ * repeat-one loop where the target media id is the same as the current item.
+ */
+internal fun autoMixPairChanged(
+    analysisOutgoingId: String?,
+    outgoingMediaId: String?,
+    preparedMediaId: String?,
+    preparedTargetIndex: Int,
+    nextTargetMediaId: String,
+    nextTargetIndex: Int,
+    planPair: Pair<String, String>?,
+): Boolean = analysisOutgoingId != outgoingMediaId ||
+    preparedMediaId != nextTargetMediaId ||
+    preparedTargetIndex != nextTargetIndex ||
+    (planPair != null && planPair != (outgoingMediaId to nextTargetMediaId))
 
 /**
  * Planning duration for one side of a pair: metadata duration first, then the decoded local

@@ -610,6 +610,101 @@ class AutoMixDecisionTest {
     }
 
     @Test
+    fun pairStateResetsWhenTheOutgoingItemChangesEvenIfTheTargetDoesNot() {
+        // A→B pair state: outgoing A, prepared target B.
+        assertFalse(
+            autoMixPairChanged(
+                analysisOutgoingId = "A",
+                outgoingMediaId = "A",
+                preparedMediaId = "B",
+                preparedTargetIndex = 1,
+                nextTargetMediaId = "B",
+                nextTargetIndex = 1,
+                planPair = null,
+            )
+        )
+        // B is now the outgoing item (repeat-one target B): the A→B state must reset even though
+        // the target media id and index are unchanged.
+        assertTrue(
+            autoMixPairChanged(
+                analysisOutgoingId = "A",
+                outgoingMediaId = "B",
+                preparedMediaId = "B",
+                preparedTargetIndex = 1,
+                nextTargetMediaId = "B",
+                nextTargetIndex = 1,
+                planPair = null,
+            )
+        )
+        // A repeat-one loop of B→B after its state was rebuilt for outgoing B stays stable.
+        assertFalse(
+            autoMixPairChanged(
+                analysisOutgoingId = "B",
+                outgoingMediaId = "B",
+                preparedMediaId = "B",
+                preparedTargetIndex = 1,
+                nextTargetMediaId = "B",
+                nextTargetIndex = 1,
+                planPair = null,
+            )
+        )
+        // Target/index/plan changes and the initial (no outgoing identity) state also reset.
+        assertTrue(
+            autoMixPairChanged(
+                analysisOutgoingId = "A",
+                outgoingMediaId = "A",
+                preparedMediaId = "B",
+                preparedTargetIndex = 1,
+                nextTargetMediaId = "C",
+                nextTargetIndex = 2,
+                planPair = null,
+            )
+        )
+        assertTrue(
+            autoMixPairChanged(
+                analysisOutgoingId = "A",
+                outgoingMediaId = "A",
+                preparedMediaId = "B",
+                preparedTargetIndex = 1,
+                nextTargetMediaId = "B",
+                nextTargetIndex = 1,
+                planPair = "A" to "C",
+            )
+        )
+        assertTrue(
+            autoMixPairChanged(
+                analysisOutgoingId = null,
+                outgoingMediaId = "A",
+                preparedMediaId = "B",
+                preparedTargetIndex = 1,
+                nextTargetMediaId = "B",
+                nextTargetIndex = 1,
+                planPair = null,
+            )
+        )
+    }
+
+    @Test
+    fun localLoudnessIsUsedWhenAppleHasNoUsableCurveOrNoKnownDuration() {
+        val curve = AppleAudioAnalysis(bpm = 120.0, loudnessCurve = listOf(-20.0, -25.0))
+        // Apple curve usable and mapped by a known duration -> local curve is not needed.
+        assertFalse(autoMixShouldUseLocalLoudness(curve, 120_000L))
+        // Missing/invalid Apple curve -> local curve stands in.
+        assertTrue(autoMixShouldUseLocalLoudness(null, 120_000L))
+        assertTrue(autoMixShouldUseLocalLoudness(AppleAudioAnalysis(bpm = 120.0), 120_000L))
+        assertTrue(
+            autoMixShouldUseLocalLoudness(
+                AppleAudioAnalysis(bpm = 120.0, loudnessCurve = listOf(Double.NaN)),
+                120_000L,
+            )
+        )
+        // Apple curve exists but no duration is known -> the bridge cannot map it, so the decoded
+        // local curve (which carries its own duration) is allowed to stand in.
+        assertTrue(autoMixShouldUseLocalLoudness(curve, 0L))
+        assertTrue(autoMixShouldUseLocalLoudness(curve, 500L))
+    }
+
+    @Test
     fun loopTransitionProgressMeasuresEachDeckFromItsOwnStart() {
         // A loop transition plays the same song on both decks: the outgoing one at its tail, the
         // incoming one restarted at its head. Progress only compares each deck with its own start,
