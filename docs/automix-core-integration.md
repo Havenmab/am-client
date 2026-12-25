@@ -294,3 +294,38 @@ AutoMix 不再在本地运行任何神经网络分析；分析数据只来自 Ap
 - GitHub Actions Build（run 51629328894，commit dd7d910）通过：Build debug APK、:automix:testDebugUnitTest、app 定向套件（reverb/routing/style/effect/fallback/decision/bridge/core，共 203 tests）。
 - GitHub Actions Release test build（run 51630743338，commit dd7d910）通过。
 - AutoMixFallbackPlanTest、AutoMixDecisionTest 已加入 Build 定向测试列表；新增覆盖：设置模式/曲线映射、自动过渡 vs 交叉淡入淡出触发、bar fallback、无 loudness 不跑 Smart/DeadAir、无 vocal 空、无 Apple 分析 fallback-only、inputSummary Apple-only 来源。
+
+## 15. 本地 loudness 恢复与无 plan 兜底（2026-12-25）
+
+### 15.1 本地 loudness 来源
+
+- **曲线**：新增 `AutoMixLoudnessCurve`（50 fps，20 ms 帧步进，64 ms RMS 窗，-120 dB 下限，RMS 下限 1e-6）。`samples(audio, sampleRate)` 支持任意采样率，本地 22.05 kHz PCM 直接生成 20 ms 帧（hop 441 / window 1411），无需重采样。
+- **解码**：新增 `LocalAudioDecoder` / `LocalLoudnessAnalyzer`。`MediaExtractor` + 平台 `MediaCodec` 读取本地/下载文件（`content://`、`file://`）；保留 ALAC（`AlacDecoderSession` + `csd-0` cookie）与 AC-3/E-AC-3（`Eac3DecoderSession`，失败再回退平台）路径、负 PTS 预滚处理、7.1.4 BS.775 下混与 22.05 kHz 线性重采样。30 s 分块解码、最多 299 s；实际解码时长写入 `LocalLoudness.durationMs`。
+- **调度与缓存**：`LocalLoudnessAnalyzer.curve(mediaId, durationHintMs)` 单飞（`Deferred`）、跨曲串行（`Mutex`）、LRU 8、失败不缓存；`cached(mediaId)` 供同步紧急兜底读取；`prefetch` 非阻塞预取；`clear/close` 取消在途任务。
+- **接线**：`MusicService` 以 `mediaUriProvider.resolveLocalSource(mediaId)` 作为 resolver 构造 `LocalLoudnessAnalyzer` 并注入 `AutoMixController`。`AutoMixController` 只在 Apple `loudnessCurve` 缺失或非有限时取本地曲线；Apple 曲线始终优先。`CupertinoTrack.localLoudness` 进入 bridge 的 `songLoudnessSamples`，用于 outgoing 响度门、trailing ratio、Smart 前置条件与 DeadAir。
+- **行为**：
+  - 本地曲目（`apple = null`）没有 beat grid/section，Beat 与 Smart 拒绝；两边本地曲线显示静音尾/静音头时 DeadAir/Gapless 被选中，否则 style 1。
+  - Apple 有 beat/section 但无可用曲线时，本地曲线同样能喂 Smart/Beat；Apple 曲线非有限值视为无 map，允许本地曲线补位。
+  - `inputSummary` 的 `loud=` 现在输出 `apple:N`、`local:N` 或 `none`，日志可直接区分来源。
+- **预取**：控制器在换曲、时间线变化、完成过渡、repeat/shuffle 变化及启用/切换模式时预取当前与下一首的 Apple analysis/genres 和（Apple 无曲线时的）本地 loudness；过期任务取消。Apple 预取失败不记永久 miss，plan 阶段仍会重试；plan 阶段失败才记 miss。
+
+### 15.2 无 plan 兜底
+
+- **Bridge**：新增 `CupertinoAutoMixBridge.fallbackPlan(outgoing, incoming, catalog, currentOutgoingPositionMs, allowUnknownIncoming, allowLateStart)`，只运行 A1 fallback 层；两个开关默认 `false`，正常 `planWithFallback` 的 target 行为不变。
+  - `allowUnknownIncoming`：incoming 时长未知时，style 1 使用名义 2 s incoming 窗口（style 1 本来就只用 incoming 前 2 s）；DeadAir 仍要求真实 incoming 时长，不启用。
+  - `allowLateStart`：播放头已进入/越过 fallback outgoing region 时，把 outgoing start clamp 到当前位置、两 lane 截短到剩余窗口；DeadAir 的 gapless ramps 按截短后的 region 重建。只用于紧急路径，正常 target parity 路径仍拒绝晚到候选。
+- **Controller `cupertinoPlan`**：删除 `incomingDurationMs <= 1000` 早退。时长按 metadata → 本地曲线时长 → observed → unknown 解析；正常先走 `planWithFallback`，返回 null 再走 `fallbackPlan(allowUnknownIncoming = incoming 未知, allowLateStart = true)` 并记录 `cupertino emergency fallback plan`。
+- **紧急 fallback**：`installEmergencyFallback` 为同步、只读缓存路径（`cachedAnalysis` / `cachedGenreIds` / `localLoudness.cached`），在以下情形构造 plan：`cupertinoPlan` 返回 null、分析抛异常/OOM、13 s standby 截止（`autoMixFallbackWindowMs = max(1 s, 配置时长) + 5 s`）仍无 plan、已 resolved-null 的对到达截止窗口。成功后设置 `smartPlan`、`smartPlanPair`、`smartPlanResolved` 并 `prepareNext(force = true)`；只有不可规划对（任一侧不足 2 s、已到曲尾、无可用 fallback）才放弃。
+- **resolved-null 卡死修复**：`prepareNext` 原先把 `smartPlanResolved && smartPlan == null` 的早退放在 targetChanged 重置之前，导致一个失败对之后所有曲目都不再分析。现在先按 target/pair 重置 `analysisTask`、`smartPlan`、`smartPlanPair`、`smartPlanResolved`、`fallbackAttempted`、`prepared*`，再处理 resolved-null；下一对恢复正常分析。
+- **plan 归属**：`smartPlanPair = outgoingId to incomingId` 校验 plan；紧急 plan 没有 `analysisTask.attempt` 也能被 `prepareNext`/`monitorPosition` 识别，standby 按 DeadAir 的 `incomingStartMs`（如 1.5 s 静音头）正确预载并触发。
+- **截止行为**：最终窗口（13 s）在准备 standby 前尝试紧急 fallback，保证 DeadAir 的 incoming start 被采用；已有 plan 时取消 pending analysis 并 settled；无 plan 时沿用 skip + resolved，但 target 变化会重置，不再永久停摆。
+- **生命周期**：暂停时递增 `preparationGeneration` 并取消 pending analysis（恢复后重跑，不错误 settled）；配置变化同样失效旧分析；`release` 取消预取并关闭 `LocalLoudnessAnalyzer`。
+- **明确偏离**：正常 target parity 路径（`planWithFallback` 默认参数）不变；未知 incoming 与晚到截断仅发生在紧急路径，用于避免“整首无过渡/无提示”。本地 loudness 是对 target 宿主 `AudioAnalysis.loudnessCurve` 的本地补位；Beat/结构/vocal 仍只来自 Apple。
+
+### 15.3 测试与验证
+
+- 新增/扩展单测：`AutoMixLoudnessCurveTest`、`AnalysisDecodeTest`、`LocalLoudnessAnalyzerTest`、`CupertinoAutoMixBridgeTest`（本地曲线 DeadAir、本地曲线喂 Smart、Apple 优先、非法 Apple 曲线回退本地、未知 incoming、晚到截断、DeadAir 晚到截断、inputSummary 来源）、`AutoMixFallbackPlanTest`（紧急 fallback 未知时长/晚到/本地 DeadAir）、`AutoMixDecisionTest`（截止窗口、紧急触发、plan pair、时长优先级、Apple 曲线可用性）。
+- Build workflow 定向测试列表已加入 `AnalysisDecodeTest`、`AutoMixLoudnessCurveTest`、`LocalLoudnessAnalyzerTest`。
+- 验证记录（2026-12-25，commit 1a26275）：
+  - GitHub Actions Build run 51724105195 通过：Build debug APK、`:automix:testDebugUnitTest`（232 tests）、app 定向套件（246 tests，0 failures，含新增 3 个测试类）。
+  - GitHub Actions Release test build run 51724974005 通过（R8 + 资源压缩 + debug 签名，commit 1a26275）。
