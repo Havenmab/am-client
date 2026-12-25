@@ -51,6 +51,13 @@ data class SmartAutoMixPlan(
      */
     val outGainInDsp: Boolean = false,
     /**
+     * True for a BeatMatched plan whose filter automation runs in the audio thread: CORE26 uses the
+     * target TahoeLaneDsp timeline (filters only; out_gain stays on the controller/window path),
+     * CORE27 uses TahoeDsp27 (filters and out_gain, see [outGainInDsp]). Smart/fallback keep the
+     * controller's 20 ms filter writes.
+     */
+    val filtersInDsp: Boolean = false,
+    /**
      * Native per-lane rate schedule (target alignedBeatSchedule27 step table when admitted, else
      * the RateSchedule 0.5 s fallback). When present the controller samples it at each deck's
      * content position; null keeps the progress-driven linear ramp above (legacy planner plans /

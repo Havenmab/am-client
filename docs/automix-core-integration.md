@@ -335,24 +335,25 @@ AutoMix 不再在本地运行任何神经网络分析；分析数据只来自 Ap
 ### 16.1 范围与效果对齐结论
 
 - 三个可达 BM 过滤 style：**8 BM - Filter high to low**、**9 BM - Filter expansion**、**12 BM - Long filter high to low**。共同指令：TIME_STRETCHING（ts_rate 1↔2）、LOW_PASS / HI_PASS、RECEIVE_MIXER（out_gain）。
-- 先按 target 核对效果映射：catalog 指令、placement/automation 时间、曲线（ease-out-2 / ease-in-4 / ease-out-0.5）、滤波类型与截止频率、Q（主滤波 `10^(reso*0.05)`）、HP→LP 顺序、direct-form-I biquad 系数、激活阈值（LP `(0, sr*0.4995)` / HP `(10, sr*0.4995)`）、out_gain ramp、ts_rate 端点与速率计划。均与 target 一致（`StyleEffectsParityTest`、`AutoMixFilterTest` 覆盖），**不是效果映射错位**。
+- 默认 `AutoMixCore.Core26` 只运行 filtered crossfade，即这三个 BM style；CORE27 另含 15–20。两个 core 下 8/9/12 都可达，因此本次同时覆盖 **CORE26（25G83 `TahoeLaneDsp` timeline）** 与 **CORE27（26B131 `TahoeDsp27` recipe）** 两条音频路径。
+- 先按 target 核对效果映射：catalog 指令、placement/automation 时间、曲线（ease-out-2 / ease-in-4 / ease-out-0.5）、滤波类型与截止频率、Q（主滤波 `10^(reso*0.05)`；25G83 `TahoeBiquad` 固定 Q=1）、HP→LP 顺序、direct-form-I biquad 系数、激活阈值（CORE27 LP `(0, sr*0.4995)` / HP `(10, sr*0.4995)`；CORE26 LP/HP `(0, sr*0.4995)`）、out_gain ramp、ts_rate 端点与速率计划。均与 target 一致（`StyleEffectsParityTest`、`AutoMixFilterTest` 覆盖），**不是效果映射错位**。
 
 ### 16.2 与 target 的音频处理差异（修复前）
 
-1. **更新粒度/时基**：target `TahoeDsp27.processStereo` 按 `SUBBLOCK_FRAMES = 64` 分块，在每块中点 song time 精确求值 automation 并重配 biquad；app 由 controller 每 20 ms 用 20 ms 采样的 `LaneTrack` 写 filter state，`AutoMixEffectProcessor` 每个 Media3 输入 buffer 才 refresh 一次。cutoff 实际按 20 ms~buffer 阶跃，在 BM 8/9/12 的 20 kHz HP/LP 起点附近产生明显 zipper/click。
-2. **预臂与预载**：target 在过渡前 `armDsp27`，在 `[start-0.15 s, end+5 s]` 按 song time 处理 PCM，incoming pre-buffer 也按 song time 扫滤波；app 的 incoming pre-buffer 用 progress-0 静态滤波（style 8/9 的 HP 20 kHz / LP 1.2 kHz），outgoing pre-buffer 未滤波。pre-buffer 排空后切到 20 ms 调度时 cutoff 跳变，产生“啪”声。
-3. **out_gain 位置**：target 在 `TahoeDsp27` 末尾按 64 帧应用 RECEIVE_MIXER out_gain（DSP27 armed 时 window gain 恒为 1）；app 用 `deck.volume` 20 ms 步进应用 style gains；且 17/18/19 outgoing 无 out_gain 时 app 会退回 base equal-power，而 target 为 1。
+1. **更新粒度/时基**：CORE27 target `TahoeDsp27.processStereo` 按 `SUBBLOCK_FRAMES = 64` 分块，在每块中点 song time 精确求值 automation 并重配 biquad；CORE26 target `TahoeLanePlanBuilder.buildDsp` 按 song time 每 10 ms 建 filter key（`TahoeLaneTimeline`），`TahoeLaneDsp` 以 2.5 ms（≤128 帧）sub-block 线性插值并重配 DF1 biquad。app 则由 controller 每 20 ms 用 20 ms 采样的 `LaneTrack` 写 filter state，`AutoMixEffectProcessor` 每个 Media3 输入 buffer 才 refresh 一次。cutoff 实际按 20 ms~buffer 阶跃，在 BM 8/9/12 的 20 kHz HP/LP 起点附近产生明显 zipper/click（默认 Core26 同样受影响）。
+2. **预臂与预载**：target 在过渡前预臂：CORE27 `armDsp27`（窗口 `[start-0.15 s, end+5 s]`，按 song time 处理 PCM）；CORE26 `preArmOutgoingLane`/`armLane` 把 song-time filter timeline 装到 `TahoeLaneDsp`（timeline 在区间前保持 startValue）。incoming pre-buffer 也按 song time 扫滤波；app 的 incoming pre-buffer 用 progress-0 静态滤波（style 8/9 的 HP 20 kHz / LP 1.2 kHz），outgoing pre-buffer 未滤波。pre-buffer 排空后切到 20 ms 调度时 cutoff 跳变，产生“啪”声。
+3. **out_gain 位置**：CORE27 target 在 `TahoeDsp27` 末尾按 64 帧应用 RECEIVE_MIXER out_gain（DSP27 armed 时 window gain 恒为 1）；app 用 `deck.volume` 20 ms 步进应用 style gains；且 17/18/19 outgoing 无 out_gain 时 app 会退回 base equal-power，而 target 为 1。CORE26 target 的 out_gain 由 host window/fade control 应用（`TahoeNativeWindowBridge.gain` 返回 style gain），不在 `TahoeLaneDsp` 内；app 的 `deck.volume` 路径与它同类。
 4. **pitch rate plan**：app 到 `beginTransition` 才 publish rate lane；incoming pre-buffer 按常量 start rate 拉伸，而不是 song-time ramp；target 预臂 rate plan。
 5. **biquad 记忆**：target 每次 arm 新建 `TahoeDsp27`（滤波记忆清零）；app 只在滤波激活时 reset，未按新 schedule 清零。
 
 ### 16.3 修复
 
 - **精确 song-time ramps**：`AutoMixStyleFilters` 增加 `outgoingRamps` / `incomingRamps`（`ResolvedRamp`，绝对 song time；bridge `styleRender` 用 `LaneExpander.resolveRamps` 填充）。`autoMixFilterSettingsAtSongTime` 按 target 语义精确求值 HP/LP/resonance/remix filter，替代 20 ms `LaneTrack` 近似。
-- **音频线程 schedule**：`AutoMixFilterState` 增加不可变 `AutoMixFilterSchedule`（filters/lane/ramps/startMs/endMs/outGainInDsp）。`AutoMixController.armFilterSchedules` 在 `prepareNext`/`beginTransition` 预臂，`clearPreparedState`/`resetAutoMixFilters`/finish/cancel 清除；schedule armed 时 controller 不再写 20 ms filter 设置（保留无 schedule 的 legacy fallback）。
-- **64 帧处理**：`AutoMixEffectProcessor` 把输入按 64 帧 sub-block 处理，用 `StreamMetadata.positionOffsetUs` + 已处理帧数计算每块中点 song time，精确求值 filters 与 out_gain；窗口 `[start-0.15 s, end+5 s]`；新 schedule 重置 biquad 记忆；effects state 也按 64 帧刷新。
-- **out_gain 进 DSP**：仅 CORE27 BeatMatched（target `DspRecipe27`，family 非空且存在 filter schedule）在 bridge 设置 `SmartAutoMixPlan.outGainInDsp = true`，并只在此时 arm 音频线程 schedule；DSP 末尾按 64 帧乘 `out_gain`，`beginTransition` 与 transition loop 保持两个 deck 的 volume = 1。CORE26 BeatMatched 走 target 的冻结 25G83 `TahoeLaneDsp`/window 路径，Smart/fallback 走各自 gain envelope，三者都保持 controller 的 20 ms filter/volume 路径。17/18/19 outgoing 无 out_gain 时自然保持 1，与 target 一致。
+- **音频线程 schedule**：`AutoMixFilterState` 增加不可变 `AutoMixFilterSchedule`（filters/lane/ramps/startMs/endMs/outGainInDsp）。`AutoMixController.armFilterSchedules` 在 `prepareNext`/`beginTransition` 预臂，`clearPreparedState`/`resetAutoMixFilters`/finish/cancel 清除；schedule armed 时 controller 不再写 20 ms filter 设置（保留无 schedule 的 legacy fallback）。`SmartAutoMixPlan.filtersInDsp` 在 **CORE26 与 CORE27 BeatMatched** 且存在 filter schedule 时为 true；`outGainInDsp` 仅在 CORE27 为 true。
+- **64 帧处理**：`AutoMixEffectProcessor` 把输入按 64 帧 sub-block 处理，用 `StreamMetadata.positionOffsetUs` + 已处理帧数计算每块中点 song time，精确求值 filters（CORE26/CORE27）与 out_gain（仅 CORE27）；窗口 `[start-0.15 s, end+5 s]`；新 schedule 重置 biquad 记忆；effects state 也按 64 帧刷新。CORE26 的 64 帧精确曲线比 target 的 10 ms key/2.5 ms 插值更细，同样按 song time 连续更新且不重置滤波记忆。
+- **out_gain 进 DSP**：仅 CORE27 BeatMatched（target `DspRecipe27`）在 bridge 设置 `SmartAutoMixPlan.outGainInDsp = true`；DSP 末尾按 64 帧乘 `out_gain`，`beginTransition` 与 transition loop 保持两个 deck 的 volume = 1。CORE26 BeatMatched 只把 filters 放进音频线程，out_gain 仍走 controller/deck volume（对应 target 25G83 host window/fade control）；Smart/fallback 保持 controller 的 20 ms filter/volume 路径。17/18/19 outgoing 无 out_gain 时自然保持 1，与 target 一致。
 - **pitch 预臂**：`prepareNext` 提前 publish 两 lane 的 pitch rate plan（incoming pre-buffer 按 song-time rate ramp）；incoming pre-roll 位于 lane 首个 step 之前，fallback 使用 `incomingStartRate`（target `TahoePitchWarmup.prerollRate`），避免 pre-roll 以 1x 拉伸后在 incomingStart 处跳到 2x；`clearPreparedState` 清除 pitch plan。
-- **结论**：BM 8/9/12（以及其余 BeatMatched style）的 filters/out_gain 现按 target 的 64 帧 song-time DSP 处理，pre-buffer 不再静态/跳变；差异在音频处理时序与粒度，不在效果参数，因此不需要放弃 target 对齐去改参数。
+- **结论**：默认 CORE26 与 CORE27 的 BM 8/9/12 过渡滤波都改为按 song-time 精确求值、预臂并覆盖 pre-buffer；CORE27 另将 out_gain 放进 DSP。差异在音频处理时序与粒度，不在效果参数，因此不需要放弃 target 对齐去改参数。
 
 ### 16.4 测试与验证
 

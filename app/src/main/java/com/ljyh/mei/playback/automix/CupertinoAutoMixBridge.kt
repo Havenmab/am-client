@@ -1340,11 +1340,11 @@ object CupertinoAutoMixBridge {
                 rateRampStart = ramp.first,
                 rateRampEnd = ramp.second,
                 styleEffects = smartStyleEffects(decision.styleId, styleRender?.effects),
-                // Only CORE27 BeatMatched styles carry a TahoeDsp27 recipe (TransitionDiagnostics
-                // builds DspRecipe27 only from TahoePlanner27); its filters and RECEIVE_MIXER
-                // out_gain run in the audio thread. CORE26 BeatMatched uses the frozen 25G83
-                // TahoeLaneDsp/window path, and Smart/fallback keep the controller gain envelope,
-                // so those plans keep the controller's 20 ms filter writes and deck-volume gains.
+                // CORE26 and CORE27 BeatMatched both run their filters in the audio thread: CORE26
+                // through the frozen 25G83 TahoeLaneDsp timeline (filters only; the host/window
+                // owns out_gain), CORE27 through TahoeDsp27 (filters and RECEIVE_MIXER out_gain).
+                // Smart/fallback keep the controller's 20 ms filter writes and gain envelope.
+                filtersInDsp = decision.family != null && styleRender?.filters != null,
                 outGainInDsp = core == PlannerCore.CORE27 && decision.family != null && styleRender?.filters != null,
                 outgoingRateLane = outgoingRateLane,
                 incomingRateLane = incomingRateLane,

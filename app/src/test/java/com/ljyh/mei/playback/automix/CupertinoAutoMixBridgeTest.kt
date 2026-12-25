@@ -1342,15 +1342,29 @@ class CupertinoAutoMixBridgeTest {
             catalog,
             PlannerCore.CORE27,
         )!!
+        assertTrue(beat.plan.filtersInDsp)
         assertTrue(beat.plan.outGainInDsp)
         assertTrue(beat.plan.styleFilters?.outgoingRamps?.isNotEmpty() == true)
         assertTrue(beat.plan.styleFilters?.incomingRamps?.isNotEmpty() == true)
+
+        // CORE26 BeatMatched uses the frozen 25G83 TahoeLaneDsp timeline: filters are evaluated
+        // in the audio thread, but out_gain stays on the host/window (deck volume) path.
+        val core26 = CupertinoAutoMixBridge.plan(
+            track(120_000L, genres = setOf(17)),
+            track(120_000L, genres = setOf(17)),
+            catalog,
+            PlannerCore.CORE26,
+        )!!
+        assertTrue(core26.plan.filtersInDsp)
+        assertFalse(core26.plan.outGainInDsp)
+        assertTrue(core26.plan.styleFilters?.outgoingRamps?.isNotEmpty() == true)
 
         val fallback = CupertinoAutoMixBridge.planWithFallback(
             track(120_000L, genres = emptySet()),
             track(90_000L, genres = emptySet()),
             catalog,
         )!!
+        assertFalse(fallback.plan.filtersInDsp)
         assertFalse(fallback.plan.outGainInDsp)
     }
 
