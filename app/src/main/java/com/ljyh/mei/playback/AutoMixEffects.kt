@@ -1157,7 +1157,7 @@ class AutoMixEffectProcessor(
             appliedSchedule = null
             scheduledFilterSettings = null
             outGainInitialized = false
-            val recover = cleared.outGainInDsp &&
+            val recover = cleared?.outGainInDsp == true &&
                 filterState?.consumeRecoverGainAfterClear() == true &&
                 currentOutGain != 1f
             if (recover) {
