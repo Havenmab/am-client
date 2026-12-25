@@ -654,7 +654,13 @@ class AutoMixController internal constructor(
         if (matchedPlan != null) {
             val outgoingSlot = player.activeDeckSlot
             autoMixEffects?.getOrNull(outgoingSlot)?.publishPitchPlan(matchedPlan.outgoingRateLane, 1f)
-            autoMixEffects?.getOrNull(1 - outgoingSlot)?.publishPitchPlan(matchedPlan.incomingRateLane, 1f)
+            // Before its first lane step (the incoming pre-roll) the target runs the pitch at the
+            // lane's initial rate; the fallback must match it or the pre-roll stretches at 1x and
+            // jumps to incomingStartRate at the transition boundary.
+            autoMixEffects?.getOrNull(1 - outgoingSlot)?.publishPitchPlan(
+                matchedPlan.incomingRateLane,
+                matchedPlan.incomingStartRate,
+            )
         } else {
             clearPitchPlans()
         }
@@ -1410,7 +1416,10 @@ class AutoMixController internal constructor(
         // The pitch processor samples the same song-time RateSchedule as the controller, at
         // 512-frame hops. Publish both lanes before the first non-unity speed reaches the sink.
         autoMixEffects?.getOrNull(outgoingSlot)?.publishPitchPlan(transition.outgoingRateLane, 1f)
-        autoMixEffects?.getOrNull(incomingSlot)?.publishPitchPlan(transition.incomingRateLane, 1f)
+        autoMixEffects?.getOrNull(incomingSlot)?.publishPitchPlan(
+            transition.incomingRateLane,
+            transition.incomingStartRate,
+        )
         val smartStyle = plan?.styleId
         val smartPlan = plan
         if (smartPlan != null && (smartStyle == 33 || smartStyle == 44)) {
