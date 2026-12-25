@@ -1333,6 +1333,28 @@ class CupertinoAutoMixBridgeTest {
     }
 
     @Test
+    fun beatMatchedPlansMoveOutGainIntoTheDspSchedule() {
+        // Target TahoeDsp27 applies RECEIVE_MIXER out_gain inside the audio-thread recipe (64-frame
+        // sub-blocks); Smart/fallback plans keep their gain envelope on the controller volume.
+        val beat = CupertinoAutoMixBridge.plan(
+            track(120_000L, genres = setOf(17)),
+            track(120_000L, genres = setOf(17)),
+            catalog,
+            PlannerCore.CORE27,
+        )!!
+        assertTrue(beat.plan.outGainInDsp)
+        assertTrue(beat.plan.styleFilters?.outgoingRamps?.isNotEmpty() == true)
+        assertTrue(beat.plan.styleFilters?.incomingRamps?.isNotEmpty() == true)
+
+        val fallback = CupertinoAutoMixBridge.planWithFallback(
+            track(120_000L, genres = emptySet()),
+            track(90_000L, genres = emptySet()),
+            catalog,
+        )!!
+        assertFalse(fallback.plan.outGainInDsp)
+    }
+
+    @Test
     fun localLoudnessSelectsDeadAirForALocalTrackWithoutAppleAnalysis() {
         // Local/downloaded tracks have no Apple grid or curve; the decoded whole-song curve is
         // the loudness map, so a quiet tail + quiet head still select DeadAir/Gapless.

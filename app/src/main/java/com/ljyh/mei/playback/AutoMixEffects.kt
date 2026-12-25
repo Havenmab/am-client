@@ -7,6 +7,7 @@ import com.ljyh.mei.playback.automix.AutoMixReverb2
 import com.ljyh.mei.playback.automix.AutoMixSmartReverbDefaults
 import com.ljyh.mei.playback.automix.AutoMixSmartReverbReturn
 import com.ljyh.mei.playback.automix.AutoMixSmartReverbSample
+import dev.amautomix.automix.scheduler.LaneExpander
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -544,6 +545,11 @@ internal class AutoMixEffectDsp {
         filters.apply(newSettings)
     }
 
+    /** Resets the biquad delay memories for a new filter schedule (fresh target DSP27 state). */
+    fun resetFilterStates() {
+        filters.resetStates()
+    }
+
     /**
      * Prepares the REMIX_FX reverb on first use and re-derives its decay when the style's
      * reverb time changes (the C generation-change path keeps the ring history).
@@ -917,6 +923,10 @@ class AutoMixEffectProcessor(
     private var encoding = C.ENCODING_INVALID
     private var applied: AutoMixEffectSettings? = null
     private var appliedFilters: AutoMixFilterSettings? = null
+    private var appliedSchedule: AutoMixFilterSchedule? = null
+    private var scheduledFilterSettings: AutoMixFilterSettings? = null
+    /** Per-sub-block RECEIVE_MIXER out_gain when the BeatMatched DSP27 schedule owns it. */
+    private var currentOutGain = 1f
     private var frameInput = FloatArray(2)
     private var frameOutput = FloatArray(2)
     private val dsp = AutoMixEffectDsp()
@@ -935,6 +945,8 @@ class AutoMixEffectProcessor(
         frameOutput = FloatArray(channelCount)
         applied = null
         appliedFilters = null
+        appliedSchedule = null
+        scheduledFilterSettings = null
         dsp.configure(sampleRate, channelCount)
         return inputAudioFormat
     }
@@ -944,7 +956,6 @@ class AutoMixEffectProcessor(
 
         val output = replaceOutputBuffer(inputBuffer.remaining()).order(ByteOrder.nativeOrder())
         inputBuffer.order(ByteOrder.nativeOrder())
-        refreshConfiguration()
         val channels = channelCount
         if (channels <= 0) {
             output.put(inputBuffer)
@@ -953,31 +964,39 @@ class AutoMixEffectProcessor(
         }
         val frameBytes = channels * if (encoding == C.ENCODING_PCM_FLOAT) Float.SIZE_BYTES else Short.SIZE_BYTES
         val frames = if (frameBytes > 0) inputBuffer.remaining() / frameBytes else 0
-        // AUReverb2 couples the stereo pair, so the deck is processed frame by frame.
-        when (encoding) {
-            C.ENCODING_PCM_FLOAT -> {
-                while (inputBuffer.remaining() >= Float.SIZE_BYTES * channels) {
+        // Target TahoeDsp27 evaluates its recipe every 64 frames (processSubBlock), including the
+        // filter cutoffs and the effect parameters. Process the input buffer in those sub-blocks
+        // and refresh the shared states at each one, so a 20 ms controller write or a large Media3
+        // buffer never turns a filter sweep into a few coarse coefficient jumps.
+        var remaining = frames
+        while (remaining > 0) {
+            val chunk = min(SUBBLOCK_FRAMES, remaining)
+            refreshConfiguration()
+            refreshFilters(processedFrames, chunk)
+            // AUReverb2 couples the stereo pair, so the deck is processed frame by frame.
+            when (encoding) {
+                C.ENCODING_PCM_FLOAT -> repeat(chunk) {
                     for (channel in 0 until channels) frameInput[channel] = inputBuffer.float
                     dsp.processFrame(frameInput, frameOutput)
-                    for (channel in 0 until channels) output.putFloat(frameOutput[channel])
+                    for (channel in 0 until channels) output.putFloat(frameOutput[channel] * currentOutGain)
                 }
-            }
-            C.ENCODING_PCM_16BIT -> {
-                while (inputBuffer.remaining() >= Short.SIZE_BYTES * channels) {
+                C.ENCODING_PCM_16BIT -> repeat(chunk) {
                     for (channel in 0 until channels) {
                         frameInput[channel] = inputBuffer.short / Short.MAX_VALUE.toFloat()
                     }
                     dsp.processFrame(frameInput, frameOutput)
                     for (channel in 0 until channels) {
-                        output.putShort((frameOutput[channel].coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort())
+                        val scaled = (frameOutput[channel] * currentOutGain).coerceIn(-1f, 1f)
+                        output.putShort((scaled * Short.MAX_VALUE).toInt().toShort())
                     }
                 }
             }
+            processedFrames += chunk
+            remaining -= chunk
         }
         while (inputBuffer.hasRemaining() && output.hasRemaining()) output.put(inputBuffer.get())
         output.flip()
         if (frames > 0) {
-            processedFrames += frames
             val offset = streamContentOffsetUs
             if (offset != C.TIME_UNSET && sampleRate > 0) {
                 state.publishWrittenContent(offset + processedFrames * 1_000_000L / sampleRate)
@@ -987,6 +1006,10 @@ class AutoMixEffectProcessor(
 
     override fun onFlush() {
         dsp.flush()
+        appliedSchedule = null
+        scheduledFilterSettings = null
+        appliedFilters = null
+        currentOutGain = 1f
     }
 
     /**
@@ -1008,6 +1031,9 @@ class AutoMixEffectProcessor(
         encoding = C.ENCODING_INVALID
         applied = null
         appliedFilters = null
+        appliedSchedule = null
+        scheduledFilterSettings = null
+        currentOutGain = 1f
         frameInput = FloatArray(2)
         frameOutput = FloatArray(2)
         streamContentOffsetUs = C.TIME_UNSET
@@ -1022,11 +1048,83 @@ class AutoMixEffectProcessor(
             applied = settings
             dsp.apply(settings)
         }
+    }
+
+    /**
+     * Refreshes the lane filters for one 64-frame sub-block. With an armed schedule the cutoffs are
+     * evaluated at the sub-block's song time (midpoint, like TahoeDsp27.processSubBlock); without
+     * one the controller-written [AutoMixFilterState] snapshot is the legacy fallback.
+     */
+    private fun refreshFilters(processedBefore: Long, chunkFrames: Int) {
+        val schedule = filterState?.currentSchedule()
+        if (schedule != null) {
+            val songMs = contentPositionMs(processedBefore + chunkFrames / 2.0)
+            val windowStartMs = (schedule.startMs - DSP27_PREROLL_MS).toDouble()
+            val windowEndMs = (schedule.endMs + DSP27_TAIL_MS).toDouble()
+            if (songMs != null && songMs >= windowStartMs && songMs <= windowEndMs) {
+                val songSec = songMs / 1_000.0
+                val settings = if (schedule.ramps.isNotEmpty()) {
+                    autoMixFilterSettingsAtSongTime(schedule.ramps, songSec)
+                } else {
+                    val span = (schedule.endMs - schedule.startMs).coerceAtLeast(1L).toDouble()
+                    val progress = ((songMs - schedule.startMs.toDouble()) / span).coerceIn(0.0, 1.0)
+                    autoMixFilterAt(progress.toFloat(), schedule.filters, schedule.lane)
+                        ?: AutoMixFilterSettings()
+                }
+                currentOutGain = if (schedule.outGainInDsp && schedule.ramps.isNotEmpty()) {
+                    LaneExpander.evaluateParameter(schedule.ramps, "out_gain", songSec, 1.0).toFloat()
+                } else {
+                    1f
+                }
+                applyScheduledFilters(schedule, settings)
+            } else {
+                // Outside [start - 0.15 s, end + 5 s] the target DSP27 is not applied.
+                currentOutGain = 1f
+                applyScheduledFilters(schedule, AutoMixFilterSettings())
+            }
+            return
+        }
+        if (appliedSchedule != null) {
+            appliedSchedule = null
+            scheduledFilterSettings = null
+        }
+        currentOutGain = 1f
         val filters = filterState?.snapshot()
         if (filters != appliedFilters) {
             appliedFilters = filters
             // A missing filter state keeps all four filters on their bypass defaults.
             dsp.applyFilters(filters ?: AutoMixFilterSettings())
         }
+    }
+
+    private fun applyScheduledFilters(
+        schedule: AutoMixFilterSchedule,
+        settings: AutoMixFilterSettings,
+    ) {
+        if (schedule != appliedSchedule) {
+            appliedSchedule = schedule
+            scheduledFilterSettings = null
+            appliedFilters = null
+            // A new target transition starts from a fresh DSP27, so its biquad memories start clean.
+            dsp.resetFilterStates()
+        }
+        if (settings != scheduledFilterSettings) {
+            scheduledFilterSettings = settings
+            dsp.applyFilters(settings)
+        }
+    }
+
+    private fun contentPositionMs(frame: Double): Double? {
+        if (sampleRate <= 0) return null
+        val offsetUs = if (streamContentOffsetUs == C.TIME_UNSET) 0L else streamContentOffsetUs
+        return offsetUs / 1_000.0 + frame * 1_000.0 / sampleRate
+    }
+
+    private companion object {
+        /** TahoeDsp27.SUBBLOCK_FRAMES. */
+        const val SUBBLOCK_FRAMES = 64
+        /** TahoeAudioProcessor: DSP27 runs while song is in [start - 0.15 s, end + 5 s]. */
+        const val DSP27_PREROLL_MS = 150L
+        const val DSP27_TAIL_MS = 5_000L
     }
 }

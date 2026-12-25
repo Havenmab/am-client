@@ -4,11 +4,15 @@ import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import com.ljyh.mei.playback.automix.AutoMixFilterKind
 import com.ljyh.mei.playback.automix.AutoMixStyle8Filter
+import dev.amautomix.automix.catalog.Curve
 import dev.amautomix.automix.scheduler.AutomationPoint
+import dev.amautomix.automix.scheduler.LaneExpander
 import dev.amautomix.automix.scheduler.LaneTrack
+import dev.amautomix.automix.scheduler.ResolvedRamp
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
@@ -1114,6 +1118,123 @@ class AutoMixEffectTest {
         dsp.flush()
         for (index in 0 until 20_000) {
             assertEquals("frame $index", 0f, dsp.process(0f, 0), 1e-6f)
+        }
+    }
+
+    @Test
+    fun effectProcessorEvaluatesAnArmedFilterScheduleEvery64FramesAtSongTime() {
+        // Target TahoeDsp27.processSubBlock reconfigures its filters every 64 frames from the
+        // block's song time. A single large Media3 buffer must produce the same output as a
+        // 64-frame reference configured from the exact song-time ramps, including a high-pass
+        // sweep that starts near Nyquist (the BM 8/9/12 click source when stepped per 20 ms).
+        val ramps = listOf(
+            ResolvedRamp("HI_PASS", "hp_cutoff_freq", 0.0, 8.0, 20_000.0, 10.0, Curve.EASE_OUT_2),
+            ResolvedRamp("LOW_PASS", "lp_cutoff_freq", 0.0, 8.0, 1_200.0, 20_000.0, Curve.EASE_IN_4),
+        )
+        val filters = AutoMixStyleFilters(
+            durationSeconds = 8.0,
+            outgoing = AutoMixLaneFilter(),
+            incoming = AutoMixLaneFilter(),
+            outgoingRamps = ramps,
+            incomingRamps = ramps,
+        )
+        val filterState = AutoMixFilterState()
+        filterState.armSchedule(
+            filters = filters,
+            lane = filters.incoming,
+            ramps = ramps,
+            startMs = 0L,
+            endMs = 8_000L,
+        )
+        val effectState = AutoMixEffectState()
+        val processor = AutoMixEffectProcessor(effectState, filterState)
+        processor.configure(AudioProcessor.AudioFormat(sampleRate, 2, C.ENCODING_PCM_FLOAT))
+        processor.flush(
+            AudioProcessor.StreamMetadata.Builder()
+                .setPositionOffsetUs(0L)
+                .build()
+        )
+
+        val frames = 4_800
+        val input = FloatArray(frames * 2) { index ->
+            val frame = index / 2
+            (0.5 * sin(2.0 * PI * 440.0 * frame / sampleRate)).toFloat()
+        }
+        val buffer = ByteBuffer.allocateDirect(frames * 2 * Float.SIZE_BYTES).order(ByteOrder.nativeOrder())
+        input.forEach { buffer.putFloat(it) }
+        buffer.flip()
+        processor.queueInput(buffer)
+        val output = processor.getOutput().order(ByteOrder.nativeOrder())
+        val actual = FloatArray(frames * 2) { output.float }
+
+        val reference = AutoMixFilterDsp()
+        reference.configure(sampleRate, 2)
+        val expected = FloatArray(frames * 2)
+        var frame = 0
+        while (frame < frames) {
+            val chunk = minOf(64, frames - frame)
+            val songMs = (frame + chunk / 2.0) * 1_000.0 / sampleRate
+            reference.apply(autoMixFilterSettingsAtSongTime(ramps, songMs / 1_000.0))
+            repeat(chunk) {
+                expected[(frame + it) * 2] = reference.process(input[(frame + it) * 2], 0)
+                expected[(frame + it) * 2 + 1] = reference.process(input[(frame + it) * 2 + 1], 1)
+            }
+            frame += chunk
+        }
+        for (index in actual.indices) {
+            assertEquals("frame $index", expected[index], actual[index], 1e-5f)
+        }
+        // The sweep is active: a 20 kHz HP at the start and 1.2 kHz LP produce a clear change
+        // versus bypass (the exact first sample is near the HP's initial impulse response).
+        assertTrue(abs(actual[0] - input[0]) > 1e-4f)
+    }
+
+    @Test
+    fun effectProcessorBakesTheDsp27OutGainIntoPrebufferedPcm() {
+        // BeatMatched RECEIVE_MIXER out_gain runs inside TahoeDsp27 (per 64-frame sub-block), not
+        // on the deck volume; a pre-buffered incoming lane therefore already carries the opening
+        // 0 -> 1 gain instead of starting at unity. Reference: per-chunk linear out_gain ramp.
+        val ramps = listOf(
+            ResolvedRamp("RECEIVE_MIXER", "out_gain", 0.0, 8.0, 0.0, 1.0, Curve.LINEAR),
+        )
+        val filters = AutoMixStyleFilters(
+            durationSeconds = 8.0,
+            outgoing = AutoMixLaneFilter(),
+            incoming = AutoMixLaneFilter(),
+            outgoingRamps = ramps,
+            incomingRamps = ramps,
+        )
+        val filterState = AutoMixFilterState()
+        filterState.armSchedule(
+            filters = filters,
+            lane = filters.incoming,
+            ramps = ramps,
+            startMs = 0L,
+            endMs = 8_000L,
+            outGainInDsp = true,
+        )
+        val processor = AutoMixEffectProcessor(AutoMixEffectState(), filterState)
+        processor.configure(AudioProcessor.AudioFormat(sampleRate, 2, C.ENCODING_PCM_FLOAT))
+        processor.flush(AudioProcessor.StreamMetadata.Builder().setPositionOffsetUs(0L).build())
+        val frames = 4_800
+        val buffer = ByteBuffer.allocateDirect(frames * 2 * Float.SIZE_BYTES).order(ByteOrder.nativeOrder())
+        repeat(frames) {
+            buffer.putFloat(0.5f)
+            buffer.putFloat(-0.5f)
+        }
+        buffer.flip()
+        processor.queueInput(buffer)
+        val output = processor.getOutput().order(ByteOrder.nativeOrder())
+        var frame = 0
+        while (frame < frames) {
+            val chunk = minOf(64, frames - frame)
+            val songMs = (frame + chunk / 2.0) * 1_000.0 / sampleRate
+            val outGain = LaneExpander.evaluateParameter(ramps, "out_gain", songMs / 1_000.0, 1.0).toFloat()
+            repeat(chunk) {
+                assertEquals("L sample " + (frame + it), 0.5f * outGain, output.float, 1e-5f)
+                assertEquals("R sample " + (frame + it), -0.5f * outGain, output.float, 1e-5f)
+            }
+            frame += chunk
         }
     }
 }

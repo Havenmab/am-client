@@ -128,6 +128,8 @@ class AutoMixController internal constructor(
         val styleGains: AutoMixStyleGains? = null,
         val styleFilters: AutoMixStyleFilters? = null,
         val styleEffects: AutoMixStyleEffects? = null,
+        /** BeatMatched DSP27: out_gain is baked into the PCM; deck volumes stay at 1. */
+        val outGainInDsp: Boolean = false,
         val rateRampStart: Float = 0f,
         val rateRampEnd: Float = 1f,
         val outgoingRateLane: AutoMixRateLane? = null,
@@ -644,6 +646,18 @@ class AutoMixController internal constructor(
             if (analysisTask.isPending) analysisTask.skip(attempt)
             smartPlanResolved = true
         }
+        // Arm the audio-thread filter/out_gain schedule and the pitch rate plan before the
+        // incoming pre-buffer is rendered and before the outgoing deck reaches its transition
+        // window (TahoeDsp27 / pitch pre-arm behavior). Without the early pitch plan the incoming
+        // pre-buffer would be stretched at the constant start rate instead of the song-time ramp.
+        armFilterSchedules(matchedPlan)
+        if (matchedPlan != null) {
+            val outgoingSlot = player.activeDeckSlot
+            autoMixEffects?.getOrNull(outgoingSlot)?.publishPitchPlan(matchedPlan.outgoingRateLane, 1f)
+            autoMixEffects?.getOrNull(1 - outgoingSlot)?.publishPitchPlan(matchedPlan.incomingRateLane, 1f)
+        } else {
+            clearPitchPlans()
+        }
         val incomingStartMs = matchedPlan
             ?.incomingStartMs
             ?.coerceAtLeast(0L)
@@ -1001,6 +1015,43 @@ class AutoMixController internal constructor(
     }
 
     /**
+     * Arms the target-aligned filter schedule on both decks (TahoeDsp27 evaluates its filter ramps
+     * every 64 frames at the sub-block's song time). The audio thread then applies the outgoing
+     * filters as the outgoing song enters the transition window - including audio pre-buffered
+     * before the transition starts - and the incoming filters at the pre-buffered incoming song
+     * position instead of a static progress-0 state. A plan without filter automation clears the
+     * schedules so no stale filter is left armed.
+     */
+    private fun armFilterSchedules(plan: SmartAutoMixPlan?) {
+        val states = autoMixFilters ?: return
+        val filters = plan?.styleFilters
+        if (plan == null || filters == null) {
+            states.forEach { it.clearSchedule() }
+            return
+        }
+        val outSlot = player.activeDeckSlot
+        val inSlot = 1 - outSlot
+        val outgoingSpan = plan.outgoingSpanMs.takeIf { it > 0L } ?: plan.durationMs
+        val incomingSpan = plan.incomingSpanMs.takeIf { it > 0L } ?: plan.durationMs
+        states.getOrNull(outSlot)?.armSchedule(
+            filters = filters,
+            lane = filters.outgoing,
+            ramps = filters.outgoingRamps,
+            startMs = plan.outgoingStartMs,
+            endMs = plan.outgoingStartMs + outgoingSpan,
+            outGainInDsp = plan.outGainInDsp,
+        )
+        states.getOrNull(inSlot)?.armSchedule(
+            filters = filters,
+            lane = filters.incoming,
+            ramps = filters.incomingRamps,
+            startMs = plan.incomingStartMs,
+            endMs = plan.incomingStartMs + incomingSpan,
+            outGainInDsp = plan.outGainInDsp,
+        )
+    }
+
+    /**
      * Writes the incoming lane's progress-0 DSP state into the standby deck's slot and returns true
      * when that state changed. Called from prepareNext before the standby is (re)prepared, so its
      * pre-buffer is rendered with the transition's opening filters/effects.
@@ -1309,6 +1360,8 @@ class AutoMixController internal constructor(
         val outgoingSlot = player.activeDeckSlot
         val incomingSlot = 1 - outgoingSlot
         val outgoingId = outgoing.currentMediaItem?.mediaId ?: return
+        armFilterSchedules(plan)
+        val outGainInDsp = plan?.outGainInDsp == true
         val durationMs = autoMixTransitionDurationMs(plan?.durationMs, configuration.durationMs)
         val outgoingSpanMs = plan?.outgoingSpanMs?.takeIf { it > 0L } ?: durationMs
         val wantsPlayback = player.playWhenReady
@@ -1335,6 +1388,7 @@ class AutoMixController internal constructor(
             styleGains = plan?.styleGains,
             styleFilters = plan?.styleFilters,
             styleEffects = plan?.styleEffects,
+            outGainInDsp = outGainInDsp,
             rateRampStart = plan?.rateRampStart ?: 0f,
             rateRampEnd = plan?.rateRampEnd ?: 1f,
             outgoingRateLane = plan?.outgoingRateLane,
@@ -1375,7 +1429,10 @@ class AutoMixController internal constructor(
         outgoing.setPauseAtEndOfMediaItems(true)
         outgoing.volume = 1f
         outgoing.playbackParameters = PlaybackParameters.DEFAULT
-        incoming.volume = 0f
+        // A BeatMatched DSP27 recipe bakes RECEIVE_MIXER out_gain into the PCM (starting at 0 for
+        // the incoming lane); both deck volumes stay at 1. Other plans keep the controller's
+        // gain envelope on the deck volume, with the incoming lane muted until the overlap.
+        incoming.volume = if (outGainInDsp) 1f else 0f
         if (incoming.playbackParameters.speed != transition.incomingStartRate) {
             incoming.playbackParameters = PlaybackParameters(transition.incomingStartRate)
         }
@@ -1439,15 +1496,21 @@ class AutoMixController internal constructor(
                     incomingPositionMs, transition.incomingStartPositionMs, transition.incomingSpanMs, progress,
                 )
                 val (baseOutgoingGain, baseIncomingGain) = autoMixGains(progress, transition.fadeCurve)
-                // The chosen iOS style carries its own two-lane gain envelope; a lane the style
-                // leaves alone keeps the crossfade curve above.
-                val (outgoingGain, incomingGain) = autoMixStyleGainsAt(
-                    outgoingLaneProgress,
-                    incomingLaneProgress,
-                    baseOutgoingGain,
-                    baseIncomingGain,
-                    transition.styleGains,
-                )
+                // A BeatMatched DSP27 recipe bakes its RECEIVE_MIXER out_gain into the PCM at each
+                // 64-frame sub-block (TahoeDsp27 L543-545); its deck volumes stay at unity. Other
+                // plans carry the style/fallback gain envelope on the deck volume, with a lane the
+                // style leaves alone keeping the crossfade curve above.
+                val (outgoingGain, incomingGain) = if (transition.outGainInDsp) {
+                    1f to 1f
+                } else {
+                    autoMixStyleGainsAt(
+                        outgoingLaneProgress,
+                        incomingLaneProgress,
+                        baseOutgoingGain,
+                        baseIncomingGain,
+                        transition.styleGains,
+                    )
+                }
                 transition.outgoingDeck.volume = outgoingGain
                 transition.incomingDeck.volume = incomingGain
                 // Native rate schedule (RateSchedule step table) sampled at each deck's content
@@ -1525,11 +1588,20 @@ class AutoMixController internal constructor(
         if (filters != null) {
             val states = autoMixFilters
             if (states != null) {
-                autoMixFilterAt(outgoingProgress, filters, filters.outgoing)?.let { settings ->
-                    states.getOrNull(transition.outgoingSlot)?.apply(settings)
+                // An armed schedule is evaluated by the audio thread at every 64-frame sub-block
+                // (exact song-time ramps, including the pre-buffer). Only the legacy path without
+                // a schedule writes the 20 ms controller-sampled settings here.
+                val outgoingState = states.getOrNull(transition.outgoingSlot)
+                if (outgoingState?.currentSchedule() == null) {
+                    autoMixFilterAt(outgoingProgress, filters, filters.outgoing)?.let { settings ->
+                        outgoingState?.apply(settings)
+                    }
                 }
-                autoMixFilterAt(incomingProgress, filters, filters.incoming)?.let { settings ->
-                    states.getOrNull(transition.incomingSlot)?.apply(settings)
+                val incomingState = states.getOrNull(transition.incomingSlot)
+                if (incomingState?.currentSchedule() == null) {
+                    autoMixFilterAt(incomingProgress, filters, filters.incoming)?.let { settings ->
+                        incomingState?.apply(settings)
+                    }
                 }
             }
         }
@@ -1756,6 +1828,10 @@ class AutoMixController internal constructor(
         preRollJob?.cancel()
         preRollJob = null
         analysisTask.cancelPending()
+        // A cleared standby no longer owns a transition; disarm any filter schedule/pitch plan
+        // that was armed for it so the next target starts from the bypass/unity defaults.
+        autoMixFilters?.forEach { it.clearSchedule() }
+        clearPitchPlans()
         incomingPreRollStarted = false
         preparedPreRollSongMs = 0L
         preparedPreRollWallMs = 0L

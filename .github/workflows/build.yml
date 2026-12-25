@@ -89,6 +89,7 @@ jobs:
             --tests 'com.ljyh.mei.playback.automix.CupertinoAutoMixCoreTest' \
             --tests 'com.ljyh.mei.playback.automix.CupertinoAutoMixBridgeTest' \
             --tests 'com.ljyh.mei.playback.AutoMixEffectTest' \
+            --tests 'com.ljyh.mei.playback.AutoMixFilterTest' \
             --tests 'com.ljyh.mei.playback.AutoMixStyleGainsTest' \
             --tests 'com.ljyh.mei.playback.AutoMixFallbackPlanTest' \
             --tests 'com.ljyh.mei.playback.AutoMixDecisionTest' \

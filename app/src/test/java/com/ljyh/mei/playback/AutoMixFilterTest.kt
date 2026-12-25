@@ -2,14 +2,18 @@ package com.ljyh.mei.playback
 
 import com.ljyh.mei.playback.automix.AutoMixFilterKind
 import com.ljyh.mei.playback.automix.AutoMixStyle8Filter
+import dev.amautomix.automix.catalog.Curve
 import dev.amautomix.automix.scheduler.AutomationPoint
 import dev.amautomix.automix.scheduler.LaneTrack
+import dev.amautomix.automix.scheduler.ResolvedRamp
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -135,6 +139,36 @@ class AutoMixFilterTest {
         assertEquals(1_000f, end.remixFilterAHz, 2f)
         // filter B was never mentioned by this lane
         assertEquals(0f, end.remixFilterBHz, 1e-3f)
+    }
+
+    @Test
+    fun filterSchedulePublishesAsOneImmutableStateAndClearsCleanly() {
+        val ramps = listOf(
+            ResolvedRamp("HI_PASS", "hp_cutoff_freq", 0.0, 8.0, 20_000.0, 10.0, Curve.EASE_OUT_2),
+        )
+        val filters = AutoMixStyleFilters(
+            durationSeconds = 8.0,
+            outgoing = AutoMixLaneFilter(),
+            incoming = AutoMixLaneFilter(),
+            incomingRamps = ramps,
+        )
+        val state = AutoMixFilterState()
+        state.armSchedule(filters, filters.incoming, ramps, 0L, 8_000L)
+        val armed = state.currentSchedule()
+        assertNotNull(armed)
+        // Re-arming the same schedule keeps the object identity (the audio thread must not reset
+        // its biquad memory on every prepare tick).
+        state.armSchedule(filters, filters.incoming, ramps, 0L, 8_000L)
+        assertSame(armed, state.currentSchedule())
+        // Legacy per-tick writes do not drop an armed schedule.
+        state.apply(AutoMixFilterSettings(lowPassHz = 500f, lowPassEnabled = true))
+        assertSame(armed, state.currentSchedule())
+        state.clearSchedule()
+        assertNull(state.currentSchedule())
+        assertEquals(AutoMixFilterState.DEFAULT_LOW_PASS_HZ, state.snapshot().lowPassHz, 0.01f)
+        state.armSchedule(filters, filters.incoming, ramps, 0L, 8_000L)
+        state.reset()
+        assertNull(state.currentSchedule())
     }
 
     @Test

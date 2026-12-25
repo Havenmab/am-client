@@ -9,6 +9,7 @@ import com.ljyh.mei.playback.AutoMixStyleEffects
 import com.ljyh.mei.playback.AutoMixStyleFilters
 import com.ljyh.mei.playback.autoMixEffectAt
 import com.ljyh.mei.playback.autoMixFilterAt
+import com.ljyh.mei.playback.autoMixFilterSettingsAtSongTime
 import com.ljyh.mei.playback.remixBeatsPerMinute
 import com.ljyh.mei.playback.remixRateIndex
 import dev.amautomix.automix.catalog.StyleCatalog
@@ -16,6 +17,7 @@ import dev.amautomix.automix.render.PureDataRenderer
 import dev.amautomix.automix.render.RenderRequest
 import dev.amautomix.automix.render.TimeRegion
 import dev.amautomix.automix.scheduler.AutomationPoint
+import dev.amautomix.automix.scheduler.LaneExpander
 import dev.amautomix.automix.scheduler.LaneTrack
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -369,6 +371,8 @@ class StyleEffectsParityTest {
             durationSeconds = duration,
             outgoing = CupertinoAutoMixBridge.laneFilter(program.outgoing),
             incoming = CupertinoAutoMixBridge.laneFilter(program.incoming),
+            outgoingRamps = LaneExpander.resolveRamps(def, true, 0.0, duration, bpm, dynamic),
+            incomingRamps = LaneExpander.resolveRamps(def, false, 0.0, duration, bpm, dynamic),
         )
     }
 
@@ -414,6 +418,40 @@ class StyleEffectsParityTest {
         high.configure(48_000, 2)
         high.apply(AutoMixFilterSettings(highPassHz = 20_000f, highPassEnabled = true))
         assertFalse("20 kHz HP must be active at 48 kHz", high.isBypassed)
+    }
+
+    @Test
+    fun bmStylesCarryExactSongTimeFilterRampsAndEvaluateLikeTahoeDsp27() {
+        // BM 8/9/12 filter values at the target's song-time evaluation points (TahoeDsp27 evaluates
+        // the exact curves every 64 frames). These hard-coded values follow the catalog curves:
+        // ease-out-2 = 1-(1-u)^2, ease-in-4 = u^4, ease-out-0.5 = sqrt(u).
+        val f8 = renderFilters(8, 4) // 8 s
+        assertTrue(f8.outgoingRamps.isNotEmpty())
+        assertTrue(f8.incomingRamps.isNotEmpty())
+        val in8 = autoMixFilterSettingsAtSongTime(f8.incomingRamps, 1.6)
+        // HP 20 kHz -> 10 Hz ease-out-2 at u=0.2; LP 1.2 kHz -> 20 kHz ease-in-4 at u=0.2.
+        assertEquals(12_803.6f, in8.highPassHz, 0.2f)
+        assertEquals(1_230.08f, in8.lowPassHz, 0.2f)
+        assertTrue(in8.highPassEnabled == true)
+        assertTrue(in8.lowPassEnabled == true)
+        val out8 = autoMixFilterSettingsAtSongTime(f8.outgoingRamps, 1.6)
+        assertEquals(12_872.0f, out8.lowPassHz, 0.2f)
+        assertFalse(out8.highPassEnabled == true)
+
+        val f9 = renderFilters(9, 4) // 8 s; incoming LP 0..6 s, outgoing HP 4..6 s
+        val in9 = autoMixFilterSettingsAtSongTime(f9.incomingRamps, 1.6)
+        assertEquals(10_811.56f, in9.lowPassHz, 1.0f)
+        val out9a = autoMixFilterSettingsAtSongTime(f9.outgoingRamps, 4.5)
+        assertEquals(110.0f, out9a.highPassHz, 0.1f)
+        val out9b = autoMixFilterSettingsAtSongTime(f9.outgoingRamps, 5.0)
+        assertEquals(147.28f, out9b.highPassHz, 0.2f)
+
+        val f12 = renderFilters(12, 8) // 16 s; filters 4..12 s
+        val out12 = autoMixFilterSettingsAtSongTime(f12.outgoingRamps, 8.0)
+        assertEquals(5_150.0f, out12.lowPassHz, 0.5f)
+        val in12 = autoMixFilterSettingsAtSongTime(f12.incomingRamps, 8.0)
+        assertEquals(5_017.5f, in12.highPassHz, 0.5f)
+        assertEquals(2_375.0f, in12.lowPassHz, 0.5f)
     }
 
     private fun assertIncomingInert(effects: AutoMixStyleEffects, label: String) {

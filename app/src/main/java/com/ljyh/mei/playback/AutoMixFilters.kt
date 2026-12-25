@@ -5,6 +5,7 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import com.ljyh.mei.playback.automix.AutoMixFilterKind
 import com.ljyh.mei.playback.automix.AutoMixStyle8Filter
+import dev.amautomix.automix.scheduler.ResolvedRamp
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -77,9 +78,29 @@ data class AutoMixFilterSettings(
 }
 
 /**
+ * One lane's filter schedule for the audio thread: the exact song-time ramps plus the lane's
+ * absolute song-time window. The audio thread evaluates it every 64 frames (like TahoeDsp27's
+ * processSubBlock) so filter sweeps and pre-buffered incoming audio follow the target's
+ * song-time schedule instead of 20 ms controller updates or a static progress-0 pre-buffer.
+ */
+data class AutoMixFilterSchedule(
+    val filters: AutoMixStyleFilters,
+    val lane: AutoMixLaneFilter,
+    val ramps: List<ResolvedRamp>,
+    val startMs: Long,
+    val endMs: Long,
+    /** BeatMatched DSP27 recipe: evaluate RECEIVE_MIXER out_gain in the audio thread too. */
+    val outGainInDsp: Boolean = false,
+)
+
+/**
  * The live filter settings of one deck: the AutoMix transition loop writes it, the audio thread
  * reads it. Only the three volatile floats cross the threads; a 20 ms envelope tolerates reading a
  * mix of two adjacent writes.
+ *
+ * [armSchedule] additionally publishes one immutable [AutoMixFilterSchedule] for the audio thread
+ * (target-aligned per-sub-block filter evaluation). When a schedule is armed the processor ignores
+ * the per-tick settings; [clearSchedule] drops it and restores the bypass defaults.
  */
 class AutoMixFilterState {
     @Volatile var lowPassHz: Float = DEFAULT_LOW_PASS_HZ
@@ -94,6 +115,36 @@ class AutoMixFilterState {
     @Volatile var remixFilterBResonance: Float = 0f
     @Volatile var lowPassEnabled: Boolean? = null
     @Volatile var highPassEnabled: Boolean? = null
+
+    /** Immutable audio-thread schedule; null means use the per-tick settings above. */
+    @Volatile private var schedule: AutoMixFilterSchedule? = null
+
+    /**
+     * Publishes a new song-time filter schedule. Idempotent: an equal schedule keeps the existing
+     * object so the audio thread does not reset its biquad memory on every prepare tick.
+     */
+    fun armSchedule(
+        filters: AutoMixStyleFilters,
+        lane: AutoMixLaneFilter,
+        ramps: List<ResolvedRamp>,
+        startMs: Long,
+        endMs: Long,
+        outGainInDsp: Boolean = false,
+    ) {
+        val next = AutoMixFilterSchedule(filters, lane, ramps, startMs, endMs, outGainInDsp)
+        if (schedule == next) return
+        schedule = next
+    }
+
+    /** The current audio-thread filter schedule, or null for the controller-written fallback. */
+    fun currentSchedule(): AutoMixFilterSchedule? = schedule
+
+    /** Drops the audio-thread schedule and restores the bypass defaults. */
+    fun clearSchedule() {
+        if (schedule == null) return
+        schedule = null
+        apply(AutoMixFilterSettings())
+    }
 
     fun apply(settings: AutoMixFilterSettings) {
         lowPassHz = settings.lowPassHz
@@ -110,7 +161,10 @@ class AutoMixFilterState {
         highPassEnabled = settings.highPassEnabled
     }
 
-    fun reset() = apply(AutoMixFilterSettings())
+    fun reset() {
+        schedule = null
+        apply(AutoMixFilterSettings())
+    }
 
     fun snapshot(): AutoMixFilterSettings = AutoMixFilterSettings(
         lowPassHz = lowPassHz,
@@ -424,12 +478,15 @@ internal class AutoMixFilterDsp {
     /** Legacy single-processor order: main filters, then the remix pair. */
     fun process(input: Float, channel: Int): Float = processRemix(processMain(input, channel), channel)
 
-    fun flush() {
+    /** Resets the biquad delay memories without changing the active flags/coefficients. */
+    fun resetStates() {
         lowPassState.forEach { it.reset() }
         highPassState.forEach { it.reset() }
         remixFilterAState.forEach { it.reset() }
         remixFilterBState.forEach { it.reset() }
     }
+
+    fun flush() = resetStates()
 
     fun reset() {
         sampleRate = 0

@@ -1339,6 +1339,11 @@ object CupertinoAutoMixBridge {
                 rateRampStart = ramp.first,
                 rateRampEnd = ramp.second,
                 styleEffects = smartStyleEffects(decision.styleId, styleRender?.effects),
+                // BeatMatched target styles carry a TahoeDsp27 recipe whose RECEIVE_MIXER out_gain
+                // runs in the audio thread; Smart/fallback keep the controller gain envelope. The
+                // armed filter schedule is what carries the exact out_gain ramps, so only take the
+                // volume out of the controller when that schedule exists.
+                outGainInDsp = decision.family != null && styleRender?.filters != null,
                 outgoingRateLane = outgoingRateLane,
                 incomingRateLane = incomingRateLane,
             ),
@@ -1395,10 +1400,23 @@ object CupertinoAutoMixBridge {
                 usesIncoming = program.incoming.gainTrack() != null,
             )
         }
+        val outgoingDynamic = dynamicBeatLengthSec(outgoingBpm)
+        val incomingDynamic = dynamicBeatLengthSec(incomingBpm)
+        // Exact absolute song-time ramps for the audio thread's 64-frame filter evaluation
+        // (TahoeDsp27 evaluates the target ramps at the sub-block's song time). The sampled
+        // LaneTracks above remain the 20 ms controller/legacy fallback.
+        val outgoingRamps = LaneExpander.resolveRamps(
+            style, true, outgoingStartSec, outgoingEndSec, outgoingBpm, outgoingDynamic,
+        )
+        val incomingRamps = LaneExpander.resolveRamps(
+            style, false, incomingStartSec, incomingEndSec, incomingBpm, incomingDynamic,
+        )
         val filters = AutoMixStyleFilters(
             durationSeconds = transitionSeconds,
             outgoing = laneFilter(program.outgoing),
             incoming = laneFilter(program.incoming),
+            outgoingRamps = outgoingRamps,
+            incomingRamps = incomingRamps,
         ).takeIf { !it.outgoing.isEmpty || !it.incoming.isEmpty }
         val effects = AutoMixStyleEffects(
             durationSeconds = transitionSeconds,

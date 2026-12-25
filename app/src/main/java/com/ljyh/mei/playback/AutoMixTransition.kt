@@ -1,7 +1,9 @@
 package com.ljyh.mei.playback
 
 import dev.amautomix.automix.render.DualLaneMixPoint
+import dev.amautomix.automix.scheduler.LaneExpander
 import dev.amautomix.automix.scheduler.LaneTrack
+import dev.amautomix.automix.scheduler.ResolvedRamp
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -41,6 +43,13 @@ data class SmartAutoMixPlan(
     val rateRampEnd: Float = 1f,
     /** The style's SEND_MIXER / AUX_DELAY chain, when that lane uses a delay (see autoMixEffectAt). */
     val styleEffects: AutoMixStyleEffects? = null,
+    /**
+     * True for a beat-matched target DSP27 recipe: its RECEIVE_MIXER out_gain is evaluated in the
+     * audio thread at each 64-frame sub-block (including pre-buffered incoming audio), like
+     * TahoeDsp27; the controller then leaves both deck volumes at 1 instead of applying the style
+     * gains itself. Smart/fallback plans keep their gain envelope on the controller/deck volume.
+     */
+    val outGainInDsp: Boolean = false,
     /**
      * Native per-lane rate schedule (target alignedBeatSchedule27 step table when admitted, else
      * the RateSchedule 0.5 s fallback). When present the controller samples it at each deck's
@@ -143,6 +152,14 @@ data class AutoMixStyleFilters(
     val durationSeconds: Double,
     val outgoing: AutoMixLaneFilter,
     val incoming: AutoMixLaneFilter,
+    /**
+     * Absolute song-time ramps for the audio thread. The target TahoeDsp27 evaluates filter
+     * ramps at each 64-frame sub-block's song time; the sampled [LaneTrack]s above are 20 ms
+     * approximations used by the controller/legacy path. Empty for fixtures built from tracks
+     * alone, in which case the schedule falls back to [autoMixFilterAt].
+     */
+    val outgoingRamps: List<ResolvedRamp> = emptyList(),
+    val incomingRamps: List<ResolvedRamp> = emptyList(),
 )
 
 /**
@@ -176,6 +193,44 @@ internal fun autoMixFilterAt(
         // exists for every catalog filter instruction, so the track presence is the target flag.
         lowPassEnabled = lane.lowPassHz != null,
         highPassEnabled = lane.highPassHz != null,
+    )
+}
+
+/**
+ * Samples the main lane filters and AURemixFX Filter A/B directly from absolute song-time
+ * ramps, mirroring TahoeDsp27.configure at a 64-frame sub-block's song time (TahoeDsp27 L239-297).
+ * Unlike [autoMixFilterAt] this uses the exact automation curves instead of the 20 ms sampled
+ * [LaneTrack]s, and evaluates at the absolute song time the audio thread is processing (so a
+ * pre-buffered incoming lane gets the filter value for its own song position, not progress 0).
+ */
+internal fun autoMixFilterSettingsAtSongTime(
+    ramps: List<ResolvedRamp>,
+    songSec: Double,
+): AutoMixFilterSettings {
+    if (ramps.isEmpty() || !songSec.isFinite()) return AutoMixFilterSettings()
+    fun eval(parameterId: String, fallback: Float): Float =
+        LaneExpander.evaluateParameter(ramps, parameterId, songSec, fallback.toDouble()).toFloat()
+    val hasHp = ramps.any { it.instructionName == "HI_PASS" }
+    val hasLp = ramps.any { it.instructionName == "LOW_PASS" }
+    val hasRemixFx = ramps.any { it.instructionName == "REMIX_FX" }
+    fun remixOn(parameterId: String): Boolean = hasRemixFx && eval(parameterId, 0f) >= 0.5f
+    fun remixCutoff(on: Boolean, cutoffId: String): Float = if (on) eval(cutoffId, 20_000f) else 0f
+    val remixAOn = remixOn("remixfx_filter_a_on")
+    val remixBOn = remixOn("remixfx_filter_b_on")
+    return AutoMixFilterSettings(
+        lowPassHz = eval("lp_cutoff_freq", AutoMixFilterState.DEFAULT_LOW_PASS_HZ),
+        lowPassResonance = eval("lp_reso", 0f),
+        highPassHz = eval("hp_cutoff_freq", AutoMixFilterState.DEFAULT_HIGH_PASS_HZ),
+        highPassResonance = eval("hp_reso", 0f),
+        remixFilterAHz = remixCutoff(remixAOn, "remixfx_filter_a_cutoff"),
+        // Target configureRemixFilter casts clamp(rawType, 0, 2) with a truncating (int) cast.
+        remixFilterAType = eval("remixfx_filter_a_type", 0f).coerceIn(0f, 2f).toInt(),
+        remixFilterAResonance = eval("remixfx_filter_a_resonance", 0f),
+        remixFilterBHz = remixCutoff(remixBOn, "remixfx_filter_b_cutoff"),
+        remixFilterBType = eval("remixfx_filter_b_type", 0f).coerceIn(0f, 2f).toInt(),
+        remixFilterBResonance = eval("remixfx_filter_b_resonance", 0f),
+        lowPassEnabled = hasLp,
+        highPassEnabled = hasHp,
     )
 }
 
