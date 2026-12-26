@@ -2441,6 +2441,23 @@ class AutoMixController internal constructor(
         }
     }
 
+
+    private fun updateTempo(deck: ExoPlayer, speed: Float) {
+        if (deck.playbackParameters.speed != speed) {
+            deck.playbackParameters = PlaybackParameters(speed)
+        }
+    }
+
+    companion object {
+        private const val TAG = "AutoMix"
+        private const val ENVELOPE_INTERVAL_MS = 20L
+        private const val SHORT_FALLBACK_DURATION_MS = 3_000L
+        private const val SMART_TAIL_HOLD_MS = 8_000L
+        private const val SMART_ANALYSIS_WINDOW_MS = 60_000L
+        private const val MAX_STANDBY_RETRY_ATTEMPTS = 1
+        private const val STANDBY_RETRY_DELAY_MS = 750L
+        private const val RECOVERY_DURATION_MS = 200L
+    }
 }
 
 /** Owns one pending analysis without letting a cancelled predecessor clear its replacement. */
