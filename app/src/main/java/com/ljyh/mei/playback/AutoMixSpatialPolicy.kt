@@ -197,6 +197,11 @@ internal fun planSpatialAwareDecision(
         null
     }
 
+    // Pure stereo pair: keep the exact planner plan untouched (no span/duration rewrites).
+    if (outgoingPolicy.timeMap == null && incomingPolicy.timeMap == null) {
+        return rawDecision?.let { SpatialPlannedOutcome(it, it.plan, false, false) }
+    }
+
     fun convert(stereoPlan: SmartAutoMixPlan): SpatialPlanConversion? =
         convertStereoPlanToPlaybackTimeline(
             plan = stereoPlan,
@@ -269,6 +274,9 @@ internal fun planSpatialEmergencyFallback(
         allowLateStart = true,
         allowDeadAir = !forceCrossfade,
     )
+    if (outgoingPolicy.timeMap == null && incomingPolicy.timeMap == null) {
+        return candidate?.let { SpatialPlannedOutcome(it, it.plan, false, false) }
+    }
     if (candidate != null &&
         spatialCandidateAllowedForPair(spatialCandidateKind(candidate.source), pairComplexity, forceCrossfade)
     ) {

@@ -835,6 +835,7 @@ class AutoMixController internal constructor(
     private fun refreshSpatialPlanForLoadedFormats(incoming: MediaItem) {
         if (isTransitioning || smartPlan == null) return
         val cache = spatialPlanCache ?: return
+        if (!cache.outgoingIsSpatial && !cache.incomingIsSpatial) return
         if (cache.outgoingMediaId != (player.currentMediaItem?.mediaId ?: return) ||
             cache.incomingMediaId != incoming.mediaId
         ) return
@@ -995,7 +996,7 @@ class AutoMixController internal constructor(
             spatialPlanCache = null
             return null
         }
-        spatialPlanCache = SpatialPairPlanCache(
+        spatialPlanCache = if (!outcome.outgoingIsSpatial && !outcome.incomingIsSpatial) null else SpatialPairPlanCache(
             outgoingMediaId = outgoing.mediaId,
             incomingMediaId = incoming.mediaId,
             stereoPlan = outcome.stereoDecision.plan,
@@ -1145,7 +1146,7 @@ class AutoMixController internal constructor(
                 )
                 return false
             }
-            spatialPlanCache = SpatialPairPlanCache(
+            spatialPlanCache = if (!outcome.outgoingIsSpatial && !outcome.incomingIsSpatial) null else SpatialPairPlanCache(
                 outgoingMediaId = outgoing.mediaId,
                 incomingMediaId = incoming.mediaId,
                 stereoPlan = outcome.stereoDecision.plan,
