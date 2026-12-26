@@ -1,5 +1,7 @@
 package com.ljyh.mei.playback
 
+import dev.amautomix.automix.scheduler.ResolvedRamp
+
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
@@ -347,6 +349,35 @@ private fun mapRateLaneSongTime(lane: AutoMixRateLane?, timeMap: SpatialTimeMap?
 }
 
 /**
+ * Audio-thread DSP filter and out_gain ramps carry absolute song seconds (ResolvedRamp.startSec/
+ * endSec). For a spatial side evaluated at the deck's asset playback position they must move onto
+ * the same spatial timeline as schedule.startMs/endMs, or filters/out_gain fire offset early/late.
+ */
+private fun mapAbsoluteSongRamps(
+    ramps: List<ResolvedRamp>,
+    timeMap: SpatialTimeMap?,
+): List<ResolvedRamp> {
+    if (timeMap == null || ramps.isEmpty()) return ramps
+    fun mapSec(sec: Double): Double =
+        if (!sec.isFinite()) sec else timeMap.stereoToSpatialMs(sec * 1000.0) / 1000.0
+    return ramps.map { ramp ->
+        ramp.copy(startSec = mapSec(ramp.startSec), endSec = mapSec(ramp.endSec))
+    }
+}
+
+private fun mapStyleFilters(
+    filters: com.ljyh.mei.playback.AutoMixStyleFilters?,
+    outgoingMap: SpatialTimeMap?,
+    incomingMap: SpatialTimeMap?,
+): com.ljyh.mei.playback.AutoMixStyleFilters? {
+    if (filters == null || (outgoingMap == null && incomingMap == null)) return filters
+    return filters.copy(
+        outgoingRamps = mapAbsoluteSongRamps(filters.outgoingRamps, outgoingMap),
+        incomingRamps = mapAbsoluteSongRamps(filters.incomingRamps, incomingMap),
+    )
+}
+
+/**
  * Converts a planner-produced stereo SmartAutoMixPlan into each side's playback asset timeline.
  * Spatial sides (policy.timeMap != null) map start/end via stereoToSpatialMs; non-spatial sides
  * keep their original values. Regions are clipped to [0, effectiveDuration] where effectiveDuration
@@ -409,6 +440,7 @@ fun convertStereoPlanToPlaybackTimeline(
         incomingSpanMs = newIncomingSpan,
         outgoingRateLane = mapRateLaneSongTime(plan.outgoingRateLane, outgoingMap),
         incomingRateLane = mapRateLaneSongTime(plan.incomingRateLane, incomingMap),
+        styleFilters = mapStyleFilters(plan.styleFilters, outgoingMap, incomingMap),
     )
     return SpatialPlanConversion(
         plan = converted,

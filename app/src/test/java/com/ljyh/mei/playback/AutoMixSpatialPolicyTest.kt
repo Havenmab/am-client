@@ -289,4 +289,39 @@ class AutoMixSpatialPolicyTest {
         assertTrue(outcome.playbackPlan.outgoingStartMs < 202_466L)
         assertEquals(0L, outcome.playbackPlan.incomingStartMs)
     }
+
+    @Test
+    fun spatialMappingShiftsAbsoluteDspRampSongSecondsOnlyForSpatialSide() {
+        val outPolicy = spatialSidePolicy(true, 204_000L, appleSpatialTimingInput(blindingInfo()))
+        val inPolicy = spatialSidePolicy(false, 204_000L, null)
+        val curve = dev.amautomix.automix.catalog.Curve.values().first()
+        val filters = AutoMixStyleFilters(
+            durationSeconds = 4.0,
+            outgoing = AutoMixLaneFilter(),
+            incoming = AutoMixLaneFilter(),
+            outgoingRamps = listOf(
+                dev.amautomix.automix.scheduler.ResolvedRamp("LOW_PASS", "lp_cutoff_freq", 10.0, 12.0, 20000.0, 1000.0, curve)
+            ),
+            incomingRamps = listOf(
+                dev.amautomix.automix.scheduler.ResolvedRamp("LOW_PASS", "lp_cutoff_freq", 1.0, 3.0, 20000.0, 1000.0, curve)
+            ),
+        )
+        val base = SmartAutoMixPlan(
+            outgoingStartMs = 10_000L, incomingStartMs = 1_000L, durationMs = 4_000L,
+            outgoingEndRate = 1f, incomingStartRate = 1f, confidence = 0.9,
+            styleFilters = filters,
+        )
+        val mapped = convertStereoPlanToPlaybackTimeline(
+            plan = base, outgoingPolicy = outPolicy, incomingPolicy = inPolicy,
+            outgoingExpectedStereoMs = 204_000L, outgoingActualMs = 202_466L,
+            incomingExpectedStereoMs = 204_000L, incomingActualMs = 0L,
+        )!!
+        val rOut = mapped.plan.styleFilters!!.outgoingRamps.single()
+        val rIn = mapped.plan.styleFilters!!.incomingRamps.single()
+        assertEquals(11.115, rOut.startSec, 1e-6)
+        assertEquals(13.115, rOut.endSec, 1e-6)
+        assertEquals(20000.0, rOut.startValue, 0.0)
+        assertEquals(1.0, rIn.startSec, 1e-9) // stereo incoming side untouched
+        assertEquals(10_000L + 1115L, mapped.plan.outgoingStartMs)
+    }
 }
