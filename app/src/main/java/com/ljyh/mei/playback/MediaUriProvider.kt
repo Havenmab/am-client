@@ -213,7 +213,10 @@ class MediaUriProvider @Inject constructor(
         localSong(mediaId)?.takeUnless { it.sourceType != SourceType.LOCAL && onlineSourceOverrides.contains(mediaId) }
 
     /** All local opens publish the same source information as streaming and disk cache hits. */
-    internal suspend fun resolveLocalSource(mediaId: String): ResolvedMediaSource? {
+    internal suspend fun resolveLocalSource(
+        mediaId: String,
+        publishGlobal: Boolean = true,
+    ): ResolvedMediaSource? {
         val stateVersion = synchronized(qualityStateLock) { qualityStateVersion.get() }
         val song = playableLocalSong(mediaId) ?: return null
         val uri = localUri(song) ?: return null
@@ -226,10 +229,10 @@ class MediaUriProvider @Inject constructor(
             AudioResource(uri.toString(), task.actualQuality ?: task.quality), emptyList()) else null
         return synchronized(qualityStateLock) {
             ensureCurrentState(stateVersion)
-            rememberResolvedSource(
-                mediaId,
-                ResolvedMediaSource(uri, actualQuality = "", cacheKey = null, localPlaybackInfo = info, resolution = provenance),
+            val source = ResolvedMediaSource(
+                uri, actualQuality = "", cacheKey = null, localPlaybackInfo = info, resolution = provenance,
             )
+            if (publishGlobal) rememberResolvedSource(mediaId, source) else source
         }
     }
 
@@ -259,9 +262,37 @@ class MediaUriProvider @Inject constructor(
         }
     }
 
+    /** Online default-resolution source inspection without writing resolvedSources or UI quality. */
+    internal suspend fun resolveOnlineDefaultSourceWithoutPublishing(
+        mediaId: String,
+        quality: String,
+    ): ResolvedMediaSource = resolveOnlineMediaSource(
+        mediaId, normalizePlaybackQuality(quality), publishGlobal = false,
+    )
+
+    /**
+     * Resolves an explicit spatial bridge rendition without touching shared resolvedSources,
+     * onSourceResolved quality publication, loweredRequests, or local-file overrides. The returned
+     * resource/URI belongs only to the bridge MediaPeriod requesting it.
+     */
+    internal suspend fun resolveSpatialBridgeVariantSource(
+        mediaId: String,
+        quality: String,
+    ): ResolvedMediaSource {
+        val normalized = normalizePlaybackQuality(quality)
+        require(isSpatialVariantQualityRequest(normalized)) { "Spatial bridge quality must end in +spatial" }
+        val source = resolveOnlineMediaSource(mediaId, normalized, publishGlobal = false)
+        val providerOk = source.resolution?.actualAudioProviderId == com.ljyh.mei.source.api.ProviderIds.APPLE_MUSIC
+        if (!providerOk || !isBinauralSpatialActualQuality(source.actualQuality)) {
+            throw SourceNotFoundException("Spatial bridge variant resolved to non-spatial or non-Apple source")
+        }
+        return source
+    }
+
     private suspend fun resolveOnlineMediaSource(
         mediaId: String,
         quality: String,
+        publishGlobal: Boolean = true,
     ): ResolvedMediaSource {
         val ref = trackRef(mediaId) ?: throw SourceNotFoundException("Unknown content identity")
         if (ref.providerId == ProviderIds.LOCAL) throw SourceNotFoundException("Local file is unavailable")
@@ -285,13 +316,14 @@ class MediaUriProvider @Inject constructor(
             val identity = java.util.Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(audioResourceIdentity(resolution).toByteArray(Charsets.UTF_8))
             if (sourceIsRejected(mediaId, identity)) throw SourceNotFoundException("Playback resource was rejected")
-            rememberResolvedSource(mediaId, ResolvedMediaSource(
+            val source = ResolvedMediaSource(
                 uri = resolution.resource.uri.toUri(), actualQuality = resolution.resource.quality,
                 cacheKey = if (resolution.resource.cachePolicy == CachePolicy.ALLOW) resolvedPlaybackCacheKey(resolution) else null,
                 sourceIdentity = identity, contentLength = resolution.resource.contentLength,
                 headers = resolution.resource.headers, resolution = resolution,
                 cachePolicy = resolution.resource.cachePolicy, expiresAtMs = resolution.resource.expiresAtMs,
-            ))
+            )
+            if (publishGlobal) rememberResolvedSource(mediaId, source) else source
         }
     }
 
