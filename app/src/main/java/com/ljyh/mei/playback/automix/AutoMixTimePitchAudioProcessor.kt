@@ -56,10 +56,29 @@ class AutoMixTimePitchAudioProcessor(
     private var streamContentOffsetUs = C.TIME_UNSET
     private var inputFramesSinceFlush = 0L
     private var lastRate = 1.0
+    // Clock accounting for the output segment produced since the last flush. DefaultAudioSink
+    // flushes active processors right after installing each playback-parameter checkpoint, so
+    // output emitted after flush() is the segment described by that checkpoint. Counting raw
+    // 1:1 output frames and hop-exact live engine input/output pairs (excluding re-primed
+    // history) keeps checkpoint speed estimates and getMediaDuration aligned with playout.
+    private var rawOutputFramesEmitted = 0L
+    private var engineOutputFramesEmitted = 0L
+    private var engineLiveHopInputFrames = 0L
+    private var engineLiveHopOutputFrames = 0L
+    private var primingInputFramesRemaining = 0L
 
     /** Last rate applied by the sink; exposed for the chain's duration mapping/diagnostics. */
     val currentSpeed: Float get() = speed
     val isEngaged: Boolean get() = engine != null
+
+    /** True when PCM cannot enter AUNewTimePitch and queueInput passes it through unchanged. */
+    val isPassthroughOnly: Boolean get() = passthroughOnly
+
+    /**
+     * True when queued audio is currently routed through the AUNewTimePitch engine instead of
+     * raw pass-through. Warmup and pre-stretch intervals are 1:1 even at non-unity speed.
+     */
+    val isStretchingActive: Boolean get() = !passthroughOnly && engine != null
 
     fun setSpeed(speed: Float) {
         this.speed = speed.coerceIn(0.25f, 4f)
@@ -69,25 +88,82 @@ class AutoMixTimePitchAudioProcessor(
         this.pitch = pitch.coerceIn(0.1f, 8f)
     }
 
-    /** The playback parameters are the source of truth; only [speed] changes in this app. */
+    /**
+     * Applies the requested parameters and returns the speed Media3's position model should use
+     * for this segment. While audio is passing through 1:1 (passthroughOnly, pre-stretch, or
+     * warmup history accumulation) or the target speed is unity (DefaultAudioSink flushes and
+     * runs this processor 1:1 at speed 1), this is DEFAULT so sink position matches the PCM.
+     * When the engine is actively stretching a non-unity speed, the sink speed tracks lane rate.
+     */
     fun applyPlaybackParameters(parameters: PlaybackParameters): PlaybackParameters {
         setSpeed(parameters.speed)
         setPitch(parameters.pitch)
-        return parameters
+        // The rate source of truth during AutoMix is the deck's pitchRateLane/pitchFallbackRate
+        // (state), so the lane can stretch audio while PlaybackParameters stays DEFAULT without
+        // forcing Media3 to EOS-drain/flush the engine on every 20 ms envelope tick.
+        val currentRate = rateAt(inputFramesSinceFlush).toFloat()
+        if (!isStretchingActive || abs(currentRate - 1f) < 1e-4f) return PlaybackParameters.DEFAULT
+        val sinkSpeed = if (currentRate.isFinite() && currentRate > 0.2 && currentRate < 5.0) {
+            currentRate.toFloat()
+        } else {
+            speed
+        }
+        return PlaybackParameters(sinkSpeed, parameters.pitch)
     }
 
     /**
-     * Media duration corresponding to a given playout duration while the pitch engine is
-     * stretching. At rate 1 or before the first stretch this is the identity.
+     * Media duration corresponding to a given playout duration of output emitted since the last
+     * flush (AudioProcessorChain.getMediaDuration: playout duration -> source media duration).
      */
     fun mediaDurationForPlayoutUs(playoutDurationUs: Long): Long {
-        if (passthroughOnly || !isEngaged) return playoutDurationUs
-        return Math.round(playoutDurationUs.toDouble() * speed.toDouble())
+        if (passthroughOnly || playoutDurationUs == 0L) return playoutDurationUs
+        return Math.round(playoutDurationUs.toDouble() * mediaPerPlayoutRatio())
     }
 
+    /** Source media duration -> playout duration after this processor (inverse direction). */
     override fun getDurationAfterProcessorApplied(durationUs: Long): Long {
-        if (passthroughOnly || !isEngaged) return durationUs
-        return Math.round(durationUs.toDouble() / speed.toDouble())
+        if (passthroughOnly || durationUs == 0L) return durationUs
+        return Math.round(durationUs.toDouble() / mediaPerPlayoutRatio())
+    }
+
+    /** Ratio of source media frames to emitted playout frames (rate > 1 means faster playback). */
+    private fun mediaPerPlayoutRatio(): Double {
+        if (passthroughOnly) return 1.0
+        measuredMediaPerPlayoutRatio()?.let { return it }
+        if (!isStretchingActive) return 1.0
+        val currentRate = rateAt(inputFramesSinceFlush)
+        return if (currentRate.isFinite() && currentRate > 0.2 && currentRate < 5.0) currentRate else speed.toDouble()
+    }
+
+    private fun measuredMediaPerPlayoutRatio(): Double? {
+        val outputFrames = rawOutputFramesEmitted + engineOutputFramesEmitted
+        if (outputFrames < MIN_RATIO_OUTPUT_FRAMES) return null
+        // Attribute engine-emitted frames using the exact hop input/output ratio of live (non-
+        // priming) hops, avoiding engine ring-buffer backlog skew in input-consumed counters.
+        val engineRatio = engineLiveMediaPerPlayoutRatio() ?: rateAt(inputFramesSinceFlush)
+        val inputFrames = rawOutputFramesEmitted + engineOutputFramesEmitted * engineRatio
+        val ratio = inputFrames / outputFrames.toDouble()
+        return if (ratio.isFinite() && ratio in MIN_MEDIA_PER_PLAYOUT_RATIO..MAX_MEDIA_PER_PLAYOUT_RATIO) {
+            ratio
+        } else {
+            null
+        }
+    }
+
+    private fun engineLiveMediaPerPlayoutRatio(): Double? {
+        if (engineLiveHopOutputFrames <= 0L) return null
+        val ratio = engineLiveHopInputFrames.toDouble() / engineLiveHopOutputFrames.toDouble()
+        return if (ratio.isFinite() && ratio in MIN_MEDIA_PER_PLAYOUT_RATIO..MAX_MEDIA_PER_PLAYOUT_RATIO) {
+            ratio
+        } else {
+            null
+        }
+    }
+
+    private companion object {
+        const val MIN_RATIO_OUTPUT_FRAMES = 1024L
+        const val MIN_MEDIA_PER_PLAYOUT_RATIO = 0.2
+        const val MAX_MEDIA_PER_PLAYOUT_RATIO = 5.0
     }
 
     override fun configure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
@@ -111,6 +187,11 @@ class AutoMixTimePitchAudioProcessor(
         streamContentOffsetUs = C.TIME_UNSET
         inputFramesSinceFlush = 0L
         lastRate = 1.0
+        rawOutputFramesEmitted = 0L
+        engineOutputFramesEmitted = 0L
+        engineLiveHopInputFrames = 0L
+        engineLiveHopOutputFrames = 0L
+        primingInputFramesRemaining = 0L
         return inputAudioFormat
     }
 
@@ -130,7 +211,7 @@ class AutoMixTimePitchAudioProcessor(
         // window of audio already inside AUNewTimePitch and skip ~40 ms of the incoming song at
         // the hand-off. The next flush() releases the engine.
         if (engine == null) {
-            if (abs(speed - 1f) < 1e-4f) {
+            if (abs(rateAt(inputFramesSinceFlush) - 1.0) < 1e-4) {
                 rememberHistory(inputBuffer)
                 appendRaw(inputBuffer)
                 inputFramesSinceFlush += inputFrames
@@ -213,6 +294,11 @@ class AutoMixTimePitchAudioProcessor(
         streamContentOffsetUs = C.TIME_UNSET
         inputFramesSinceFlush = 0L
         lastRate = 1.0
+        rawOutputFramesEmitted = 0L
+        engineOutputFramesEmitted = 0L
+        engineLiveHopInputFrames = 0L
+        engineLiveHopOutputFrames = 0L
+        primingInputFramesRemaining = 0L
     }
 
     override fun reset() {
@@ -227,6 +313,9 @@ class AutoMixTimePitchAudioProcessor(
     private fun appendRaw(buffer: ByteBuffer) {
         val remaining = buffer.remaining()
         if (remaining <= 0) return
+        if (frameBytes > 0) {
+            rawOutputFramesEmitted += (remaining / frameBytes).toLong()
+        }
         val bytes = ByteArray(remaining)
         buffer.get(bytes)
         output.write(bytes)
@@ -264,6 +353,7 @@ class AutoMixTimePitchAudioProcessor(
         val bytes = history
         history = ByteArray(0)
         historyFrames = 0
+        primingInputFramesRemaining = 0L
         if (bytes.isEmpty()) return
         val frames = bytes.size / frameBytes
         if (frames <= 0) return
@@ -278,6 +368,7 @@ class AutoMixTimePitchAudioProcessor(
             target.queue(samples, frames)
         }
         if (accepted > 0) {
+            primingInputFramesRemaining = accepted.toLong()
             primingDropFrames = Math.round(accepted.toDouble() / rate.coerceAtLeast(0.2))
         }
     }
@@ -349,7 +440,17 @@ class AutoMixTimePitchAudioProcessor(
         lastRate = rate
         var guard = 0
         while (guard++ < 100_000) {
+            val publishedBefore = target.outputPublishedFrames
             val consumed = target.process(rate)
+            val produced = target.outputPublishedFrames - publishedBefore
+            if (consumed > 0) {
+                val fromPriming = min(primingInputFramesRemaining, consumed.toLong())
+                primingInputFramesRemaining -= fromPriming
+                if (fromPriming == 0L && produced > 0L) {
+                    engineLiveHopInputFrames += consumed.toLong()
+                    engineLiveHopOutputFrames += produced
+                }
+            }
             val drained = drain(target)
             if (consumed == 0 && drained == 0) break
         }
@@ -366,6 +467,7 @@ class AutoMixTimePitchAudioProcessor(
                 if (got <= 0) break
                 val skip = min(primingDropFrames, got.toLong()).toInt()
                 primingDropFrames -= skip
+                engineOutputFramesEmitted += (got - skip).toLong()
                 for (index in skip * channelCount until got * channelCount) {
                     putFloat(buffer[index])
                 }
@@ -376,6 +478,7 @@ class AutoMixTimePitchAudioProcessor(
                 if (got <= 0) break
                 val skip = min(primingDropFrames, got.toLong()).toInt()
                 primingDropFrames -= skip
+                engineOutputFramesEmitted += (got - skip).toLong()
                 for (index in skip * channelCount until got * channelCount) {
                     putShort(buffer[index])
                 }
@@ -397,7 +500,7 @@ class AutoMixTimePitchAudioProcessor(
         val song = songSeconds(frame)
         val lane = state?.pitchRateLane
         val hasLane = lane != null && lane.steps.isNotEmpty()
-        val fallback = if (hasLane) (state?.pitchFallbackRate ?: speed) else speed
+        val fallback = state?.pitchFallbackRate ?: speed
         val rate = if (hasLane) {
             autoMixTempoRate(lane, song, fallback)
         } else {

@@ -45,7 +45,15 @@ class AutoMixTimePitchAudioProcessorTest {
         processor.queueInput(second)
 
         assertTrue(processor.isEngaged)
-        assertEquals(2_000L, processor.mediaDurationForPlayoutUs(1_000L))
-        assertEquals(500L, processor.getDurationAfterProcessorApplied(1_000L))
+        // Steady-state mapping follows measured engine consumption rather than the requested
+        // speed during the initial warmup block (which passes through 1:1).
+        repeat(28) {
+            processor.queueInput(ByteBuffer.allocateDirect(4096 * 2 * 2).order(ByteOrder.nativeOrder()))
+            processor.getOutput()
+        }
+        val mediaUs = processor.mediaDurationForPlayoutUs(1_000_000L)
+        assertTrue("stretched media duration expected near 2 s, got $mediaUs", mediaUs in 1_850_000L..2_150_000L)
+        val playoutUs = processor.getDurationAfterProcessorApplied(1_000_000L)
+        assertTrue("inverse playout duration expected near 0.5 s, got $playoutUs", playoutUs in 465_000L..535_000L)
     }
 }

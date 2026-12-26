@@ -184,6 +184,23 @@ class AutoMixController internal constructor(
     private val endPauseRecovery = AutoMixEndPauseRecovery()
     private val analysisTask = SmartAutoMixAnalysisTask(scope)
     private var smartPlan: SmartAutoMixPlan? = null
+    /**
+     * Stereo-domain plan inputs for the current pair, retained so that a late incoming track-format
+     * or loaded-duration discovery can re-map the same stereo plan onto each side's real asset
+     * timeline without re-running network analysis or changing audio variants.
+     */
+    private data class SpatialPairPlanCache(
+        val outgoingMediaId: String,
+        val incomingMediaId: String,
+        val stereoPlan: SmartAutoMixPlan,
+        val outgoingTiming: SpatialTimingInput?,
+        val incomingTiming: SpatialTimingInput?,
+        val outgoingExpectedStereoMs: Long,
+        val incomingExpectedStereoMs: Long,
+        val outgoingIsSpatial: Boolean,
+        val incomingIsSpatial: Boolean,
+    )
+    private var spatialPlanCache: SpatialPairPlanCache? = null
     /** The outgoing/incoming pair [smartPlan] was planned for; stale plans never drive a transition. */
     private var smartPlanPair: Pair<String, String>? = null
     /**
@@ -548,6 +565,7 @@ class AutoMixController internal constructor(
             smartPlanPair = null
             smartPlanResolved = false
             fallbackAttempted = false
+            spatialPlanCache = null
             analysisOutgoingId = outgoingId
             preparedMediaId = nextItem.mediaId
             preparedTargetIndex = nextIndex
@@ -632,6 +650,8 @@ class AutoMixController internal constructor(
         // A plan only matches the pair it was planned for: emergency fallback plans are created
         // without an analysisTask attempt, so the pair (not analysisTask.attempt) is authoritative.
         // Fixed mode ignores plans entirely (its fixed window owns the transition).
+        // Re-map a pending stereo plan onto newly known standby track formats/durations first.
+        if (smartMode) refreshSpatialPlanForLoadedFormats(nextItem)
         val matchedPlan = if (smartMode) {
             smartPlan?.takeIf {
                 autoMixPlanPairMatches(smartPlanPair, outgoingMediaId, nextItem.mediaId)
@@ -716,7 +736,10 @@ class AutoMixController internal constructor(
         standby.setPauseAtEndOfMediaItems(false)
         standby.playWhenReady = false
         standby.volume = 0f
-        standby.playbackParameters = PlaybackParameters(matchedPlan?.incomingStartRate ?: 1f)
+        // Tempo rates flow through AutoMixEffectState (pitchRateLane/pitchFallbackRate) directly
+        // into AutoMixTimePitchAudioProcessor. Keeping deck PlaybackParameters at DEFAULT avoids
+        // Media3 EOS-drain/flush on every 20 ms rate tick (which previously starved the engine).
+        standby.playbackParameters = PlaybackParameters.DEFAULT
         standby.repeatMode = player.repeatMode
         standby.playlistMetadata = player.playlistMetadata
         standby.trackSelectionParameters = player.trackSelectionParameters
@@ -785,6 +808,71 @@ class AutoMixController internal constructor(
      * emergency fallback (late start / unknown incoming allowed) is tried so a pair still gets a
      * style 1 crossfade or a DeadAir plan.
      */
+    /**
+     * Tri-state runtime spatialized flag from the deck's currently selected audio track format:
+     * true for Atmos E-AC-3 / E-AC-3 JOC asset streams (whose asset timeline differs from stereo
+     * by spatialOffsets), false for stereo AAC/binaural/lossless formats, null when tracks have
+     * not selected a format yet (iOS activeFormatUnknown).
+     */
+    private fun selectedAudioSpatialized(deck: ExoPlayer): Boolean? {
+        for (group in deck.currentTracks.groups) {
+            if (group.type != C.TRACK_TYPE_AUDIO) continue
+            for (i in 0 until group.length) {
+                if (!group.isTrackSelected(i)) continue
+                val mime = group.getTrackFormat(i).sampleMimeType ?: continue
+                return isAtmosSpatialMime(mime)
+            }
+        }
+        return null
+    }
+
+    /**
+     * Re-projects the cached stereo plan onto playback asset positions when standby tracks load
+     * and reveal an incoming spatial flag different from the planning-time assumption (or the
+     * real loaded duration differs from expectedSpatialDuration). Keeps smartPlan in playback
+     * asset coordinates so seek/pre-roll/trigger comparisons and promotion stay continuous.
+     */
+    private fun refreshSpatialPlanForLoadedFormats(incoming: MediaItem) {
+        if (isTransitioning || smartPlan == null) return
+        val cache = spatialPlanCache ?: return
+        if (cache.outgoingMediaId != (player.currentMediaItem?.mediaId ?: return) ||
+            cache.incomingMediaId != incoming.mediaId
+        ) return
+        val outSpatial = selectedAudioSpatialized(player.activeDeck) ?: cache.outgoingIsSpatial
+        val standby = player.standbyDeck
+        val standbySpatial = if (standby.currentMediaItem?.mediaId == incoming.mediaId) {
+            selectedAudioSpatialized(standby)
+        } else {
+            null
+        }
+        val inSpatial = standbySpatial ?: cache.incomingIsSpatial
+        val outPolicy = spatialSidePolicy(outSpatial, cache.outgoingExpectedStereoMs, cache.outgoingTiming)
+        val inPolicy = spatialSidePolicy(inSpatial, cache.incomingExpectedStereoMs, cache.incomingTiming)
+        val outActualMs = player.duration.takeIf { it > 0L } ?: 0L
+        val inActualMs = standby.duration.takeIf {
+            standby.currentMediaItem?.mediaId == incoming.mediaId && it > 0L
+        } ?: 0L
+        val mapped = convertStereoPlanToPlaybackTimeline(
+            plan = cache.stereoPlan,
+            outgoingPolicy = outPolicy,
+            incomingPolicy = inPolicy,
+            outgoingExpectedStereoMs = cache.outgoingExpectedStereoMs,
+            outgoingActualMs = outActualMs,
+            incomingExpectedStereoMs = cache.incomingExpectedStereoMs,
+            incomingActualMs = inActualMs,
+        ) ?: return
+        if (outSpatial != cache.outgoingIsSpatial || inSpatial != cache.incomingIsSpatial) {
+            spatialPlanCache = cache.copy(outgoingIsSpatial = outSpatial, incomingIsSpatial = inSpatial)
+        }
+        if (smartPlan != mapped.plan) {
+            Timber.tag(TAG).i(
+                "spatial plan re-mapped for loaded formats: spatial=" + outSpatial + "/" + inSpatial +
+                    " oldInStart=" + smartPlan?.incomingStartMs + " newInStart=" + mapped.plan.incomingStartMs,
+            )
+            smartPlan = mapped.plan
+        }
+    }
+
     private suspend fun cupertinoPlan(
         outgoing: MediaItem,
         incoming: MediaItem,
@@ -798,14 +886,45 @@ class AutoMixController internal constructor(
         val incomingApple = appleAudioAnalysis?.analysis(incomingRef)
         val outgoingGenres = appleAudioAnalysis?.genreIds(outgoingRef).orEmpty()
         val incomingGenres = appleAudioAnalysis?.genreIds(incomingRef).orEmpty()
+        // iOS 27.2.1 spatial timing metadata. supportsSmartTransitions=false is a per-song hard
+        // gate on either side, regardless of whether that side plays Atmos or stereo.
+        val outgoingSpatialInfo = appleAudioAnalysis?.spatialInfo(outgoingRef)
+        val incomingSpatialInfo = appleAudioAnalysis?.spatialInfo(incomingRef)
+        if (outgoingSpatialInfo?.supportsSmartTransitions == false ||
+            incomingSpatialInfo?.supportsSmartTransitions == false
+        ) {
+            Timber.tag(TAG).i("spatial transition declined: supportsSmartTransitions=false")
+            spatialPlanCache = null
+            return null
+        }
         val outgoingMetadataMs = outgoing.metadata?.duration?.takeIf { it > 1_000L } ?: 0L
         val incomingMetadataMs = incoming.metadata?.duration?.takeIf { it > 1_000L } ?: 0L
-        val outgoingObservedMs = outgoingDurationMs.takeIf { it > 0L }
-        val incomingObservedMs = incomingDurationMs.takeIf { it > 0L }
-        // The on-device curve stands in for a missing/invalid Apple loudness map, or when no
-        // planning duration is known yet (the bridge cannot map an Apple curve without one).
-        val outgoingKnownMs = autoMixPlanningDurationMs(outgoingMetadataMs, 0L, outgoingDurationMs)
-        val incomingKnownMs = autoMixPlanningDurationMs(incomingMetadataMs, 0L, incomingDurationMs)
+        val outgoingIsSpatial = selectedAudioSpatialized(player.activeDeck) ?: false
+        val standby = player.standbyDeck
+        val incomingIsSpatial = (if (standby.currentMediaItem?.mediaId == incoming.mediaId) {
+            selectedAudioSpatialized(standby)
+        } else {
+            null
+        }) ?: outgoingIsSpatial
+        val outTiming = appleSpatialTimingInput(outgoingSpatialInfo)
+        val inTiming = appleSpatialTimingInput(incomingSpatialInfo)
+        val prelimOutStereoMs = outgoingMetadataMs.takeIf { it > 0L }
+            ?: outgoingDurationMs.takeIf { it > 0L } ?: 0L
+        val prelimInStereoMs = incomingMetadataMs.takeIf { it > 0L }
+            ?: incomingDurationMs.takeIf { it > 0L } ?: 0L
+        val outPolicy = spatialSidePolicy(outgoingIsSpatial, prelimOutStereoMs, outTiming)
+        val inPolicy = spatialSidePolicy(incomingIsSpatial, prelimInStereoMs, inTiming)
+        // Keep planner inputs homogeneous on the stereo analysis timeline: catalog metadata
+        // durations, stereo-equivalent observed asset durations, and a stereo-mapped playhead.
+        val outObservedStereoMs = outgoingDurationMs.takeIf { it > 0L }
+            ?.let { playbackPositionToStereoMs(it, outPolicy) } ?: 0L
+        val standbyActualMs = standby.duration.takeIf {
+            standby.currentMediaItem?.mediaId == incoming.mediaId && it > 0L
+        } ?: 0L
+        val inObservedStereoMs = standbyActualMs.takeIf { it > 0L }
+            ?.let { playbackPositionToStereoMs(it, inPolicy) } ?: 0L
+        val outgoingKnownMs = autoMixPlanningDurationMs(outgoingMetadataMs, 0L, outObservedStereoMs)
+        val incomingKnownMs = autoMixPlanningDurationMs(incomingMetadataMs, 0L, inObservedStereoMs)
         val outgoingLocal = if (autoMixShouldUseLocalLoudness(outgoingApple, outgoingKnownMs)) {
             localLoudness?.curve(
                 outgoing.mediaId,
@@ -830,76 +949,74 @@ class AutoMixController internal constructor(
         // The outgoing observed duration is the player's actual asset, so it precedes a cached
         // local curve when the metadata is missing; the incoming side has no loaded asset yet, so
         // its decoded local curve fills a missing metadata duration instead.
-        val outgoingPlanningMs = outgoing.metadata?.duration?.takeIf { it > 1_000L }
-            ?: outgoingDurationMs.takeIf { it > 1_000L }
+        val outgoingPlanningMs = outgoingMetadataMs.takeIf { it > 0L }
+            ?: outObservedStereoMs.takeIf { it > 0L }
             ?: outgoingLocal?.durationMs?.takeIf { it > 1_000L }
             ?: 0L
         val incomingPlanningMs = autoMixPlanningDurationMs(
             metadataDurationMs = incomingMetadataMs,
             localDurationMs = incomingLocal?.durationMs ?: 0L,
-            observedDurationMs = incomingDurationMs,
+            observedDurationMs = inObservedStereoMs,
         )
         val outgoingTrack = CupertinoTrack(
             apple = outgoingApple,
             genreIds = outgoingGenres,
             durationMs = outgoingPlanningMs,
-            observedAssetDurationMs = outgoingObservedMs,
+            observedAssetDurationMs = outObservedStereoMs.takeIf { it > 0L },
             localLoudness = outgoingLocal?.samples,
         )
         val incomingTrack = CupertinoTrack(
             apple = incomingApple,
             genreIds = incomingGenres,
             durationMs = incomingPlanningMs,
-            observedAssetDurationMs = incomingObservedMs,
+            observedAssetDurationMs = inObservedStereoMs.takeIf { it > 0L },
             localLoudness = incomingLocal?.samples,
         )
-        val currentPositionMs = player.activeDeck.currentPosition.coerceAtLeast(0L)
+        val currentPositionStereoMs = playbackPositionToStereoMs(
+            player.activeDeck.currentPosition.coerceAtLeast(0L),
+            outPolicy,
+        )
         val core = if (configuration.core == AutoMixCore.Core27) PlannerCore.CORE27 else PlannerCore.CORE26
-        val decision = CupertinoAutoMixBridge.planWithFallback(
+        val outcome = planSpatialAwareDecision(
             outgoing = outgoingTrack,
             incoming = incomingTrack,
             catalog = catalog,
             core = core,
-            currentOutgoingPositionMs = currentPositionMs,
-        ) ?: CupertinoAutoMixBridge.fallbackPlan(
-            outgoing = outgoingTrack,
-            incoming = incomingTrack,
-            catalog = catalog,
-            currentOutgoingPositionMs = currentPositionMs,
-            allowUnknownIncoming = incomingPlanningMs <= 0L,
-            allowLateStart = true,
-        )?.also { fallback ->
-            Timber.tag(TAG).d(
-                "cupertino emergency fallback plan: reason=planWithFallback-null core=" + configuration.core +
-                    " source=" + fallback.source + " style=" + fallback.styleId + " (" + fallback.styleName + ")" +
-                    " outgoingStartMs=" + fallback.plan.outgoingStartMs +
-                    " incomingStartMs=" + fallback.plan.incomingStartMs +
-                    " durationMs=" + fallback.plan.durationMs +
-                    " outEndMs=" + fallback.outgoingEndMs + " inEndMs=" + fallback.incomingEndMs +
-                    " " + fallback.inputSummary,
-            )
+            currentOutgoingPositionMs = currentPositionStereoMs,
+            outgoingPolicy = outPolicy,
+            incomingPolicy = inPolicy,
+            outgoingExpectedStereoMs = outgoingPlanningMs,
+            outgoingActualMs = outgoingDurationMs.takeIf { it > 0L } ?: 0L,
+            incomingExpectedStereoMs = incomingPlanningMs,
+            incomingActualMs = standbyActualMs,
+            allowLegacyTailFallback = true,
+        )
+        if (outcome == null) {
+            spatialPlanCache = null
+            return null
         }
-        if (decision != null) {
-            if (decision.fallback) {
-                Timber.tag(TAG).d(
-                    "cupertino fallback plan: core=" + configuration.core + " source=" + decision.source + " style=" + decision.styleId +
-                        " (" + decision.styleName + ") outgoingStartMs=" + decision.plan.outgoingStartMs +
-                        " incomingStartMs=" + decision.plan.incomingStartMs + " durationMs=" + decision.plan.durationMs +
-                        " outEndMs=" + decision.outgoingEndMs + " inEndMs=" + decision.incomingEndMs +
-                        " " + decision.inputSummary,
-                )
-            } else {
-                Timber.tag(TAG).d(
-                    "cupertino plan: core=" + configuration.core + " style=" + decision.styleId + " (" + decision.styleName + ") family=" +
-                        decision.family + " score=" + decision.score + " relationship=" + decision.relationship +
-                        " bars=" + decision.matchedBars + " outgoingStartMs=" + decision.plan.outgoingStartMs +
-                        " incomingStartMs=" + decision.plan.incomingStartMs + " durationMs=" + decision.plan.durationMs +
-                        " outEndMs=" + decision.outgoingEndMs + " inEndMs=" + decision.incomingEndMs +
-                        " " + decision.inputSummary,
-                )
-            }
-        }
-        return decision
+        spatialPlanCache = SpatialPairPlanCache(
+            outgoingMediaId = outgoing.mediaId,
+            incomingMediaId = incoming.mediaId,
+            stereoPlan = outcome.stereoDecision.plan,
+            outgoingTiming = outTiming,
+            incomingTiming = inTiming,
+            outgoingExpectedStereoMs = outgoingPlanningMs,
+            incomingExpectedStereoMs = incomingPlanningMs,
+            outgoingIsSpatial = outcome.outgoingIsSpatial,
+            incomingIsSpatial = outcome.incomingIsSpatial,
+        )
+        val mappedPlan = outcome.playbackPlan
+        Timber.tag(TAG).i(
+            "spatial-aware plan: spatial=" + outcome.outgoingIsSpatial + "/" + outcome.incomingIsSpatial +
+                " complexity=" + spatialComplexityForPair(outPolicy, inPolicy) +
+                " stereoOutStart=" + outcome.stereoDecision.plan.outgoingStartMs +
+                " assetOutStart=" + mappedPlan.outgoingStartMs +
+                " stereoInStart=" + outcome.stereoDecision.plan.incomingStartMs +
+                " assetInStart=" + mappedPlan.incomingStartMs +
+                " source=" + outcome.stereoDecision.source + " style=" + outcome.stereoDecision.styleId,
+        )
+        return outcome.stereoDecision.copy(plan = mappedPlan)
     }
 
     /**
@@ -931,17 +1048,41 @@ class AutoMixController internal constructor(
             val incomingApple = appleAudioAnalysis?.cachedAnalysis(incomingRef)
             val outgoingGenres = appleAudioAnalysis?.cachedGenreIds(outgoingRef).orEmpty()
             val incomingGenres = appleAudioAnalysis?.cachedGenreIds(incomingRef).orEmpty()
-            // Mirror cupertinoPlan: the cached local curve fills in a missing/invalid Apple curve,
-            // or an Apple curve that cannot be mapped because no duration is known yet.
+            // Cache-only spatial timing; supportsSmartTransitions=false blocks fallback too.
+            val outgoingSpatialInfo = appleAudioAnalysis?.cachedSpatialInfo(outgoingRef)
+            val incomingSpatialInfo = appleAudioAnalysis?.cachedSpatialInfo(incomingRef)
+            val outTiming = appleSpatialTimingInput(outgoingSpatialInfo)
+            val inTiming = appleSpatialTimingInput(incomingSpatialInfo)
+            val outgoingIsSpatial = selectedAudioSpatialized(player.activeDeck) ?: false
+            val standby = player.standbyDeck
+            val incomingIsSpatial = (if (standby.currentMediaItem?.mediaId == incoming.mediaId) {
+                selectedAudioSpatialized(standby)
+            } else {
+                null
+            }) ?: outgoingIsSpatial
+            val prelimOutStereoMs = outgoing.metadata?.duration?.takeIf { it > 1_000L }
+                ?: outgoingDurationMs.takeIf { it > 0L } ?: 0L
+            val prelimInStereoMs = incoming.metadata?.duration?.takeIf { it > 1_000L }
+                ?: incomingDurationMs.takeIf { it > 0L } ?: 0L
+            val outPolicy = spatialSidePolicy(outgoingIsSpatial, prelimOutStereoMs, outTiming)
+            val inPolicy = spatialSidePolicy(incomingIsSpatial, prelimInStereoMs, inTiming)
+            val outObservedStereoMs = outgoingDurationMs.takeIf { it > 0L }
+                ?.let { playbackPositionToStereoMs(it, outPolicy) } ?: 0L
+            val standbyActualMs = standby.duration.takeIf {
+                standby.currentMediaItem?.mediaId == incoming.mediaId && it > 0L
+            } ?: 0L
+            val inObservedStereoMs = standbyActualMs.takeIf { it > 0L }
+                ?.let { playbackPositionToStereoMs(it, inPolicy) } ?: 0L
+            // Mirror cupertinoPlan: the cached local curve fills in a missing/invalid Apple curve.
             val outgoingKnownMs = autoMixPlanningDurationMs(
                 metadataDurationMs = outgoing.metadata?.duration ?: 0L,
                 localDurationMs = 0L,
-                observedDurationMs = outgoingDurationMs,
+                observedDurationMs = outObservedStereoMs,
             )
             val incomingKnownMs = autoMixPlanningDurationMs(
                 metadataDurationMs = incoming.metadata?.duration ?: 0L,
                 localDurationMs = 0L,
-                observedDurationMs = incomingDurationMs,
+                observedDurationMs = inObservedStereoMs,
             )
             val outgoingLocal = if (autoMixShouldUseLocalLoudness(outgoingApple, outgoingKnownMs)) {
                 localLoudness?.cached(outgoing.mediaId)
@@ -957,60 +1098,75 @@ class AutoMixController internal constructor(
             // curve, while the incoming side uses its decoded local curve to fill a missing
             // metadata duration.
             val outgoingPlanningMs = outgoing.metadata?.duration?.takeIf { it > 1_000L }
-                ?: outgoingDurationMs.takeIf { it > 1_000L }
+                ?: outObservedStereoMs.takeIf { it > 0L }
                 ?: outgoingLocal?.durationMs?.takeIf { it > 1_000L }
                 ?: 0L
             val incomingPlanningMs = autoMixPlanningDurationMs(
                 metadataDurationMs = incoming.metadata?.duration ?: 0L,
                 localDurationMs = incomingLocal?.durationMs ?: 0L,
-                observedDurationMs = incomingDurationMs,
+                observedDurationMs = inObservedStereoMs,
             )
             val outgoingTrack = CupertinoTrack(
                 apple = outgoingApple,
                 genreIds = outgoingGenres,
                 durationMs = outgoingPlanningMs,
-                observedAssetDurationMs = outgoingDurationMs.takeIf { it > 0L },
+                observedAssetDurationMs = outObservedStereoMs.takeIf { it > 0L },
                 localLoudness = outgoingLocal?.samples,
             )
             val incomingTrack = CupertinoTrack(
                 apple = incomingApple,
                 genreIds = incomingGenres,
                 durationMs = incomingPlanningMs,
-                observedAssetDurationMs = incomingDurationMs.takeIf { it > 0L },
+                observedAssetDurationMs = inObservedStereoMs.takeIf { it > 0L },
                 localLoudness = incomingLocal?.samples,
             )
-            val currentPositionMs = player.activeDeck.currentPosition.coerceAtLeast(0L)
-            val decision = CupertinoAutoMixBridge.fallbackPlan(
+            val currentPositionStereoMs = playbackPositionToStereoMs(
+                player.activeDeck.currentPosition.coerceAtLeast(0L),
+                outPolicy,
+            )
+            val outcome = planSpatialEmergencyFallback(
                 outgoing = outgoingTrack,
                 incoming = incomingTrack,
                 catalog = catalog,
-                currentOutgoingPositionMs = currentPositionMs,
+                currentOutgoingPositionMs = currentPositionStereoMs,
+                outgoingPolicy = outPolicy,
+                incomingPolicy = inPolicy,
+                outgoingExpectedStereoMs = outgoingPlanningMs,
+                outgoingActualMs = outgoingDurationMs.takeIf { it > 0L } ?: 0L,
+                incomingExpectedStereoMs = incomingPlanningMs,
+                incomingActualMs = standbyActualMs,
                 allowUnknownIncoming = incomingPlanningMs <= 0L,
-                allowLateStart = true,
             )
-            if (decision == null) {
-                Timber.tag(TAG).d(
-                    "cupertino emergency fallback declined: reason=" + reason +
-                        " currentPositionMs=" + currentPositionMs +
-                        " outgoingDurationMs=" + outgoingDurationMs +
-                        " incomingDurationMs=" + incomingDurationMs +
-                        " incomingDurationUnknown=" + (incomingPlanningMs <= 0L) +
-                        " " + CupertinoAutoMixBridge.inputSummary(outgoingTrack, incomingTrack),
+            if (outcome == null) {
+                spatialPlanCache = null
+                Timber.tag(TAG).i(
+                    "cupertino emergency fallback declined (spatial policy/region): reason=" + reason +
+                        " complexity=" + spatialComplexityForPair(outPolicy, inPolicy),
                 )
                 return false
             }
-            smartPlan = decision.plan
+            spatialPlanCache = SpatialPairPlanCache(
+                outgoingMediaId = outgoing.mediaId,
+                incomingMediaId = incoming.mediaId,
+                stereoPlan = outcome.stereoDecision.plan,
+                outgoingTiming = outTiming,
+                incomingTiming = inTiming,
+                outgoingExpectedStereoMs = outgoingPlanningMs,
+                incomingExpectedStereoMs = incomingPlanningMs,
+                outgoingIsSpatial = outcome.outgoingIsSpatial,
+                incomingIsSpatial = outcome.incomingIsSpatial,
+            )
+            smartPlan = outcome.playbackPlan
             smartPlanPair = outgoing.mediaId to incoming.mediaId
             smartPlanResolved = true
             Timber.tag(TAG).i(
                 "cupertino emergency fallback plan: reason=" + reason +
-                    " source=" + decision.source + " style=" + decision.styleId + " (" + decision.styleName + ")" +
-                    " outgoingStartMs=" + decision.plan.outgoingStartMs +
-                    " incomingStartMs=" + decision.plan.incomingStartMs +
-                    " durationMs=" + decision.plan.durationMs +
-                    " outEndMs=" + decision.outgoingEndMs + " inEndMs=" + decision.incomingEndMs +
-                    " incomingDurationUnknown=" + (incomingPlanningMs <= 0L) +
-                    " " + decision.inputSummary,
+                    " spatial=" + outcome.outgoingIsSpatial + "/" + outcome.incomingIsSpatial +
+                    " source=" + outcome.stereoDecision.source + " style=" + outcome.stereoDecision.styleId +
+                    " (" + outcome.stereoDecision.styleName + ")" +
+                    " assetOutStartMs=" + smartPlan?.outgoingStartMs +
+                    " assetInStartMs=" + smartPlan?.incomingStartMs +
+                    " durationMs=" + smartPlan?.durationMs,
             )
             true
         } catch (error: Exception) {
@@ -1084,6 +1240,9 @@ class AutoMixController internal constructor(
         if (!effectiveEnabled || configuration.mode != AutoMixMode.Smart || !player.isPlaying ||
             smartPlanResolved || preparedTargetIndex < 0
         ) return
+        // iOS activeFormatUnknown rule: do not build a transition on an unknown outgoing active
+        // format; monitorPosition re-checks every tick until track selection reports a format.
+        if (selectedAudioSpatialized(player.activeDeck) == null) return
         val outgoing = player.currentMediaItem ?: return
         val incomingIndex = preparedTargetIndex
         val incoming = player.getMediaItemAt(incomingIndex)
@@ -1331,7 +1490,7 @@ class AutoMixController internal constructor(
         if (standby.mediaItemCount == 0 || standby.playbackState != Player.STATE_READY) return
         if (!standby.playWhenReady) {
             standby.volume = 0f
-            standby.playbackParameters = PlaybackParameters(plan.incomingStartRate)
+            standby.playbackParameters = PlaybackParameters.DEFAULT
             standby.playWhenReady = true
             incomingPreRollStarted = true
             Timber.tag(TAG).d(
@@ -1445,8 +1604,8 @@ class AutoMixController internal constructor(
         // the incoming lane); both deck volumes stay at 1. Other plans keep the controller's
         // gain envelope on the deck volume, with the incoming lane muted until the overlap.
         incoming.volume = if (outGainInDsp) 1f else 0f
-        if (incoming.playbackParameters.speed != transition.incomingStartRate) {
-            incoming.playbackParameters = PlaybackParameters(transition.incomingStartRate)
+        if (incoming.playbackParameters != PlaybackParameters.DEFAULT) {
+            incoming.playbackParameters = PlaybackParameters.DEFAULT
         }
         // Defensive: prepareNext already wrote the incoming lane's progress-0 DSP state before the
         // standby pre-buffered; this only covers a transition that begins without a new prepare.
@@ -1538,8 +1697,9 @@ class AutoMixController internal constructor(
                     incomingPositionSec,
                     autoMixTempoPlaybackRate(progress, transition.incomingStartRate, 1f, transition.rateRampStart, transition.rateRampEnd),
                 )
-                updateTempo(transition.outgoingDeck, outgoingRate)
-                updateTempo(transition.incomingDeck, incomingRate)
+                // Rate lanes and fallbacks are read by the pitch AudioProcessor at 512-frame
+                // hops from AutoMixEffectState; do not write PlaybackParameters here, because
+                // DefaultAudioSink treats each write as a full pipeline drain+flush.
                 autoMixEffects?.getOrNull(transition.outgoingSlot)?.updatePitchFallback(outgoingRate)
                 autoMixEffects?.getOrNull(transition.incomingSlot)?.updatePitchFallback(incomingRate)
                 // Filters/effects are baked into the PCM the decks are about to play, while the
@@ -1670,7 +1830,9 @@ class AutoMixController internal constructor(
         activeTransition = null
         transition.outgoingDeck.setPauseAtEndOfMediaItems(false)
         transition.incomingDeck.volume = 1f
-        transition.incomingDeck.playbackParameters = PlaybackParameters.DEFAULT
+        if (transition.incomingDeck.playbackParameters != PlaybackParameters.DEFAULT) {
+            transition.incomingDeck.playbackParameters = PlaybackParameters.DEFAULT
+        }
         transition.incomingDeck.playWhenReady = wantsPlayback
 
         isPromotingDeck = true

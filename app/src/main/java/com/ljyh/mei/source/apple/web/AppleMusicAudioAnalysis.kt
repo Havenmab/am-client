@@ -80,6 +80,8 @@ class AppleMusicAudioAnalysisSource @Inject constructor(
     private val missing = ConcurrentHashMap.newKeySet<String>()
     private val genreCache = ConcurrentHashMap<String, Set<Int>>()
     private val genreMissing = ConcurrentHashMap.newKeySet<String>()
+    private val spatialCache = ConcurrentHashMap<String, AppleSongSpatialInfo>()
+    private val spatialMissing = ConcurrentHashMap.newKeySet<String>()
 
     /** The analysis of [ref], or null when it is not a catalog song or Apple publishes none. */
     suspend fun analysis(ref: TrackRef?, cacheMiss: Boolean = true): AppleAudioAnalysis? {
@@ -136,6 +138,39 @@ class AppleMusicAudioAnalysisSource @Inject constructor(
         return genreCache[id].orEmpty()
     }
 
+    /** Spatial timing and smart-transition support for a catalog song, or null when unavailable. */
+    suspend fun spatialInfo(ref: TrackRef?, cacheMiss: Boolean = true): AppleSongSpatialInfo? {
+        val id = ref?.takeIf { it.providerId == ProviderIds.APPLE_MUSIC }?.trackId?.takeIf(::isCatalogSongId)
+            ?: return null
+        spatialCache[id]?.let { return it }
+        if (spatialMissing.contains(id)) return null
+        val body = fetch(
+            "/v1/catalog/%s/songs/%s".format(http.storefront(), id),
+            id,
+            mapOf("extend" to "spatialOffsets,supportsSmartTransitions"),
+        )
+        val attributes = body.children("data").firstOrNull()?.child("attributes")
+        if (attributes != null) {
+            val info = parseSongSpatialAttributes(attributes)
+            if (spatialCache.size >= MAX_CACHED) spatialCache.clear()
+            spatialCache[id] = info
+            return info
+        }
+        // Like analysis(), only a plan-time call remembers a miss; a prefetch failure may retry.
+        if (cacheMiss) {
+            if (spatialMissing.size >= MAX_CACHED) spatialMissing.clear()
+            spatialMissing += id
+        }
+        return null
+    }
+
+    /** The already-cached spatial info for [ref], without starting a request. */
+    fun cachedSpatialInfo(ref: TrackRef?): AppleSongSpatialInfo? {
+        val id = ref?.takeIf { it.providerId == ProviderIds.APPLE_MUSIC }?.trackId?.takeIf(::isCatalogSongId)
+            ?: return null
+        return spatialCache[id]
+    }
+
     /**
      * Warms the analysis and genre caches for [ref] so planning does not wait on the network.
      * A failed prefetch is not remembered as a miss, so the plan-time lookup retries it.
@@ -144,6 +179,7 @@ class AppleMusicAudioAnalysisSource @Inject constructor(
         if (ref?.providerId != ProviderIds.APPLE_MUSIC) return
         analysis(ref, cacheMiss = false)
         genreIds(ref, cacheMiss = false)
+        spatialInfo(ref, cacheMiss = false)
     }
 
     /**

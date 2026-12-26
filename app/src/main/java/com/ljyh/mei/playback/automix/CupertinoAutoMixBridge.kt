@@ -356,6 +356,7 @@ object CupertinoAutoMixBridge {
         currentOutgoingPositionMs: Long? = null,
         allowUnknownIncoming: Boolean = false,
         allowLateStart: Boolean = false,
+        allowDeadAir: Boolean = true,
     ): CupertinoAutoMixDecision? =
         fallbackDecision(
             outgoing = outgoing,
@@ -364,6 +365,7 @@ object CupertinoAutoMixBridge {
             currentOutgoingPositionMs = currentOutgoingPositionMs,
             allowUnknownIncoming = allowUnknownIncoming,
             allowLateStart = allowLateStart,
+            allowDeadAir = allowDeadAir,
         )
 
     /**
@@ -560,6 +562,7 @@ object CupertinoAutoMixBridge {
         currentOutgoingPositionMs: Long? = null,
         allowUnknownIncoming: Boolean = false,
         allowLateStart: Boolean = false,
+        allowDeadAir: Boolean = true,
     ): CupertinoAutoMixDecision? {
         val catalogOutgoingSeconds = outgoing.durationMs / 1000.0
         val catalogIncomingSeconds = incoming.durationMs / 1000.0
@@ -634,7 +637,7 @@ object CupertinoAutoMixBridge {
         // Target publishes DeadAir and Fallback as separate providers (publishPolicyCandidates
         // filters each by candidateBounds). DeadAir wins by outer order when its own candidate is
         // eligible; if its placement is INELIGIBLE, Fallback can still be selected.
-        val deadAirCandidate = if (deadAirChoice != null) {
+        val deadAirCandidate = if (allowDeadAir && deadAirChoice != null) {
             val regions = deadAirChoice.first
             LowerPolicyCandidate(
                 outgoingRegion = regions.outgoing,
