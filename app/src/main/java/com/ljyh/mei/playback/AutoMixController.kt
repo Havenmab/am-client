@@ -35,13 +35,11 @@ import dev.amautomix.automix.planner.PlannerCore
 import com.ljyh.mei.utils.dataStore
 import com.ljyh.mei.utils.toEnum
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -106,7 +104,6 @@ class AutoMixController internal constructor(
     private val autoMixEffects: List<AutoMixEffectState>? = null,
     /** Per-deck Smart 33/44 effect states, indexed by deck slot. */
     private val autoMixSmart: List<AutoMixSmartState>? = null,
-    private val variantSourceProvider: VariantBridgeSourceProvider? = null,
 ) : Player.Listener {
     private data class ActiveTransition(
         val outgoingDeck: ExoPlayer,
@@ -143,10 +140,7 @@ class AutoMixController internal constructor(
     )
 
     val isTransitioning: Boolean
-        get() = activeTransition != null || recoveryJob != null ||
-            variantBridgeCountsAsTransitioning(variantBridgeJob?.isActive == true, bridgeStagesCommitted)
-    internal val isVariantBridgeActive: Boolean
-        get() = bridgeStagesCommitted || variantBridgeJob?.isActive == true
+        get() = activeTransition != null || recoveryJob != null
 
     private val _status = MutableStateFlow(AutoMixStatus())
     internal val status = _status.asStateFlow()
@@ -212,19 +206,6 @@ class AutoMixController internal constructor(
     private var retryTargetIndex = C.INDEX_UNSET
     private var retryAttempts = 0
     private var isPromotingDeck = false
-    private var variantBridgeJob: Job? = null
-    private var bridgeStagesCommitted = false
-    private var bridgeGeneration = 0L
-    private var bridgeExpectedActiveMediaId: String? = null
-    private val bridgeAttemptedCycleKeys = LinkedHashSet<String>()
-    private var bridgeMainStageDeferred: CompletableDeferred<Boolean>? = null
-    private var bridgeMainStageActive = false
-    private var bridgeRestoreDefaultOnAbort = false
-    private val bridgeFailureRecords = mutableMapOf<String, BridgeFailureRecord>()
-    private val bridgeBoundVariantByDeck = java.util.IdentityHashMap<ExoPlayer, BridgeSourceVariant>()
-    private var bridgeOutgoingMediaId: String? = null
-    private var activeBridgeSpec: BridgeRunSpec? = null
-    private var activeBridgePlan: SmartAutoMixPlan? = null
     private var released = false
 
     private val appContext = context.applicationContext
@@ -285,9 +266,6 @@ class AutoMixController internal constructor(
 
     /** 按"当前是否真的启用"重新安排预取、智能分析与监视循环。 */
     private fun applyEffectiveState(previous: AutoMixRuntimeConfiguration) {
-        if (!effectiveEnabled || configuration != previous) {
-            cancelVariantBridge(restoreDefault = false)
-        }
         monitorJob?.cancel()
         monitorJob = null
         if (!effectiveEnabled) {
@@ -323,10 +301,6 @@ class AutoMixController internal constructor(
         prefetchAutoMixWindow()
         if (isTransitioning) {
             if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
-                if (bridgeStagesCommitted) {
-                    cancelVariantBridge()
-                    return
-                }
                 cancelTransition(prepareAfterCancel = true)
             }
             return
@@ -337,12 +311,6 @@ class AutoMixController internal constructor(
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         endPauseRecovery.cancel()
         if (isPromotingDeck) return
-        if (bridgeStagesCommitted) {
-            bridgeRestoreDefaultOnAbort =
-                mediaItem?.mediaId != null && mediaItem.mediaId == bridgeExpectedActiveMediaId
-            cancelVariantBridge()
-            return
-        }
         val transition = activeTransition
         if (transition == null) {
             val committedMix = _mixTracks.value?.takeIf { it.completed }
@@ -388,13 +356,6 @@ class AutoMixController internal constructor(
     ) {
         if (reason != Player.DISCONTINUITY_REASON_INTERNAL) endPauseRecovery.cancel()
         if (isPromotingDeck) return
-        if (variantBridgeJob?.isActive == true && reason != Player.DISCONTINUITY_REASON_INTERNAL) {
-            bridgeRestoreDefaultOnAbort =
-                player.currentMediaItem?.mediaId != null &&
-                    player.currentMediaItem?.mediaId == bridgeExpectedActiveMediaId
-            cancelVariantBridge()
-            return
-        }
         if (reason == Player.DISCONTINUITY_REASON_SEEK && smartPlanResolved && smartPlan == null) {
             // A seek can give a pair that settled without a plan a fresh attempt (e.g. seeking
             // back into the track); without this the resolved-null state would suppress it.
@@ -416,13 +377,6 @@ class AutoMixController internal constructor(
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-        if (variantBridgeJob?.isActive == true && !playWhenReady &&
-            reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
-        ) {
-            bridgeRestoreDefaultOnAbort = true
-            cancelVariantBridge()
-            return
-        }
         // Disabling pause-at-end crosses the playback thread. Its already queued pause can
         // arrive after the failed transition and even after the gain recovery has finished.
         val resumeCancelledEndPause = endPauseRecovery.consume(
@@ -468,12 +422,7 @@ class AutoMixController internal constructor(
         endPauseRecovery.cancel()
         if (isPromotingDeck) return
         if (isTransitioning) {
-            if (variantBridgeJob?.isActive == true) {
-                bridgeRestoreDefaultOnAbort = true
-                cancelVariantBridge()
-            } else {
-                cancelTransition(prepareAfterCancel = true)
-            }
+            cancelTransition(prepareAfterCancel = true)
         } else {
             prepareNext(force = true)
         }
@@ -484,12 +433,7 @@ class AutoMixController internal constructor(
         endPauseRecovery.cancel()
         if (isPromotingDeck) return
         if (isTransitioning) {
-            if (variantBridgeJob?.isActive == true) {
-                bridgeRestoreDefaultOnAbort = true
-                cancelVariantBridge()
-            } else {
-                cancelTransition(prepareAfterCancel = true)
-            }
+            cancelTransition(prepareAfterCancel = true)
         } else {
             prepareNext(force = true)
         }
@@ -499,7 +443,6 @@ class AutoMixController internal constructor(
     fun release() {
         if (released) return
         released = true
-        cancelVariantBridge(restoreDefault = false)
         endPauseRecovery.cancel()
         preparationGeneration++
         stopRecovery()
@@ -527,9 +470,6 @@ class AutoMixController internal constructor(
 
     /** Drops deck state so neither player can reuse a source resolved for the old quality. */
     fun resetForQualityChange() {
-        bridgeFailureRecords.clear()
-        bridgeAttemptedCycleKeys.clear()
-        cancelVariantBridge(restoreDefault = false)
         sourceGeneration++
         analysisTask.reset()
         smartPlan = null
@@ -798,7 +738,6 @@ class AutoMixController internal constructor(
         val duration = player.duration
         if (duration <= 0L || duration == C.TIME_UNSET) return
         val remaining = duration - player.currentPosition
-        startVariantBridgeIfAppropriate(remaining)
         prepareNext()
         if (configuration.mode == AutoMixMode.Smart && remaining <= SMART_ANALYSIS_WINDOW_MS) {
             ensureSmartPlan(duration)
@@ -1742,22 +1681,6 @@ class AutoMixController internal constructor(
         }
         _status.value = _status.value.copy(active = false, progress = 1f, styleName = null)
         _mixTracks.value = _mixTracks.value?.copy(completed = true)
-        if (bridgeMainStageActive) {
-            bridgeMainStageActive = false
-            bridgeExpectedActiveMediaId = transition.incomingMediaId
-            autoMixSmart?.getOrNull(transition.outgoingSlot)?.clear()
-            autoMixSmart?.getOrNull(transition.incomingSlot)?.clear()
-            oldActive.stop()
-            oldActive.clearMediaItems()
-            oldActive.volume = 0f
-            oldActive.playbackParameters = PlaybackParameters.DEFAULT
-            oldActive.setPauseAtEndOfMediaItems(false)
-            clearPreparedState(resetRetry = true)
-            val bridgeDeferred = bridgeMainStageDeferred
-            bridgeMainStageDeferred = null
-            bridgeDeferred?.complete(true)
-            return
-        }
         val smartTail = transition.styleId != null &&
             (transition.styleId == 33 || transition.styleId == 44) &&
             autoMixSmart?.getOrNull(transition.outgoingSlot)?.active == true &&
@@ -1845,11 +1768,6 @@ class AutoMixController internal constructor(
             }
             transition.outgoingDeck.setPauseAtEndOfMediaItems(false)
             transition.incomingDeck.playWhenReady = false
-        }
-        if (bridgeMainStageActive) {
-            bridgeMainStageActive = false
-            bridgeMainStageDeferred?.complete(false)
-            bridgeMainStageDeferred = null
         }
         clearStandby(resetRetry = false)
         if (smoothRecovery && transition != null &&
@@ -1941,10 +1859,6 @@ class AutoMixController internal constructor(
 
     private fun handleDeckError(deck: ExoPlayer, error: PlaybackException) {
         if (released || deck !== player.standbyDeck) return
-        if (variantBridgeJob?.isActive == true) {
-            bridgeMainStageDeferred?.complete(false)
-            return
-        }
         val targetId = preparedMediaId ?: return
         val targetIndex = preparedTargetIndex
         if (deck.currentMediaItem?.mediaId != targetId || deck.currentMediaItemIndex != targetIndex) return
@@ -1990,457 +1904,6 @@ class AutoMixController internal constructor(
 
     private fun Player.getMediaItemAtOrNull(index: Int): MediaItem? =
         if (index in 0 until mediaItemCount) getMediaItemAt(index) else null
-
-    private fun cancelVariantBridge(restoreDefault: Boolean = bridgeRestoreDefaultOnAbort) {
-        bridgeRestoreDefaultOnAbort = restoreDefault
-        bridgeGeneration++
-        bridgeStagesCommitted = false
-        bridgeMainStageActive = false
-        bridgeMainStageDeferred?.cancel(CancellationException("bridge-cancelled"))
-        bridgeMainStageDeferred = null
-        clearBridgeVariantContexts()
-        variantBridgeJob?.cancel()
-        if (activeTransition != null && !isPromotingDeck) {
-            cancelTransition(prepareAfterCancel = false)
-        }
-    }
-
-    private fun clearBridgeVariantContexts() {
-        val provider = variantSourceProvider ?: return
-        provider.setSpatialVariantTargetForPhysicalDeck(0, null)
-        provider.setSpatialVariantTargetForPhysicalDeck(1, null)
-    }
-
-    private fun bridgeFailureKey(outgoing: MediaItem, incoming: MediaItem): String =
-        bridgeCycleAttemptKey(outgoing.queueEntryId, outgoing.mediaId, incoming.queueEntryId, incoming.mediaId)
-
-    private fun recordBridgeFailure(key: String) {
-        val now = SystemClock.elapsedRealtime()
-        bridgeFailureRecords[key] = bridgeFailureAfterAttempt(bridgeFailureRecords[key], now)
-        if (bridgeFailureRecords.size > BRIDGE_FAILURE_CACHE_MAX_ENTRIES) {
-            val oldest = bridgeFailureRecords.minByOrNull { it.value.lastFailureMs }?.key
-            if (oldest != null) bridgeFailureRecords.remove(oldest)
-        }
-    }
-
-    private fun startVariantBridgeIfAppropriate(remainingMs: Long): Boolean {
-        val provider = variantSourceProvider ?: return false
-        if (released || !effectiveEnabled || variantBridgeJob != null || !player.isPlaying || smartTailDeck != null) {
-            return false
-        }
-        val nextIndex = nextAutoMixTargetIndex()
-        if (nextIndex == C.INDEX_UNSET || nextIndex !in 0 until player.mediaItemCount) return false
-        val outgoing = player.currentMediaItem ?: return false
-        val incoming = player.getMediaItemAtOrNull(nextIndex) ?: return false
-        if (outgoing.metadata?.stationStream != null || incoming.metadata?.stationStream != null) return false
-        val smartMode = configuration.mode == AutoMixMode.Smart
-        val matchedPlan = if (smartMode) {
-            smartPlan?.takeIf { autoMixPlanPairMatches(smartPlanPair, outgoing.mediaId, incoming.mediaId) }
-        } else {
-            null
-        }
-        // Smart without concrete plan must never crossfade early; style 33/44 reverb tail uses other decks.
-        if (smartMode && (matchedPlan == null || matchedPlan.styleId == 33 || matchedPlan.styleId == 44)) return false
-        if (!smartMode && (matchedPlan?.styleId == 33 || matchedPlan?.styleId == 44)) return false
-
-        val outgoingIndex = player.currentMediaItemIndex
-        if (outgoingIndex !in 0 until player.mediaItemCount || nextIndex == outgoingIndex) return false
-        val duration = player.duration
-        if (duration == C.TIME_UNSET || duration <= 0L) return false
-        val crossfadeMs = DEFAULT_BRIDGE_CROSSFADE_MS
-        val mainStartMs = bridgeMainOverlapStartPositionMs(
-            smartMode = smartMode,
-            planOutgoingStartMs = matchedPlan?.outgoingStartMs,
-            outgoingDurationMs = duration,
-            fixedDurationMs = configuration.durationMs,
-        ) ?: return false
-        val s1StartTarget = bridgeS1CrossfadeStartPositionMs(mainStartMs, crossfadeMs)
-        if (!bridgeS1StartWindowOk(player.currentPosition, s1StartTarget)) return false
-
-        val cycleKey = bridgeFailureKey(outgoing, incoming)
-        if (!bridgeShouldAttemptOnceInCycle(bridgeAttemptedCycleKeys, cycleKey)) return false
-        if (!bridgeRetryAllowedAfterFailure(bridgeFailureRecords[cycleKey], SystemClock.elapsedRealtime())) return false
-        bridgeAttemptedCycleKeys.add(cycleKey)
-        if (bridgeAttemptedCycleKeys.size > BRIDGE_CYCLE_ATTEMPT_CACHE_MAX) {
-            val firstKey = bridgeAttemptedCycleKeys.firstOrNull()
-            if (firstKey != null) bridgeAttemptedCycleKeys.remove(firstKey)
-        }
-
-        bridgeGeneration++
-        val myGeneration = bridgeGeneration
-        bridgeOutgoingMediaId = outgoing.mediaId
-        bridgeExpectedActiveMediaId = outgoing.mediaId
-        bridgeRestoreDefaultOnAbort = false
-        val mainDurationMs = matchedPlan?.durationMs ?: configuration.durationMs
-        val baseSpec = BridgeRunSpec(
-            outgoingMediaId = outgoing.mediaId,
-            incomingMediaId = incoming.mediaId,
-            outgoingEntryId = outgoing.queueEntryId,
-            incomingEntryId = incoming.queueEntryId,
-            outgoingIndex = outgoingIndex,
-            incomingIndex = nextIndex,
-            outgoingIsAtmos = false,
-            incomingIsAtmos = false,
-            mainOverlapDurationMs = mainDurationMs,
-            crossfadeMs = crossfadeMs,
-            s1StartPositionMs = s1StartTarget,
-        )
-
-        lateinit var jobHandle: Job
-        val job = scope.launch(start = CoroutineStart.LAZY) {
-            try {
-                val probed = withTimeoutOrNull(BRIDGE_DEFAULT_PROBE_TIMEOUT_MS) {
-                    val incomingAtmos = provider.defaultVariantServesAtmos(incoming.mediaId)
-                        ?: return@withTimeoutOrNull null
-                    val outgoingAtmos = provider.isCurrentDefaultSourceAtmos(outgoing.mediaId)
-                        ?: return@withTimeoutOrNull null
-                    outgoingAtmos to incomingAtmos
-                }
-                if (probed == null) {
-                    recordBridgeFailure(cycleKey)
-                    return@launch
-                }
-                val spec = baseSpec.copy(outgoingIsAtmos = probed.first, incomingIsAtmos = probed.second)
-                val stages = buildBridgeStageSpecs(
-                    spec.outgoingIndex, spec.incomingIndex, spec.outgoingIsAtmos, spec.incomingIsAtmos, spec.crossfadeMs,
-                )
-                val remainingNow = player.duration - player.currentPosition
-                if (stages.isEmpty() ||
-                    !bridgeWindowFeasible(remainingNow, spec.mainOverlapDurationMs, spec.crossfadeMs, stages) ||
-                    !bridgeS1StartWindowOk(player.currentPosition, s1StartTarget, minLeadMs = 2_000L) ||
-                    !bridgePairRevalidatedAfterProbe(
-                        expectedOutgoingEntryId = outgoing.queueEntryId,
-                        expectedIncomingEntryId = incoming.queueEntryId,
-                        actualOutgoingEntryId = player.currentMediaItem?.queueEntryId,
-                        actualIncomingEntryId = player.getMediaItemAtOrNull(nextIndex)?.queueEntryId,
-                        expectedOutgoingIndex = outgoingIndex,
-                        actualOutgoingIndex = player.currentMediaItemIndex,
-                        expectedNextIndex = nextIndex,
-                        actualNextIndex = nextAutoMixTargetIndex(),
-                        isPlaying = player.isPlaying && player.playWhenReady,
-                        hasActiveTransition = activeTransition != null,
-                    )
-                ) {
-                    return@launch
-                }
-                bridgeStagesCommitted = true
-                activeBridgeSpec = spec
-                activeBridgePlan = matchedPlan
-                val result = AutoMixVariantBridgeRunner(ExoBridgeHost(jobHandle, myGeneration)).run(spec)
-                Timber.tag(TAG).i("variant bridge result=" + result.toString())
-                when (result) {
-                    is BridgeRunResult.Completed -> bridgeFailureRecords.remove(cycleKey)
-                    is BridgeRunResult.FallbackBeforeBridgeSwitch,
-                    is BridgeRunResult.RolledBackToDefault,
-                    is BridgeRunResult.ContinuedCurrentAudible -> recordBridgeFailure(cycleKey)
-                    BridgeRunResult.NotNeeded -> Unit
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Exception) {
-                Timber.tag(TAG).w(t, "variant bridge failed unexpectedly")
-                if (myGeneration == bridgeGeneration) recordBridgeFailure(cycleKey)
-            } finally {
-                if (variantBridgeJob === jobHandle) {
-                    bridgeStagesCommitted = false
-                    bridgeMainStageActive = false
-                    bridgeMainStageDeferred = null
-                    activeBridgeSpec = null
-                    activeBridgePlan = null
-                    bridgeOutgoingMediaId = null
-                    bridgeRestoreDefaultOnAbort = false
-                    clearBridgeVariantContexts()
-                    variantBridgeJob = null
-                }
-                if (myGeneration == bridgeGeneration && !released && effectiveEnabled) {
-                    prepareNext(force = true)
-                    prefetchAutoMixWindow()
-                }
-            }
-        }
-        jobHandle = job
-        variantBridgeJob = job
-        job.start()
-        return true
-    }
-
-    private fun prepareBridgeStandbyDeck(
-        variant: BridgeSourceVariant,
-        targetIndex: Int,
-        startPositionMs: Long,
-        expectedMediaId: String,
-        initialRate: Float = 1f,
-        beforePrebufferArm: (() -> Unit)? = null,
-    ): Boolean {
-        if (targetIndex !in 0 until player.mediaItemCount) return false
-        val originalTarget = player.getMediaItemAt(targetIndex)
-        if (originalTarget.mediaId != expectedMediaId) return false
-        val standby = player.standbyDeck
-        val standbySlot = 1 - player.activeDeckSlot
-
-        // Reset slot DSP before any S2 arm/prebuffer (never wipe an already-armed S2 schedule).
-        autoMixFilters?.getOrNull(standbySlot)?.reset()
-        autoMixEffects?.getOrNull(standbySlot)?.reset()
-        autoMixSmart?.getOrNull(standbySlot)?.clear()
-        incomingStartStateKey = null
-
-        // Per-physical-deck local DataSource context token; MediaItem and Timeline remain original.
-        variantSourceProvider?.setSpatialVariantTargetForPhysicalDeck(
-            standbySlot,
-            if (variant == BridgeSourceVariant.Spatial) expectedMediaId else null,
-        )
-        val items = List(player.mediaItemCount, player::getMediaItemAt)
-        standby.stop()
-        standby.clearMediaItems()
-        standby.setPauseAtEndOfMediaItems(false)
-        standby.playWhenReady = false
-        standby.volume = 0f
-        standby.playbackParameters = PlaybackParameters(bridgeStandbyInitialPlaybackRate(initialRate))
-        standby.repeatMode = player.repeatMode
-        standby.playlistMetadata = player.playlistMetadata
-        standby.trackSelectionParameters = player.trackSelectionParameters
-
-        // Arm S2 DSP/pitch after reset and before prebuffer rendering (same order as original prepareNext).
-        beforePrebufferArm?.invoke()
-
-        standby.setMediaItems(items, targetIndex, startPositionMs.coerceAtLeast(0L))
-        standby.setShuffleOrder(player.activeDeck.shuffleOrder)
-        standby.shuffleModeEnabled = player.shuffleModeEnabled
-        standby.prepare()
-        bridgeBoundVariantByDeck[standby] = variant
-        return true
-    }
-
-    private inner class ExoBridgeHost(
-        private val myJob: Job,
-        private val generation: Long,
-    ) : BridgeHost {
-        private fun isStageCurrent(): Boolean =
-            !released && generation == bridgeGeneration && variantBridgeJob === myJob
-
-        override val clockMs: Long get() = SystemClock.elapsedRealtime()
-        override val activePositionMs: Long get() = player.activeDeck.currentPosition
-        override val standbyPositionMs: Long get() = player.standbyDeck.currentPosition
-        override val activeIndex: Int get() = player.activeDeck.currentMediaItemIndex
-        override val standbyIndex: Int get() = player.standbyDeck.currentMediaItemIndex
-        override val activeMediaId: String? get() = player.activeDeck.currentMediaItem?.mediaId
-        override val standbyMediaId: String? get() = player.standbyDeck.currentMediaItem?.mediaId
-        override val activeEntryId: String? get() = player.activeDeck.currentMediaItem?.queueEntryId
-        override val standbyEntryId: String? get() = player.standbyDeck.currentMediaItem?.queueEntryId
-        override val activeVariant: BridgeSourceVariant
-            get() = bridgeBoundVariantByDeck[player.activeDeck] ?: BridgeSourceVariant.Default
-        override val standbyVariant: BridgeSourceVariant
-            get() = bridgeBoundVariantByDeck[player.standbyDeck] ?: BridgeSourceVariant.Default
-        override val activePlaybackReady: Boolean
-            get() = player.activeDeck.playbackState == Player.STATE_READY && player.activeDeck.playerError == null
-        override val activePlaybackError: Boolean get() = player.activeDeck.playerError != null
-        override val standbyReady: Boolean
-            get() = player.standbyDeck.playbackState == Player.STATE_READY && player.standbyDeck.playerError == null
-        override val standbyError: Boolean get() = player.standbyDeck.playerError != null
-        override val userPlayWhenReady: Boolean get() = player.playWhenReady
-        override val restoreDefaultOnAbort: Boolean get() = bridgeRestoreDefaultOnAbort
-
-        override suspend fun prefetchVariant(mediaId: String, variant: BridgeSourceVariant): Boolean {
-            if (!isStageCurrent()) return false
-            return variantSourceProvider?.prefetchVariant(mediaId, variant) == true
-        }
-
-        override suspend fun prepareStandbyVariant(
-            variant: BridgeSourceVariant,
-            targetIndex: Int,
-            startPositionMs: Long,
-            expectedMediaId: String,
-        ): Boolean = try {
-            if (!isStageCurrent()) false
-            else prepareBridgeStandbyDeck(variant, targetIndex, startPositionMs, expectedMediaId)
-        } catch (_: Exception) {
-            false
-        }
-
-        override fun startBridgeCrossfadePlayback() {
-            if (!isStageCurrent()) return
-            player.activeDeck.playbackParameters = PlaybackParameters.DEFAULT
-            player.standbyDeck.playbackParameters = PlaybackParameters.DEFAULT
-            player.standbyDeck.volume = 0f
-            player.standbyDeck.playWhenReady = player.playWhenReady
-            clearBridgeVariantContexts()
-        }
-
-        override fun setActiveBridgeGain(gain: Float) {
-            if (isStageCurrent()) player.activeDeck.volume = gain
-        }
-
-        override fun setStandbyBridgeGain(gain: Float) {
-            if (isStageCurrent()) player.standbyDeck.volume = gain
-        }
-
-        override fun promoteBridgeStandby(): BridgePromotionResult {
-            if (!isStageCurrent()) {
-                return BridgePromotionResult(false, player.activeDeck.currentPosition, player.activeDeck.currentPosition)
-            }
-            val oldDeck = player.activeDeck
-            val before = oldDeck.currentPosition
-            isPromotingDeck = true
-            try {
-                player.promoteStandby() // returns OLD deck; never use its position as promoted position
-            } finally {
-                isPromotingDeck = false
-            }
-            val newActive = player.activeDeck
-            val after = newActive.currentPosition
-            newActive.volume = 1f
-            newActive.playbackParameters = PlaybackParameters.DEFAULT
-            bridgeExpectedActiveMediaId = newActive.currentMediaItem?.mediaId
-
-            // Only stop/clear the OLD deck; new active keeps playing untouched.
-            oldDeck.stop()
-            oldDeck.clearMediaItems()
-            oldDeck.playWhenReady = false
-            oldDeck.volume = 0f
-            oldDeck.setPauseAtEndOfMediaItems(false)
-            bridgeBoundVariantByDeck.remove(oldDeck)
-            return BridgePromotionResult(true, before, after)
-        }
-
-        override suspend fun runMainAutoMixStage(): Boolean {
-            val spec = activeBridgeSpec ?: return false
-            val plan = if (configuration.mode == AutoMixMode.Smart) activeBridgePlan else null
-            val incomingSlot = 1 - player.activeDeckSlot
-            val variant = if (spec.incomingIsAtmos) BridgeSourceVariant.Spatial else BridgeSourceVariant.Default
-            val startMs = plan?.incomingStartMs?.coerceAtLeast(0L) ?: 0L
-            val initialRate = bridgeStandbyInitialPlaybackRate(plan?.incomingStartRate)
-
-            if (!prepareBridgeStandbyDeck(
-                    variant = variant,
-                    targetIndex = spec.incomingIndex,
-                    startPositionMs = startMs,
-                    expectedMediaId = spec.incomingMediaId,
-                    initialRate = initialRate,
-                    beforePrebufferArm = {
-                        applyIncomingStartState(incomingSlot, plan)
-                        armFilterSchedule(incomingSlot, plan, outgoing = false)
-                        autoMixEffects?.getOrNull(incomingSlot)?.publishPitchPlan(
-                            plan?.incomingRateLane,
-                            plan?.incomingStartRate ?: 1f,
-                        )
-                    },
-                )
-            ) return false
-
-            preparedMediaId = spec.incomingMediaId
-            preparedTargetIndex = spec.incomingIndex
-            preparedIncomingStartMs = startMs
-            preparedPreRollSongMs = 0L
-            preparedPreRollWallMs = 0L
-            incomingPreRollStarted = true
-
-            while (true) {
-                currentCoroutineContext().ensureActive()
-                if (!isStageCurrent()) return false
-                val s = player.standbyDeck
-                val variantOk = (bridgeBoundVariantByDeck[s] ?: BridgeSourceVariant.Default) == variant
-                val standbyReadyAligned = bridgeMainStageAlignmentReady(
-                    playbackStateReady = s.playbackState == Player.STATE_READY,
-                    hasPlayerError = s.playerError != null,
-                    currentMediaId = s.currentMediaItem?.mediaId,
-                    expectedMediaId = spec.incomingMediaId,
-                    currentIndex = s.currentMediaItemIndex,
-                    expectedIndex = spec.incomingIndex,
-                    currentPositionMs = s.currentPosition,
-                    expectedPositionMs = startMs,
-                    variantMatchesExpected = variantOk,
-                    toleranceMs = BRIDGE_MAIN_STAGE_POSITION_TOLERANCE_MS,
-                )
-                val outPos = player.activeDeck.currentPosition
-                val outDur = player.duration
-                val shouldBeginMain = autoMixShouldBeginTransition(
-                    smartMode = configuration.mode == AutoMixMode.Smart,
-                    plan = plan,
-                    planResolved = true,
-                    fallbackBehavior = AutoMixFallbackBehavior.Normal,
-                    currentPositionMs = outPos,
-                    remainingMs = outDur - outPos,
-                    durationMs = configuration.durationMs,
-                    shortFallbackDurationMs = SHORT_FALLBACK_DURATION_MS,
-                )
-                if (standbyReadyAligned && shouldBeginMain) {
-                    if (!bridgeMainPlanStartWithinWindow(plan?.outgoingStartMs, outPos)) return false
-                    break
-                }
-                if (s.playerError != null || s.currentMediaItem?.mediaId != spec.incomingMediaId || !player.playWhenReady) {
-                    return false
-                }
-                delay(20L)
-            }
-            clearBridgeVariantContexts()
-
-            val deferred = CompletableDeferred<Boolean>()
-            bridgeMainStageDeferred = deferred
-            bridgeMainStageActive = true
-            beginTransition(plan)
-            if (activeTransition == null) {
-                bridgeMainStageActive = false
-                bridgeMainStageDeferred = null
-                return false
-            }
-            return try {
-                deferred.await()
-            } catch (ce: CancellationException) {
-                bridgeMainStageActive = false
-                bridgeMainStageDeferred = null
-                if (activeTransition != null) cancelTransition(prepareAfterCancel = false)
-                throw ce
-            }
-        }
-
-        override fun cleanupBridgeStandby() {
-            if (variantBridgeJob !== myJob) return
-            clearBridgeVariantContexts()
-            if (activeTransition != null) {
-                cancelTransition(prepareAfterCancel = false)
-            }
-            val standby = player.standbyDeck
-            standby.stop()
-            standby.clearMediaItems()
-            standby.playWhenReady = false
-            standby.volume = 0f
-            standby.playbackParameters = PlaybackParameters.DEFAULT
-        }
-
-        override fun restoreActiveBridgeDefaults(keepPlaying: Boolean) {
-            if (variantBridgeJob !== myJob || released) return
-            val active = player.activeDeck
-            active.volume = 1f
-            active.playbackParameters = PlaybackParameters.DEFAULT
-            if (!keepPlaying) active.playWhenReady = false
-        }
-
-        override fun restoreDefaultSourceAfterUserPauseOrSeek() {
-            if (variantBridgeJob !== myJob || released || !bridgeRestoreDefaultOnAbort) return
-            val active = player.activeDeck
-            val originalItems = List(player.mediaItemCount, player::getMediaItemAt)
-            if (originalItems.isEmpty()) return
-            val index = active.currentMediaItemIndex.coerceIn(0, originalItems.size - 1)
-            val position = active.currentPosition.coerceAtLeast(0L)
-            val wantPlay = active.playWhenReady
-            val slot = player.activeDeckSlot
-            variantSourceProvider?.setSpatialVariantTargetForPhysicalDeck(slot, null)
-            autoMixFilters?.getOrNull(slot)?.reset()
-            autoMixEffects?.getOrNull(slot)?.reset()
-            autoMixSmart?.getOrNull(slot)?.clear()
-            isPromotingDeck = true
-            try {
-                active.stop()
-                active.clearMediaItems()
-                active.setMediaItems(originalItems, index, position)
-                active.prepare()
-                active.playWhenReady = wantPlay
-            } finally {
-                isPromotingDeck = false
-            }
-        }
-    }
-
 
     private fun updateTempo(deck: ExoPlayer, speed: Float) {
         if (deck.playbackParameters.speed != speed) {

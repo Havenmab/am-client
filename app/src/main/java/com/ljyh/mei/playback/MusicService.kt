@@ -381,7 +381,7 @@ class MusicService : MediaLibraryService(),
             .setStuckBufferingDetectionTimeoutMs(STUCK_BUFFERING_TIMEOUT_MS)
             // Keep next-period loading on the deck that will consume those bytes.
             .setMediaSourceFactory(
-                StationMediaSourceFactory(DefaultMediaSourceFactory(createDataSourceFactory(0))
+                StationMediaSourceFactory(DefaultMediaSourceFactory(createDataSourceFactory())
                     .setLoadErrorHandlingPolicy(MusicLoadErrorHandlingPolicy())),
             )
             //渲染器工厂
@@ -401,7 +401,7 @@ class MusicService : MediaLibraryService(),
             .experimentalSetDynamicSchedulingEnabled(false)
             .setStuckBufferingDetectionTimeoutMs(STUCK_BUFFERING_TIMEOUT_MS)
             .setMediaSourceFactory(
-                StationMediaSourceFactory(DefaultMediaSourceFactory(createDataSourceFactory(1))
+                StationMediaSourceFactory(DefaultMediaSourceFactory(createDataSourceFactory())
                     .setLoadErrorHandlingPolicy(MusicLoadErrorHandlingPolicy())),
             )
             .setRenderersFactory(createRenderersFactory(deckSlot = 1))
@@ -498,7 +498,6 @@ class MusicService : MediaLibraryService(),
             autoMixFilters = autoMixFilterStates,
             autoMixEffects = autoMixEffectStates,
             autoMixSmart = autoMixSmartStates,
-            variantSourceProvider = variantBridgeSourceProvider,
         )
         // 唱歌开着的时候自动混音必须停（关掉唱歌会自动恢复，不改用户的设置）。
         autoMixController.setKaraokeActive(KaraokeRuntimeState.snapshot().enabled)
@@ -1002,15 +1001,11 @@ class MusicService : MediaLibraryService(),
             }
         )
         openedAudioEffectSessionId = currentSessionId
-        val bridgeDiag = if (::autoMixController.isInitialized) autoMixController.isVariantBridgeActive else false
-        Timber.tag("AutoMixBridge").d("AudioEffect OPEN session=" + currentSessionId + " bridgeTransitioning=" + bridgeDiag)
     }
 
     private fun closeAudioEffectSession() {
         val sessionId = openedAudioEffectSessionId
         if (sessionId == C.AUDIO_SESSION_ID_UNSET) return
-        val bridgeDiagClose = if (::autoMixController.isInitialized) autoMixController.isVariantBridgeActive else false
-        Timber.tag("AutoMixBridge").d("AudioEffect CLOSE session=" + sessionId + " bridgeTransitioning=" + bridgeDiagClose)
         openedAudioEffectSessionId = C.AUDIO_SESSION_ID_UNSET
         sendBroadcast(
             Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION).apply {
@@ -1655,16 +1650,7 @@ class MusicService : MediaLibraryService(),
 
     }
 
-    private class DeckBridgeVariantContext {
-        @Volatile var currentSpatialToken: String? = null
-    }
-
-    private val deckBridgeVariantContexts = listOf(DeckBridgeVariantContext(), DeckBridgeVariantContext())
-
-    private fun createDataSourceFactory(deckSlot: Int): DataSource.Factory = DataSource.Factory {
-        // Immutable snapshot captured when this DataSource is created: reopens of this DataSource
-        // keep reading the same original variant even after mutable context token is cleared.
-        val capturedSpatialMediaId = deckBridgeVariantContexts[deckSlot].currentSpatialToken
+    private fun createDataSourceFactory(): DataSource.Factory = DataSource.Factory {
         val simpleCache = CacheManager.getSimpleCache(context)
 
         // The resolve step rewrites the spec to whatever provider produced it, so the routing wrapper sits
@@ -1673,14 +1659,6 @@ class MusicService : MediaLibraryService(),
         val standard = CacheManager.getPlaybackDataSourceFactory(context, simpleCache)
         ResolvingDataSource.Factory(appleStreaming.route(standard)) { dataSpec ->
             val mediaId = dataSpec.key ?: error("No media key")
-            if (capturedSpatialMediaId != null && capturedSpatialMediaId == mediaId) {
-                // Local per-physical-deck DataSource resolution context; MediaItem URI and Timeline untouched.
-                val spatialRequest = runBlocking { spatialVariantQualityRequest(qualityRequestFor(mediaId)) }
-                val resolved = runBlocking {
-                    mediaUriProvider.resolveSpatialBridgeVariantSource(mediaId, spatialRequest)
-                }
-                return@Factory resolvedMediaDataSpec(dataSpec, resolved)
-            }
             val quality = runBlocking { qualityRequestFor(mediaId) }
             val localSource = runBlocking { mediaUriProvider.resolveLocalSource(mediaId) }
             if (localSource != null) {
@@ -1828,124 +1806,6 @@ class MusicService : MediaLibraryService(),
     private fun fullyCachedPlaybackKey(cache: androidx.media3.datasource.cache.Cache, mediaId: String, quality: String): String? =
         findFullyCachedPlaybackKey(cache, mediaId, quality)
             ?.takeUnless { mediaUriProvider.isRejectedCachedSource(mediaId, it) }
-
-    /** Isolated variant prefetch provider passed to AutoMixController for three-stage variant bridge. */
-    private val variantBridgeSourceProvider = object : VariantBridgeSourceProvider {
-        override fun setSpatialVariantTargetForPhysicalDeck(deckSlot: Int, mediaId: String?) {
-            if (deckSlot in deckBridgeVariantContexts.indices) {
-                deckBridgeVariantContexts[deckSlot].currentSpatialToken = mediaId
-            }
-        }
-
-        override suspend fun prefetchVariant(mediaId: String, variant: BridgeSourceVariant): Boolean {
-            if (variant == BridgeSourceVariant.Spatial) {
-                // Reject non-Apple providers and plain stereo (aac:/high:/alac:) fallbacks: must serve spatial:<kbps>.
-                val ref = TrackRefCodec.decode(mediaId) ?: return false
-                val owner = sourceRouter.registry.provider(ref.providerId) ?: return false
-                if (owner.id != com.ljyh.mei.source.api.ProviderIds.APPLE_MUSIC) return false
-                val quality = spatialVariantQualityRequest(qualityRequestFor(mediaId))
-                val resource = prefetchVariantResource(mediaId, quality) ?: return false
-                return isBinauralSpatialActualQuality(resource.quality)
-            }
-            val defaultRequest = qualityRequestFor(mediaId)
-            val local = withContext(Dispatchers.IO) {
-                mediaUriProvider.resolveLocalSource(mediaId, publishGlobal = false)
-            }
-            if (local != null) return true
-            val cachedKey = withContext(Dispatchers.IO) {
-                fullyCachedPlaybackKey(CacheManager.getSimpleCache(context), mediaId, defaultRequest)
-            }
-            if (cachedKey != null) return true
-            return prefetchVariantResource(mediaId, defaultRequest) != null
-        }
-
-        override suspend fun isCurrentDefaultSourceAtmos(mediaId: String): Boolean? {
-            val local = withContext(Dispatchers.IO) {
-                mediaUriProvider.resolveLocalSource(mediaId, publishGlobal = false)
-            }
-            if (local != null) {
-                return bridgeDefaultServesAtmosByPriority(
-                    localAvailable = true,
-                    localMimeType = local.localPlaybackInfo?.mimeType,
-                    localQuality = local.resolution?.resource?.quality,
-                )
-            }
-            val cached = mediaUriProvider.resolvedMediaSource(mediaId)
-            if (cached != null && cached.actualQuality.isNotBlank()) {
-                val classified = bridgeDefaultServesAtmosByPriority(
-                    localAvailable = false, localMimeType = null, localQuality = null,
-                    onlineActualQuality = cached.actualQuality,
-                )
-                if (classified != null) return classified
-            }
-            return probeOnlineDefaultAtmos(mediaId)
-        }
-
-        override suspend fun defaultVariantServesAtmos(mediaId: String): Boolean? {
-            // Mirror default createDataSourceFactory priority without writing global resolvedSources/UI.
-            val local = withContext(Dispatchers.IO) {
-                mediaUriProvider.resolveLocalSource(mediaId, publishGlobal = false)
-            }
-            if (local != null) {
-                // Null for unknown local MIME: caller skips bridge rather than guessing non-Atmos.
-                return bridgeDefaultServesAtmosByPriority(
-                    localAvailable = true,
-                    localMimeType = local.localPlaybackInfo?.mimeType,
-                    localQuality = local.resolution?.resource?.quality,
-                )
-            }
-            val defaultRequest = qualityRequestFor(mediaId)
-            val cachedActual = withContext(Dispatchers.IO) {
-                fullyCachedPlaybackKey(CacheManager.getSimpleCache(context), mediaId, defaultRequest)
-                    ?.let { key -> resolvedCacheQuality(mediaId, key) }
-            }
-            if (cachedActual != null) {
-                return bridgeDefaultServesAtmosByPriority(
-                    localAvailable = false,
-                    localMimeType = null,
-                    localQuality = null,
-                    cachedDiskActualQuality = cachedActual,
-                )
-            }
-            return probeOnlineDefaultAtmos(mediaId, defaultRequest)
-        }
-
-        private suspend fun probeOnlineDefaultAtmos(mediaId: String, knownRequest: String? = null): Boolean? {
-            val quality = knownRequest ?: qualityRequestFor(mediaId)
-            return try {
-                withContext(Dispatchers.IO) {
-                    val resolved = mediaUriProvider.resolveOnlineDefaultSourceWithoutPublishing(mediaId, quality)
-                    bridgeDefaultServesAtmosByPriority(
-                        localAvailable = false,
-                        localMimeType = null,
-                        localQuality = null,
-                        onlineActualQuality = resolved.actualQuality,
-                    )
-                }
-            } catch (ce: kotlinx.coroutines.CancellationException) {
-                throw ce
-            } catch (_: Exception) {
-                null
-            }
-        }
-    }
-
-    private suspend fun prefetchVariantResource(mediaId: String, quality: String): com.ljyh.mei.source.api.AudioResource? {
-        val ref = TrackRefCodec.decode(mediaId) ?: return null
-        val owner = sourceRouter.registry.provider(ref.providerId) ?: return null
-        val capability = owner as? PreparedPlaybackCapability ?: return null
-        return try {
-            withContext(Dispatchers.IO) {
-                val resource = capability.preparePlayback(ref, quality) {}
-                resource.takeIf { it.uri.isNotBlank() && it.quality.isNotBlank() }
-            }
-        } catch (ce: kotlinx.coroutines.CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            Timber.tag("AutoMixBridge").w(e, "variant prefetch failed: id=" + mediaId + " quality=" + quality)
-            null
-        }
-    }
 
     private fun createAudioOutputProvider(mode: AudioOutputMode, deckSlot: Int): AudioOutputProvider =
         ProfileAudioOutputProvider(mode, when (mode) {
