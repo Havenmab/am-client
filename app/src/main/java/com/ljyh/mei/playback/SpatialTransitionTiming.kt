@@ -171,6 +171,7 @@ data class SpatialSidePolicy(
     val forceCrossfadeFallback: Boolean,
     val timeMap: SpatialTimeMap?,
     val expectedSpatialDurationMs: Long?,
+    val isSpatialized: Boolean,
 )
 
 private fun moreConservativeComplexity(
@@ -201,6 +202,7 @@ fun spatialSidePolicy(
             forceCrossfadeFallback = false,
             timeMap = null,
             expectedSpatialDurationMs = if (isSpatialized) expectedSpatialDurationMs(stereoDurationMs, timing) else null,
+            isSpatialized = isSpatialized,
         )
     }
     if (!isSpatialized) {
@@ -209,6 +211,7 @@ fun spatialSidePolicy(
             forceCrossfadeFallback = false,
             timeMap = null,
             expectedSpatialDurationMs = null,
+            isSpatialized = false,
         )
     }
 
@@ -235,7 +238,7 @@ fun spatialSidePolicy(
     if (map == null || missingEditList) {
         complexity = moreConservativeComplexity(complexity, SpatialTransitionComplexity.FALLBACK_ONLY)
     }
-    return SpatialSidePolicy(complexity, forceCrossfadeFallback, map, expectedSpatial)
+    return SpatialSidePolicy(complexity, forceCrossfadeFallback, map, expectedSpatial, isSpatialized)
 }
 
 /** Pair complexity is the intersection (most conservative side), NO_TRANSITION dominating. */
@@ -310,10 +313,10 @@ private fun mapAndClipRegion(
     // spatial asset's trailing silence/duration differs (e.g. -1.53 s on Blinding Lights). Keep
     // those windows anchored to the end of the actual playback asset instead of mapping their
     // timestamps past EOF; interior beat-matched regions still use exact offset mapping.
-    val tailAnchored = stereoExpectedDurationMs > 0L &&
+    val tailAnchored = timeMap != null &&
+        stereoExpectedDurationMs > 0L &&
         stereoStartMs < stereoExpectedDurationMs &&
-        stereoEndMs >= stereoExpectedDurationMs - TAIL_ANCHOR_TOLERANCE_MS &&
-        mappedStart >= effectiveDurationMs
+        stereoEndMs >= stereoExpectedDurationMs - TAIL_ANCHOR_TOLERANCE_MS
     val start: Long
     val end: Long
     if (tailAnchored) {
@@ -398,7 +401,7 @@ fun convertStereoPlanToPlaybackTimeline(
     outgoingActualMs: Long,
     incomingExpectedStereoMs: Long,
     incomingActualMs: Long,
-    minRegionDurationMs: Long = 400L,
+    minRegionDurationMs: Long = 300L,
 ): SpatialPlanConversion? {
     val outgoingMap = outgoingPolicy.timeMap
     val incomingMap = incomingPolicy.timeMap
@@ -430,6 +433,14 @@ fun convertStereoPlanToPlaybackTimeline(
         minRegionDurationMs = minRegionDurationMs,
     ) ?: return null
 
+    // A BeatMatched region whose explicit song span had to be truncated mid-region (or fell below
+    // min duration -> returned null above) loses sync with its absolute rateLane/steps; reject it
+    // here so the caller falls back to a clean crossfade instead of half-truncating schedules.
+    if ((plan.outgoingSpanMs > 0L && outRegion.wasClipped) ||
+        (plan.incomingSpanMs > 0L && inRegion.wasClipped)
+    ) {
+        return null
+    }
     val newOutgoingSpan = if (plan.outgoingSpanMs > 0L || outRegion.wasClipped) outRegion.spanMs else 0L
     val newIncomingSpan = if (plan.incomingSpanMs > 0L || inRegion.wasClipped) inRegion.spanMs else 0L
 
@@ -446,8 +457,8 @@ fun convertStereoPlanToPlaybackTimeline(
         plan = converted,
         stereoOutgoingStartMs = plan.outgoingStartMs,
         stereoIncomingStartMs = plan.incomingStartMs,
-        outgoingIsSpatial = outgoingMap != null,
-        incomingIsSpatial = incomingMap != null,
+        outgoingIsSpatial = outgoingPolicy.isSpatialized,
+        incomingIsSpatial = incomingPolicy.isSpatialized,
     )
 }
 

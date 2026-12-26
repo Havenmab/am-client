@@ -81,7 +81,6 @@ class AppleMusicAudioAnalysisSource @Inject constructor(
     private val genreCache = ConcurrentHashMap<String, Set<Int>>()
     private val genreMissing = ConcurrentHashMap.newKeySet<String>()
     private val spatialCache = ConcurrentHashMap<String, AppleSongSpatialInfo>()
-    private val spatialMissing = ConcurrentHashMap.newKeySet<String>()
 
     /** The analysis of [ref], or null when it is not a catalog song or Apple publishes none. */
     suspend fun analysis(ref: TrackRef?, cacheMiss: Boolean = true): AppleAudioAnalysis? {
@@ -139,29 +138,26 @@ class AppleMusicAudioAnalysisSource @Inject constructor(
     }
 
     /** Spatial timing and smart-transition support for a catalog song, or null when unavailable. */
+    @Suppress("UNUSED_PARAMETER")
     suspend fun spatialInfo(ref: TrackRef?, cacheMiss: Boolean = true): AppleSongSpatialInfo? {
         val id = ref?.takeIf { it.providerId == ProviderIds.APPLE_MUSIC }?.trackId?.takeIf(::isCatalogSongId)
             ?: return null
         spatialCache[id]?.let { return it }
-        if (spatialMissing.contains(id)) return null
         val body = fetch(
             "/v1/catalog/%s/songs/%s".format(http.storefront(), id),
             id,
             mapOf("extend" to "spatialOffsets,supportsSmartTransitions"),
         )
-        val attributes = body.children("data").firstOrNull()?.child("attributes")
-        if (attributes != null) {
-            val info = parseSongSpatialAttributes(attributes)
-            if (spatialCache.size >= MAX_CACHED) spatialCache.clear()
-            spatialCache[id] = info
-            return info
-        }
-        // Like analysis(), only a plan-time call remembers a miss; a prefetch failure may retry.
-        if (cacheMiss) {
-            if (spatialMissing.size >= MAX_CACHED) spatialMissing.clear()
-            spatialMissing += id
-        }
-        return null
+        val attributes = body.children("data").firstOrNull()?.child("attributes") ?: return null
+        val info = parseSongSpatialAttributes(attributes)
+        // Never cache transport failures (a single transient error must neither bypass a cached
+        // supportsSmartTransitions=false nor block later retries) and never cache empty shells
+        // where the server ignored extend. Real supportsSmartTransitions=false IS non-null here
+        // and is cached like a hit.
+        if (info.supportsSmartTransitions == null && info.spatialOffsets == null) return null
+        if (spatialCache.size >= MAX_CACHED) spatialCache.clear()
+        spatialCache[id] = info
+        return info
     }
 
     /** The already-cached spatial info for [ref], without starting a request. */

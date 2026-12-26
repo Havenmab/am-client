@@ -198,7 +198,7 @@ internal fun planSpatialAwareDecision(
     }
 
     // Pure stereo pair: keep the exact planner plan untouched (no span/duration rewrites).
-    if (outgoingPolicy.timeMap == null && incomingPolicy.timeMap == null) {
+    if (!outgoingPolicy.isSpatialized && !incomingPolicy.isSpatialized) {
         return rawDecision?.let { SpatialPlannedOutcome(it, it.plan, false, false) }
     }
 
@@ -216,7 +216,7 @@ internal fun planSpatialAwareDecision(
     rawDecision?.let { candidate ->
         if (spatialCandidateAllowedForPair(spatialCandidateKind(candidate.source), pairComplexity, forceCrossfade)) {
             convert(candidate.plan)?.let { mapped ->
-                return SpatialPlannedOutcome(candidate, mapped.plan, outgoingPolicy.timeMap != null, incomingPolicy.timeMap != null)
+                return SpatialPlannedOutcome(candidate, mapped.plan, outgoingPolicy.isSpatialized, incomingPolicy.isSpatialized)
             }
         }
     }
@@ -232,7 +232,7 @@ internal fun planSpatialAwareDecision(
         allowDeadAir = false,
     ) ?: return null
     val mappedFallback = convert(crossfade.plan) ?: return null
-    return SpatialPlannedOutcome(crossfade, mappedFallback.plan, outgoingPolicy.timeMap != null, incomingPolicy.timeMap != null)
+    return SpatialPlannedOutcome(crossfade, mappedFallback.plan, outgoingPolicy.isSpatialized, incomingPolicy.isSpatialized)
 }
 
 /**
@@ -274,14 +274,14 @@ internal fun planSpatialEmergencyFallback(
         allowLateStart = true,
         allowDeadAir = !forceCrossfade,
     )
-    if (outgoingPolicy.timeMap == null && incomingPolicy.timeMap == null) {
+    if (!outgoingPolicy.isSpatialized && !incomingPolicy.isSpatialized) {
         return candidate?.let { SpatialPlannedOutcome(it, it.plan, false, false) }
     }
     if (candidate != null &&
         spatialCandidateAllowedForPair(spatialCandidateKind(candidate.source), pairComplexity, forceCrossfade)
     ) {
         convert(candidate.plan)?.let { mapped ->
-            return SpatialPlannedOutcome(candidate, mapped.plan, outgoingPolicy.timeMap != null, incomingPolicy.timeMap != null)
+            return SpatialPlannedOutcome(candidate, mapped.plan, outgoingPolicy.isSpatialized, incomingPolicy.isSpatialized)
         }
     }
     if (pairComplexity != SpatialTransitionComplexity.FALLBACK_ONLY || forceCrossfade) {
@@ -295,7 +295,7 @@ internal fun planSpatialEmergencyFallback(
             allowDeadAir = false,
         ) ?: return null
         convert(crossfade.plan)?.let { mapped ->
-            return SpatialPlannedOutcome(crossfade, mapped.plan, outgoingPolicy.timeMap != null, incomingPolicy.timeMap != null)
+            return SpatialPlannedOutcome(crossfade, mapped.plan, outgoingPolicy.isSpatialized, incomingPolicy.isSpatialized)
         }
     }
     return null

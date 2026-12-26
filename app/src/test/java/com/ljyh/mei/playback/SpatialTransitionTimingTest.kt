@@ -194,14 +194,15 @@ class SpatialTransitionTimingTest {
             incomingActualMs = 0L,
         )
         assertNotNull(clipped)
-        assertEquals(100_000L, clipped!!.plan.outgoingStartMs)
-        assertEquals(10_000L, clipped.plan.outgoingSpanMs)
+        // Tail-authored window keeps its full mapped length anchored to the actual asset end.
+        assertEquals(90_000L, clipped!!.plan.outgoingStartMs)
+        assertEquals(20_000L, clipped.plan.outgoingSpanMs)
 
-        // mapped start = 99_800 + 10_000 = 109_800, only 200 ms left before 110_000 (< 400 default min).
-        val shortPlan = basePlan().copy(outgoingStartMs = 99_800L, outgoingSpanMs = 2000L)
+        // Explicit-span BeatMatched region with tiny span below min duration is rejected; crossfade span=0 is kept.
+        val tinyBeatPlan = basePlan().copy(outgoingStartMs = 50_000L, outgoingSpanMs = 200L)
         assertNull(
             convertStereoPlanToPlaybackTimeline(
-                plan = shortPlan,
+                plan = tinyBeatPlan,
                 outgoingPolicy = outPolicy,
                 incomingPolicy = inPolicy,
                 outgoingExpectedStereoMs = 100_000L,
@@ -212,14 +213,13 @@ class SpatialTransitionTimingTest {
         )
         assertNotNull(
             convertStereoPlanToPlaybackTimeline(
-                plan = shortPlan,
+                plan = tinyBeatPlan.copy(outgoingSpanMs = 0L, durationMs = 2_000L),
                 outgoingPolicy = outPolicy,
                 incomingPolicy = inPolicy,
                 outgoingExpectedStereoMs = 100_000L,
                 outgoingActualMs = 110_000L,
                 incomingExpectedStereoMs = 200_000L,
                 incomingActualMs = 0L,
-                minRegionDurationMs = 100L,
             )
         )
     }
@@ -256,8 +256,8 @@ class SpatialTransitionTimingTest {
             incomingExpectedStereoMs = 200_000L,
             incomingActualMs = 0L,
         )!!
-        assertEquals(100_000L, result.plan.outgoingStartMs)
-        assertEquals(10_000L, result.plan.outgoingSpanMs)
+        assertEquals(80_000L, result.plan.outgoingStartMs)
+        assertEquals(0L, result.plan.outgoingSpanMs)
         assertEquals(30_000L, result.plan.durationMs)
     }
 

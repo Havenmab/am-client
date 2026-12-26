@@ -324,4 +324,23 @@ class AutoMixSpatialPolicyTest {
         assertEquals(1.0, rIn.startSec, 1e-9) // stereo incoming side untouched
         assertEquals(10_000L + 1115L, mapped.plan.outgoingStartMs)
     }
+
+    @Test
+    fun eightSecondTailCrossfadeKeepsFullSpanWithoutEndTrimming() {
+        // Reviewer High-2 numeric case: stereo duration 200_040, spatial asset duration 198_506 (-1534).
+        val outPolicy = spatialSidePolicy(true, 200_040L, appleSpatialTimingInput(blindingInfo()))
+        val inPolicy = spatialSidePolicy(true, 200_040L, appleSpatialTimingInput(blindingInfo()))
+        val plan = SmartAutoMixPlan(
+            outgoingStartMs = 192_040L, incomingStartMs = 0L, durationMs = 8_000L,
+            outgoingEndRate = 1f, incomingStartRate = 1f, confidence = 0.9,
+        )
+        val mapped = convertStereoPlanToPlaybackTimeline(
+            plan = plan, outgoingPolicy = outPolicy, incomingPolicy = inPolicy,
+            outgoingExpectedStereoMs = 200_040L, outgoingActualMs = 198_506L,
+            incomingExpectedStereoMs = 200_040L, incomingActualMs = 0L,
+        )!!
+        assertEquals(198_506L - 8_000L, mapped.plan.outgoingStartMs)
+        assertEquals(0L, mapped.plan.outgoingSpanMs) // unclipped span=0 keeps inheriting durationMs=8000
+        assertEquals(8_000L, mapped.plan.durationMs)
+    }
 }

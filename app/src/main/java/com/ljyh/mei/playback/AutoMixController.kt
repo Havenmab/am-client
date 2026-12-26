@@ -181,6 +181,8 @@ class AutoMixController internal constructor(
     private var transitionJob: Job? = null
     private var recoveryJob: Job? = null
     private var recoveryDeck: ExoPlayer? = null
+    private var recoveryStartPitchRate: Float = 1f
+    private var recoverySlot: Int = -1
     private val endPauseRecovery = AutoMixEndPauseRecovery()
     private val analysisTask = SmartAutoMixAnalysisTask(scope)
     private var smartPlan: SmartAutoMixPlan? = null
@@ -199,6 +201,12 @@ class AutoMixController internal constructor(
         val incomingExpectedStereoMs: Long,
         val outgoingIsSpatial: Boolean,
         val incomingIsSpatial: Boolean,
+        val outgoingTrack: CupertinoTrack,
+        val incomingTrack: CupertinoTrack,
+        val catalog: StyleCatalog,
+        val core: PlannerCore,
+        val pairComplexity: SpatialTransitionComplexity,
+        val forceCrossfade: Boolean,
     )
     private var spatialPlanCache: SpatialPairPlanCache? = null
     /** The outgoing/incoming pair [smartPlan] was planned for; stale plans never drive a transition. */
@@ -835,7 +843,6 @@ class AutoMixController internal constructor(
     private fun refreshSpatialPlanForLoadedFormats(incoming: MediaItem) {
         if (isTransitioning || smartPlan == null) return
         val cache = spatialPlanCache ?: return
-        if (!cache.outgoingIsSpatial && !cache.incomingIsSpatial) return
         if (cache.outgoingMediaId != (player.currentMediaItem?.mediaId ?: return) ||
             cache.incomingMediaId != incoming.mediaId
         ) return
@@ -847,30 +854,75 @@ class AutoMixController internal constructor(
             null
         }
         val inSpatial = standbySpatial ?: cache.incomingIsSpatial
+        // Truly non-spatial on both sides (before and now): leave identity stereo plan untouched.
+        if (!outSpatial && !inSpatial && !cache.outgoingIsSpatial && !cache.incomingIsSpatial) return
+
         val outPolicy = spatialSidePolicy(outSpatial, cache.outgoingExpectedStereoMs, cache.outgoingTiming)
         val inPolicy = spatialSidePolicy(inSpatial, cache.incomingExpectedStereoMs, cache.incomingTiming)
         val outActualMs = player.duration.takeIf { it > 0L } ?: 0L
         val inActualMs = standby.duration.takeIf {
             standby.currentMediaItem?.mediaId == incoming.mediaId && it > 0L
         } ?: 0L
-        val mapped = convertStereoPlanToPlaybackTimeline(
-            plan = cache.stereoPlan,
-            outgoingPolicy = outPolicy,
-            incomingPolicy = inPolicy,
-            outgoingExpectedStereoMs = cache.outgoingExpectedStereoMs,
-            outgoingActualMs = outActualMs,
-            incomingExpectedStereoMs = cache.incomingExpectedStereoMs,
-            incomingActualMs = inActualMs,
-        ) ?: return
-        if (outSpatial != cache.outgoingIsSpatial || inSpatial != cache.incomingIsSpatial) {
-            spatialPlanCache = cache.copy(outgoingIsSpatial = outSpatial, incomingIsSpatial = inSpatial)
+        val pairComplexity = spatialComplexityForPair(outPolicy, inPolicy)
+        val forceCrossfade = outPolicy.forceCrossfadeFallback || inPolicy.forceCrossfadeFallback
+
+        // Only when format changes alter the allowed complexity/crossfade cap do we re-run the
+        // pure stereo planner (local inputs only, no network). Otherwise remap cached stereo plan.
+        val nextStereoPlan: SmartAutoMixPlan?
+        val nextPlaybackPlan: SmartAutoMixPlan?
+        if (pairComplexity != cache.pairComplexity || forceCrossfade != cache.forceCrossfade) {
+            val reselected = planSpatialAwareDecision(
+                outgoing = cache.outgoingTrack,
+                incoming = cache.incomingTrack,
+                catalog = cache.catalog,
+                core = cache.core,
+                currentOutgoingPositionMs = playbackPositionToStereoMs(
+                    player.activeDeck.currentPosition.coerceAtLeast(0L), outPolicy,
+                ),
+                outgoingPolicy = outPolicy,
+                incomingPolicy = inPolicy,
+                outgoingExpectedStereoMs = cache.outgoingExpectedStereoMs,
+                outgoingActualMs = outActualMs,
+                incomingExpectedStereoMs = cache.incomingExpectedStereoMs,
+                incomingActualMs = inActualMs,
+                allowLegacyTailFallback = true,
+            )
+            nextStereoPlan = reselected?.stereoDecision?.plan
+            nextPlaybackPlan = reselected?.playbackPlan
+        } else {
+            val mapped = convertStereoPlanToPlaybackTimeline(
+                plan = cache.stereoPlan,
+                outgoingPolicy = outPolicy,
+                incomingPolicy = inPolicy,
+                outgoingExpectedStereoMs = cache.outgoingExpectedStereoMs,
+                outgoingActualMs = outActualMs,
+                incomingExpectedStereoMs = cache.incomingExpectedStereoMs,
+                incomingActualMs = inActualMs,
+            )
+            nextStereoPlan = if (mapped != null) cache.stereoPlan else null
+            nextPlaybackPlan = mapped?.plan
         }
-        if (smartPlan != mapped.plan) {
+        if (nextStereoPlan == null || nextPlaybackPlan == null) {
+            // Never keep a stale guessed-coordinate plan once real formats invalidate it.
+            Timber.tag(TAG).i("spatial plan dropped after loaded-format validation failed")
+            smartPlan = null
+            spatialPlanCache = null
+            smartPlanResolved = true
+            return
+        }
+        spatialPlanCache = cache.copy(
+            stereoPlan = nextStereoPlan,
+            outgoingIsSpatial = outSpatial,
+            incomingIsSpatial = inSpatial,
+            pairComplexity = pairComplexity,
+            forceCrossfade = forceCrossfade,
+        )
+        if (smartPlan != nextPlaybackPlan) {
             Timber.tag(TAG).i(
                 "spatial plan re-mapped for loaded formats: spatial=" + outSpatial + "/" + inSpatial +
-                    " oldInStart=" + smartPlan?.incomingStartMs + " newInStart=" + mapped.plan.incomingStartMs,
+                    " oldInStart=" + smartPlan?.incomingStartMs + " newInStart=" + nextPlaybackPlan.incomingStartMs,
             )
-            smartPlan = mapped.plan
+            smartPlan = nextPlaybackPlan
         }
     }
 
@@ -996,7 +1048,7 @@ class AutoMixController internal constructor(
             spatialPlanCache = null
             return null
         }
-        spatialPlanCache = if (!outcome.outgoingIsSpatial && !outcome.incomingIsSpatial) null else SpatialPairPlanCache(
+        spatialPlanCache = SpatialPairPlanCache(
             outgoingMediaId = outgoing.mediaId,
             incomingMediaId = incoming.mediaId,
             stereoPlan = outcome.stereoDecision.plan,
@@ -1006,6 +1058,12 @@ class AutoMixController internal constructor(
             incomingExpectedStereoMs = incomingPlanningMs,
             outgoingIsSpatial = outcome.outgoingIsSpatial,
             incomingIsSpatial = outcome.incomingIsSpatial,
+            outgoingTrack = outgoingTrack,
+            incomingTrack = incomingTrack,
+            catalog = catalog,
+            core = core,
+            pairComplexity = spatialComplexityForPair(outPolicy, inPolicy),
+            forceCrossfade = outPolicy.forceCrossfadeFallback || inPolicy.forceCrossfadeFallback,
         )
         val mappedPlan = outcome.playbackPlan
         Timber.tag(TAG).i(
@@ -1056,11 +1114,13 @@ class AutoMixController internal constructor(
             val inTiming = appleSpatialTimingInput(incomingSpatialInfo)
             val outgoingIsSpatial = selectedAudioSpatialized(player.activeDeck) ?: false
             val standby = player.standbyDeck
-            val incomingIsSpatial = (if (standby.currentMediaItem?.mediaId == incoming.mediaId) {
-                selectedAudioSpatialized(standby)
+            // Emergency path never guesses spatial coordinates for an unloaded/unknown format:
+            // only use spatial timeline when standby's selected audio format is known Atmos.
+            val incomingIsSpatial = if (standby.currentMediaItem?.mediaId == incoming.mediaId) {
+                selectedAudioSpatialized(standby) ?: false
             } else {
-                null
-            }) ?: outgoingIsSpatial
+                false
+            }
             val prelimOutStereoMs = outgoing.metadata?.duration?.takeIf { it > 1_000L }
                 ?: outgoingDurationMs.takeIf { it > 0L } ?: 0L
             val prelimInStereoMs = incoming.metadata?.duration?.takeIf { it > 1_000L }
@@ -1146,7 +1206,7 @@ class AutoMixController internal constructor(
                 )
                 return false
             }
-            spatialPlanCache = if (!outcome.outgoingIsSpatial && !outcome.incomingIsSpatial) null else SpatialPairPlanCache(
+            spatialPlanCache = SpatialPairPlanCache(
                 outgoingMediaId = outgoing.mediaId,
                 incomingMediaId = incoming.mediaId,
                 stereoPlan = outcome.stereoDecision.plan,
@@ -1156,6 +1216,12 @@ class AutoMixController internal constructor(
                 incomingExpectedStereoMs = incomingPlanningMs,
                 outgoingIsSpatial = outcome.outgoingIsSpatial,
                 incomingIsSpatial = outcome.incomingIsSpatial,
+                outgoingTrack = outgoingTrack,
+                incomingTrack = incomingTrack,
+                catalog = catalog,
+                core = if (configuration.core == AutoMixCore.Core27) PlannerCore.CORE27 else PlannerCore.CORE26,
+                pairComplexity = spatialComplexityForPair(outPolicy, inPolicy),
+                forceCrossfade = outPolicy.forceCrossfadeFallback || inPolicy.forceCrossfadeFallback,
             )
             smartPlan = outcome.playbackPlan
             smartPlanPair = outgoing.mediaId to incoming.mediaId
@@ -1909,6 +1975,11 @@ class AutoMixController internal constructor(
         preRollJob?.cancel()
         preRollJob = null
         incomingPreRollStarted = false
+        // Remember the current pitch rate before clearing plans so smooth recovery can ramp the
+        // pitch AudioProcessor back to 1 without touching PlaybackParameters (no sink flush).
+        recoveryStartPitchRate = autoMixEffects?.getOrNull(player.activeDeckSlot)
+            ?.pitchFallbackRate?.takeIf { it.isFinite() && it in 0.25f..4f } ?: 1f
+        recoverySlot = player.activeDeckSlot
         clearPitchPlans()
         // A cancelled BeatMatched transition has out_gain baked into the buffered PCM; let the
         // audio thread ramp the last gain back to 1 instead of stepping when the schedule clears.
@@ -1948,10 +2019,12 @@ class AutoMixController internal constructor(
 
     private fun recoverOutgoingDeck(deck: ExoPlayer, prepareAfterCancel: Boolean) {
         val startingGain = deck.volume
-        val startingRate = deck.playbackParameters.speed
+        val startingPitchRate = recoveryStartPitchRate
+        val slot = recoverySlot.takeIf { it in 0..1 } ?: player.activeDeckSlot
         val entryId = deck.currentMediaItem?.queueEntryId
         val mediaId = deck.currentMediaItem?.mediaId
         recoveryDeck = deck
+        autoMixEffects?.getOrNull(slot)?.publishPitchPlan(null, startingPitchRate)
         recoveryJob = scope.launch {
             val startedAt = SystemClock.elapsedRealtime()
             while (isActive && player.activeDeck === deck &&
@@ -1961,10 +2034,13 @@ class AutoMixController internal constructor(
                     .coerceIn(0f, 1f)
                 val fraction = autoMixSmoothstep(progress)
                 deck.volume = startingGain + (1f - startingGain) * fraction
-                updateTempo(deck, startingRate + (1f - startingRate) * fraction)
+                autoMixEffects?.getOrNull(slot)?.updatePitchFallback(
+                    startingPitchRate + (1f - startingPitchRate) * fraction,
+                )
                 if (progress >= 1f) break
                 delay(ENVELOPE_INTERVAL_MS)
             }
+            autoMixEffects?.getOrNull(slot)?.clearPitchPlan()
             recoveryJob = null
             recoveryDeck = null
             if (prepareAfterCancel) prepareNext(force = true)
@@ -1976,7 +2052,12 @@ class AutoMixController internal constructor(
         recoveryJob = null
         recoveryDeck?.takeIf { it === player.activeDeck }?.let {
             it.volume = 1f
-            it.playbackParameters = PlaybackParameters.DEFAULT
+            if (it.playbackParameters != PlaybackParameters.DEFAULT) {
+                it.playbackParameters = PlaybackParameters.DEFAULT
+            }
+        }
+        if (recoveryDeck != null) {
+            autoMixEffects?.getOrNull(recoverySlot)?.clearPitchPlan()
         }
         recoveryDeck = null
     }
@@ -2067,12 +2148,6 @@ class AutoMixController internal constructor(
 
     private fun Player.getMediaItemAtOrNull(index: Int): MediaItem? =
         if (index in 0 until mediaItemCount) getMediaItemAt(index) else null
-
-    private fun updateTempo(deck: ExoPlayer, speed: Float) {
-        if (deck.playbackParameters.speed != speed) {
-            deck.playbackParameters = PlaybackParameters(speed)
-        }
-    }
 
     companion object {
         private const val TAG = "AutoMix"
